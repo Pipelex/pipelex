@@ -9,7 +9,7 @@
 ### Fixed
 
 - **A message lists each value a name may hold once**: when conditions choosing between the same pipes lead to one value in several ways, the refusal of a step or a binding reading the name no longer repeats it, and neither does the account of how an absence reached a name. A method whose conditions or sequences share their pipes over many levels now loads in a time that follows its size.
-- **A method with loops of pipes, and a large method, loads faster**: what a pipe of a loop needs, stores or may leave empty is now worked out once for each set of pipes its walk stops at, and the loops of a method are found once for all its pipes. The needed inputs of every method are unchanged.
+- **A method with loops of pipes, and a large method, loads faster**: what a pipe of a loop needs, stores or may leave empty is now worked out once for each set of pipes its walk stops at, and the loops of a method are found once for all its pipes. A sequence of many steps also takes far less memory, since what is kept for each step is only what its pipe reads. The needed inputs of every method are unchanged.
 
 ## [v0.146.1] - 2026-12-23
 

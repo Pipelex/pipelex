@@ -32,8 +32,8 @@ everything a run reads (`PipeController.walk_for_runs`), so a run of a validated
 were loaded without being validated, such as a worker's, fills the memos itself, with a count of its own.
 
 A condition whose outcomes need one name under different specs keeps the need of whichever outcome it reads last, in the
-order of a set, which may differ from one process to the next. What such a condition needs, and so the steps of the walks
-reading it, may then differ a little between two processes.
+order of a set, which may differ from one process to the next. What such a condition needs may then differ between two
+processes, and so may the steps of a sequence calling it, by about one for each of the sequence's steps.
 
 The memo rests on one assumption: a pipe is never changed in place after it is built, and a changed pipe enters a library
 as a new pipe, which replaces the library's state token.

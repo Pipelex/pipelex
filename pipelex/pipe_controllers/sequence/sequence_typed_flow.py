@@ -98,7 +98,8 @@ class SequenceTypedFlow(BaseModel):
     binding_derivations: dict[int, BindingDerivation]
     # By step index, the derived spec of each binding step whose root the flow types.
     binding_specs: dict[int, StuffSpec]
-    # By pipe-step index, every slot visible when the step runs: the declared inputs and what earlier steps stored.
+    # By pipe-step index, the slots its pipe reads as the step runs, among the declared inputs and what earlier steps stored:
+    # each input the pipe declares, and the list the step batches over. None for a step whose pipe does not resolve.
     slots_by_pipe_step: dict[int, dict[str, FlowSlot]]
     # The flow after the last step.
     final_slots: dict[str, FlowSlot]
@@ -221,6 +222,18 @@ def step_memory_writes(*, step: SubPipe, step_pipe: PipeAbstract, visited_pipes:
     return step_pipe.memory_writes(visited_pipes=visited_pipes)
 
 
+def _slots_read_by_step(*, step: SubPipe, step_pipe: PipeAbstract, slots: dict[str, FlowSlot]) -> dict[str, FlowSlot]:
+    """The slots a step's pipe reads, among those given: each input it declares, and the list the step batches over.
+
+    They are all that the check of the step reads (`PipeSequence._step_input_refusal`). A flow is kept for as long as its
+    library is, so a sequence of many steps keeps for each what the step reads rather than every slot the flow holds by then.
+    """
+    read_names = list(step_pipe.inputs.root)
+    if step.batch_params is not None:
+        read_names.append(step.batch_params.input_list_stuff_name)
+    return {name: slots[name] for name in read_names if name in slots}
+
+
 def slot_after_write(*, prior_slot: FlowSlot | None, memory_write: MemoryWrite, step_index: int, step_label: str) -> FlowSlot:
     """What a name holds once a step stored it: the stored spec, or, when the step may leave the name as it was, the spec
     the stored value and the value already there agree on, untyped when they do not.
@@ -322,7 +335,6 @@ def build_sequence_typed_flow(
             slots[step.output_name] = FlowSlot(stuff_spec=derived_binding.stuff_spec, binding_step_index=step_index, producer_step_index=step_index)
             continue
 
-        slots_by_pipe_step[step_index] = dict(slots)
         step_pipe = get_optional_pipe(pipe_code=step.pipe_code)
         if step_pipe is None:
             if step.output_name:
@@ -330,6 +342,8 @@ def build_sequence_typed_flow(
                 always_written_names.add(step.output_name)
                 slots[step.output_name] = FlowSlot(stuff_spec=None, producer_step_index=step_index)
             continue
+        slots_by_pipe_step[step_index] = _slots_read_by_step(step=step, step_pipe=step_pipe, slots=slots)
+        memo.count_lookups(nb_lookups=len(step_pipe.inputs.root))
         step_writes = step_memory_writes(step=step, step_pipe=step_pipe, visited_pipes=visited_pipes)
         memo.count_steps(nb_steps=1 + size_of_writes(writes=step_writes))
         memory_writes_by_pipe_step[step_index] = step_writes

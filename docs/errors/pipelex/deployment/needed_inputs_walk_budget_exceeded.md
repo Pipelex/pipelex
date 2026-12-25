@@ -22,7 +22,7 @@ When a method loads, each sequence, parallel and condition is checked against th
 
 ## What to do
 
-Have fewer pipes of a loop call one another, such as one condition choosing the pipe that starts the loop over, rather than several each calling back into it, and keep the loop short: a loop of a hundred pipes or more can pass the budget by its length alone. On your own runtime, the budget is `max_needed_inputs_walk_steps` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.
+Have fewer pipes of a loop call one another, such as one condition choosing the pipe that starts the loop over, rather than several each calling back into it, and keep the loop short: its steps grow with the square of its length, times the inputs its pipes take and the results they store, so a loop of a few dozen sequences can pass the budget by its length alone. On your own runtime, the budget is `max_needed_inputs_walk_steps` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.
 
 ## Next steps
 
