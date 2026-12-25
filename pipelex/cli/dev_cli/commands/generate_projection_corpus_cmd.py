@@ -149,8 +149,10 @@ DIVERGENCE_ITEMS: dict[str, str] = {
 # Two gaps are declared. `L-260830-191719` is the nested-list descriptor gap (`matrix` in `Widget`),
 # which takes both shapes of both probe pipes that reach it. `L-260830-f3de29` is the fixed-count
 # slot: a template shows one example element, and the shaper takes back exactly the declared count,
-# so the pipe holding one is refused until whoever fills it in repeats the element. A gap's fix
-# deletes its entries and regenerates.
+# so the pipe holding one is refused until whoever fills it in repeats the element. `probe_markers`
+# holds a fixed-count slot too, behind the nested list the shaper stops at first: when
+# `L-260830-191719` closes, its two entries move to `L-260830-f3de29` rather than being deleted. A
+# gap's fix deletes its other entries and regenerates.
 EXPECTED_UNSHAPEABLE: dict[tuple[str, str], str] = {
     ("input_semantics_probe.probe_markers", COMPACT_SHAPE): "L-260830-191719",
     ("input_semantics_probe.probe_markers", EXPLICIT_SHAPE): "L-260830-191719",
@@ -344,7 +346,7 @@ class DivergenceCollector:
         # `{}` is what the projection renders for an `object` node with no fields as much as for an
         # `unknown` one: a shape-only arm would file a projection that collapsed a populated object
         # into this declared class and return without ever walking the subtree — the whole-difference
-        # swallow the file-leaf and fixed-count arms were repaired for. The placeholder is exact, not
+        # swallow the file-leaf arm was repaired for. The placeholder is exact, not
         # a heuristic: `ConceptRepresentationGenerator._generate_dict_value` renders `{name_key:
         # name_value}` and is dispatched from one site only, on `origin is dict`, which is precisely
         # what makes the descriptor node `unknown`. A non-matching value falls through to the dict
