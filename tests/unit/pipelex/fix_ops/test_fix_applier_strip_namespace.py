@@ -139,6 +139,12 @@ class TestFixApplierStripNamespace:
         assert '[pipe."coll.hello"]' in dumped
         assert "[pipe.hello]" in dumped
 
+    def test_rename_skips_when_key_absent(self) -> None:
+        """A rename whose source key is not present is a guarded skip (e.g. a stale op)."""
+        toml_doc = tomlkit.loads(_COLLISION_MTHDS)
+        applications = apply_fix_ops(toml_doc=toml_doc, ops=[_rename_op(key="coll.ghost", new_key="ghost")])
+        assert [application.outcome for application in applications] == [FixOpOutcome.SKIPPED]
+
     def test_rename_applies_on_interleaved_pipe_sections(self) -> None:
         """Interleaved ``[pipe.*]``/``[concept.*]`` sections (an ``OutOfOrderTableProxy``) rename in place."""
         toml_doc = tomlkit.loads(_INTERLEAVED_MTHDS)

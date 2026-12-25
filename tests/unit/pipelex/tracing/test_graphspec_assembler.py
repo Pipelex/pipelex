@@ -10,8 +10,12 @@ from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tracing.exceptions import TraceEventModeError
 from pipelex.tracing.graphspec_assembler import GraphSpecAssembler
 from pipelex.tracing.trace_events import (
+    BatchAggregateEvent,
+    BatchItemEvent,
     ConditionResolvedEvent,
+    ControllerOutputEvent,
     EdgeEvent,
+    ParallelCombineEvent,
     PipeEndSkippedEvent,
     PipeEndSuccessEvent,
     PipeStartEvent,
@@ -371,6 +375,236 @@ class TestGraphSpecAssembler:
         data_edge_pairs = {(edge.source, edge.target) for edge in data_edges}
         assert (child_1, child_2) in data_edge_pairs
         assert (child_2, child_3) in data_edge_pairs
+
+    def test_parallel_branches(self) -> None:
+        """Controller + 2 branch pipes → PARALLEL_COMBINE edges."""
+        controller = _node_id(_WF_A, 0)
+        branch_1 = _node_id(_WF_A, 1)
+        branch_2 = _node_id(_WF_A, 2)
+
+        events = [
+            PipeStartEvent(
+                pipe_ref=None,
+                **_base(_WF_A, 0),
+                node_id=controller,
+                pipe_code="parallel",
+                pipe_type="PipeParallel",
+                node_kind=NodeKind.CONTROLLER,
+            ),
+            PipeStartEvent(
+                pipe_ref=None,
+                **_base(_WF_A, 1),
+                node_id=branch_1,
+                parent_node_id=controller,
+                pipe_code="branch_a",
+                pipe_type="PipeLLM",
+                node_kind=NodeKind.OPERATOR,
+            ),
+            EdgeEvent(
+                **_base(_WF_A, 2),
+                edge_id=_edge_id(_WF_A, 0),
+                source_node_id=controller,
+                target_node_id=branch_1,
+                edge_kind=EdgeKind.CONTAINS,
+            ),
+            PipeEndSuccessEvent(
+                pipe_code="test_pipe",
+                pipe_ref=None,
+                pipe_type="PipeFunc",
+                **_base(_WF_A, 3),
+                node_id=branch_1,
+                ended_at=_time_at(3),
+                output_spec=_io_spec("branch_out", "digest_branch_1"),
+            ),
+            PipeStartEvent(
+                pipe_ref=None,
+                **_base(_WF_A, 4),
+                node_id=branch_2,
+                parent_node_id=controller,
+                pipe_code="branch_b",
+                pipe_type="PipeLLM",
+                node_kind=NodeKind.OPERATOR,
+            ),
+            EdgeEvent(
+                **_base(_WF_A, 5),
+                edge_id=_edge_id(_WF_A, 1),
+                source_node_id=controller,
+                target_node_id=branch_2,
+                edge_kind=EdgeKind.CONTAINS,
+            ),
+            PipeEndSuccessEvent(
+                pipe_code="test_pipe",
+                pipe_ref=None,
+                pipe_type="PipeFunc",
+                **_base(_WF_A, 6),
+                node_id=branch_2,
+                ended_at=_time_at(6),
+                output_spec=_io_spec("branch_out", "digest_branch_2"),
+            ),
+            # ParallelCombine with snapshotted branch producers
+            ParallelCombineEvent(
+                **_base(_WF_A, 7),
+                combined_stuff_code="digest_combined",
+                branch_stuff_codes=["digest_branch_1", "digest_branch_2"],
+                parallel_controller_node_id=controller,
+                branch_producer_node_ids=[
+                    ("digest_branch_1", branch_1),
+                    ("digest_branch_2", branch_2),
+                ],
+            ),
+            # Controller registers combined output (overrides producer map)
+            ControllerOutputEvent(
+                **_base(_WF_A, 8),
+                node_id=controller,
+                output_spec=_io_spec("combined_out", "digest_combined"),
+            ),
+            PipeEndSuccessEvent(
+                pipe_code="test_pipe",
+                pipe_ref=None,
+                pipe_type="PipeFunc",
+                **_base(_WF_A, 9),
+                node_id=controller,
+                ended_at=_time_at(9),
+            ),
+        ]
+
+        result = GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
+
+        parallel_edges = [edge for edge in result.edges if edge.kind == EdgeKind.PARALLEL_COMBINE]
+        assert len(parallel_edges) == 2
+
+        parallel_pairs = {(edge.source, edge.target) for edge in parallel_edges}
+        assert (branch_1, controller) in parallel_pairs
+        assert (branch_2, controller) in parallel_pairs
+
+    def test_batch_fan_out_fan_in(self) -> None:
+        """Batch controller + 2 items → BATCH_ITEM + BATCH_AGGREGATE edges."""
+        controller = _node_id(_WF_A, 0)
+        branch_0 = _node_id(_WF_A, 1)
+        branch_1 = _node_id(_WF_A, 2)
+
+        events = [
+            PipeStartEvent(
+                pipe_ref=None,
+                **_base(_WF_A, 0),
+                node_id=controller,
+                pipe_code="batch",
+                pipe_type="PipeBatch",
+                node_kind=NodeKind.CONTROLLER,
+                input_specs=[_io_spec("input_list", "digest_list")],
+            ),
+            # Register batch item extractions
+            BatchItemEvent(
+                **_base(_WF_A, 1),
+                list_stuff_code="digest_list",
+                item_stuff_code="digest_item_0",
+                item_index=0,
+                batch_controller_node_id=controller,
+            ),
+            BatchItemEvent(
+                **_base(_WF_A, 2),
+                list_stuff_code="digest_list",
+                item_stuff_code="digest_item_1",
+                item_index=1,
+                batch_controller_node_id=controller,
+            ),
+            # Branch 0 processes item 0
+            PipeStartEvent(
+                pipe_ref=None,
+                **_base(_WF_A, 3),
+                node_id=branch_0,
+                parent_node_id=controller,
+                pipe_code="process",
+                pipe_type="PipeLLM",
+                node_kind=NodeKind.OPERATOR,
+                input_specs=[_io_spec("item", "digest_item_0")],
+            ),
+            EdgeEvent(
+                **_base(_WF_A, 4),
+                edge_id=_edge_id(_WF_A, 0),
+                source_node_id=controller,
+                target_node_id=branch_0,
+                edge_kind=EdgeKind.CONTAINS,
+            ),
+            PipeEndSuccessEvent(
+                pipe_code="test_pipe",
+                pipe_ref=None,
+                pipe_type="PipeFunc",
+                **_base(_WF_A, 5),
+                node_id=branch_0,
+                ended_at=_time_at(5),
+                output_spec=_io_spec("result", "digest_result_0"),
+            ),
+            # Branch 1 processes item 1
+            PipeStartEvent(
+                pipe_ref=None,
+                **_base(_WF_A, 6),
+                node_id=branch_1,
+                parent_node_id=controller,
+                pipe_code="process",
+                pipe_type="PipeLLM",
+                node_kind=NodeKind.OPERATOR,
+                input_specs=[_io_spec("item", "digest_item_1")],
+            ),
+            EdgeEvent(
+                **_base(_WF_A, 7),
+                edge_id=_edge_id(_WF_A, 1),
+                source_node_id=controller,
+                target_node_id=branch_1,
+                edge_kind=EdgeKind.CONTAINS,
+            ),
+            PipeEndSuccessEvent(
+                pipe_code="test_pipe",
+                pipe_ref=None,
+                pipe_type="PipeFunc",
+                **_base(_WF_A, 8),
+                node_id=branch_1,
+                ended_at=_time_at(8),
+                output_spec=_io_spec("result", "digest_result_1"),
+            ),
+            # Register batch aggregations
+            BatchAggregateEvent(
+                **_base(_WF_A, 9),
+                output_list_stuff_code="digest_output_list",
+                item_stuff_code="digest_result_0",
+                item_index=0,
+                batch_controller_node_id=controller,
+            ),
+            BatchAggregateEvent(
+                **_base(_WF_A, 10),
+                output_list_stuff_code="digest_output_list",
+                item_stuff_code="digest_result_1",
+                item_index=1,
+                batch_controller_node_id=controller,
+            ),
+            # Controller ends
+            PipeEndSuccessEvent(
+                pipe_code="test_pipe",
+                pipe_ref=None,
+                pipe_type="PipeFunc",
+                **_base(_WF_A, 11),
+                node_id=controller,
+                ended_at=_time_at(11),
+                output_spec=_io_spec("output_list", "digest_output_list"),
+            ),
+        ]
+
+        result = GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
+
+        batch_item_edges = [edge for edge in result.edges if edge.kind == EdgeKind.BATCH_ITEM]
+        batch_agg_edges = [edge for edge in result.edges if edge.kind == EdgeKind.BATCH_AGGREGATE]
+
+        # 2 BATCH_ITEM edges: controller → branch_0, controller → branch_1
+        assert len(batch_item_edges) == 2
+        batch_item_pairs = {(edge.source, edge.target) for edge in batch_item_edges}
+        assert (controller, branch_0) in batch_item_pairs
+        assert (controller, branch_1) in batch_item_pairs
+
+        # 2 BATCH_AGGREGATE edges: branch_0 → controller, branch_1 → controller
+        assert len(batch_agg_edges) == 2
+        batch_agg_pairs = {(edge.source, edge.target) for edge in batch_agg_edges}
+        assert (branch_0, controller) in batch_agg_pairs
+        assert (branch_1, controller) in batch_agg_pairs
 
     def test_condition_selected_outcome(self) -> None:
         """The SELECTED_OUTCOME edge is derived from the condition's resolution and the start of the pipe it chose.

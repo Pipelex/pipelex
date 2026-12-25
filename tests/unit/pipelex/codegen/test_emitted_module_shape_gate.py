@@ -7,6 +7,10 @@ from pipelex.codegen.exceptions import CodegenEmissionError
 class TestEmittedModuleShapeGate:
     """The gate admits the emitted shape and refuses any other statement."""
 
+    def test_header_alone_is_admitted(self):
+        """A projection with nothing to emit is its header comment alone, which the gate admits."""
+        refuse_unexpected_python_module_shape("# a header\n")
+
     @pytest.mark.parametrize(
         "body",
         [
