@@ -20,12 +20,16 @@ a script's own fetch, shares one count.
 **One lookup per name within a run.** Requests of one run that name the same host and port while it is being resolved
 share that lookup, so a host many of a run's values name holds one thread. Such lookups are never shared between runs: a
 run would then wait on another's slow lookup rather than on its own. The deployment's names are the same for every run, so
-all runs share their lookups, and runs that end together have the receiver of their completion callback resolved once.
+all runs share their lookups, and runs that end together have the receiver of their completion callback resolved once. They
+join one only in its first moments (:data:`DEPLOYMENT_LOOKUP_JOINED_WITHIN_SECONDS`), so that a lookup that stalls does not
+hold back the runs that end after it. A run's own requests join its lookup at any age, so that a stalled host holds one of
+the run's threads and not its whole share.
 """
 
 import os
 import socket
 import threading
+import time
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from enum import StrEnum
@@ -33,6 +37,9 @@ from typing import NamedTuple
 
 from pipelex.config import callback_name_resolution_threads, name_resolution_threads, name_resolution_threads_per_run
 from pipelex.tools.log.log_context import get_log_context
+
+DEPLOYMENT_LOOKUP_JOINED_WITHIN_SECONDS = 1.0
+"""How long after it starts a lookup of one of the deployment's names is still joined; past it, a request starts a fresh one."""
 
 
 class NameOwner(StrEnum):
@@ -58,6 +65,8 @@ class _Lookup:
         self.host = host
         self.port = port
         self.answers: list[Future[list[str]]] = []
+        self.started_at: float | None = None
+        """When a thread started resolving it, by the monotonic clock; ``None`` while it waits for one."""
         self.is_withdrawn = False
         """Whether the pool refused it: the pool may have queued it all the same, and must then leave it alone."""
 
@@ -65,6 +74,12 @@ class _Lookup:
     def is_wanted(self) -> bool:
         """Whether a request still waits on it: a request that gives up cancels its answer."""
         return any(not answer.cancelled() for answer in self.answers)
+
+    def may_be_joined(self, *, within_seconds: float | None) -> bool:
+        """Whether one more request may wait on it: one still does, and it started at most ``within_seconds`` ago, if given."""
+        if not self.is_wanted:
+            return False
+        return within_seconds is None or self.started_at is None or time.monotonic() - self.started_at < within_seconds
 
     def add_answer(self) -> Future[list[str]]:
         answer: Future[list[str]] = Future()
@@ -113,11 +128,13 @@ class NameResolver:
     """A pool of threads resolving host names, of which one run holds at most ``threads_per_run`` at a time.
 
     It serves every event loop of the process: an answer is a :class:`concurrent.futures.Future`, which each loop wraps.
+    ``joined_within_seconds`` is how long after it starts a lookup may be joined, at any age when ``None``.
     """
 
-    def __init__(self, *, threads: int, threads_per_run: int, thread_name_prefix: str) -> None:
+    def __init__(self, *, threads: int, threads_per_run: int, thread_name_prefix: str, joined_within_seconds: float | None = None) -> None:
         self.threads = threads
         self.threads_per_run = threads_per_run
+        self.joined_within_seconds = joined_within_seconds
         self._pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix=thread_name_prefix)
         self._shares: dict[RunKey | None, _RunShare] = {}
         self._lock = threading.Lock()
@@ -147,9 +164,10 @@ class NameResolver:
         with self._lock:
             share = self._shares.setdefault(run, _RunShare())
             lookup = share.lookups.get((host, port))
-            if lookup is not None and lookup.is_wanted:
+            if lookup is not None and lookup.may_be_joined(within_seconds=self.joined_within_seconds):
                 return lookup.add_answer()
             # A lookup every request gave up on is not joined: this request gets a fresh one, as a retry expects.
+            # Neither is one that has run too long to be joined, which still answers the requests it has.
             lookup = _Lookup(host=host, port=port)
             answer = lookup.add_answer()
             share.lookups[host, port] = lookup
@@ -196,7 +214,9 @@ class NameResolver:
                 return
             # Read under the lock, and the lookup forgotten with it, so that no request joins one that is not to be resolved.
             is_wanted = lookup.is_wanted
-            if not is_wanted:
+            if is_wanted:
+                lookup.started_at = time.monotonic()
+            else:
                 share.forget(lookup=lookup)
         if is_wanted:
             try:
@@ -258,15 +278,22 @@ class ProcessResolvers:
                 threads = name_resolution_threads()
                 threads_per_run = name_resolution_threads_per_run()
                 thread_name_prefix = "pipelex-name-resolution"
+                joined_within_seconds = None
             case NameOwner.DEPLOYMENT:
                 # Every run names the same receiver here, the deployment's own: one share, of every thread (`share_key_for`).
                 threads = callback_name_resolution_threads()
                 threads_per_run = threads
                 thread_name_prefix = "pipelex-callback-name-resolution"
+                joined_within_seconds = DEPLOYMENT_LOOKUP_JOINED_WITHIN_SECONDS
         with self._lock:
             resolver = self._resolvers.get(name_owner)
             if resolver is None or (resolver.threads, resolver.threads_per_run) != (threads, threads_per_run):
-                resolver = NameResolver(threads=threads, threads_per_run=threads_per_run, thread_name_prefix=thread_name_prefix)
+                resolver = NameResolver(
+                    threads=threads,
+                    threads_per_run=threads_per_run,
+                    thread_name_prefix=thread_name_prefix,
+                    joined_within_seconds=joined_within_seconds,
+                )
                 self._resolvers[name_owner] = resolver
             return resolver
 

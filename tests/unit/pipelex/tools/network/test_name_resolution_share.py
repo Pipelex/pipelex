@@ -154,6 +154,35 @@ class TestNameResolutionShare:
         assert await asyncio.gather(*requests) == [[PUBLIC_IP]] * len(requests)
         assert stubbed_resolver.hosts_asked == [host]
 
+    @pytest.mark.parametrize(
+        ("name_owner", "lookups_expected"),
+        [
+            pytest.param(NameOwner.DEPLOYMENT, 2, id="deployment"),
+            pytest.param(NameOwner.RUN, 1, id="run"),
+        ],
+    )
+    async def test_only_a_stalled_lookup_of_the_deployment_stops_being_joined(
+        self, stubbed_resolver: _StubbedResolver, mocker: MockerFixture, name_owner: NameOwner, lookups_expected: int
+    ) -> None:
+        """A receiver whose lookup stalls is looked up afresh for the runs that end later; a run's stalled host holds one thread."""
+        mocker.patch.object(name_resolver_module, "DEPLOYMENT_LOOKUP_JOINED_WITHIN_SECONDS", 0.0)
+        host = f"files{SLOW_SUFFIX}"
+
+        async def _resolve_host() -> list[str]:
+            with log.context(pipeline_run_id="run-a"):
+                return await resolve_to_allowed_ips(host, port=80, timeout=HANG_GUARD_SECONDS, name_owner=name_owner)
+
+        requests = [asyncio.ensure_future(_resolve_host())]
+        async with asyncio.timeout(HANG_GUARD_SECONDS):
+            while stubbed_resolver.threads_in_use < 1:  # ruff: ignore[async-busy-wait] - the stub counts on the resolver's threads
+                await asyncio.sleep(0.001)
+        requests.append(asyncio.ensure_future(_resolve_host()))
+        await asyncio.sleep(0)
+        stubbed_resolver.release.set()
+
+        assert await asyncio.gather(*requests) == [[PUBLIC_IP]] * 2
+        assert stubbed_resolver.hosts_asked == [host] * lookups_expected
+
     async def test_a_run_naming_many_hosts_resolves_them_all(self, stubbed_resolver: _StubbedResolver) -> None:
         """A run naming far more hosts at once than its share of threads has each resolved, in turn."""
         hosts = [f"files-{index_host}.example.com" for index_host in range(300)]
