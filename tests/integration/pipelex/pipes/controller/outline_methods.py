@@ -135,6 +135,16 @@ def wide_outline(*, nb_levels: int, nb_pipes_per_level: int, nb_steps: int) -> s
     return HEADER + "".join(levels)
 
 
+def filing_outline(*, nb_names: int, nb_calls: int) -> str:
+    """A sequence calling many times one that stores many names."""
+    return (
+        HEADER
+        + _compose(code="last")
+        + _sequence(code="file_notes", steps={f"note_{index}": "last" for index in range(nb_names)})
+        + _sequence(code="file_all", steps={f"filed_{index}": "file_notes" for index in range(nb_calls)})
+    )
+
+
 def disagreeing_outline(*, depth: int) -> str:
     """Two conditions per level, each choosing between the two pipes of the level below, down to two sequences storing `kept`
     under different concepts.

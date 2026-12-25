@@ -21,6 +21,7 @@ from tests.integration.pipelex.pipes.controller.outline_methods import (
     condition_outline,
     conditions_only_outline,
     disagreeing_outline,
+    filing_outline,
     one_note_outline,
     one_note_parallel,
     optional_inputs_outline,
@@ -154,6 +155,16 @@ class TestNeededInputsWalkBudget:
         mocker.patch.object(get_config().interpreter.method_limits, _LIMIT_NAME, 3 * steps_of_one_table)
         with pytest.raises(NeededInputsWalkBudgetError):
             _load(library_id=load_empty_library(), mthds_content=table + other_tables)
+
+    def test_finding_the_needed_inputs_counts_the_names_each_call_stores(self, load_empty_library: Callable[[], str]) -> None:
+        """A step whose pipe needs one input and stores many names counts for the names too, which the walk looks up."""
+        nb_names = 200
+        step_counts: list[int] = []
+        for nb_calls in (20, 40):
+            pipes = _load_unvalidated(library_id=load_empty_library(), mthds_content=filing_outline(nb_names=nb_names, nb_calls=nb_calls))
+            next(pipe for pipe in pipes if pipe.code == "file_all").needed_inputs()
+            step_counts.append(_step_count())
+        assert step_counts[1] - step_counts[0] >= 20 * nb_names / 10
 
     def test_the_steps_of_a_method_do_not_depend_on_the_order_its_pipes_are_walked_in(self, load_empty_library: Callable[[], str]) -> None:
         """Naming its pipes otherwise, which reorders the outcomes of each condition, or its bundle, changes no count."""

@@ -291,6 +291,7 @@ class PipeSequence(PipeController):
 
             # What the step stores on every run, besides its result, and its result.
             step_writes = step_memory_writes(step=sequential_sub_pipe, step_pipe=sub_pipe, visited_pipes=visited_pipes_with_current)
+            memo.count_lookups(nb_lookups=len(step_writes))
             generated_outputs.update(written_name for written_name, memory_write in step_writes.items() if memory_write.is_always_written)
             if sequential_sub_pipe.output_name:
                 generated_outputs.add(sequential_sub_pipe.output_name)
