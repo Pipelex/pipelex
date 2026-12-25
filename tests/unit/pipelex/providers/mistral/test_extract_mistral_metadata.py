@@ -14,6 +14,7 @@ payload. Mistral's exception hierarchy differs from OpenAI/Anthropic:
 from __future__ import annotations
 
 import httpx2
+import pytest
 from mistralai.client.errors import MistralError, NoResponseError
 
 from pipelex.cogt.inference.error_classification import extract_mistral_metadata
@@ -71,24 +72,21 @@ class TestExtractMistralMetadata:
         # body should be parsed into a dict for downstream consumers
         assert isinstance(metadata.body, dict)
 
-    def test_extracts_provider_error_code_from_nested_error_section(self) -> None:
-        """Mistral also returns ``{"error": {...}}`` style bodies on some endpoints."""
-        body_text = '{"error": {"message": "bad", "type": "invalid_request_error"}}'
-        response = _make_response(400, text=body_text)
-        exc = MistralError("bad input", raw_response=response)
+    @pytest.mark.parametrize(
+        ("body_text", "expected_code"),
+        [
+            # Mistral also returns ``{"error": {...}}`` style bodies on some endpoints
+            pytest.param('{"error": {"message": "bad", "type": "invalid_request_error"}}', "invalid_request_error", id="nested_error_section"),
+            pytest.param('{"message": "missing field", "code": "missing_field"}', "missing_field", id="code_when_type_is_absent"),
+            pytest.param('{"message": "no error code here"}', None, id="neither_type_nor_code"),
+        ],
+    )
+    def test_reads_provider_error_code_from_each_body_shape(self, body_text: str, expected_code: str | None) -> None:
+        exc = MistralError("bad input", raw_response=_make_response(400, text=body_text))
 
         metadata = extract_mistral_metadata(exc)
 
-        assert metadata.provider_error_code == "invalid_request_error"
-
-    def test_falls_back_to_code_when_type_is_absent(self) -> None:
-        body_text = '{"message": "missing field", "code": "missing_field"}'
-        response = _make_response(400, text=body_text)
-        exc = MistralError("bad input", raw_response=response)
-
-        metadata = extract_mistral_metadata(exc)
-
-        assert metadata.provider_error_code == "missing_field"
+        assert metadata.provider_error_code == expected_code
 
     def test_handles_non_json_body_gracefully(self) -> None:
         """If the body is not JSON (e.g. an HTML error page), provider_error_code is None and body stays as the raw string."""
@@ -114,15 +112,6 @@ class TestExtractMistralMetadata:
         assert metadata.retry_after_seconds is None
         assert metadata.provider_error_code is None
 
-    def test_body_without_type_or_code_yields_none_provider_error_code(self) -> None:
-        body_text = '{"message": "no error code here"}'
-        response = _make_response(400, text=body_text)
-        exc = MistralError("bad input", raw_response=response)
-
-        metadata = extract_mistral_metadata(exc)
-
-        assert metadata.provider_error_code is None
-
     def test_authentication_error_carries_status_code_401(self) -> None:
         body_text = '{"message": "Invalid API key", "type": "invalid_request_error", "code": "invalid_api_key"}'
         response = _make_response(401, headers={"x-request-id": "req_auth_xyz"}, text=body_text)
@@ -134,20 +123,17 @@ class TestExtractMistralMetadata:
         assert metadata.request_id == "req_auth_xyz"
         assert metadata.provider_error_code == "invalid_request_error"
 
-    def test_httpx_read_error_marked_as_network_error(self) -> None:
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            pytest.param(httpx2.ReadError("connection reset"), id="read_error"),
+            pytest.param(httpx2.RemoteProtocolError("server disconnected"), id="remote_protocol_error"),
+        ],
+    )
+    def test_a_transport_error_is_marked_as_network_error(self, exc: Exception) -> None:
         """httpx2.TransportError subclasses like ``ReadError`` should classify as network errors even though
         the class name does not contain ``timeout`` / ``connect`` / ``transport``.
         """
-        exc = httpx2.ReadError("connection reset")
-
-        metadata = extract_mistral_metadata(exc)
-
-        assert metadata.status_code is None
-        assert metadata.is_network_error is True
-
-    def test_httpx_remote_protocol_error_marked_as_network_error(self) -> None:
-        exc = httpx2.RemoteProtocolError("server disconnected")
-
         metadata = extract_mistral_metadata(exc)
 
         assert metadata.status_code is None

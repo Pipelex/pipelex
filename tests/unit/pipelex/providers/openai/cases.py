@@ -87,10 +87,12 @@ class GatewayStopCases:
         ("claude cut with nothing written", "max_tokens", ""),
         ("gemini cut at max_tokens", "MAX_TOKENS", "The contract binds the parties to"),
         ("strict mode cut", "length", "The contract binds the parties to"),
+        ("strict mode cut with nothing written", "length", ""),
     ]
 
     REFUSAL_CASES: ClassVar[list[tuple[str, str, str]]] = [
         ("bedrock content filter", "content_filtered", ""),
         ("claude refusal", "refusal", ""),
+        ("strict mode content filter", "content_filter", ""),
         ("gemini safety stop after partial text", "SAFETY", "The contract binds the parties to"),
     ]
