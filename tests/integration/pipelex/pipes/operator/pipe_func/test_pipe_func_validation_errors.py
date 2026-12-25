@@ -41,8 +41,8 @@ description = "Test bundle for pipe_func validation error reporting"
 
 [pipe.test_pipe_func]
 type = "PipeFunc"
-description = "Test pipe that uses a function without return type"
-function_name = "my_funcs.my_func_no_return_type"
+description = "Test pipe that uses a function with a return type"
+function_name = "my_funcs.my_func_with_return_type"
 output = "Text"
 """
 
@@ -53,7 +53,7 @@ from pipelex.system.registries.func_registry import pipe_func
 
 
 @pipe_func()
-async def my_func_no_return_type(working_memory: WorkingMemory) -> TextContent:
+async def my_func_with_return_type(working_memory: WorkingMemory) -> TextContent:
     '''Function with @pipe_func decorator WITH return type annotation.'''
     return TextContent(text="test")
 """

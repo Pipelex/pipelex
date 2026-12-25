@@ -78,7 +78,6 @@ class ComposerCases:
         "is_draft": False,
     }
 
-    # Variable references only
     # Mixed: fixed + variable refs
     MIXED_CONSTRUCT: ClassVar[dict[str, Any]] = {
         "report_title": "Monthly Sales Report",
@@ -441,10 +440,6 @@ class TestStructuredContentComposerDottedPathTypeConversion:
         assert result.label == "test-container"
 
 
-# Test models using typing.Optional syntax (works on all Python versions)
-
-
-# Test models for generic type tests (list, dict)
 # Test model for runtime params testing
 class ReportWithRuntimeParams(StructuredContent):
     """Report that uses runtime params in templates."""
