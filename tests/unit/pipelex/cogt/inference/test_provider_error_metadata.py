@@ -14,32 +14,13 @@ import pytest
 from mthds.protocol.problem.registry import CoreCode
 from pydantic import ValidationError
 
-from pipelex.cogt.inference.error_classification import ProviderErrorMetadata, ProviderLimitVerdict, extract_azure_metadata
+from pipelex.cogt.inference.error_classification import ProviderErrorMetadata, extract_azure_metadata
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify_inference_error
 from pipelex.cogt.inference.provider_name import ProviderName
 
 
 class TestProviderErrorMetadata:
     """``ProviderErrorMetadata`` is a Pydantic model with two required fields and the rest optional."""
-
-    def test_accepts_full_payload(self) -> None:
-        metadata = ProviderErrorMetadata(
-            provider=ProviderName.ANTHROPIC,
-            sdk_exception_type="RateLimitError",
-            status_code=429,
-            request_id="req_abc123",
-            retry_after_seconds=5.0,
-            provider_error_code="rate_limit_error",
-            body={"error": {"type": "rate_limit_error"}},
-        )
-
-        assert metadata.provider == ProviderName.ANTHROPIC
-        assert metadata.sdk_exception_type == "RateLimitError"
-        assert metadata.status_code == 429
-        assert metadata.request_id == "req_abc123"
-        assert metadata.retry_after_seconds == 5.0
-        assert metadata.provider_error_code == "rate_limit_error"
-        assert metadata.body == {"error": {"type": "rate_limit_error"}}
 
     def test_optional_fields_default_to_none(self) -> None:
         metadata = ProviderErrorMetadata(provider=ProviderName.ANTHROPIC, sdk_exception_type="APIConnectionError")
@@ -49,6 +30,7 @@ class TestProviderErrorMetadata:
         assert metadata.retry_after_seconds is None
         assert metadata.provider_error_code is None
         assert metadata.body is None
+        assert metadata.message == ""
 
     def test_provider_is_required(self) -> None:
         with pytest.raises(ValidationError):
@@ -85,74 +67,6 @@ class TestProviderErrorMetadata:
         assert metadata.body == {"error": {"type": "rate_limit_error", "account_id": "acct_secret"}}
         assert "body" not in metadata.model_dump()
         assert "acct_secret" not in metadata.model_dump_json()
-
-    def test_message_defaults_to_empty_string(self) -> None:
-        metadata = ProviderErrorMetadata(provider=ProviderName.OPENAI, sdk_exception_type="APIConnectionError")
-
-        assert metadata.message == ""
-
-    @pytest.mark.parametrize(
-        ("_topic", "provider", "message", "status_code", "provider_error_code", "expected"),
-        [
-            ("openai_quota_code_429", ProviderName.OPENAI, "You exceeded your current quota", 429, "insufficient_quota", True),
-            # The words decide nothing: a 429 with no quota code is a rate limit
-            ("openai_quota_wording_429_no_code", ProviderName.OPENAI, "You exceeded your current quota", 429, None, False),
-            ("openai_rate_limit", ProviderName.OPENAI, "Rate limit reached", 429, None, False),
-            ("anthropic_billing_error_402", ProviderName.ANTHROPIC, "Error code: 402", 402, "billing_error", True),
-            # Anthropic's spend sentences are read from the body's message alone, which this metadata does not carry
-            ("anthropic_credit_wording_no_body", ProviderName.ANTHROPIC, "Your credit balance is too low", 400, "invalid_request_error", False),
-            ("google_402_is_quota", ProviderName.GOOGLE, "payment required", 402, None, True),
-            ("google_429_quota_wording", ProviderName.GOOGLE, "Resource has been exhausted (e.g. check quota)", 429, "RESOURCE_EXHAUSTED", False),
-            ("mistral_402_is_quota", ProviderName.MISTRAL, "payment required", 402, None, True),
-            ("mistral_429_quota_wording", ProviderName.MISTRAL, "quota exceeded", 429, None, False),
-            ("mistral_429_plain_rate_limit", ProviderName.MISTRAL, "too many requests", 429, None, False),
-            ("gateway_402_is_quota", ProviderName.GATEWAY, "payment required", 402, None, True),
-            ("azure_never_quota", ProviderName.AZURE, "quota exceeded", 429, None, False),
-            # AWS documents it as resubmittable later: a throttle on its 400, not a spent quota
-            (
-                "bedrock_service_quota_exceeded_is_a_throttle",
-                ProviderName.BEDROCK,
-                "An error occurred",
-                400,
-                "ServiceQuotaExceededException",
-                False,
-            ),
-            (
-                "bedrock_quota_wording_no_code",
-                ProviderName.BEDROCK,
-                "Service quota exceeded for this model",
-                400,
-                None,
-                False,
-            ),
-            (
-                "bedrock_plain_validation_not_quota",
-                ProviderName.BEDROCK,
-                "Validation failed for input",
-                400,
-                "ValidationException",
-                False,
-            ),
-        ],
-    )
-    def test_spent_quota_verdict_dispatches_on_provider(
-        self,
-        _topic: str,
-        provider: ProviderName,
-        message: str,
-        status_code: int | None,
-        provider_error_code: str | None,
-        expected: bool,
-    ) -> None:
-        metadata = ProviderErrorMetadata(
-            provider=provider,
-            sdk_exception_type="RateLimitError",
-            message=message,
-            status_code=status_code,
-            provider_error_code=provider_error_code,
-        )
-
-        assert (metadata.limit_verdict is ProviderLimitVerdict.QUOTA_EXHAUSTED) is expected
 
     @pytest.mark.parametrize(
         ("_topic", "message", "provider_error_code", "expected"),

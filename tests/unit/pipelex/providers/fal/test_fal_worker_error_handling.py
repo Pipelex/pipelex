@@ -9,7 +9,7 @@ import pytest
 from fal_client.auth import MissingCredentialsError
 from fal_client.client import FalClientError, FalClientHTTPError, FalClientTimeoutError
 
-from pipelex.cogt.exceptions import ImgGenGenerationError, InferenceErrorCategory, find_inference_error_category_in_chain
+from pipelex.cogt.exceptions import ImgGenGenerationError, ImgGenModelNotFoundError, InferenceErrorCategory, find_inference_error_category_in_chain
 from pipelex.cogt.inference.error_classification import UserActionKind
 from pipelex.errors.problem import PipelexProblem, ProblemDiagnostics, ProblemView
 from pipelex.providers.fal.fal_img_gen_worker import FalImgGenWorker
@@ -107,6 +107,31 @@ class TestFalWorkerErrorHandling:
         assert exc_info.value.user_action is not None
         assert exc_info.value.user_action.kind is expected_user_action_kind
         assert exc_info.value.__cause__ is sdk_exc
+        assert exc_info.value.provider_metadata is not None
+        assert exc_info.value.provider_metadata.provider == "fal"
+        assert exc_info.value.provider_metadata.status_code == status_code
+
+    async def test_not_found_404_raises_img_gen_model_not_found_error(self, mocker: MockerFixture) -> None:
+        """A 404 specializes to ImgGenModelNotFoundError (CONFIGURATION, CHANGE_MODEL)."""
+        worker = _make_fal_img_gen_worker(mocker)
+        sdk_exc = _make_fal_http_error(404, "model not found")
+        worker.fal_async_client.submit.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+
+        mocker.patch(
+            "pipelex.providers.fal.fal_img_gen_worker.ImgGenArgsFactory.make_args_for_model",
+            new_callable=mocker.AsyncMock,
+            return_value={"prompt": "test", "model": "test-model-id"},
+        )
+
+        with pytest.raises(ImgGenModelNotFoundError) as exc_info:
+            await worker._submit_and_get_result(img_gen_job=_make_img_gen_job(mocker), nb_images=1)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
+        assert exc_info.value.user_action is not None
+        assert exc_info.value.user_action.kind is UserActionKind.CHANGE_MODEL
+        assert exc_info.value.model_handle == "flux-dev"
+        assert exc_info.value.provider_metadata is not None
+        assert exc_info.value.provider_metadata.status_code == 404
 
     @pytest.mark.parametrize(
         ("_topic", "expected_category", "expected_user_action_kind"),
@@ -167,6 +192,8 @@ class TestFalWorkerErrorHandling:
         assert exc_info.value.user_action is not None
         assert exc_info.value.user_action.kind is expected_user_action_kind
         assert exc_info.value.__cause__ is sdk_exc
+        assert exc_info.value.provider_metadata is not None
+        assert exc_info.value.provider_metadata.sdk_exception_type == "FalClientTimeoutError"
 
     @pytest.mark.parametrize(
         ("_topic", "expected_category", "expected_user_action_kind"),
@@ -197,6 +224,8 @@ class TestFalWorkerErrorHandling:
         assert exc_info.value.user_action is not None
         assert exc_info.value.user_action.kind is expected_user_action_kind
         assert exc_info.value.__cause__ is sdk_exc
+        assert exc_info.value.provider_metadata is not None
+        assert exc_info.value.provider_metadata.sdk_exception_type == "FalClientError"
 
     @pytest.mark.builds_problems_without_required_params(
         reason="calls the worker below its public method, whose enrichment names the model and the provider"

@@ -7,6 +7,7 @@ Distills a ``FalClientHTTPError`` / ``FalClientTimeoutError`` / ``FalClientError
 from __future__ import annotations
 
 import httpx
+import pytest
 from fal_client.auth import MissingCredentialsError
 from fal_client.client import FalClientError, FalClientHTTPError, FalClientTimeoutError
 
@@ -49,21 +50,16 @@ class TestExtractFalMetadata:
         metadata = extract_fal_metadata(exc)
         assert metadata.status_code == 402
 
-    def test_timeout_error_has_no_status_or_request_id(self) -> None:
-        exc = FalClientTimeoutError(timeout=30.0)
+    @pytest.mark.parametrize(
+        ("exc", "expected_type"),
+        [
+            pytest.param(FalClientTimeoutError(timeout=30.0), "FalClientTimeoutError", id="timeout"),
+            pytest.param(FalClientError("transient FAL error"), "FalClientError", id="generic_client_error"),
+            pytest.param(MissingCredentialsError(), "MissingCredentialsError", id="missing_credentials"),
+        ],
+    )
+    def test_an_error_without_a_response_has_no_status_or_request_id(self, exc: Exception, expected_type: str) -> None:
         metadata = extract_fal_metadata(exc)
-        assert metadata.sdk_exception_type == "FalClientTimeoutError"
+        assert metadata.sdk_exception_type == expected_type
         assert metadata.status_code is None
         assert metadata.request_id is None
-
-    def test_generic_client_error_has_no_status(self) -> None:
-        exc = FalClientError("transient FAL error")
-        metadata = extract_fal_metadata(exc)
-        assert metadata.sdk_exception_type == "FalClientError"
-        assert metadata.status_code is None
-
-    def test_missing_credentials_has_no_status(self) -> None:
-        exc = MissingCredentialsError()
-        metadata = extract_fal_metadata(exc)
-        assert metadata.sdk_exception_type == "MissingCredentialsError"
-        assert metadata.status_code is None

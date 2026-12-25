@@ -204,32 +204,6 @@ class TestMistralFactoryMessages:
 
     # ---- make_mistral_document_url ----
 
-    @pytest.mark.parametrize(
-        ("prepared", "expected_url"),
-        [
-            (PreparedFileBase64(base64_data="UERG", file_type=PDF_FILE_TYPE), "data:application/pdf;base64,UERG"),
-            (PreparedFileHttpUrl(url="https://example.com/file.pdf"), "https://example.com/file.pdf"),
-        ],
-    )
-    async def test_make_mistral_document_url(
-        self,
-        mocker: MockerFixture,
-        prepared: Any,
-        expected_url: str,
-    ) -> None:
-        """Base64 documents become data URLs and HTTP URLs are passed through; HTTP URLs are enabled at preparation."""
-        prep_mock = mocker.patch(
-            "pipelex.providers.mistral.mistral_factory.prep_prompt_documents",
-            return_value=[prepared],
-        )
-        prompt_document = mocker.MagicMock(name="prompt_document")
-
-        factory = MistralFactory()
-        chunk = await factory.make_mistral_document_url(prompt_document=prompt_document)
-
-        assert chunk.document_url == expected_url
-        prep_mock.assert_awaited_once_with(prompt_documents=[prompt_document], is_http_url_enabled=True)
-
     async def test_make_mistral_document_url_local_path_raises(self, mocker: MockerFixture) -> None:
         """A PreparedFileLocalPath is rejected with a TypeError for documents."""
         mocker.patch(

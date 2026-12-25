@@ -65,16 +65,6 @@ class TestExtractBedrockMetadata:
         assert metadata.retry_after_seconds is None
         assert metadata.provider_error_code == "ValidationException"
 
-    def test_service_quota_exceeded(self) -> None:
-        sdk_exc = _make_client_error(
-            error_code="ServiceQuotaExceededException",
-            error_message="Quota exceeded",
-            http_status_code=400,
-        )
-        metadata = extract_bedrock_metadata(sdk_exc)
-        assert metadata.provider_error_code == "ServiceQuotaExceededException"
-        assert metadata.status_code == 400
-
     def test_access_denied_exception(self) -> None:
         sdk_exc = _make_client_error(
             error_code="AccessDeniedException",
@@ -118,6 +108,7 @@ class TestExtractBedrockMetadata:
         [
             ("ThrottlingException", 429),
             ("ValidationException", 400),
+            ("ServiceQuotaExceededException", 400),
             ("AccessDeniedException", 403),
             ("ResourceNotFoundException", 404),
             ("ServiceUnavailableException", 503),
