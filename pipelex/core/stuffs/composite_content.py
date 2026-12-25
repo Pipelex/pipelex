@@ -71,7 +71,7 @@ def _with_stored_values(*, value: Any, dumped: Any) -> Any:
     """
     if isinstance(dumped, dict):
         dumped_dict = cast("dict[Any, Any]", dumped)
-        if isinstance(value, StoredValueContent) and value.is_stored and dumped_dict.get("url") == value.url:
+        if isinstance(value, StoredValueContent) and value.is_stored and dumped_dict == value.smart_dump():
             other_fields = {name: item for name, item in dumped_dict.items() if name not in STORED_VALUE_REFERENCE_FIELDS}
             return {value.value_field_name: value.require_value(), **other_fields}
         parts: dict[Any, Any]

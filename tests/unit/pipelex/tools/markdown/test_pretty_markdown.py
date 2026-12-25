@@ -31,6 +31,13 @@ class TestPrettyMarkdown:
         assert pretty.plain == tables
         assert parse_spy.call_count == 0
 
+    def test_a_text_is_counted_as_the_pretty_view_parses_it(self, mocker: MockerFixture) -> None:
+        """Rich reads raw HTML, so a fence in a comment opens no code block over the table after it."""
+        parse_spy = mocker.spy(MarkdownIt, "parse")
+        with sharing_markdown_allowance(allowance=MarkdownAllowance(max_characters=100_000, setting="a test")):
+            assert isinstance(pretty_markdown(markdown_text="<!--\n```\n-->\n" + wide_tables(count=1)), Text)
+        assert parse_spy.call_count == 0
+
     def test_a_text_that_prints_past_the_limit_is_shown_as_written(self) -> None:
         """An image with no caption prints the end of its address, at every use of the address."""
         images = reused_reference(uses=2_000, address_length=20_000).replace("[a][r]", "![][r]")

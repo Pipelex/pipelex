@@ -136,9 +136,10 @@ def _text_bytes(*, text: str) -> int:
 _LIST_SEPARATOR = ", "
 
 
-# How much text a layout holds at most while the cells of its Markdown tables are counted as they parse, which takes about as
-# long as the parse: as much as the built-in PDF engine converts by default. Past it, they are bounded from their lines.
-_MAX_COUNTED_TEXT_BYTES: Final = 1_000_000
+# How much text a layout holds at most while the cells of a Markdown text are counted as they parse, when the bound taken from its
+# lines does not fit. A layout is built in workflow code on a hosted plane, where a step may not hold its thread for two
+# seconds, and the count takes about as long as a parse: up to half a second for the slowest text of this length.
+_MAX_COUNTED_TEXT_BYTES: Final = 100_000
 
 
 class _LayoutMeter:
@@ -323,10 +324,9 @@ def _markdown(*, markdown: str, meter: _LayoutMeter) -> MarkdownBlock:
     """A Markdown text, charged a cell for itself and one for every cell its tables parse into, padded rows included."""
     meter.charge_text(text=markdown)
     meter.charge_cells(cell_count=1)
-    if meter.text_bytes <= _MAX_COUNTED_TEXT_BYTES:
+    table_cells = table_lines_bound(markdown_text=markdown)
+    if table_cells > meter.remaining_cells and meter.text_bytes <= _MAX_COUNTED_TEXT_BYTES:
         table_cells = table_cells_bound(markdown_text=markdown, max_cells=meter.remaining_cells)
-    else:
-        table_cells = table_lines_bound(markdown_text=markdown)
     meter.charge_cells(cell_count=table_cells)
     return MarkdownBlock(markdown=markdown)
 

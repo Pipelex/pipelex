@@ -38,6 +38,14 @@ class QuoteWithNote(StructuredContent):
         return f"signed by {source.author}"
 
 
+class ReportLink(StructuredContent):
+    report: MarkdownContent
+
+    @field_serializer("report")
+    def serialize_report(self, report: MarkdownContent) -> dict[str, str | None]:
+        return {"url": report.url}
+
+
 class TestCompositeContent:
     @pytest.fixture(scope="class", autouse=True)
     def _open_library(self, load_empty_library: Callable[[], str]) -> None:
@@ -215,6 +223,14 @@ class TestCompositeContent:
             assert "The whole report." in markdown
             assert "signed by Ana" in markdown
             assert "Kept" not in markdown
+
+    def test_rendered_markdown_keeps_what_a_component_writes_of_a_stored_text(self):
+        """A component that writes a stored text's address and not its value keeps doing so."""
+        stored_report = MarkdownContent(url="pipelex-storage://runs/value.md", size=18, mime_type="text/markdown", preview="The whole")
+        stored_report.accept_loaded_text(text="The whole report.")
+        markdown = CompositeContent.model_validate({"link": ReportLink(report=stored_report)}).rendered_markdown()
+        assert "pipelex-storage://runs/value.md" in markdown
+        assert "The whole report." not in markdown
 
     def test_rendered_markdown_keeps_the_fields_a_text_class_adds(self):
         stored_text = SignedText(url="pipelex-storage://runs/value.txt", size=18, mime_type="text/plain", preview="The whole", author="Ben")
