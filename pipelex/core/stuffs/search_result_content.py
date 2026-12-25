@@ -6,6 +6,7 @@ from typing_extensions import override
 
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.stuff_content import StuffContent
+from pipelex.tools.markdown.pretty_markdown import pretty_markdown
 from pipelex.tools.misc.pretty import require_rich_for_rendering
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 
@@ -57,7 +58,6 @@ class SearchResultContent(StuffContent):
     def rendered_pretty(self, *, title: str | None = None, depth: int = 0) -> "PrettyPrintable":
         require_rich_for_rendering()
         from rich.console import Group
-        from rich.markdown import Markdown
         from rich.text import Text
 
         group = Group()
@@ -67,7 +67,7 @@ class SearchResultContent(StuffContent):
         group.renderables.append(title_text)
 
         # Answer as markdown
-        group.renderables.append(Markdown(self.answer))
+        group.renderables.append(pretty_markdown(markdown_text=self.answer))
 
         # Sources
         if self.sources:

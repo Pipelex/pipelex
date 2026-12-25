@@ -55,10 +55,11 @@ class TestDeliveryLargeMarkdown:
 
     async def test_the_markdown_values_of_a_list_are_bounded_together(self) -> None:
         item = MarkdownContent(text=long_report(length=100_000))
-        assert (await render_output_html(content=ListContent[MarkdownContent](items=[item] * 2))).is_formatted
+        two = await render_output_html(content=ListContent[MarkdownContent](items=[item] * 2))
+        assert two.count("<h2>Results of period 1</h2>") == 2
         many = await render_output_html(content=ListContent[MarkdownContent](items=[item] * 6))
-        assert not many.is_formatted
-        assert many.html.count("Results of period 1\n") == 6
+        assert many.startswith(f"<p>{UNFORMATTED_OUTPUT_NOTICE}</p>")
+        assert many.count("Results of period 1\n") == 6
 
     async def test_a_long_report_is_delivered_formatted(self, mocker: MockerFixture) -> None:
         report = long_report(length=300_000)
@@ -69,6 +70,5 @@ class TestDeliveryLargeMarkdown:
 
     async def test_the_plain_text_of_an_output_is_escaped(self) -> None:
         output_html = await render_output_html(content=MarkdownContent(text="<b>bold</b>\n\n" + wide_tables(count=8)))
-        assert not output_html.is_formatted
-        assert "<b>" not in output_html.html
-        assert "&lt;b&gt;bold&lt;/b&gt;" in output_html.html
+        assert "<b>" not in output_html
+        assert "&lt;b&gt;bold&lt;/b&gt;" in output_html

@@ -633,15 +633,11 @@ class DeliveryExecutor:
             files=files, filename="main_stuff.md", render=content.rendered_markdown_async(), content_type="text/markdown"
         )
         await self._try_add_rendered_file(
-            files=files, filename="main_stuff.html", render=self._render_main_stuff_html(content=content), content_type="text/html"
+            files=files, filename="main_stuff.html", render=render_output_html(content=content), content_type="text/html"
         )
         await self._try_add_rendered_file(
             files=files, filename="main_stuff_viewer.html", render=render_stuff_viewer(main_stuff), content_type="text/html"
         )
-
-    @classmethod
-    async def _render_main_stuff_html(cls, *, content: StuffContent) -> str:
-        return (await render_output_html(content=content)).html
 
     async def _generate_graph_files(
         self,

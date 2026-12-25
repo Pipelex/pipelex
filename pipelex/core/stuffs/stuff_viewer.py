@@ -13,6 +13,7 @@ from pipelex.core.stuffs.stuff import Stuff
 from pipelex.tools.jinja2.jinja2_rendering import render_jinja2_async
 from pipelex.tools.jinja2.jinja2_template_registry import TemplateRegistry
 from pipelex.tools.jinja2.template_category import TemplateCategory
+from pipelex.tools.markdown.markdown_parser import sharing_markdown_allowance
 from pipelex.tools.misc.pretty import PRETTY_WIDTH_FOR_EXPORT
 from pipelex.tools.misc.rich_extra import is_rich_installed
 
@@ -46,13 +47,12 @@ async def render_stuff_viewer(
 
     # Get content data in various formats
     stuff_data = stuff.content.smart_dump()
-    output_html = await render_output_html(content=stuff.content)
-    stuff_data_html = output_html.html
     # The Pretty tab is Rich's text rendering, and Rich is the `cli` extra: without it the tab shows the JSON,
-    # which is the fallback the page already has for a missing text rendering. Rich formats Markdown too, so an output
-    # holding too much of it to format as HTML shows its JSON there as well.
-    can_render_pretty = output_html.is_formatted and is_rich_installed()
-    stuff_data_text = stuff.content.rendered_pretty_text(width=PRETTY_WIDTH_FOR_EXPORT) if can_render_pretty else None
+    # which is the fallback the page already has for a missing text rendering. The texts of one output are formatted
+    # as Markdown there under one allowance, those past it shown as written.
+    with sharing_markdown_allowance():
+        stuff_data_text = stuff.content.rendered_pretty_text(width=PRETTY_WIDTH_FOR_EXPORT) if is_rich_installed() else None
+    stuff_data_html = await render_output_html(content=stuff.content)
     content_type = stuff.content.content_type
 
     # Determine HTML tab label based on content type

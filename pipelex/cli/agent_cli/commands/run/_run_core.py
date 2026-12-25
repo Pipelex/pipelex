@@ -161,7 +161,7 @@ async def run_pipeline_core(
             main_stuff_json = {
                 "json": await main_stuff.content.rendered_json_async(),
                 "markdown": await main_stuff.content.rendered_markdown_async(),
-                "html": (await render_output_html(content=main_stuff.content)).html,
+                "html": await render_output_html(content=main_stuff.content),
             }
         else:
             main_stuff_json = {

@@ -115,7 +115,8 @@ print_reads_timeout_seconds = 300
 # How much Markdown is converted to HTML at once outside a template render: about max_characters characters, the
 # Markdown values of one run's output taken together, each cell of a Markdown table counted as four and each 128
 # characters of HTML counted as one. A run's output past it is delivered in full, its HTML showing the Markdown as plain
-# text instead of formatting it; a Markdown value converted in Python code is refused as input.too_large.
+# text instead of formatting it, and so does the pretty view of a text; a Markdown value converted to HTML in Python code
+# is refused as input.too_large.
 [runtime.markdown_conversion]
 max_characters = 500_000
 

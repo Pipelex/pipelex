@@ -9,7 +9,7 @@ read Markdown an LLM or a person wrote, so they parse it the same way, here:
   `http://README.md` and `config.py` to `http://config.py`, `.md` and `.py` being country domains, so fuzzy
   links and fuzzy emails are off, and `www.` addresses and bare emails stay text.
 
-The parser joins the text fragments emphasis leaves behind in one pass (`_join_text_fragments`), where
+The parser joins the text fragments emphasis leaves behind in one pass (`join_text_fragments`), where
 markdown-it's own rule holds a copy of every prefix of a run of fragments at once: 64,000 characters of
 unclosed `**a ` peaked at 1.5 GB with it and at 19 MB with this one, for the same tokens.
 
@@ -98,11 +98,11 @@ def get_markdown_parser() -> MarkdownIt:
         msg = "markdown-it-py found no linkify-it-py: Pipelex requires markdown-it-py[linkify]."
         raise MarkdownParserDependencyError(msg)
     linkify.set({"fuzzy_link": False, "fuzzy_email": False})  # pyright: ignore[reportUnknownMemberType]
-    parser.inline.ruler2.at("fragments_join", _join_text_fragments)
+    parser.inline.ruler2.at("fragments_join", join_text_fragments)
     return parser
 
 
-def _join_text_fragments(state: "StateInline") -> None:
+def join_text_fragments(state: "StateInline") -> None:
     """markdown-it's `fragments_join`, joining each run of adjacent text tokens once instead of pair by pair.
 
     Emphasis and strikethrough leave each unmatched delimiter as a text token of its own, which this joins
@@ -146,8 +146,7 @@ def render_markdown_as_html(markdown_text: str) -> str:
     parser = get_markdown_parser()
     budget = active_render_budget()
     if budget is None:
-        allowance = _SHARED_ALLOWANCE.get() or _configured_allowance()
-        allowed = allowance.parse(markdown_text=markdown_text, operation=_CONVERTING)
+        allowed = _current_allowance().parse(markdown_text=markdown_text, operation=_CONVERTING)
         html: str = parser.renderer.render(allowed.tokens, parser.options, allowed.env)
         return html
     parsed = charged_parse(markdown_text=markdown_text, budget=budget, operation=_CONVERTING, output_bound=html_length_bound)
@@ -236,6 +235,18 @@ class MarkdownAllowance:
         self._budget.charge(units=parsed.output_units, operation=operation, kind=BudgetKind.OUTPUT)
         return parsed
 
+    def takes_source(self, *, markdown_text: str) -> bool:
+        """Charge a text another parser reads, for its characters and its tables' cells, or say that the allowance cannot take it."""
+        characters = len(markdown_text)
+        # The length first: counting the cells reads every line.
+        if MARKDOWN_UNITS_PER_CHARACTER * characters <= self._budget.remaining:
+            characters += ALLOWANCE_CHARACTERS_PER_CELL * table_cells_bound(markdown_text=markdown_text)
+        units = MARKDOWN_UNITS_PER_CHARACTER * characters
+        if units > self._budget.remaining:
+            return False
+        self._budget.charge(units=units, operation=_CONVERTING, kind=BudgetKind.OUTPUT)
+        return True
+
 
 def _allowance_output_units(*, tokens: Sequence["Token"]) -> int:
     return _ALLOWANCE_UNITS_PER_OUTPUT_CHARACTER * html_length_bound(tokens=tokens)
@@ -244,6 +255,15 @@ def _allowance_output_units(*, tokens: Sequence["Token"]) -> int:
 def _configured_allowance() -> MarkdownAllowance:
     limits = markdown_conversion_limits_slot.resolve()
     return MarkdownAllowance(max_characters=limits.max_characters, setting="[runtime.markdown_conversion] max_characters")
+
+
+def is_markdown_within_allowance(*, markdown_text: str) -> bool:
+    """Whether the allowance shared at the time, or one of the text's own, takes a text another parser reads, charging it if so."""
+    return _current_allowance().takes_source(markdown_text=markdown_text)
+
+
+def _current_allowance() -> MarkdownAllowance:
+    return _SHARED_ALLOWANCE.get() or _configured_allowance()
 
 
 _SHARED_ALLOWANCE: Final[ContextVar[MarkdownAllowance | None]] = ContextVar("pipelex_shared_markdown_allowance", default=None)

@@ -1,7 +1,7 @@
 contract = "config-docs"
-digest = "sha256:aab6636cad06c16c7c14077c463c38e4175cbd1b842fa12b7ea502f4ed8554eb"
+digest = "sha256:d3bb09064f8e2f02e5596f95cf27241cc77584f8236a5dbd9c45a0073a0990e0"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-25T09:20:34Z"
+reviewed_at = "2026-12-25T09:33:32Z"
 rationale = "clean-pass: [runtime.markdown_conversion] max_characters is named in docs/configuration/index.md, which points to the MarkdownContent section describing it, and it is additive with a packaged default, so no migration is needed"
 
 [trigger_files]
@@ -10,7 +10,7 @@ rationale = "clean-pass: [runtime.markdown_conversion] max_characters is named i
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:f7da368e327de287d51996bdb607e93f3faf83a4"
+"pipelex/pipelex.toml" = "blob:04b6ea96d260f64969201fd49b517cb8e6a9d2db"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"

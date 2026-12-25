@@ -10,7 +10,7 @@ The code that writes a run's result for a person calls it: a delivery, the viewe
 """
 
 import html
-from typing import Final, NamedTuple
+from typing import Final
 
 from pipelex import log
 from pipelex.core.stuffs.stuff_content import StuffContent
@@ -21,19 +21,12 @@ from pipelex.tools.markdown.markdown_parser import sharing_markdown_allowance
 UNFORMATTED_OUTPUT_NOTICE: Final = "This output holds more Markdown than can be formatted as HTML, so it is shown as plain text."
 
 
-class OutputHtml(NamedTuple):
-    """An output's HTML, and whether its Markdown is formatted in it or shown as plain text."""
-
-    html: str
-    is_formatted: bool
-
-
-async def render_output_html(*, content: StuffContent) -> OutputHtml:
+async def render_output_html(*, content: StuffContent) -> str:
     """The HTML of a run's output, or its Markdown as escaped plain text when it holds more Markdown than can be formatted."""
     try:
         with sharing_markdown_allowance():
-            return OutputHtml(html=await content.rendered_html_async(), is_formatted=True)
+            return await content.rendered_html_async()
     except MarkdownTooLargeError as exc:
         log.info("A run's output holds too much Markdown to format as HTML and is shown as text", fields=error_fields(exc=exc))
     markdown_text = await content.rendered_markdown_async()
-    return OutputHtml(html=f"<p>{UNFORMATTED_OUTPUT_NOTICE}</p>\n<pre>{html.escape(markdown_text)}</pre>", is_formatted=False)
+    return f"<p>{UNFORMATTED_OUTPUT_NOTICE}</p>\n<pre>{html.escape(markdown_text)}</pre>"

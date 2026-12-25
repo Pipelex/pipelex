@@ -419,7 +419,7 @@ async def _execute_run(
             if is_main_output_loaded:
                 main_stuff_json = await main_stuff.content.rendered_json_async()
                 main_stuff_md = await main_stuff.content.rendered_markdown_async()
-                main_stuff_html = (await render_output_html(content=main_stuff.content)).html
+                main_stuff_html = await render_output_html(content=main_stuff.content)
                 main_stuff_viewer = await render_stuff_viewer(main_stuff)
             else:
                 typer.secho(

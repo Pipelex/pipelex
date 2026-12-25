@@ -7,6 +7,7 @@ from pydantic import Field
 from typing_extensions import override
 
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
+from pipelex.tools.markdown.pretty_markdown import pretty_markdown
 from pipelex.tools.misc.pretty import require_rich_for_rendering
 
 if TYPE_CHECKING:
@@ -74,9 +75,8 @@ class TextContent(StoredValueContent):
             return self.rendered_reference_pretty()
         text = self.require_text()
         require_rich_for_rendering()
-        from rich.markdown import Markdown
         from rich.syntax import Syntax
 
         if self._looks_like_html():
             return Syntax(text, "html", word_wrap=True)
-        return Markdown(text)
+        return pretty_markdown(markdown_text=text)
