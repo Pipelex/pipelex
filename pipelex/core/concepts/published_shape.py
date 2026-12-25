@@ -72,8 +72,11 @@ class PublishedJsonSchema(GenerateJsonSchema):
         return json_schema
 
 
-# The keywords of a JSON Schema that hold a value rather than a schema.
-_VALUE_KEYWORDS = frozenset({"default", "examples", "const", "enum"})
+# The keywords pydantic writes schemas under, by what they hold: one schema, a list of them, or a mapping of names to them.
+# Every other keyword holds a value, or metadata an author wrote (`json_schema_extra`), which is published as written.
+_SCHEMA_KEYWORDS = frozenset({"items", "additionalProperties", "propertyNames", "contentSchema"})
+_SCHEMA_LIST_KEYWORDS = frozenset({"anyOf", "oneOf", "prefixItems"})
+_SCHEMA_MAPPING_KEYWORDS = frozenset({"properties", "patternProperties", "$defs"})
 
 
 def _drop_unstated_discriminators(*, node: Any, definitions: Mapping[str, JsonSchemaValue]) -> None:
@@ -82,46 +85,56 @@ def _drop_unstated_discriminators(*, node: Any, definitions: Mapping[str, JsonSc
     The variants of such a union become plain alternatives, `anyOf`: without the field that told them apart, one value
     may fit several of them, which `oneOf` refuses.
     """
-    if isinstance(node, list):
-        for item in cast("list[Any]", node):
-            _drop_unstated_discriminators(node=item, definitions=definitions)
-        return
     if not isinstance(node, dict):
         return
     json_schema = cast("JsonSchemaValue", node)
-    for keyword, value in json_schema.items():
-        if keyword in {"properties", "$defs"}:
-            # The keys are names, which may be spelled like a keyword.
-            for named_schema in value.values():
-                _drop_unstated_discriminators(node=named_schema, definitions=definitions)
-        elif keyword not in _VALUE_KEYWORDS:
-            _drop_unstated_discriminators(node=value, definitions=definitions)
+    for sub_schema in _sub_schemas(json_schema=json_schema):
+        _drop_unstated_discriminators(node=sub_schema, definitions=definitions)
     discriminator = json_schema.get("discriminator")
-    if not isinstance(discriminator, dict) or "oneOf" not in json_schema:
+    variants = json_schema.get("oneOf")
+    if not isinstance(discriminator, dict) or not isinstance(variants, list):
         return
     property_name = cast("dict[str, Any]", discriminator).get("propertyName")
     if isinstance(property_name, str) and any(
-        _leaves_property_out(json_schema=variant, property_name=property_name, definitions=definitions, visited=frozenset())
-        for variant in json_schema["oneOf"]
+        _leaves_property_out(node=variant, property_name=property_name, definitions=definitions, visited=frozenset())
+        for variant in cast("list[Any]", variants)
     ):
         del json_schema["discriminator"]
         json_schema["anyOf"] = json_schema.pop("oneOf")
 
 
-def _leaves_property_out(
-    *, json_schema: JsonSchemaValue, property_name: str, definitions: Mapping[str, JsonSchemaValue], visited: frozenset[str]
-) -> bool:
+def _sub_schemas(*, json_schema: JsonSchemaValue) -> list[Any]:
+    """The schemas directly inside a schema, the inline ones of a discriminator's mapping included."""
+    sub_schemas: list[Any] = []
+    for keyword, value in json_schema.items():
+        if keyword in _SCHEMA_KEYWORDS:
+            sub_schemas.append(value)
+        elif keyword in _SCHEMA_LIST_KEYWORDS and isinstance(value, list):
+            sub_schemas.extend(cast("list[Any]", value))
+        elif keyword in _SCHEMA_MAPPING_KEYWORDS and isinstance(value, dict):
+            sub_schemas.extend(cast("dict[str, Any]", value).values())
+        elif keyword == "discriminator" and isinstance(value, dict):
+            variant_by_tag = cast("dict[str, Any]", value).get("mapping")
+            if isinstance(variant_by_tag, dict):
+                # A plain reference is a string here; a variant that is itself a union is written out.
+                sub_schemas.extend(cast("dict[str, Any]", variant_by_tag).values())
+    return sub_schemas
+
+
+def _leaves_property_out(*, node: Any, property_name: str, definitions: Mapping[str, JsonSchemaValue], visited: frozenset[str]) -> bool:
     """Whether an object schema, or one of the objects a reference or a nested union leads to, does not state a property."""
+    if not isinstance(node, dict):
+        return False
+    json_schema = cast("JsonSchemaValue", node)
     ref: str | None = json_schema.get("$ref")
     if ref is not None:
         if ref in visited or ref not in definitions:
             return False
-        return _leaves_property_out(json_schema=definitions[ref], property_name=property_name, definitions=definitions, visited=visited | {ref})
+        return _leaves_property_out(node=definitions[ref], property_name=property_name, definitions=definitions, visited=visited | {ref})
     properties: dict[str, Any] | None = json_schema.get("properties")
     if properties is not None:
         return property_name not in properties
     alternatives: list[JsonSchemaValue] = [*json_schema.get("oneOf", []), *json_schema.get("anyOf", [])]
     return any(
-        _leaves_property_out(json_schema=alternative, property_name=property_name, definitions=definitions, visited=visited)
-        for alternative in alternatives
+        _leaves_property_out(node=alternative, property_name=property_name, definitions=definitions, visited=visited) for alternative in alternatives
     )

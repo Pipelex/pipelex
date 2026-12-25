@@ -259,6 +259,8 @@ class Ticket(StructuredContent):
 
 The class still validates and holds the field, so a caller may send it, and it takes its default otherwise. Give it a default when the concept is a method input: an excluded field that is required cannot be filled in from a form, and a run that leaves it out is refused.
 
+Do not exclude the field a discriminated union tells its variants apart by. Pydantic reads that field from the value it is given and never from its default, so a value without it is refused, and a serialized value, which leaves it out, cannot be read back. A union declared without `discriminator=` has no such need.
+
 ## Recommendations
 
 ### The Recommended Workflow

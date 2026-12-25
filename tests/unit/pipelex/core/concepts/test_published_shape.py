@@ -4,7 +4,7 @@ import json
 from typing import Annotated, Literal
 
 import pytest
-from pydantic import BaseModel, Field, RootModel
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 from pydantic.json_schema import GenerateJsonSchema
 
 from pipelex.core.concepts.caller_input_json_schema import CallerInputJsonSchema
@@ -65,6 +65,35 @@ class _MarkedInnerUnion(BaseModel):
     """A union nested in another, whose outer discriminator only the inner variants leave out."""
 
     pet: Annotated[Annotated[_Lynx | _Wolf, Field(discriminator="gait")] | _Fish, Field(discriminator="species")]
+
+
+class _MarkedGait(BaseModel):
+    species: Literal["cat"] = "cat"
+    gait: Literal["stalks"] = Field(default="stalks", exclude=True)
+
+
+class _OtherMarkedGait(BaseModel):
+    species: Literal["cat"] = "cat"
+    gait: Literal["trots"] = Field(default="trots", exclude=True)
+
+
+class _MarkedInnerDiscriminator(BaseModel):
+    """A union nested in another, whose own discriminator is the one left out."""
+
+    pet: Annotated[Annotated[_MarkedGait | _OtherMarkedGait, Field(discriminator="gait")] | _Fish, Field(discriminator="species")]
+
+
+class _WithMetadata(BaseModel):
+    """A class whose author adds metadata that is no schema, though it is spelled with the keywords of one."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "x-display": {"properties": ["house", "flat"]},
+            "x-doc": {"discriminator": {"propertyName": "kind"}, "oneOf": [{"properties": {"size": {}}}, "other"]},
+        }
+    )
+
+    size: int = Field(default=1, json_schema_extra={"example": {"properties": ["one", "two"]}})
 
 
 class _Circle(BaseModel):
@@ -140,6 +169,12 @@ class TestPublishedShape:
         inner_union = next(variant for variant in pet["anyOf"] if "oneOf" in variant)
         assert inner_union["discriminator"]["propertyName"] == "gait"
 
+    def test_a_marked_discriminator_of_an_inner_union_is_named_nowhere(self) -> None:
+        json_schema = _MarkedInnerDiscriminator.model_json_schema(schema_generator=PublishedJsonSchema)
+
+        assert "gait" not in json.dumps(json_schema["properties"])
+        assert json_schema["properties"]["pet"]["discriminator"]["propertyName"] == "species"
+
     def test_a_yes_no_class_marking_its_probability_keeps_its_verdict_alone(self) -> None:
         json_schema = _VerdictAlone.model_json_schema(schema_generator=CallerInputJsonSchema)
 
@@ -150,6 +185,7 @@ class TestPublishedShape:
         [
             _PlainUnion,
             _Tree,
+            _WithMetadata,
             *[native_code.structure_class for native_code in NativeConceptCode if native_code.structure_class is not None],
         ],
     )
