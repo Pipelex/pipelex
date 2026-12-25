@@ -15,6 +15,7 @@ from typing_extensions import override
 from pipelex import log
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.concepts.published_shape import PublishedJsonSchema
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import MAIN_STUFF_NAME, WorkingMemory
 from pipelex.core.method_trees.tree_file_reads import TreeFileRead
@@ -354,7 +355,9 @@ class PipeAbstract(ABC, BaseModel):
         # class yields `None` rather than failing the run.
         structure_class = get_class_registry().get_class(name=concept.structure_class_name)
         try:
-            concept_dict["json_schema"] = json_schema_of(model_class=structure_class) if structure_class is not None else None
+            concept_dict["json_schema"] = (
+                json_schema_of(model_class=structure_class, schema_generator=PublishedJsonSchema) if structure_class is not None else None
+            )
         except (TypeError, ValueError):
             concept_dict["json_schema"] = None
         # The meaning facts the concept states, resolved when its library loaded: only those it states become members.

@@ -13,6 +13,8 @@ import datetime
 from types import UnionType
 from typing import Any, Union, get_args, get_origin
 
+from pydantic import BaseModel
+
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprintFieldType
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.stuffs.stuff_content import StuffContent
@@ -28,6 +30,16 @@ def strip_optional(*, annotation: Any) -> tuple[Any, bool]:
         if len(non_none) == 1 and len(non_none) != len(args):
             return non_none[0], False
     return annotation, True
+
+
+def root_annotation_of(*, root_model_class: type[BaseModel]) -> Any:
+    """The annotation a `RootModel`'s value actually takes: its `root` field's, optionality peeled.
+
+    Callers test `__pydantic_root_model__` — pydantic's own marker — rather than `issubclass(…, RootModel)`,
+    which narrows to an unparameterized generic the type checker then reports as partially unknown.
+    """
+    annotation, _ = strip_optional(annotation=root_model_class.model_fields["root"].annotation)
+    return annotation
 
 
 def is_union(*, annotation: Any) -> bool:

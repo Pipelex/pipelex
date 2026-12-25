@@ -9,6 +9,7 @@
 ### Fixed
 
 - **`uv.lock` moves `transformers` to 5.27.1, past CVE-2026-145808**: a development checkout held 5.17.0, and the fix is in 5.25.0. The advisory is about the `transformers serve` command, which neither pipelex nor Docling runs. The move brings `huggingface_hub` 2.5.0, `docling-ibm-models` 4.0.6, `hf-xet` 1.8.2, `click` 8.5.1 and the new `kernels` 0.19.3 with it. An application upgrades `transformers` in its own lock or environment.
+- **A structure class's fields marked `Field(exclude=True)` stay out of its descriptions**: the input and output forms, the JSON Schemas of `pipe_io_contracts` and of a run graph's concepts, the inputs templates and the output renderings leave such a field out at every depth, with its default, where they listed it. A run still reads the field when a caller sends it, so give it a default when its concept is a method input: a required one cannot be filled in from a form.
 
 ## [v0.146.1] - 2026-12-23
 

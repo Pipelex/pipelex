@@ -38,6 +38,7 @@ from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstr
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
 from pipelex.core.concepts.contract_fact_projection import slot_schema_with_facts
 from pipelex.core.concepts.exceptions import ConceptValueError
+from pipelex.core.concepts.published_shape import PublishedJsonSchema
 from pipelex.core.pipes.variable_multiplicity import VariableMultiplicity, fixed_item_count, is_multiple_multiplicity
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.interpreter_hub import get_concept_library
@@ -84,8 +85,8 @@ def _render_output_schema(*, pipe: PipeAbstract, concept_provider: ConceptProvid
     On the single arm the two sides agree, and deliberately so — the same `render_stuff_spec` call
     the inputs go through, so a `native.Text` output and a `native.Text` input carry byte-identical
     schemas. The one native the standard reads by position is `YesNo`: the inputs render it with
-    `CallerInputJsonSchema`, its verdict alone, while this side keeps pydantic's default generator,
-    so a `YesNo` that comes back states the `probability` a producer may report beside the verdict.
+    `CallerInputJsonSchema`, its verdict alone, while this side uses the generator that one extends,
+    `PublishedJsonSchema`, so a `YesNo` that comes back states the `probability` a producer may report beside the verdict.
 
     On the plural arm the envelope is asked of pydantic (`ListContent[structure_class]`) rather
     than hand-built. A hand-built copy would be a second declaration of a runtime type, and it
@@ -119,7 +120,7 @@ def _render_output_schema(*, pipe: PipeAbstract, concept_provider: ConceptProvid
             "type[BaseModel]",
             ListContent[structure_class],  # type: ignore[valid-type]  # pyright: ignore[reportInvalidTypeArguments]
         )
-        schema = json_schema_of(model_class=list_content_model)
+        schema = json_schema_of(model_class=list_content_model, schema_generator=PublishedJsonSchema)
         item_count = fixed_item_count(multiplicity=pipe.output.multiplicity)
         if item_count is not None:
             # The fixed arm's bounds, stated on the ELEMENT array inside the envelope — the input
