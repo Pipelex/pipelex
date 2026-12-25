@@ -4,12 +4,11 @@
 
 ### Changed
 
-- **The `huggingface` extra accepts `huggingface_hub` 2.x**: it was held under 2.0, and it now takes `>=1.5.0,<3.0.0`. An application installing it beside the `docling` extra could get no `transformers` later than 5.24, since 5.25 needs `huggingface_hub` 2.4, and now gets the current one. `huggingface_hub` 2 sends its requests through `httpx2`, so code of yours that catches its transport errors names `httpx2` in place of `httpx`.
-- **The inference provider a Hugging Face model names in `variant` is checked against the installed client (Breaking)**: pipelex kept its own list of providers, and now takes `auto` and those the installed `huggingface_hub` can call. Its 2.6 release dropped the retired ones, such as `together`, `nscale` and `zai-org`, so a model naming one is refused as a configuration error when its worker is built, and `wavespeed` is now accepted. The shipped `qwen-image` names `fal-ai`, which stays.
+- **The `huggingface` extra accepts `huggingface_hub` up to 2.5**: it was held under 2.0, and it now takes `>=1.5.0,<2.6.0`. An application installing it beside the `docling` extra could get no `transformers` later than 5.24, since 5.25 needs `huggingface_hub` 2.4, and now gets the current one. The cap stays under 2.6, which drops the inference providers `together`, `nscale` and `zai-org`, so every provider a Hugging Face image model could name still works. `huggingface_hub` 2 sends its requests through `httpx2`, so code of yours that catches its transport errors names `httpx2` in place of `httpx`.
 
 ### Fixed
 
-- **`uv.lock` moves `transformers` to 5.27.1, past CVE-2026-145808**: a development checkout held 5.17.0, and the fix is in 5.25.0. The advisory is about the `transformers serve` command, which neither pipelex nor Docling runs. The move brings `huggingface_hub` 2.8.0, `docling-ibm-models` 4.0.6, `hf-xet` 1.8.2, `click` 8.5.1 and the new `kernels` 0.19.3 with it. An application upgrades `transformers` in its own lock or environment.
+- **`uv.lock` moves `transformers` to 5.27.1, past CVE-2026-145808**: a development checkout held 5.17.0, and the fix is in 5.25.0. The advisory is about the `transformers serve` command, which neither pipelex nor Docling runs. The move brings `huggingface_hub` 2.5.0, `docling-ibm-models` 4.0.6, `hf-xet` 1.8.2, `click` 8.5.1 and the new `kernels` 0.19.3 with it. An application upgrades `transformers` in its own lock or environment.
 
 ## [v0.146.1] - 2026-12-23
 
