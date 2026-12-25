@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **The `huggingface` extra accepts `huggingface_hub` up to 2.5**: it was held under 2.0, and it now takes `>=1.5.0,<2.6.0`. An application installing it beside the `docling` extra could get no `transformers` later than 5.24, since 5.25 needs `huggingface_hub` 2.4, and now gets the current one. The cap stays under 2.6, which drops the inference providers `together`, `nscale` and `zai-org`, so every provider a Hugging Face image model could name still works. `huggingface_hub` 2 sends its requests through `httpx2`, so code of yours that catches its transport errors names `httpx2` in place of `httpx`.
+- **The `huggingface` extra accepts `huggingface_hub` up to 2.5**: it was held under 2.0, and it now takes `>=1.5.0,<2.6.0`. An application installing it beside the `docling` extra could get no `transformers` later than 5.24, since 5.25 needs `huggingface_hub` 2.4, and now gets the current one. The cap stays under 2.6, which drops the image providers `together`, `nscale` and `zai-org`. `black-forest-labs`, `hyperbolic` and `nebius` left the client in 1.22, which the previous range already allowed. `huggingface_hub` 2 sends its requests through `httpx2`, so code of yours that catches its transport errors names `httpx2` in place of `httpx`.
 
 ### Fixed
 
