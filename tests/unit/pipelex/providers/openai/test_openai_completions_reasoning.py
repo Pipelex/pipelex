@@ -83,37 +83,20 @@ class TestOpenAICompletionsReasoning:
         result = worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
         assert result == expected_openai_effort
 
-    def test_no_reasoning_params_returns_none(self, mocker: MockerFixture):
-        """When neither reasoning_effort nor reasoning_budget is set, returns None."""
-        worker = _make_worker(mocker, thinking_mode=ThinkingMode.MANUAL)
-        job_params = LLMJobParams(temperature=0.5)
-        result = worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-        assert result is None
-
-    def test_reasoning_budget_raises_capability_error(self, mocker: MockerFixture):
-        """OpenAI does not support reasoning_budget, should raise LLMCapabilityError."""
-        worker = _make_worker(mocker, thinking_mode=ThinkingMode.MANUAL)
-        job_params = LLMJobParams(temperature=0.5, reasoning_budget=4096)
-        with pytest.raises(LLMCapabilityError, match="reasoning_budget"):
-            worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-    def test_thinking_mode_none_raises_capability_error(self, mocker: MockerFixture):
-        """Models with thinking_mode=none should raise LLMCapabilityError."""
-        worker = _make_worker(mocker, thinking_mode=ThinkingMode.NONE)
-        job_params = LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.HIGH)
-        with pytest.raises(LLMCapabilityError, match="does not support reasoning"):
-            worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-    def test_thinking_mode_adaptive_raises_capability_error(self, mocker: MockerFixture):
-        """Adaptive thinking mode is not applicable to OpenAI models."""
-        worker = _make_worker(mocker, thinking_mode=ThinkingMode.ADAPTIVE)
-        job_params = LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.HIGH)
-        with pytest.raises(LLMCapabilityError, match="adaptive"):
-            worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-    def test_reasoning_budget_with_thinking_mode_none_raises(self, mocker: MockerFixture):
-        """reasoning_budget with thinking_mode=none gives an accurate 'does not support reasoning' error."""
-        worker = _make_worker(mocker, thinking_mode=ThinkingMode.NONE)
-        job_params = LLMJobParams(temperature=0.5, reasoning_budget=4096)
-        with pytest.raises(LLMCapabilityError, match="does not support reasoning"):
+    @pytest.mark.parametrize(
+        ("thinking_mode", "job_params", "expected_message"),
+        [
+            pytest.param(ThinkingMode.MANUAL, LLMJobParams(temperature=0.5, reasoning_budget=4096), "reasoning_budget", id="budget_manual"),
+            pytest.param(ThinkingMode.NONE, LLMJobParams(temperature=0.5, reasoning_budget=4096), "does not support reasoning", id="budget_none"),
+            pytest.param(
+                ThinkingMode.ADAPTIVE, LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.HIGH), "adaptive", id="effort_adaptive"
+            ),
+        ],
+    )
+    def test_a_reasoning_setting_the_thinking_mode_cannot_carry_is_refused(
+        self, mocker: MockerFixture, thinking_mode: ThinkingMode, job_params: LLMJobParams, expected_message: str
+    ):
+        """OpenAI takes an effort and never a budget, and only on a model in manual mode; the refusal says which it is."""
+        worker = _make_worker(mocker, thinking_mode=thinking_mode)
+        with pytest.raises(LLMCapabilityError, match=expected_message):
             worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]

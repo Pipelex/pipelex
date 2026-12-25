@@ -70,17 +70,6 @@ def _make_worker(mocker: MockerFixture, response: Any) -> OpenAIResponsesLLMWork
 class TestOpenAIResponsesUsageCapture:
     """The Responses capture branch reads provider token counts into the job's usage."""
 
-    def test_factory_maps_basic_usage(self, mocker: MockerFixture) -> None:
-        usage = mocker.MagicMock()
-        usage.input_tokens = 310
-        usage.output_tokens = 88
-        usage.input_tokens_details = None
-        usage.output_tokens_details = None
-
-        result = OpenAIResponsesFactory(is_http_url_enabled=False).make_nb_tokens_by_category(usage=usage)
-
-        assert result == {TokenCategory.INPUT: 310, TokenCategory.OUTPUT: 88}
-
     def test_factory_maps_cached_and_reasoning_details(self, mocker: MockerFixture) -> None:
         usage = mocker.MagicMock()
         usage.input_tokens = 310

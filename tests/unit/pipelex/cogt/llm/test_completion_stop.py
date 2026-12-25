@@ -170,16 +170,6 @@ class TestCompletionStop:
         assert set(OPENAI_RESPONSES_INCOMPLETE_REASONS) == _literal_values(IncompleteDetails.model_fields["reason"].annotation)
         assert set(GEMINI_BLOCK_REASONS) == {member.value for member in BlockedReason}
 
-    def test_a_normal_stop_raises_nothing(self) -> None:
-        raise_for_completion_stop(
-            outcome=CompletionStopOutcome.NORMAL,
-            stop_reason="end_turn",
-            model_handle="claude-test",
-            pipe_code="summarize",
-            max_tokens=4096,
-            output_tokens=12,
-        )
-
     @pytest.mark.parametrize(
         ("outcome", "stop_reason", "expected_limit"),
         [

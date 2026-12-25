@@ -398,25 +398,28 @@ class TestErrorClassification:
         assert (metadata.limit_verdict is ProviderLimitVerdict.QUOTA_EXHAUSTED) == expected
 
     @pytest.mark.parametrize(
-        ("_topic", "provider", "status_code", "provider_error_code", "expected"),
+        ("_topic", "provider", "error_message", "status_code", "provider_error_code", "expected"),
         [
-            ("openai_plain_429", ProviderName.OPENAI, 429, None, ProviderLimitVerdict.RATE_LIMITED),
-            ("openai_quota_code_429", ProviderName.OPENAI, 429, "insufficient_quota", ProviderLimitVerdict.QUOTA_EXHAUSTED),
-            ("google_resource_exhausted_429", ProviderName.GOOGLE, 429, "RESOURCE_EXHAUSTED", ProviderLimitVerdict.RATE_LIMITED),
-            ("mistral_402", ProviderName.MISTRAL, 402, None, ProviderLimitVerdict.QUOTA_EXHAUSTED),
-            ("bedrock_throttling_429", ProviderName.BEDROCK, 429, "ThrottlingException", ProviderLimitVerdict.RATE_LIMITED),
-            ("anthropic_400", ProviderName.ANTHROPIC, 400, "invalid_request_error", ProviderLimitVerdict.NEITHER),
-            ("no_status", ProviderName.OPENAI, None, None, ProviderLimitVerdict.NEITHER),
+            ("openai_plain_429", ProviderName.OPENAI, "Too many requests", 429, None, ProviderLimitVerdict.RATE_LIMITED),
+            ("openai_quota_code_429", ProviderName.OPENAI, "Too many requests", 429, "insufficient_quota", ProviderLimitVerdict.QUOTA_EXHAUSTED),
+            ("google_resource_exhausted_429", ProviderName.GOOGLE, "Too many requests", 429, "RESOURCE_EXHAUSTED", ProviderLimitVerdict.RATE_LIMITED),
+            ("mistral_402", ProviderName.MISTRAL, "Too many requests", 402, None, ProviderLimitVerdict.QUOTA_EXHAUSTED),
+            ("bedrock_throttling_429", ProviderName.BEDROCK, "Too many requests", 429, "ThrottlingException", ProviderLimitVerdict.RATE_LIMITED),
+            # The words decide nothing: Azure has no spent-quota signal, whatever its 429 says
+            ("azure_quota_wording_429", ProviderName.AZURE, "quota exceeded", 429, None, ProviderLimitVerdict.RATE_LIMITED),
+            ("anthropic_400", ProviderName.ANTHROPIC, "Too many requests", 400, "invalid_request_error", ProviderLimitVerdict.NEITHER),
+            ("no_status", ProviderName.OPENAI, "Too many requests", None, None, ProviderLimitVerdict.NEITHER),
         ],
     )
     def test_limit_verdict(
         self,
         _topic: str,
         provider: ProviderName,
+        error_message: str,
         status_code: int | None,
         provider_error_code: str | None,
         expected: ProviderLimitVerdict,
     ) -> None:
         """Every 429 with no spent-quota signal is a rate limit, and nothing else is unless its provider documents a throttle."""
-        metadata = _metadata(provider, "Too many requests", status_code, provider_error_code=provider_error_code)
+        metadata = _metadata(provider, error_message, status_code, provider_error_code=provider_error_code)
         assert metadata.limit_verdict is expected

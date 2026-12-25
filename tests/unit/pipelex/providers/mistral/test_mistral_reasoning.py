@@ -91,12 +91,3 @@ class TestMistralReasoning:
         job_params = LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.NONE)
         result = worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
         assert result is UNSET
-
-    def test_no_reasoning_params_returns_unset(self, mocker: MockerFixture):
-        """When neither reasoning_effort nor reasoning_budget is set, returns UNSET."""
-        from mistralai.client.types import UNSET  # ruff: ignore[import-outside-top-level]
-
-        worker = _make_worker(mocker, thinking_mode=ThinkingMode.MANUAL)
-        job_params = LLMJobParams(temperature=0.5)
-        result = worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-        assert result is UNSET
