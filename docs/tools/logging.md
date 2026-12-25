@@ -463,15 +463,15 @@ A message says what happened, and how it was handled when that matters, in one s
 - **DEBUG and VERBOSE follow the same wording**, beside the f-strings they may keep, and one thing has one verb: a client that is made is "Made" on every line, never "Init" on one and "Initializing" on the next.
 
 ```python
-# Not this: the event, its consequence and the remedy in one sentence of 137 characters
+# Not this: the event, its consequence and the remedy in one sentence of 135 characters
 log.warning(
-    "A method reference pins a tag the installed copy was not fetched at, so the installed copy is used; removing it re-fetches the pinned tag",
+    "A method reference pins a tag the installed copy was not fetched at, so the reference is refused; removing it re-fetches the pinned tag",
     fields={"method_ref": method_ref, "installed_tag": installed_tag},
 )
 
 # This: what happened in one sentence, the remedy in user_action
 log.warning(
-    "A method's installed copy was used though not fetched at the pinned tag",
+    "A method's installed copy is not the pinned tag, so it was not used",
     fields={"method_ref": method_ref, "installed_tag": installed_tag, "user_action": "Remove the installed copy to fetch the pinned tag"},
 )
 ```

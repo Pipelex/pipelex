@@ -2221,9 +2221,9 @@ class LibraryManager(LibraryManagerAbstract):
         """Load a method package on demand using its full address, fetching it on a miss.
 
         Looks the address up among the packages of ``methods_dirs`` first, which win over an installed copy of the same
-        address since they are the ones the caller chose, and on a miss resolves it to an installed method, fetching
-        and installing the package (honoring an ``@<tag>`` pin) when no installed method matches and fetch-on-miss is
-        enabled. It then builds a ResolvedDependency and delegates to _load_single_dependency() to load it as a child
+        address since they are the ones the caller chose, and on a miss resolves it to an installed method at the
+        ``@<tag>`` it pins, if any, fetching and installing the package when no installed method matches and fetch-on-miss
+        is enabled. It then builds a ResolvedDependency and delegates to _load_single_dependency() to load it as a child
         library with the full address as alias.
 
         Args:
@@ -2241,8 +2241,9 @@ class LibraryManager(LibraryManagerAbstract):
 
         Raises:
             MethodRefError: The address resolves to no vendored or installed method and could not be
-                fetched — fetch-on-miss disabled, an unfetchable address, a failed fetch,
-                or a failed install. Never a silent pass.
+                fetched — fetch-on-miss disabled, an unfetchable address, a failed fetch, a failed
+                install, or another version than the pinned one installed where only one can be.
+                Never a silent pass.
             MethodDependencyNotShippedError: Under ``SHIPPED``, no package of ``methods_dirs`` answers the address.
             MethodLockMismatchError: The package is a copy this runtime fetched, and a calling method's lock records
                 another tree digest for its address.
@@ -2274,7 +2275,6 @@ class LibraryManager(LibraryManagerAbstract):
                 address=reference.address,
                 version=installed.manifest.version,
                 pinned_tag=reference.tag,
-                fetched_tag=installed.provenance.tag,
             )
 
         resolved_dep = ResolvedDependency(

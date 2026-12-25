@@ -126,7 +126,7 @@ class MethodFetchDisabledError(MethodRefError):
 
 
 class MethodDependencyFetchError(MethodRefError):
-    """An address-referenced method is not installed and fetching it failed (or its address is not fetchable)."""
+    """An address-referenced method is not installed, or not at the tag the reference pins, and it could not be fetched."""
 
     error_code = CoreCode.METHOD_DEPENDENCY_MISSING
 

@@ -39,7 +39,6 @@ seam (`pipelex_api.method_source`) reads everything it needs out of the clone in
 import os
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 import threading
@@ -52,21 +51,17 @@ from pathlib import Path
 from typing import NamedTuple
 
 from filelock import FileLock, Timeout
-from mthds.protocol.problem.registry import CoreCode
 from pipelex import log
-from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.methods.exceptions import MethodFetchError, MethodPackageTooLargeError
-from pipelex.methods.fetch_git import isolated_git_environment
+from pipelex.methods.exceptions import MethodPackageTooLargeError
 from pipelex.methods.fetching import FetchedMethodPackage, ensure_package_within_bounds, fetch_method_package
 from pipelex.methods.method_ref import MethodRef
 from pipelex.methods.package_locator import locate_package_in_clone
 from pipelex.methods.package_reason import MethodPackageReason
+from pipelex.methods.remote_commit import resolve_remote_commit_sha
 from pipelex.system.environment import get_optional_env
 
 from pipelex_api.exceptions import RunnerMisconfiguredError
 from pipelex_api.limits import MAX_METHOD_CACHE_AGE_SECONDS, MAX_METHOD_CACHE_CLONES, MAX_METHOD_CACHE_TOTAL_BYTES
-
-LS_REMOTE_TIMEOUT_SECONDS = 60
 
 _STAGING_DIR_NAME = ".staging"
 _LOCK_FILE_NAME = ".lock"
@@ -75,86 +70,6 @@ _EVICTION_PENDING_NAME = ".eviction-pending"
 _PIN_SUFFIX = ".pin"
 _DEFAULT_CACHE_DIR_NAME = "pipelex-api-method-cache"
 METHOD_CACHE_DIR_ENV = "METHOD_CACHE_DIR"
-
-
-def _run_ls_remote(*, clone_url: str, ref_patterns: list[str], ref_str: str) -> list[tuple[str, str]]:
-    """Run `git ls-remote` for the given ref patterns and return `(sha, ref_name)` pairs.
-
-    Raises:
-        MethodFetchError: If git is unavailable, the remote cannot be reached, or the call times out.
-    """
-    try:
-        result = subprocess.run(  # noqa: S603 — fixed argv, no shell; the URL is derived from the validated address grammar
-            ["git", "ls-remote", clone_url, *ref_patterns],  # noqa: S607
-            env=isolated_git_environment(clone_url=clone_url),
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=LS_REMOTE_TIMEOUT_SECONDS,
-        )
-    except FileNotFoundError as exc:
-        msg = "git is not installed or not found on PATH"
-        raise MethodFetchError(msg).with_error_code(PipelexErrorCode.CONFIG_DEPENDENCY_MISSING) from exc
-    except subprocess.CalledProcessError as exc:
-        # One exit status covers a repository that does not exist and a host that does not answer, so the code is the
-        # transient one until the fetch tells them apart (L-261015-09d338).
-        msg = f"Failed to fetch method '{ref_str}': could not reach the repository ({exc.stderr.strip()})"
-        raise MethodFetchError(msg).with_error_code(CoreCode.METHOD_FETCH_FAILED).for_method_ref(method_ref=ref_str) from exc
-    except subprocess.TimeoutExpired as exc:
-        msg = f"Timed out resolving method '{ref_str}' against the remote repository"
-        raise MethodFetchError(msg).with_error_code(CoreCode.METHOD_FETCH_FAILED).for_method_ref(method_ref=ref_str) from exc
-
-    pairs: list[tuple[str, str]] = []
-    for line in result.stdout.strip().splitlines():
-        parts = line.split("\t")
-        if len(parts) == 2:
-            pairs.append((parts[0], parts[1]))
-    return pairs
-
-
-def resolve_remote_commit_sha(*, ref: MethodRef, clone_url: str | None = None) -> str:
-    """Resolve a method reference to the commit SHA it currently points at, without cloning.
-
-    For a `@<tag>` reference, only `refs/tags/<tag>` is consulted — a branch of the same
-    name does not count, so `@main` is refused here, before any clone (the same tags-only
-    rule `pipelex.methods.fetching.ensure_cloned_at_tag` enforces after a clone). For an
-    annotated tag the peeled (`^{}`) commit SHA is returned, matching what `rev-parse HEAD`
-    reports inside a clone at that tag. A bare reference resolves the default branch `HEAD`.
-
-    Args:
-        ref: The parsed method reference.
-        clone_url: Override for the derived clone URL (tests, non-default remotes).
-
-    Returns:
-        The full commit SHA the reference resolves to right now.
-
-    Raises:
-        MethodFetchError: If the remote cannot be reached, or `@<tag>` does not name a tag.
-    """
-    effective_clone_url = clone_url or ref.clone_url
-    if ref.tag:
-        pairs = _run_ls_remote(
-            clone_url=effective_clone_url,
-            ref_patterns=[f"refs/tags/{ref.tag}", f"refs/tags/{ref.tag}^{{}}"],
-            ref_str=ref.ref_str,
-        )
-        peeled = [sha for sha, name in pairs if name.endswith("^{}")]
-        if peeled:
-            return peeled[0]
-        direct = [sha for sha, name in pairs if name == f"refs/tags/{ref.tag}"]
-        if direct:
-            return direct[0]
-        msg = (
-            f"'{ref.tag}' in method reference '{ref.ref_str}' does not name a git tag on the repository — "
-            f"`@<tag>` pins a git tag (recommended form vX.Y.Z); branch names are not accepted."
-        )
-        raise MethodFetchError(msg).with_error_code(CoreCode.METHOD_NOT_FOUND).for_method_ref(method_ref=ref.ref_str)
-    pairs = _run_ls_remote(clone_url=effective_clone_url, ref_patterns=["HEAD"], ref_str=ref.ref_str)
-    head = [sha for sha, name in pairs if name == "HEAD"]
-    if not head:
-        msg = f"The repository behind method reference '{ref.ref_str}' has no HEAD (empty repository?)"
-        raise MethodFetchError(msg).with_error_code(CoreCode.METHOD_NOT_FOUND).for_method_ref(method_ref=ref.ref_str)
-    return head[0]
 
 
 def _directory_size_bytes(directory: Path) -> int:

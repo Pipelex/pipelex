@@ -1,8 +1,8 @@
 contract = "cli-docs"
-digest = "sha256:10a25469ba9443094e7c53c8d533c99951716ab293b52dda45a18b3ea1fbfea2"
-reviewed_by = "Thomas Hebrard"
-reviewed_at = "2026-12-22T19:09:46Z"
-rationale = "real-catch: validate.md, agent-cli.md, fix.md and the agent CLI's CLAUDE.md still said a method folder is judged with every pipe dry-run; they now say the entry pipe's reach is dry-run, the rest reported unused, and a folder deciding no entry has every pipe dry-run"
+digest = "sha256:95a2f0db625601dbb4b0caeac0f92ab7e12a51fd56d2c408a760e7fc3eac0ae3"
+reviewed_by = "Louis Choquel"
+reviewed_at = "2026-12-25T15:13:54Z"
+rationale = "real-catch: run-by-address.md said a reference that misses the installed methods is fetched, and did not say that an installed copy at another version than the pinned tag refuses it; the other CLI pages say nothing of which installed version a pin runs"
 
 [trigger_files]
 "pipelex/cli/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
@@ -133,7 +133,7 @@ rationale = "real-catch: validate.md, agent-cli.md, fix.md and the agent CLI's C
 "pipelex/cli/deck_notice.py" = "blob:542877125e89e35b02bc969cfee952155b0d7c2c"
 "pipelex/cli/error_handlers.py" = "blob:649461025ca7a84b2e73bfe63cd2649d472f4088"
 "pipelex/cli/exceptions.py" = "blob:5c66f20b0a06c8ae8c20b94f92e2c30b78f5b6c5"
-"pipelex/cli/installed_methods.py" = "blob:2e55005458b0ae9b8122dbcfb3f709c81a64a55a"
+"pipelex/cli/installed_methods.py" = "blob:2337be326027b119052edb2969a6d8f7c66bed2b"
 "pipelex/cli/judged_target.py" = "blob:626ccf65bc3b15e06422d9f16c0b1a8083041b59"
 "pipelex/cli/method_resolver.py" = "blob:54fe2e6036b637c2e298f18bbfd10cfc616ef4a8"
 "pipelex/cli/readiness.py" = "blob:6d185324ed0784663e1dc78d1194a28312c54798"

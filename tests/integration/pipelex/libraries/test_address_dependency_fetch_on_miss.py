@@ -29,6 +29,8 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
+    from pipelex.methods.method_ref import MethodRef
+
 DEP_ALIAS = "github.com/pipelex-tests/fom-dep-methods/scoring"
 COMMIT_SHA = "c" * 40
 
@@ -114,6 +116,14 @@ TWO_DEPENDENCIES_BUNDLE = CONSUMER_BUNDLE.replace(
 )
 
 
+TWO_VERSIONS_BUNDLE = CONSUMER_BUNDLE.replace(
+    f'  {{ pipe = "{DEP_ALIAS}->fom_scoring.fom_compute_score" }},\n',
+    f'  {{ pipe = "{DEP_ALIAS}@v1.0.0->fom_scoring.fom_compute_score", result = "first" }},\n'
+    f'  {{ pipe = "{DEP_ALIAS}@v2.0.0->fom_scoring.fom_compute_score", result = "second" }},\n',
+    1,
+)
+
+
 @pytest.fixture(name="serving_callers")
 def serving_callers_fixture() -> Generator[None, None, None]:
     """Make this process the API server's for the test: one that runs the methods its callers send it."""
@@ -164,6 +174,48 @@ class TestAddressDependencyFetchOnMiss:
             installed_dir = global_methods_dir / "scoring"
             assert (installed_dir / "scoring.mthds").is_file()
             assert (installed_dir / PROVENANCE_FILENAME).is_file()
+        finally:
+            library_manager.teardown(library_id=library_id)
+
+    @pytest.mark.usefixtures("global_methods_dir", "serving_callers")
+    def test_two_tags_of_one_package_load_side_by_side_where_callers_methods_run(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """A method calling one package at two tags gets each version under its own reference."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        commits = {"v1.0.0": "1" * 40, "v2.0.0": "2" * 40}
+
+        def fetch_version(*, ref: MethodRef, **_kwargs: object) -> FetchedMethodPackage:
+            assert ref.tag is not None
+            package_dir = tmp_path / f"fetched-{ref.tag}"
+            package_dir.mkdir()
+            manifest = DEP_MANIFEST.replace("0.1.0", ref.tag.removeprefix("v"))
+            (package_dir / "METHODS.toml").write_text(manifest, encoding="utf-8")
+            (package_dir / "scoring.mthds").write_text(DEP_BUNDLE.replace("Compute a weighted score for", f"Score at {ref.tag}"), encoding="utf-8")
+            return FetchedMethodPackage(
+                ref=ref,
+                full_address=DEP_ALIAS,
+                commit_sha=commits[ref.tag],
+                clone_dir=tmp_path,
+                package_dir=package_dir,
+                manifest=parse_methods_toml(manifest),
+            )
+
+        def find_commit(*, ref: MethodRef) -> str:
+            assert ref.tag is not None
+            return commits[ref.tag]
+
+        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=fetch_version)
+        mocker.patch("pipelex.methods.fetch_on_miss.find_remote_commit_sha", side_effect=find_commit)
+
+        library_manager = get_library_manager()
+        library_id, library = library_manager.open_library()
+        try:
+            blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=TWO_VERSIONS_BUNDLE)
+            library_manager.load_from_blueprints(library_id=library_id, blueprints=[blueprint])
+
+            assert set(library.dependency_libraries) == {f"{DEP_ALIAS}@{tag}" for tag in commits}
+            for tag in commits:
+                pipe = library.pipe_library.get_required_pipe(pipe_code=f"{DEP_ALIAS}@{tag}->fom_scoring.fom_compute_score")
+                assert f"Score at {tag}" in str(pipe)
         finally:
             library_manager.teardown(library_id=library_id)
 

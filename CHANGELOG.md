@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **An installed method answers a pinned reference only at its tag (Breaking)**: a bundle calling a package at a tag, `github.com/owner/repo/name@v1.2.0->domain.pipe`, ran whatever version `~/.mthds/methods/`, or a `.mthds/methods/` directory beside the bundle or in the working directory, held, with a warning in the log. It now uses an installed copy only when Pipelex fetched it at that tag, or, for a copy another installer wrote, when its `METHODS.toml` declares the version the tag names; any other installed copy refuses the bundle with an `unresolved_package_dependency` item. Remove the installed copy so that the pinned tag is fetched, or name the installed version in every reference to the package. The installed layout does not change, and a package shipped in a request to the API server still answers whatever tag the reference pins.
+
+### Fixed
+
+- **On the API server, each reference to a method package runs its own version**: a package fetched for one request answered every later request naming its address, whatever tag it pinned. A pinned tag is now resolved to its commit and loads that commit's own copy, fetched when the server does not hold it, so two tags of one package run side by side. The tag is checked with its repository again after `PIPELEX_TAG_CHECK_SECONDS` (60 by default), so a tag that moved runs its new commit, and the copy last fetched for it is used while the repository cannot be reached. A reference with no tag keeps the first copy fetched for such references, and never one fetched for a pinned reference. A `methods.lock` is therefore checked against the version its method pins, not one an earlier request fetched. See "Which Version a Server Runs" in `docs/configuration/config-practical/methods-config.md`.
+
 ## [v0.146.1] - 2026-12-23
 
 ### Changed
