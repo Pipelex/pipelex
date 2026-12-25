@@ -157,6 +157,37 @@ class TestMethodTrees:
 
         assert fetched == TreeLimits(max_files=3, max_total_bytes=4, max_file_bytes=5, max_match_steps=expected_steps)
 
+    @pytest.mark.parametrize("is_past_the_limit", [True, False])
+    @pytest.mark.parametrize("unread_because", ["virtual_environment", "ignored_from_above"])
+    def test_a_library_directory_the_lister_leaves_unread_is_searched_within_the_step_limit(
+        self, tmp_path: Path, unread_because: str, is_past_the_limit: bool
+    ) -> None:
+        """The search for the methods nested in it reads the `.gitignore` files the listing never did, and counts their steps."""
+        library_dir = tmp_path / "library"
+        if unread_because == "virtual_environment":
+            _touch(directory=library_dir, tree_path="pyvenv.cfg")
+        else:
+            _touch(directory=tmp_path, tree_path="METHODS.toml", content=_MANIFEST)
+            _touch(directory=tmp_path, tree_path=".gitignore", content="*\n")
+        gitignore = "".join(f"draft_{index}/\n" for index in range(200))
+        _touch(directory=library_dir, tree_path=".gitignore", content=gitignore)
+        for index in range(10):
+            _touch(directory=library_dir, tree_path=f"folder_{index}/notes.txt")
+        _touch(directory=library_dir, tree_path="folder_0/nested/METHODS.toml", content=_MANIFEST)
+        _touch(directory=library_dir, tree_path="folder_0/nested/main.mthds")
+        # Reading the file takes one step a byte, so this limit is passed by matching its patterns, not by reading them.
+        max_match_steps = len(gitignore) + 100 if is_past_the_limit else 100 * len(gitignore)
+        limits = TreeLimits(max_match_steps=max_match_steps)
+
+        if not is_past_the_limit:
+            assert [bundle.path.name for bundle in list_library_bundle_files(library_dirs=[library_dir], limits=limits)] == ["main.mthds"]
+            return
+        with pytest.raises(MethodTreeLoadError) as exc_info:
+            list_library_bundle_files(library_dirs=[library_dir], limits=limits)
+
+        assert exc_info.value.message.endswith(LIMITS_ADVICE)
+        assert exc_info.value.problem_params() == {"reason": MethodPackageReason.TOO_MANY_MATCH_STEPS, "limit": max_match_steps}
+
     def test_a_library_directory_holding_only_nested_methods_loads_them_all(self, tmp_path: Path) -> None:
         """Its own tree is empty, yet the packages and repositories nested in it load, and those nested in an empty one of them."""
         _touch(directory=tmp_path, tree_path=".hidden-notes.md", content="kept out")
