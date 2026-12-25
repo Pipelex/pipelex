@@ -8,6 +8,7 @@ from pipelex.base_exceptions import PipelexError
 from pipelex.cogt.inference.error_classification import UserAction, UserActionKind
 from pipelex.errors.error_code_declaration import ABSTRACT_ERROR, ErrorCodeDeclaration
 from pipelex.errors.problem import make_location
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
 
 class PipeControllerError(PipelexError):
@@ -133,3 +134,32 @@ class PipeBatchTooWideError(PipeControllerError):
     @override
     def problem_location(self) -> ProblemLocation | None:
         return make_location(input_name=self.input_list_label)
+
+
+class NeededInputsWalkBudgetError(PipeControllerError):
+    """Finding what the pipes of a method need would take more steps than the runtime's budget for one method.
+
+    A controller's needed inputs are found by walking the pipes it calls, each walked once for each set of pipes its walk
+    stops at (`pipelex.pipe_controllers.controller_walk_memo`). Pipes that call each other back in many ways are walked for a
+    number of such sets that multiplies with each of them, so the walks count their steps against
+    `[interpreter.method_limits] max_needed_inputs_walk_steps` and refuse the method past it. The count depends on the method
+    alone, and all the walks of one loaded library share it, so a method is refused when its library is validated, before
+    any run. A run whose libraries were loaded without a validation, such as a worker's, holds the same bound. It is the
+    runtime's limit, so the refusal carries `pipelex.deployment.needed_inputs_walk_budget_exceeded`.
+
+    Attributes:
+        budget: The most steps this runtime takes to find what the pipes of one method need.
+    """
+
+    error_code = PipelexErrorCode.DEPLOYMENT_NEEDED_INPUTS_WALK_BUDGET_EXCEEDED
+
+    def __init__(self, *, budget: int):
+        self.budget = budget
+        super().__init__(
+            f"Finding the inputs the pipes of this method need would take more than {budget:,} steps, the most this runtime takes for one "
+            "method. Pipes calling each other back in many ways multiply the steps: have fewer pipes call back into the same loop."
+        )
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"budget": self.budget}

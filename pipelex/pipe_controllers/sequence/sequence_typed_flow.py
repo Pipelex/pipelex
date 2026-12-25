@@ -268,6 +268,7 @@ def build_sequence_typed_flow(
     sequence_code: str,
     domain_code: str,
     visited_pipes: set[str],
+    memo: SequenceFlowMemo,
 ) -> SequenceTypedFlow:
     """Build the typed flow of a sequence's steps, deriving every binding whose root it types.
 
@@ -278,8 +279,10 @@ def build_sequence_typed_flow(
         domain_code: The sequence's domain, for messages.
         visited_pipes: The `visit_key` of each pipe whose flow is being built, the sequence's own included, so a pipe
             reached again through its own steps contributes nothing more.
+        memo: The memo the flow is built for, which counts the steps of the walk building it.
 
     Raises:
+        NeededInputsWalkBudgetError: The walks of this state of the libraries passed their budget.
         PipeValidationError: ``BINDING_PATH_UNRESOLVED`` when a binding's path cannot be walked from its root's concept,
             when the concept it derives is not in the library, or when the values its root may hold have different specs.
     """
@@ -321,6 +324,7 @@ def build_sequence_typed_flow(
                 slots[step.output_name] = FlowSlot(stuff_spec=None, producer_step_index=step_index)
             continue
         step_writes = step_memory_writes(step=step, step_pipe=step_pipe, visited_pipes=visited_pipes)
+        memo.count_steps(nb_steps=1 + len(step_writes))
         memory_writes_by_pipe_step[step_index] = step_writes
         step_label = f"step {authored_step_number(steps=steps, step_index=step_index)} (pipe '{step_pipe.code}')"
         for written_name, memory_write in step_writes.items():

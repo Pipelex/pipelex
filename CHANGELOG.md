@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **`[interpreter.method_limits] max_needed_inputs_walk_steps`**: the most steps a load may take to find the inputs a method's pipes need, 200,000 by default, shared by all the pipes of the method. A method past it is refused when it loads with `pipelex.deployment.needed_inputs_walk_budget_exceeded`, and a validation reports it as its invalid verdict. A method of ordinary size takes a few hundred steps. See "How Many Items a Method May Declare" in `docs/configuration/config-technical/library-config.md`.
+
+### Fixed
+
+- **A method with loops of pipes, and a large method, loads faster**: what a pipe of a loop needs, stores or may leave empty is now worked out once for each set of pipes its walk stops at, and the loops of a method are found once for all its pipes. The needed inputs of every method are unchanged.
+
 ## [v0.146.1] - 2026-12-23
 
 ### Changed
