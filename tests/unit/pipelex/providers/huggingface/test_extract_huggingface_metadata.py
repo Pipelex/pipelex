@@ -7,7 +7,10 @@ Distills an ``HfHubHTTPError`` / ``InferenceTimeoutError`` into a
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
+import httpx2
 import pytest
 from huggingface_hub.errors import HfHubHTTPError, InferenceTimeoutError
 from huggingface_hub.utils._http import hf_raise_for_status
@@ -16,11 +19,11 @@ from pipelex.cogt.inference.error_classification import extract_huggingface_meta
 
 
 def _make_hf_http_error(status_code: int, headers: dict[str, str] | None = None, body_text: str = "") -> HfHubHTTPError:
-    response = httpx.Response(
+    response = httpx2.Response(
         status_code=status_code,
         headers=headers,
         text=body_text,
-        request=httpx.Request("POST", "https://router.huggingface.co/test"),
+        request=httpx2.Request("POST", "https://router.huggingface.co/test"),
     )
     return HfHubHTTPError(message=f"HTTP {status_code}", response=response)
 
@@ -58,7 +61,7 @@ class TestExtractHuggingFaceMetadata:
     @pytest.mark.parametrize("body", [{"error": "bad steps"}, {"detail": "bad steps"}, {"message": "bad steps"}])
     def test_the_message_carries_the_providers_words_once(self, body: dict[str, str]) -> None:
         """The hub renders ``error`` into its own text and drops the other shapes, whose sentence the extractor adds."""
-        response = httpx.Response(status_code=400, json=body, request=httpx.Request("POST", "https://router.huggingface.co/test"))
+        response = httpx2.Response(status_code=400, json=body, request=httpx2.Request("POST", "https://router.huggingface.co/test"))
         with pytest.raises(HfHubHTTPError) as exc_info:
             hf_raise_for_status(response)
 
@@ -71,17 +74,18 @@ class TestExtractHuggingFaceMetadata:
         assert metadata.provider_error_code is None
         assert isinstance(metadata.body, str)
 
-    def test_unread_streaming_response_body_is_tolerated(self) -> None:
-        """An unread streaming ``httpx.Response`` (hub 1.x async streaming error) must not crash the reader.
+    @pytest.mark.parametrize("http_client", [httpx, httpx2], ids=["httpx", "httpx2"])
+    def test_unread_streaming_response_body_is_tolerated(self, http_client: Any) -> None:
+        """An unread streaming response, of ``httpx`` under hub 1.x or of ``httpx2`` under hub 2.x, must not crash the reader.
 
-        Accessing ``.text`` on such a response raises ``httpx.ResponseNotRead``; the
+        Accessing ``.text`` on such a response raises its client's own ``ResponseNotRead``; the
         best-effort reader must swallow it and still return status/header metadata.
         """
-        response = httpx.Response(
+        response = http_client.Response(
             status_code=503,
             headers={"x-request-id": "hf-req-stream", "retry-after": "7"},
             content=iter([b'{"error": "overloaded"}']),
-            request=httpx.Request("POST", "https://router.huggingface.co/test"),
+            request=http_client.Request("POST", "https://router.huggingface.co/test"),
         )
         exc = HfHubHTTPError(message="HTTP 503", response=response)
         metadata = extract_huggingface_metadata(exc)

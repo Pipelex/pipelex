@@ -104,7 +104,7 @@ google-genai = [
   "instructor[google-genai]",
   "cryptography>=46.0.7",
 ]
-huggingface = ["huggingface_hub>=1.5.0,<2.0.0"]
+huggingface = ["huggingface_hub>=1.5.0,<3.0.0"]
 linkup = ["linkup-sdk>=0.12.0"]
 # 3.5 is the first mistralai that sends the reasoning effort `max`, which an older one drops from the request without a word.
 # It sends its requests through httpx2, whose clients, headers and errors the Mistral workers name.
@@ -288,6 +288,13 @@ strictListInference = true
 strictParameterNoneValue = true
 strictSetInference = true
 typeCheckingMode = "strict"
+
+# click 8.4 made `ParamType` generic, and the typer in the lock names it without its type arguments, so every
+# `typer.Option` and `typer.Argument` is partially unknown. Only the CLI declares them, and only this rule is off there.
+[[tool.pyright.executionEnvironments]]
+root = "pipelex/cli"
+extraPaths = [".", "./tests"]
+reportUnknownMemberType = false
 
 [tool.pytest]
 minversion = "9.0"
