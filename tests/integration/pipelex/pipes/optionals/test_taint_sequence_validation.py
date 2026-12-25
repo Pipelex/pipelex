@@ -160,12 +160,19 @@ class TestSequenceTaintValidation:
         )
         sequence.validate_with_libraries()
 
-    def test_optional_sequence_output_accepts_the_taint(self, load_empty_library: Callable[[], str]):
+    @pytest.mark.parametrize(
+        ("output_ref", "source_ref"),
+        [
+            pytest.param("Text?", "Text?", id="optional_output_accepts_the_taint"),
+            pytest.param("Text", "Text", id="plain_input_produces_no_taint"),
+        ],
+    )
+    def test_accepted_sequence_output(self, load_empty_library: Callable[[], str], output_ref: str, source_ref: str):
         load_empty_library()
         _register_step_pipes()
         sequence = _build_sequence(
-            output_ref="Text?",
-            inputs={"source": "Text?"},
+            output_ref=output_ref,
+            inputs={"source": source_ref},
             steps=[
                 SubPipeBlueprint(pipe="test_optionals_taint_seq.taint_step_a", result="a_out"),
                 SubPipeBlueprint(pipe="test_optionals_taint_seq.taint_step_b", result="b_out"),
@@ -195,19 +202,6 @@ class TestSequenceTaintValidation:
         sequence = _build_sequence(
             output_ref="Text",
             inputs={"source": "Text?"},
-            steps=[
-                SubPipeBlueprint(pipe="test_optionals_taint_seq.taint_step_a", result="a_out"),
-                SubPipeBlueprint(pipe="test_optionals_taint_seq.taint_step_b", result="b_out"),
-            ],
-        )
-        sequence.validate_with_libraries()
-
-    def test_plain_inputs_produce_no_taint(self, load_empty_library: Callable[[], str]):
-        load_empty_library()
-        _register_step_pipes()
-        sequence = _build_sequence(
-            output_ref="Text",
-            inputs={"source": "Text"},
             steps=[
                 SubPipeBlueprint(pipe="test_optionals_taint_seq.taint_step_a", result="a_out"),
                 SubPipeBlueprint(pipe="test_optionals_taint_seq.taint_step_b", result="b_out"),

@@ -5,6 +5,7 @@ in JSON, Python, and Schema formats.
 """
 
 import json
+from unittest.mock import MagicMock
 
 import pytest
 from kajson.kajson_manager import KajsonManager
@@ -34,6 +35,15 @@ def _make_image_concept() -> Concept:
     )
 
 
+@pytest.fixture
+def image_output_pipe(mocker: MockerFixture) -> MagicMock:
+    """A mock pipe whose output is one Image, a real concept and stuff spec."""
+    pipe: MagicMock = mocker.MagicMock(spec=PipeAbstract)
+    pipe.type = "PipeLLM"
+    pipe.output = StuffSpec(concept=_make_image_concept(), multiplicity=None)
+    return pipe
+
+
 class TestRenderOutputPythonFormat:
     """Tests for render_output with PYTHON format.
 
@@ -41,79 +51,21 @@ class TestRenderOutputPythonFormat:
     Python code strings.
     """
 
-    def test_python_format_returns_python_code_not_json(self, mocker: MockerFixture) -> None:
-        """Python format should return actual Python code, not JSON with Python strings."""
-        # Create a mock pipe with Image output
-        mock_pipe = mocker.MagicMock(spec=PipeAbstract)
-        mock_pipe.type = "PipeLLM"
+    def test_python_format_returns_python_code_not_json(self, image_output_pipe: MagicMock) -> None:
+        """Python format returns a Python instantiation, not JSON holding one in a string."""
+        result = render_output(image_output_pipe, output_format=ConceptRepresentationFormat.PYTHON)
 
-        # Create a real Concept for Image
-        image_concept = _make_image_concept()
-
-        # Create a StuffSpec for the output
-        mock_output = StuffSpec(concept=image_concept, multiplicity=None)
-        mock_pipe.output = mock_output
-
-        # Render the output with Python format
-        result = render_output(mock_pipe, output_format=ConceptRepresentationFormat.PYTHON)
-
-        # The bug: render_output returns JSON even for Python format
-        # The result should NOT be valid JSON when format is PYTHON
-        is_json = False
-        try:
+        with pytest.raises(json.JSONDecodeError):
             json.loads(result)
-            is_json = True
-        except json.JSONDecodeError:
-            is_json = False
-
-        # This assertion SHOULD PASS (result should not be JSON)
-        # but currently FAILS due to the bug
-        assert not is_json, f"Python format should return Python code, not JSON. Got: {result}"
-
-    def test_python_format_contains_python_instantiation(self, mocker: MockerFixture) -> None:
-        """Python format output should contain Python class instantiation syntax."""
-        # Create a mock pipe with Image output
-        mock_pipe = mocker.MagicMock(spec=PipeAbstract)
-        mock_pipe.type = "PipeLLM"
-
-        # Create a real Concept for Image
-        image_concept = _make_image_concept()
-
-        # Create a StuffSpec for the output
-        mock_output = StuffSpec(concept=image_concept, multiplicity=None)
-        mock_pipe.output = mock_output
-
-        # Render the output with Python format
-        result = render_output(mock_pipe, output_format=ConceptRepresentationFormat.PYTHON)
-
-        # The output should contain "ImageContent(" as a Python instantiation
-        # NOT as a JSON string value
         assert "ImageContent(" in result, f"Expected Python instantiation syntax. Got: {result}"
-
-        # When the bug is fixed, the result should look like:
-        # output = ImageContent(url="url_value")
-        # not like:
-        # {"concept": "native.Image", "content": "ImageContent(url=\"url_value\")"}
 
 
 class TestRenderOutputJsonFormat:
     """Tests for render_output with JSON format."""
 
-    def test_json_format_returns_valid_json(self, mocker: MockerFixture) -> None:
+    def test_json_format_returns_valid_json(self, image_output_pipe: MagicMock) -> None:
         """JSON format should return valid JSON."""
-        # Create a mock pipe with Image output
-        mock_pipe = mocker.MagicMock(spec=PipeAbstract)
-        mock_pipe.type = "PipeLLM"
-
-        # Create a real Concept for Image
-        image_concept = _make_image_concept()
-
-        # Create a StuffSpec for the output
-        mock_output = StuffSpec(concept=image_concept, multiplicity=None)
-        mock_pipe.output = mock_output
-
-        # Render the output with JSON format
-        result = render_output(mock_pipe, output_format=ConceptRepresentationFormat.JSON)
+        result = render_output(image_output_pipe, output_format=ConceptRepresentationFormat.JSON)
 
         # Should be valid JSON
         parsed = json.loads(result)
@@ -126,21 +78,9 @@ class TestRenderOutputJsonFormat:
 class TestRenderOutputSchemaFormat:
     """Tests for render_output with SCHEMA format."""
 
-    def test_schema_format_returns_json_schema(self, mocker: MockerFixture) -> None:
+    def test_schema_format_returns_json_schema(self, image_output_pipe: MagicMock) -> None:
         """Schema format should return a JSON schema definition."""
-        # Create a mock pipe with Image output
-        mock_pipe = mocker.MagicMock(spec=PipeAbstract)
-        mock_pipe.type = "PipeLLM"
-
-        # Create a real Concept for Image
-        image_concept = _make_image_concept()
-
-        # Create a StuffSpec for the output
-        mock_output = StuffSpec(concept=image_concept, multiplicity=None)
-        mock_pipe.output = mock_output
-
-        # Render the output with Schema format
-        result = render_output(mock_pipe, output_format=ConceptRepresentationFormat.SCHEMA)
+        result = render_output(image_output_pipe, output_format=ConceptRepresentationFormat.SCHEMA)
 
         # Should be valid JSON
         parsed = json.loads(result)

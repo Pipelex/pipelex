@@ -49,63 +49,6 @@ class TestPipeComposeStuffContentSubclasses:
         """Path to the test library for these tests."""
         return [Path("tests/integration/pipelex/pipes/operator/pipe_compose_structured")]
 
-    async def test_compose_image_content_single(
-        self,
-        job_metadata: JobMetadata,
-        pipe_run_mode: PipeRunMode,
-        load_test_library: Callable[[list[Path]], None],
-        test_library_path: list[Path],
-    ):
-        """Test composing a StructuredContent with a single ImageContent field."""
-        load_test_library(test_library_path)
-
-        cover_image = ImageContent(
-            url=URLs.jpg_example_1,
-            caption="Cover photo",
-            mime_type="image/jpeg",
-        )
-        cover_stuff = StuffFactory.make_stuff(
-            concept=get_native_concept(NativeConceptCode.IMAGE),
-            content=cover_image,
-            name="cover",
-        )
-
-        working_memory = WorkingMemory()
-        working_memory.add_new_stuff(name="cover", stuff=cover_stuff)
-
-        pipe_compose_blueprint = PipeComposeBlueprint.model_validate(
-            {
-                "description": "Compose image gallery with single image",
-                "inputs": {"cover": "Image"},
-                "construct": StuffContentSubclassCases.IMAGE_GALLERY_SINGLE_CONSTRUCT,
-                "output": "compose_structured_test.ImageGallery",
-            }
-        )
-
-        pipe = PipeFactory[PipeCompose].make_from_blueprint(
-            domain_code="compose_structured_test",
-            pipe_code="compose_image_single",
-            blueprint=pipe_compose_blueprint,
-        )
-
-        pipe_job = PipeJobFactory.make_pipe_job(
-            pipe=pipe,
-            job_metadata=job_metadata,
-            working_memory=working_memory,
-            pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=pipe_run_mode),
-        )
-        pipe_output = await get_pipe_router().run(pipe_job=pipe_job)
-
-        main_stuff = pipe_output.main_stuff
-        assert main_stuff is not None
-        assert type(main_stuff.content).__name__ == "ImageGallery"
-
-        gallery = main_stuff.content
-        assert gallery.gallery_name == "Simple Gallery"  # type: ignore[attr-defined]
-        assert isinstance(gallery.cover_image, ImageContent)  # type: ignore[attr-defined]
-        assert gallery.cover_image.url == URLs.jpg_example_1  # type: ignore[attr-defined]
-        assert gallery.cover_image.caption == "Cover photo"  # type: ignore[attr-defined]
-
     async def test_compose_image_content_multiple(
         self,
         job_metadata: JobMetadata,
@@ -119,6 +62,7 @@ class TestPipeComposeStuffContentSubclasses:
         cover_image = ImageContent(
             url=URLs.jpg_example_1,
             caption="Cover photo",
+            mime_type="image/jpeg",
         )
         featured_image = ImageContent(
             url=URLs.png_example_1,
@@ -173,6 +117,7 @@ class TestPipeComposeStuffContentSubclasses:
         gallery = main_stuff.content
         assert gallery.gallery_name == "Nature Gallery"  # type: ignore[attr-defined]
         assert gallery.cover_image.url == URLs.jpg_example_1  # type: ignore[attr-defined]
+        assert gallery.cover_image.caption == "Cover photo"  # type: ignore[attr-defined]
         assert gallery.featured_image.url == URLs.png_example_1  # type: ignore[attr-defined]
         assert gallery.featured_image.source_prompt == "A beautiful landscape"  # type: ignore[attr-defined]
 

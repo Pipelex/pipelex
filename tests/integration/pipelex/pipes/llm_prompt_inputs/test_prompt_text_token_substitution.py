@@ -22,41 +22,6 @@ from tests.cases import ImageTestCases
 class TestPromptTextTokenSubstitution:
     """Tests for [Image N] token substitution in prompt text."""
 
-    async def test_direct_image_replaced_with_token(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that direct Image input is replaced with [Image 1] token."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        pipe_llm_blueprint = PipeLLMBlueprint(
-            description="Test token substitution",
-            inputs={"image": "Image"},
-            output="Text",
-            prompt="Describe this image: $image",
-        )
-
-        pipe_llm = PipeFactory[PipeLLM].make_from_blueprint(
-            domain_code="test_pipes",
-            pipe_code="test_token_sub",
-            blueprint=pipe_llm_blueprint,
-        )
-
-        image_url = ImageTestCases.IMAGE_FILE_PATH_PNG_1
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(
-            stuff=StuffFactory.make_stuff(
-                concept=get_native_concept(NativeConceptCode.IMAGE),
-                content=ImageContent(url=image_url),
-                name="image",
-            ),
-        )
-
-        llm_prompt = await pipe_llm.llm_prompt_spec.make_llm_prompt(
-            templating_style=resolve_templating_style(authored=pipe_llm.templating_style),
-            output_concept_ref="Text",
-            context_provider=working_memory,
-        )
-
-        assert llm_prompt.user_text is not None
-        assert "[Image 1]" in llm_prompt.user_text
-
     async def test_direct_image_url_not_in_text(self, load_test_library: Callable[[list[Path]], None]) -> None:
         """Test that image URL does not appear in prompt text."""
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
@@ -92,43 +57,6 @@ class TestPromptTextTokenSubstitution:
         assert llm_prompt.user_text is not None
         assert image_url not in llm_prompt.user_text
         assert "ai_lympics" not in llm_prompt.user_text
-
-    async def test_direct_list_items_replaced_with_tokens(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that Image[] items are replaced with [Image N] tokens."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        pipe_llm_blueprint = PipeLLMBlueprint(
-            description="Test list tokens",
-            inputs={"images": "Image[]"},
-            output="Text",
-            prompt="Analyze: $images",
-        )
-
-        pipe_llm = PipeFactory[PipeLLM].make_from_blueprint(
-            domain_code="test_pipes",
-            pipe_code="test_list_tokens",
-            blueprint=pipe_llm_blueprint,
-        )
-
-        image_urls = [ImageTestCases.IMAGE_FILE_PATH_PNG_1, ImageTestCases.IMAGE_FILE_PATH_JPG_1]
-        image_list = ListContent[ImageContent](items=[ImageContent(url=url) for url in image_urls])
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(
-            stuff=StuffFactory.make_stuff(
-                concept=get_native_concept(NativeConceptCode.IMAGE),
-                content=image_list,
-                name="images",
-            ),
-        )
-
-        llm_prompt = await pipe_llm.llm_prompt_spec.make_llm_prompt(
-            templating_style=resolve_templating_style(authored=pipe_llm.templating_style),
-            output_concept_ref="Text",
-            context_provider=working_memory,
-        )
-
-        assert llm_prompt.user_text is not None
-        assert "[Image 1]" in llm_prompt.user_text
-        assert "[Image 2]" in llm_prompt.user_text
 
     async def test_multiple_lists_numbered_globally(self, load_test_library: Callable[[list[Path]], None]) -> None:
         """Test that multiple Image[] inputs are numbered globally."""
