@@ -447,8 +447,8 @@ class TestPipeRun:
             await pipe_run.run(pipe_job=mock_job, delivery_assignment=assignment)
 
         mock_router.run.assert_awaited_once()
-        # Delivery should still have been called with FAILED status
-        mock_executor_instance.execute.assert_called_once()
+        # The delivery ran, with the FAILED status, before the error reached the caller
+        mock_executor_instance.execute.assert_awaited_once()
         call_kwargs = mock_executor_instance.execute.call_args.kwargs
         assert call_kwargs["status"] == "FAILED"
         assert call_kwargs["pipe_output"] is None
