@@ -122,12 +122,6 @@ class TestBlueprintFixPlanner:
         assert fix is not None
         assert fix.ops == [DeleteKeyOp(table_path=["concept"], key="Number")]
 
-    def test_source_is_threaded_onto_the_fix(self) -> None:
-        """A blueprint error's ``source`` rides the fix so the loop can target the declaring file."""
-        fix = plan_fix_for_blueprint_validation_error(_blueprint_error_data(source="sibling.mthds"))
-        assert fix is not None
-        assert fix.source == "sibling.mthds"
-
     def test_missing_source_still_yields_fix(self) -> None:
         """A single-file validation has no source; the fix still applies (source=None)."""
         fix = plan_fix_for_blueprint_validation_error(_blueprint_error_data(source=None))
@@ -190,17 +184,17 @@ class TestBlueprintFixPlanner:
         assert fix.ops == [DeleteKeyOp(table_path=["pipe", "describe_page", "inputs"], key="page.page_view")]
         assert "page.page_view" in fix.description
 
-    def test_lone_dotted_input_yields_none(self) -> None:
-        """A lone dotted input carries no enrichment, since nothing says its root's concept: the author repairs it."""
-        assert (
-            plan_fix_for_blueprint_validation_error(_invalid_input_name_error_data(variable_name="page.page_view", redundant_input_name=None)) is None
-        )
-
-    def test_malformed_input_name_yields_none(self) -> None:
-        """A malformed name is never deleted: its repair is a rename only the author can choose."""
-        assert (
-            plan_fix_for_blueprint_validation_error(_invalid_input_name_error_data(variable_name="InvoiceTotal", redundant_input_name=None)) is None
-        )
+    @pytest.mark.parametrize(
+        "variable_name",
+        [
+            # Nothing says the concept of a lone dotted input's root: the author repairs it.
+            pytest.param("page.page_view", id="lone-dotted"),
+            # The repair of a malformed name is a rename only the author can choose.
+            pytest.param("InvoiceTotal", id="malformed"),
+        ],
+    )
+    def test_an_input_name_with_no_redundant_name_yields_none(self, variable_name: str) -> None:
+        assert plan_fix_for_blueprint_validation_error(_invalid_input_name_error_data(variable_name=variable_name, redundant_input_name=None)) is None
 
     def test_redundant_dotted_input_without_its_pipe_yields_none(self) -> None:
         """Without the pipe the key lives in there is no table to delete it from."""

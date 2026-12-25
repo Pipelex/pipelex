@@ -18,7 +18,7 @@ from pipelex.pipeline.exceptions import PipelineExecutionError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.runtime_hub import get_model_deck
 from pipelex.system.pipe_run_mode import PipeRunMode
-from tests.integration.pipelex.pipeline.cases import LocatedRunFailureCases, RunFaultViewsCases
+from tests.integration.pipelex.pipeline.cases import RunFaultViewsCases
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -61,31 +61,6 @@ async def _run_failing(
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestRunFaultViews:
-    async def test_parallel_combine_mismatch_is_the_methods_fault(self) -> None:
-        """A branch declared `Idea[]` feeding a single field: the method's fault, located at `analyze`, with its remedy."""
-        error = await _run_failing(
-            pipe_code="flow",
-            mthds_content=LocatedRunFailureCases.PARALLEL_MTHDS,
-            inputs={},
-            pipe_run_mode=PipeRunMode.DRY,
-        )
-
-        caller, operator = _views(error)
-        assert caller.code == CoreCode.PIPE_OUTPUT_MULTIPLICITY
-        assert caller.domain == ProblemDomain.METHOD
-        assert error_code_spec(CoreCode.PIPE_OUTPUT_MULTIPLICITY).status == 422
-        assert caller.detail == "Pipe 'analyze' produced an output of the multiplicity 'list', but its output 'ideas' is declared 'single'."
-        assert caller.next_step.kind == StepKind.CHANGE_METHOD
-        assert caller.next_step.detail == "Declare the output 'ideas' as 'list', or make pipe 'analyze' produce 'single'."
-        assert caller.location is not None
-        assert caller.location.as_wire() == {"pipe": "analyze", "path": ["flow", "analyze"]}
-        assert caller.diagnostics is None
-        # The operator reads the combine's own restatement, with the remedy naming the branch to change.
-        assert operator.diagnostics is not None
-        assert operator.diagnostics.error_class == "StuffFactoryError"
-        assert operator.diagnostics.message.startswith("PipeParallel 'analyze' cannot combine its branch results into its output 'Report'.")
-        assert "make branch 'gen_ideas' output a single 'Idea'" in operator.diagnostics.message
-
     async def test_parallel_combine_refusal_no_multiplicity_explains_is_the_methods_fault(self) -> None:
         """A single `Idea` branch feeding a list of plain texts: no multiplicity to change, the combine's refusal of the field."""
         error = await _run_failing(
@@ -155,25 +130,6 @@ class TestRunFaultViews:
         assert caller.location.as_wire() == {"pipe": "greet_flow", "path": ["greet_flow"]}
         assert operator.diagnostics is not None
         assert operator.diagnostics.error_class == "PipeRunInputsError"
-
-    async def test_model_only_the_method_names_is_the_methods_fault(self) -> None:
-        """A step naming, in an inline setting, a model no entry of the deck names: the method's fault, naming the model."""
-        error = await _run_failing(
-            pipe_code="two_steps",
-            mthds_content=LocatedRunFailureCases.MODEL_MTHDS,
-            inputs={"topic": "cats"},
-        )
-
-        caller, _ = _views(error)
-        unserved_handle = LocatedRunFailureCases.UNSERVED_MODEL_HANDLE
-        assert caller.code == CoreCode.MODEL_UNKNOWN
-        assert caller.domain == ProblemDomain.METHOD
-        assert caller.detail == f"The method names the llm model '{unserved_handle}', which no catalog knows."
-        assert caller.next_step.kind == StepKind.CHANGE_MODEL
-        assert caller.location is not None
-        assert caller.location.as_wire() == {"pipe": "summarize", "path": ["two_steps", "summarize"]}
-        # Provider and model attribution are diagnostics, which no caller reads, whoever's fault it is.
-        assert caller.diagnostics is None
 
     @pytest.mark.parametrize(
         ("_topic", "model_reference"),

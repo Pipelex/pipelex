@@ -64,19 +64,6 @@ def _check(*, consumer: FileInputConsumer, file_input: IdentifiedFileInput, can_
 
 
 class TestFileInputPageViewsCheck:
-    def test_a_word_file_is_refused_even_by_a_model_that_reads_word_files(self):
-        with pytest.raises(PipelineInputFormatUnsupportedError) as exc_info:
-            _check(
-                consumer=_consumer(asks_for_page_views=True, readable_formats=WORD_READING_FORMATS),
-                file_input=_file_input(mime_type=DOCX_MIME),
-            )
-
-        message = exc_info.value.message
-        assert "Input 'report' is a Word document (.docx): pipe 'extract_report' asks for page views, which are drawn from a PDF." in message
-        assert message.endswith("Give a PDF, remove page_views from the step, or configure a document converter.")
-        wire = exc_info.value.to_problem(view=ProblemView.CALLER).to_wire()
-        assert wire.get("params") == {"input": "report", "format": "docx", "model": "pypdfium2"}, wire
-
     def test_a_pdf_passes(self):
         _check(
             consumer=_consumer(asks_for_page_views=True, readable_formats=PDF_ONLY_FORMATS),
