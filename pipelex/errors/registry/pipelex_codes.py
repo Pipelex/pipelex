@@ -2091,13 +2091,13 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         detail="Finding the inputs the pipes of the method need would take more than {budget} steps, the most this runtime takes for one method.",
         actor_step="change_method",
         actor_step_detail=(
-            "Make fewer pipes call back into the same loop, or split the method, so that finding the inputs its pipes need takes at most {budget} "
-            "steps, then run it again."
+            "Make the method's loops of pipes shorter, or have fewer pipes call back into them, so that finding the inputs its pipes need takes at "
+            "most {budget} steps, then run it again."
         ),
         other_step="contact_owner",
         other_step_detail=(
-            "Ask the method's owner to make fewer of its pipes call one another back, or to split the method, so that finding the inputs its pipes "
-            "need takes at most {budget} steps."
+            "Ask the method's owner to make its loops of pipes shorter, or to have fewer pipes call back into them, so that finding the inputs its "
+            "pipes need takes at most {budget} steps."
         ),
     ),
     PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED: PipelexErrorEntry(

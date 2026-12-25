@@ -120,7 +120,7 @@ class PipeParallel(PipeController):
         if memo.memory_writes is not None:
             return dict(memo.memory_writes)
         memo.count_steps(nb_steps=len(self.parallel_sub_pipes))
-        branch_taints = self.analyze_branch_taint(visited_pipes={*memo.stopping_keys, self.visit_key}).branch_taints
+        branch_taints = self._analyze_branch_taint(visited_pipes={*memo.stopping_keys, self.visit_key}, memo=memo).branch_taints
         branch_writes: dict[str, MemoryWrite] = {}
         for branch in self.parallel_sub_pipes:
             if not branch.output_name:
@@ -334,7 +334,7 @@ class PipeParallel(PipeController):
         super().walk_for_runs()
         self.analyze_branch_taint()
 
-    def analyze_branch_taint(self, *, visited_pipes: set[str] | None = None) -> ParallelTaintAnalysis:
+    def analyze_branch_taint(self) -> ParallelTaintAnalysis:
         """Static taint over the branches (D6): which branch results are maybe-absent.
 
         Within the parallel's frame, the maybe-absent slots are exactly its own `?`-declared
@@ -344,10 +344,16 @@ class PipeParallel(PipeController):
         parallel), when its pipe declares an optional output, or when it asks one value of a
         controller that may give none (`asked_single_output_taint`); a plural branch result is
         never maybe-absent (D4: compaction / empty list).
+        """
+        return self._analyze_branch_taint(visited_pipes=None, memo=None)
+
+    def _analyze_branch_taint(self, *, visited_pipes: set[str] | None, memo: ControllerWalkMemo | None) -> ParallelTaintAnalysis:
+        """The taint walk of the branches (`analyze_branch_taint`).
 
         Args:
             visited_pipes: The recursion guard of the walk this one runs inside, `memory_writes`'s, handed to each branch's
                 needed inputs and to the pipe it asks for one value; `None` for a walk of its own.
+            memo: The memo `memory_writes` derives the walk for, which counts what it reads; `None` for a walk of its own.
         """
         input_taints = optional_input_taints(pipe=self)
         branch_taints: dict[str, SlotTaint] = {}
@@ -357,7 +363,7 @@ class PipeParallel(PipeController):
             branch_pipe = get_optional_pipe(pipe_code=sub_pipe.pipe_code)
             if branch_pipe is None:
                 continue
-            trigger_scan = scan_taint_triggers(branch_pipe, slot_taints=input_taints, visited_pipes=visited_pipes)
+            trigger_scan = scan_taint_triggers(branch_pipe, slot_taints=input_taints, visited_pipes=visited_pipes, memo=memo)
             for asserting_name in trigger_scan.asserting_force_names:
                 force_consumptions.append(
                     ForceConsumptionInfo(
@@ -409,6 +415,7 @@ class PipeParallel(PipeController):
                     slot_taints=input_taints,
                     output_slot_name=sub_pipe.output_name,
                     visited_pipes=visited_pipes or {self.visit_key},
+                    memo=memo,
                 )
                 if asked_taint is not None:
                     branch_taints[sub_pipe.output_name] = asked_taint

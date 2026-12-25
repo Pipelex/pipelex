@@ -142,8 +142,8 @@ class NeededInputsWalkBudgetError(PipeControllerError):
     A controller's needed inputs are found by walking the pipes it calls, each walked once for each set of pipes its walk
     stops at (`pipelex.pipe_controllers.controller_walk_memo`). Pipes that call each other back in many ways are walked for a
     number of such sets that multiplies with each of them, so the walks count their steps against
-    `[interpreter.method_limits] max_needed_inputs_walk_steps` and refuse the method past it. The count depends on the method
-    alone, and all the walks of one loaded library share it, so a method is refused when its library is validated, before
+    `[interpreter.method_limits] max_needed_inputs_walk_steps` and refuse the method past it. The count never depends on a run's
+    inputs, and all the walks of one loaded library share it, so a method is refused when its library is validated, before
     any run. A run whose libraries were loaded without a validation, such as a worker's, holds the same bound. It is the
     runtime's limit, so the refusal carries `pipelex.deployment.needed_inputs_walk_budget_exceeded`.
 
@@ -157,7 +157,8 @@ class NeededInputsWalkBudgetError(PipeControllerError):
         self.budget = budget
         super().__init__(
             f"Finding the inputs the pipes of this method need would take more than {budget:,} steps, the most this runtime takes for one "
-            "method. Pipes calling each other back in many ways multiply the steps: have fewer pipes call back into the same loop."
+            "method. A loop of pipes multiplies the steps by its length and by the pipes calling back into it: make the loop shorter, or have "
+            "fewer pipes call back into it."
         )
 
     @override

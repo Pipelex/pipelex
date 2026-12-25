@@ -11,6 +11,7 @@ of the memory, so they store nothing beyond their result.
 the absence-taint pass is in `pipelex.pipe_controllers.absence_taint`.
 """
 
+from collections.abc import Iterable
 from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict
@@ -87,6 +88,36 @@ class MemoryWrite(BaseModel):
     is_always_written: bool = True
 
 
+def distinct_stored_specs(*, stored_specs: Iterable[StoredSpec]) -> tuple[StoredSpec, ...]:
+    """The stored values given, each once, in the order they first come.
+
+    Conditions choosing between the same pipes list what those pipes store once per way of reaching them, so what a name
+    may hold is listed once however many ways lead to each value.
+    """
+    # A spec is not hashable, so values are looked for among those stored by the same pipe under a concept of the same name.
+    kept_by_name: dict[tuple[str, str], list[StoredSpec]] = {}
+    distinct_specs: list[StoredSpec] = []
+    for stored_spec in stored_specs:
+        kept_specs = kept_by_name.setdefault((stored_spec.stored_by, stored_spec.stuff_spec.concept.concept_ref), [])
+        if stored_spec not in kept_specs:
+            kept_specs.append(stored_spec)
+            distinct_specs.append(stored_spec)
+    return tuple(distinct_specs)
+
+
+def size_of_writes(*, writes: dict[str, MemoryWrite]) -> int:
+    """How many entries what a pipe stores is made of: each name, each value it may hold when they disagree, and each step of
+    the way an absence took to it. That is what a walk carries from the pipe to its caller, and counts.
+    """
+    size = len(writes)
+    for memory_write in writes.values():
+        if memory_write.disagreement is not None:
+            size += len(memory_write.disagreement.stored_specs)
+        if memory_write.absence is not None:
+            size += len(memory_write.absence.chain)
+    return size
+
+
 def possible_values(
     *, stored_by: str, stuff_spec: StuffSpec | None, disagreement: SpecDisagreement | None, is_stored_by_pipe_step: bool
 ) -> tuple[StoredSpec, ...] | None:
@@ -150,7 +181,8 @@ def _alternatives_disagreement(*, labeled_writes: list[tuple[str, MemoryWrite]])
     """Why the alternatives storing a name leave it untyped, when it is seen before the run: the specs they store disagree, or
     one of them stores the name with a disagreement of its own. The disagreement lists every value an alternative may leave,
     those its own disagreement lists included, so that a step reading the name is checked against each. An alternative nothing
-    could type, a pipe that does not resolve having stored the name, lists none. `None` when the values listed agree.
+    could type, a pipe that does not resolve having stored the name, lists none. A value several alternatives lead to is
+    listed once (`distinct_stored_specs`). `None` when the values listed agree.
     """
     stored_specs: list[StoredSpec] = []
     for label, name_write in labeled_writes:
@@ -161,7 +193,7 @@ def _alternatives_disagreement(*, labeled_writes: list[tuple[str, MemoryWrite]])
             stored_specs.extend(alternative_values)
     first_spec = stored_specs[0].stuff_spec if stored_specs else None
     if any(not is_same_value_spec(first_spec=first_spec, second_spec=stored_spec.stuff_spec) for stored_spec in stored_specs):
-        return SpecDisagreement(stored_specs=tuple(stored_specs))
+        return SpecDisagreement(stored_specs=distinct_stored_specs(stored_specs=stored_specs))
     return None
 
 

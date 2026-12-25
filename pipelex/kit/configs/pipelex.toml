@@ -350,7 +350,7 @@ max_expected_shape_fields = 1000
 # as by a run's setup.
 max_file_input_walk_visits = 10000
 # The most steps taken to find the inputs a method's pipes need, all its pipes together; a method past it, which takes
-# a loop whose pipes call each other back in many ways, is refused when it loads.
+# a very long loop or one whose pipes call each other back in many ways, is refused when it loads.
 max_needed_inputs_walk_steps = 200000
 # The most nodes one description of shapes holds, such as a method's input form descriptors, counting a concept at every
 # place it is held; past it, every further concept is described as unknown.

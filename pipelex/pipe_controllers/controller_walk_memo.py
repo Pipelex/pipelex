@@ -21,13 +21,19 @@ pipes its own walk stops at, with itself, rather than every pipe the walk is ins
 and the steps it takes, then follow from the controller and those pipes alone, whichever walk came first.
 
 Pipes that call each other in many ways can still be walked from many different sets of stopping pipes, so the walks count
-their steps (`LibraryWalks`): one for each pipe they look at, and one for each name they carry from it. All the walks made
-in one state of the libraries share one count, so a method's validation, which walks from every pipe, has one budget
-however many pipes the method holds. Past `[interpreter.method_limits] max_needed_inputs_walk_steps`, the method is refused
-(`NeededInputsWalkBudgetError`). The count of a method's validation depends on the method alone, never on the order its
-pipes are walked in. What a memo already holds is read without a step, and a validation works out everything a run
-reads (`PipeController.walk_for_runs`), so a run of a validated method takes none. A run whose libraries were loaded without
-being validated, such as a worker's, fills the memos itself, with a count of its own that cannot pass the validation's.
+their steps (`LibraryWalks`): one for each pipe they look at, and one for each name they carry from it, with one more for
+each value the name may hold when those values disagree and for each pipe an absence went through to reach it. Names and
+calls that are only looked up, to find which inputs may be absent or which pipes a walk stops at, count for a fraction of a
+step (`_LOOKUPS_PER_STEP`). All the walks made in one state of the libraries share one count, so a method's validation,
+which walks from every pipe, has one budget however many pipes the method holds. Past `[interpreter.method_limits]
+max_needed_inputs_walk_steps`, the method is refused (`NeededInputsWalkBudgetError`). The count never depends on the order
+the pipes of a method are walked in. What a memo already holds is read without a step, and a validation works out
+everything a run reads (`PipeController.walk_for_runs`), so a run of a validated method takes none. A run whose libraries
+were loaded without being validated, such as a worker's, fills the memos itself, with a count of its own.
+
+A condition whose outcomes need one name under different specs keeps the need of whichever outcome it reads last, in the
+order of a set, which may differ from one process to the next. What such a condition needs, and so the steps of the walks
+reading it, may then differ a little between two processes.
 
 The memo rests on one assumption: a pipe is never changed in place after it is built, and a changed pipe enters a library
 as a new pipe, which replaces the library's state token.
@@ -54,6 +60,10 @@ from pipelex.pipe_controllers.exceptions import NeededInputsWalkBudgetError
 from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 
+# How many lookups count as one step. A lookup only reads a name or a call already at hand, where a step reads a pipe's answer
+# and carries it on, which takes tens of times as long.
+_LOOKUPS_PER_STEP = 10
+
 
 class LibraryWalks:
     """What the walks made in one state of the libraries share: the loops of the pipes, and the count of their steps."""
@@ -61,6 +71,8 @@ class LibraryWalks:
     def __init__(self, *, max_steps: int) -> None:
         self.max_steps = max_steps
         self.step_count = 0
+        # The lookups made since the last ones that counted as a step.
+        self._pending_lookup_count = 0
         # By `visit_key`, the loop each pipe reached so far is on, None for a pipe on none.
         self._loops_by_key: dict[str, PipeLoop | None] = {}
 
@@ -73,6 +85,15 @@ class LibraryWalks:
         self.step_count += nb_steps
         if self.step_count > self.max_steps:
             raise NeededInputsWalkBudgetError(budget=self.max_steps)
+
+    def count_lookups(self, *, nb_lookups: int) -> None:
+        """Count lookups made by a walk, several of which make one step.
+
+        Raises:
+            NeededInputsWalkBudgetError: The walks of this state of the libraries passed the budget.
+        """
+        nb_steps, self._pending_lookup_count = divmod(self._pending_lookup_count + nb_lookups, _LOOKUPS_PER_STEP)
+        self.count_steps(nb_steps=nb_steps)
 
     def loop_of(self, *, pipe: PipeAbstract) -> PipeLoop | None:
         """The loop `pipe` is on, None when it is on none. Each pipe and each of its references is looked at once for all the walks."""
@@ -151,6 +172,14 @@ class ControllerWalkMemo(BaseModel):
         """
         self.walks.count_steps(nb_steps=nb_steps)
 
+    def count_lookups(self, *, nb_lookups: int) -> None:
+        """Count lookups of the walk deriving something for this memo, as `count_steps` counts its steps.
+
+        Raises:
+            NeededInputsWalkBudgetError: The walks of this state of the libraries passed their budget.
+        """
+        self.walks.count_lookups(nb_lookups=nb_lookups)
+
     def is_valid_for(self, *, owner: object, library_state: tuple[int, int]) -> bool:
         return self.owner is owner and self.library_state == library_state
 
@@ -197,9 +226,10 @@ def walk_stopping_keys(*, pipe: PipeAbstract, loop: PipeLoop, visited_pipes: fro
     reached_keys: set[str] = {pipe.visit_key}
     stopping_keys: set[str] = set()
     pending_keys: list[str] = [pipe.visit_key]
+    nb_calls_followed = 0
     while pending_keys:
         callee_keys = loop[pending_keys.pop()]
-        walks.count_steps(nb_steps=len(callee_keys))
+        nb_calls_followed += len(callee_keys)
         for callee_key in callee_keys:
             if callee_key in reached_keys:
                 continue
@@ -208,6 +238,7 @@ def walk_stopping_keys(*, pipe: PipeAbstract, loop: PipeLoop, visited_pipes: fro
                 stopping_keys.add(callee_key)
             else:
                 pending_keys.append(callee_key)
+    walks.count_lookups(nb_lookups=nb_calls_followed)
     return frozenset(stopping_keys)
 
 

@@ -133,3 +133,90 @@ def wide_outline(*, nb_levels: int, nb_pipes_per_level: int, nb_steps: int) -> s
     ]
     levels += [_compose(code=f"level_{nb_levels}_{position}") for position in range(nb_pipes_per_level)]
     return HEADER + "".join(levels)
+
+
+def disagreeing_outline(*, depth: int) -> str:
+    """Two conditions per level, each choosing between the two pipes of the level below, down to two sequences storing `kept`
+    under different concepts.
+    """
+    conditions = [
+        _condition(code=f"side_{side}_{index}", outcomes=[f"side_{other_side}_{index + 1}" for other_side in range(2)])
+        for index in range(depth)
+        for side in range(2)
+    ]
+    keepers = [_sequence(code=f"side_{side}_{depth}", steps={"kept": f"write_{side}", "written": "write_0"}) for side in range(2)]
+    remark = '\n[concept.Remark]\ndescription = "A remark"\nrefines = "Text"\n'
+    writers = [_compose(code="write_0"), _compose(code="write_1").replace('output = "Text"', 'output = "Remark"')]
+    return HEADER + remark + "".join([*conditions, *keepers, *writers])
+
+
+def one_note_outline(*, depth: int) -> str:
+    """Sequences each asking the level below for one note, twice: the second time with the first answer, which may be absent."""
+    levels = [
+        f"""
+[pipe.level_{index}]
+type = "PipeSequence"
+description = "Asks for one note, then for the notes about it"
+inputs = {{ note = "Text?" }}
+output = "Text[]"
+steps = [{{ pipe = "level_{index + 1}", result = "note", nb_output = 1 }}, {{ pipe = "level_{index + 1}", result = "notes" }}]
+"""
+        for index in range(depth)
+    ]
+    last_level = f"""
+[pipe.level_{depth}]
+type = "PipeSequence"
+description = "Lists the notes"
+inputs = {{ note = "Text?" }}
+output = "Text[]"
+steps = [{{ pipe = "list_notes", result = "notes" }}]
+
+[pipe.list_notes]
+type = "PipeLLM"
+description = "Lists the notes"
+inputs = {{ note = "Text" }}
+output = "Text[]"
+prompt = "$note"
+"""
+    return HEADER + "".join(levels) + last_level
+
+
+def optional_inputs_outline(*, depth: int, nb_inputs: int) -> str:
+    """Sequences each asking the level below for one value, and passing on the same optional inputs."""
+    names = [f"note_{index}" for index in range(nb_inputs)]
+    inputs = ", ".join(f'{name} = "Text?"' for name in names)
+    levels = [
+        f"""
+[pipe.level_{index}]
+type = "PipeSequence"
+description = "Asks for one value"
+inputs = {{ {inputs} }}
+output = "Anything"
+steps = [{{ pipe = "level_{index + 1}", result = "only", nb_output = 1 }}]
+"""
+        for index in range(depth)
+    ]
+    last_level = f"""
+[pipe.level_{depth}]
+type = "PipeCompose"
+description = "Writes out the notes it is given"
+inputs = {{ {inputs} }}
+output = "Text"
+template = "{"".join(f"{{% if {name} %}}{{{{ {name} }}}}{{% endif %}}" for name in names)}"
+"""
+    return HEADER + "".join(levels) + last_level
+
+
+def one_note_parallel(*, depth: int) -> str:
+    """A parallel keeping its results to itself, each of its branches asking the note outline for one note."""
+    branches = ", ".join(f'{{ pipe = "level_0", result = "{result}", nb_output = 1 }}' for result in ("first", "second"))
+    parallel = f"""
+[pipe.ask_twice]
+type = "PipeParallel"
+description = "Asks for a note twice at once"
+inputs = {{ note = "Text?" }}
+output = "Composite"
+add_each_output = false
+branches = [{branches}]
+"""
+    return one_note_outline(depth=depth) + parallel

@@ -18,11 +18,11 @@ description: "Finding the inputs a method's pipes need would take more steps tha
 
 ## What it means
 
-When a method loads, each sequence, parallel and condition is checked against the inputs the pipes it calls need, which this runtime finds by walking those pipes. What a pipe needs is worked out once wherever it is called from, but inside a loop of pipes it depends on which pipes of the loop the walk came through, so a loop whose pipes call one another in many ways is walked again for each way in. Every walk made for one method, whichever pipe it starts from, counts its steps against one budget: one for each pipe it looks at and one for each input or stored name it carries from it. The count depends on the method alone, so a validation reports a method past the budget as its invalid verdict, and a run of it is refused before it starts. The method is valid MTHDS, but this runtime refuses to load it. A method of ordinary size takes far fewer steps, loops included.
+When a method loads, each sequence, parallel and condition is checked against the inputs the pipes it calls need, which this runtime finds by walking those pipes. What a pipe needs is worked out once wherever it is called from, but inside a loop of pipes it depends on which pipes of the loop the walk came through, so a loop is walked again for each of its pipes, and once more for each way in when its pipes call one another in many ways. Every walk made for one method, whichever pipe it starts from, counts its steps against one budget, mostly one for each pipe it looks at and one for each input or stored name it carries from it. The count does not depend on what a run is given, so a validation reports a method past the budget as its invalid verdict, and a run of it is refused before it starts. The method is valid MTHDS, but this runtime refuses to load it. A method of ordinary size takes far fewer steps, loops included.
 
 ## What to do
 
-Have fewer pipes of a loop call one another, such as one condition choosing the pipe that starts the loop over, rather than several each calling back into it. On your own runtime, the budget is `max_needed_inputs_walk_steps` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.
+Have fewer pipes of a loop call one another, such as one condition choosing the pipe that starts the loop over, rather than several each calling back into it, and keep the loop short: a loop of a hundred pipes or more can pass the budget by its length alone. On your own runtime, the budget is `max_needed_inputs_walk_steps` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.
 
 ## Next steps
 
@@ -30,8 +30,8 @@ A problem carries the [step](https://mthds.ai/latest/spec/protocol/#next-steps) 
 
 | Reader | Kind | Detail |
 |---|---|---|
-| The domain's actor | `change_method` | Make fewer pipes call back into the same loop, or split the method, so that finding the inputs its pipes need takes at most `{budget}` steps, then run it again. |
-| Any other reader | `contact_owner` | Ask the method's owner to make fewer of its pipes call one another back, or to split the method, so that finding the inputs its pipes need takes at most `{budget}` steps. |
+| The domain's actor | `change_method` | Make the method's loops of pipes shorter, or have fewer pipes call back into them, so that finding the inputs its pipes need takes at most `{budget}` steps, then run it again. |
+| Any other reader | `contact_owner` | Ask the method's owner to make its loops of pipes shorter, or to have fewer pipes call back into them, so that finding the inputs its pipes need takes at most `{budget}` steps. |
 
 ## Detail
 

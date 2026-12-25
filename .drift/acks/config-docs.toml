@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:8d7b0e5b92d29395034c736ded83d242c49dd4678f298c3e80999636ecab92aa"
+digest = "sha256:97471311bac0757f4bcbd61fcff4873d8a77afc8191447238972c45b47e32eaa"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-25T15:34:16Z"
-rationale = "clean-pass: [interpreter.method_limits] gained max_needed_inputs_walk_steps, documented with its neighbours in docs/configuration/config-technical/library-config.md; no migration is needed since the key is additive with a packaged default."
+reviewed_at = "2026-12-25T16:32:07Z"
+rationale = "real-catch: library-config.md said a loop never takes more than a few hundred steps, and now says what a long loop takes"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "clean-pass: [interpreter.method_limits] gained max_needed_inputs_wa
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:e3b9e67c613ce035715141f4db36ce895ecb8d7c"
+"pipelex/pipelex.toml" = "blob:23c9b86d36ebbd571e7559ad57972c08f98e30a7"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"

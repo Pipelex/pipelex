@@ -20,6 +20,10 @@ from tests.integration.pipelex.pipes.controller.outline_methods import (
     MakeOutline,
     condition_outline,
     conditions_only_outline,
+    disagreeing_outline,
+    one_note_outline,
+    one_note_parallel,
+    optional_inputs_outline,
     parallel_outline,
     round_table,
     sequence_outline,
@@ -202,6 +206,58 @@ class TestNeededInputsWalkBudget:
         assert len(pipes) > 300
         assert set(pipes[0].needed_inputs().root) == {"note"}
         assert _step_count() * 10 < get_config().interpreter.method_limits.max_needed_inputs_walk_steps
+
+    def test_a_long_loop_loads(self, load_empty_library: Callable[[], str]) -> None:
+        """A loop whose every pipe calls only the next one takes a small part of the budget, however long it is within reason."""
+        pipes = _load(library_id=load_empty_library(), mthds_content=single_sequence_outline(depth=40, has_loop=True))
+
+        assert set(pipes[0].needed_inputs().root) == {"note"}
+        assert _step_count() * 5 < get_config().interpreter.method_limits.max_needed_inputs_walk_steps
+
+    def test_a_method_passing_many_optional_inputs_along_loads(self, load_empty_library: Callable[[], str]) -> None:
+        """Each sequence is asked whether it still gives a value without each of its inputs, which reads the inputs of the next one."""
+        depth, nb_inputs = 5, 100
+        mthds_content = optional_inputs_outline(depth=depth, nb_inputs=nb_inputs)
+        pipes = {pipe.code: pipe for pipe in _load(library_id=load_empty_library(), mthds_content=mthds_content)}
+
+        assert len(pipes["level_0"].needed_inputs().root) == nb_inputs
+        # Reading the next sequence's inputs once for each input counts for a tenth of a step each, a small part of the budget.
+        assert depth * nb_inputs * nb_inputs / 10 < _step_count() < get_config().interpreter.method_limits.max_needed_inputs_walk_steps / 10
+
+    def test_what_a_name_may_hold_is_listed_once_however_many_ways_lead_to_it(self, load_empty_library: Callable[[], str]) -> None:
+        """Conditions sharing their outcomes over many levels list each value the last pipes store, and load in a few steps."""
+        depth = 40
+        pipes = {pipe.code: pipe for pipe in _load(library_id=load_empty_library(), mthds_content=disagreeing_outline(depth=depth))}
+
+        kept = pipes["side_0_0"].memory_writes()["kept"]
+        assert kept.stuff_spec is None
+        assert kept.disagreement is not None
+        assert sorted((stored_spec.stored_by, stored_spec.stuff_spec.concept.code) for stored_spec in kept.disagreement.stored_specs) == [
+            (f"outcome 'side_{side}_{depth}' of pipe 'side_{caller}_{depth - 1}'", concept_code)
+            for side, concept_code in enumerate(("Text", "Remark"))
+            for caller in range(2)
+        ]
+        assert _step_count() < 100 * depth
+
+    def test_the_way_an_absence_took_names_each_pipe_once(self, load_empty_library: Callable[[], str]) -> None:
+        """Sequences asking the level below for one value twice tell how the absence reached them once, over any number of levels."""
+        depth = 40
+        pipes = {pipe.code: pipe for pipe in _load(library_id=load_empty_library(), mthds_content=one_note_outline(depth=depth))}
+
+        absence = pipes["level_0"].single_output_absence(absent_input_name="note", visited_pipes=set())
+        assert absence is not None
+        assert absence.chain
+        assert len(absence.chain) == len(set(absence.chain))
+        assert _step_count() < 100 * depth
+
+    def test_a_run_of_a_parallel_keeping_its_results_takes_no_step(self, load_empty_library: Callable[[], str]) -> None:
+        """A run asks such a parallel which of its branches may give nothing, which the load worked out though nothing stores them."""
+        pipes = {pipe.code: pipe for pipe in _load(library_id=load_empty_library(), mthds_content=one_note_parallel(depth=4))}
+        nb_steps = _step_count()
+
+        _ask_everything(pipes=[pipes["ask_twice"]])
+
+        assert _step_count() == nb_steps
 
     @pytest.mark.parametrize("make_outline", [single_sequence_outline, sequence_outline])
     def test_a_long_chain_of_sequences_loads(self, load_empty_library: Callable[[], str], make_outline: MakeOutline) -> None:

@@ -47,7 +47,14 @@ from pipelex.pipe_controllers.binding.binding_step import BindingStep
 from pipelex.pipe_controllers.binding.exceptions import BindingPathUnresolvedError
 from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo
 from pipelex.pipe_controllers.sub_pipe import SubPipe
-from pipelex.pipe_machinery.memory_writes import MemoryWrite, SpecDisagreement, is_same_value_spec, possible_values
+from pipelex.pipe_machinery.memory_writes import (
+    MemoryWrite,
+    SpecDisagreement,
+    distinct_stored_specs,
+    is_same_value_spec,
+    possible_values,
+    size_of_writes,
+)
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.validation_error_types import PipeValidationErrorType
 
@@ -245,7 +252,7 @@ def slot_after_write(*, prior_slot: FlowSlot | None, memory_write: MemoryWrite, 
     if prior_values is None or written_values is None:
         disagreement = prior_slot.disagreement or memory_write.disagreement
     else:
-        disagreement = SpecDisagreement(stored_specs=prior_values + written_values)
+        disagreement = SpecDisagreement(stored_specs=distinct_stored_specs(stored_specs=prior_values + written_values))
     return FlowSlot(stuff_spec=None, disagreement=disagreement, producer_step_index=step_index)
 
 
@@ -324,16 +331,17 @@ def build_sequence_typed_flow(
                 slots[step.output_name] = FlowSlot(stuff_spec=None, producer_step_index=step_index)
             continue
         step_writes = step_memory_writes(step=step, step_pipe=step_pipe, visited_pipes=visited_pipes)
-        memo.count_steps(nb_steps=1 + len(step_writes))
+        memo.count_steps(nb_steps=1 + size_of_writes(writes=step_writes))
         memory_writes_by_pipe_step[step_index] = step_writes
         step_label = f"step {authored_step_number(steps=steps, step_index=step_index)} (pipe '{step_pipe.code}')"
         for written_name, memory_write in step_writes.items():
             written_names.add(written_name)
             if memory_write.is_always_written:
                 always_written_names.add(written_name)
-            slots[written_name] = slot_after_write(
-                prior_slot=slots.get(written_name), memory_write=memory_write, step_index=step_index, step_label=step_label
-            )
+            prior_slot = slots.get(written_name)
+            if prior_slot is not None and prior_slot.disagreement is not None:
+                memo.count_steps(nb_steps=len(prior_slot.disagreement.stored_specs))
+            slots[written_name] = slot_after_write(prior_slot=prior_slot, memory_write=memory_write, step_index=step_index, step_label=step_label)
         if step.output_name:
             written_names.add(step.output_name)
             always_written_names.add(step.output_name)

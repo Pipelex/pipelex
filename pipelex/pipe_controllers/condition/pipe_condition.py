@@ -45,7 +45,14 @@ from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, co
 from pipelex.pipe_controllers.one_item_list import OneItemListWrap, drop_request_already_met
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.returned_multiplicity import is_request_comparable, refuse_unhonoured_request
-from pipelex.pipe_machinery.memory_writes import AlternativeWrites, MemoryWrite, SlotTaint, merge_alternative_writes, write_after_lift
+from pipelex.pipe_machinery.memory_writes import (
+    AlternativeWrites,
+    MemoryWrite,
+    SlotTaint,
+    merge_alternative_writes,
+    size_of_writes,
+    write_after_lift,
+)
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_machinery.template_guard_lint import lint_authored_template
 from pipelex.pipe_run.pipe_job_factory import PipeJobFactory
@@ -213,9 +220,9 @@ class PipeCondition(PipeController):
             if outcome_pipe is None:
                 continue
             writes = outcome_pipe.memory_writes(visited_pipes=visited_pipes_with_current)
-            memo.count_steps(nb_steps=1 + len(writes))
+            memo.count_steps(nb_steps=1 + size_of_writes(writes=writes))
             if writes and input_taints:
-                trigger_scan = scan_taint_triggers(outcome_pipe, slot_taints=input_taints, visited_pipes=visited_pipes_with_current)
+                trigger_scan = scan_taint_triggers(outcome_pipe, slot_taints=input_taints, visited_pipes=visited_pipes_with_current, memo=memo)
                 writes = self._writes_after_outcome_lift(outcome_pipe=outcome_pipe, writes=writes, trigger_scan=trigger_scan)
             outcome_writes.append(AlternativeWrites(label=f"outcome '{outcome_pipe.code}' of pipe '{self.code}'", writes=writes))
         if self._continue_reachable:
@@ -236,14 +243,16 @@ class PipeCondition(PipeController):
             return memo.single_output_absences[absent_input_name]
         memo.count_steps(nb_steps=len(self.pipe_dependencies()))
         absence = self._first_outcome_absence(
-            input_taints=absent_input_taints(pipe=self, absent_input_name=absent_input_name), visited_pipes={*memo.stopping_keys, self.visit_key}
+            input_taints=absent_input_taints(pipe=self, absent_input_name=absent_input_name),
+            visited_pipes={*memo.stopping_keys, self.visit_key},
+            memo=memo,
         )
         memo.single_output_absences[absent_input_name] = absence
         return absence
 
-    def _first_outcome_absence(self, *, input_taints: dict[str, SlotTaint], visited_pipes: set[str]) -> SlotTaint | None:
+    def _first_outcome_absence(self, *, input_taints: dict[str, SlotTaint], visited_pipes: set[str], memo: ControllerWalkMemo) -> SlotTaint | None:
         """The absence of the first outcome, in the order of the outcome pipe codes, that may give nothing when asked for one value."""
-        for outcome_pipe, trigger_scan in self._outcome_trigger_scans(input_taints=input_taints, visited_pipes=visited_pipes):
+        for outcome_pipe, trigger_scan in self._outcome_trigger_scans(input_taints=input_taints, visited_pipes=visited_pipes, memo=memo):
             trigger_taint = trigger_scan.trigger_taint
             if trigger_taint is not None:
                 return SlotTaint(
@@ -252,7 +261,12 @@ class PipeCondition(PipeController):
                     chain=(*trigger_taint.chain, f"pipe '{outcome_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"),
                 )
             absence = asked_single_output_taint(
-                called_pipe=outcome_pipe, is_one_value_asked=True, slot_taints=input_taints, output_slot_name=None, visited_pipes=visited_pipes
+                called_pipe=outcome_pipe,
+                is_one_value_asked=True,
+                slot_taints=input_taints,
+                output_slot_name=None,
+                visited_pipes=visited_pipes,
+                memo=memo,
             )
             if absence is not None:
                 return absence
@@ -320,14 +334,15 @@ class PipeCondition(PipeController):
         return ConditionTaintAnalysis(liftable_steps=tuple(liftable_steps), force_consumptions=tuple(force_consumptions))
 
     def _outcome_trigger_scans(
-        self, *, input_taints: dict[str, SlotTaint], visited_pipes: set[str] | None
+        self, *, input_taints: dict[str, SlotTaint], visited_pipes: set[str] | None, memo: ControllerWalkMemo | None = None
     ) -> list[tuple[PipeAbstract, TaintTriggerScan]]:
         """How each outcome pipe that resolves consumes the inputs that may be absent, in the order of the outcome pipe codes."""
         trigger_scans: list[tuple[PipeAbstract, TaintTriggerScan]] = []
         for outcome_pipe_code in sorted(self.pipe_dependencies()):
             outcome_pipe = get_optional_pipe(pipe_code=outcome_pipe_code)
             if outcome_pipe is not None:
-                trigger_scans.append((outcome_pipe, scan_taint_triggers(outcome_pipe, slot_taints=input_taints, visited_pipes=visited_pipes)))
+                trigger_scan = scan_taint_triggers(outcome_pipe, slot_taints=input_taints, visited_pipes=visited_pipes, memo=memo)
+                trigger_scans.append((outcome_pipe, trigger_scan))
         return trigger_scans
 
     @override

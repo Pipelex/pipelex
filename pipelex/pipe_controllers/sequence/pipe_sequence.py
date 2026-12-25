@@ -178,7 +178,10 @@ class PipeSequence(PipeController):
         typed_flow = self._build_typed_flow(visited_pipes=visited_pipes)
         memo.count_steps(nb_steps=len(self.sequential_sub_pipes))
         taint_analysis = self._analyze_taint(
-            visited_pipes={*memo.stopping_keys, self.visit_key}, typed_flow=typed_flow, input_taints=optional_input_taints(pipe=self)
+            visited_pipes={*memo.stopping_keys, self.visit_key},
+            typed_flow=typed_flow,
+            input_taints=optional_input_taints(pipe=self),
+            memo=memo,
         )
         written = {
             name: MemoryWrite(
@@ -206,6 +209,7 @@ class PipeSequence(PipeController):
             typed_flow=self._build_typed_flow(visited_pipes=visited_pipes),
             input_taints=absent_input_taints(pipe=self, absent_input_name=absent_input_name),
             is_asked_for_one_value=True,
+            memo=memo,
         ).output_taint
         memo.single_output_absences[absent_input_name] = absence
         return absence
@@ -908,6 +912,7 @@ class PipeSequence(PipeController):
         typed_flow: SequenceTypedFlow | None,
         input_taints: dict[str, SlotTaint],
         is_asked_for_one_value: bool = False,
+        memo: SequenceFlowMemo | None = None,
     ) -> SequenceTaintAnalysis:
         """The taint walk, over a typed flow already built when `typed_flow` is given, whose per-step stores it then reads
         instead of computing them again.
@@ -919,7 +924,8 @@ class PipeSequence(PipeController):
 
         `input_taints` are the inputs the walk takes to be maybe absent: every optional one when the sequence is validated. When a
         caller asks the sequence for one value (`is_asked_for_one_value`), the last step is asked for it, unless it has a request of
-        its own or batches.
+        its own or batches. `memo` is the memo the walk derives something for, which counts what it reads, `None` for the walk a
+        validation makes of the sequence itself.
         """
         slot_taints = dict(input_taints)
 
@@ -956,7 +962,7 @@ class PipeSequence(PipeController):
             if visited_pipes is not None and not slot_taints:
                 trigger_scan = TaintTriggerScan(trigger_names=(), trigger_taint=None)
             else:
-                trigger_scan = scan_taint_triggers(sub_pipe, slot_taints=slot_taints, visited_pipes=visited_pipes)
+                trigger_scan = scan_taint_triggers(sub_pipe, slot_taints=slot_taints, visited_pipes=visited_pipes, memo=memo)
             for asserting_name in trigger_scan.asserting_force_names:
                 force_consumptions.append(
                     ForceConsumptionInfo(within_pipe_ref=self.pipe_ref, pipe_ref=sub_pipe.pipe_ref, variable_name=asserting_name, is_asserting=True)
@@ -1012,6 +1018,7 @@ class PipeSequence(PipeController):
                         slot_taints=slot_taints,
                         output_slot_name=output_slot_name,
                         visited_pipes=writes_visited_pipes,
+                        memo=memo,
                     )
 
             # What the step stores besides its result: a nested sequence's steps, a condition's outcome, or an
