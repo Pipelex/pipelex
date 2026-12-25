@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **`[runtime.markdown_conversion] max_characters`** sets about how many characters of Markdown the runtime converts to HTML at once outside a template render, 500,000 by default, the `Markdown` values of one output taken together. A table cell counts as four characters, and every 128 characters of the HTML count as one.
+
+### Changed
+
+- **`[runtime.doc_gen_limits] max_markdown_characters` counts what a document's Markdown prints**: every 128 characters of what the Markdown converts into now count as one character, and a cell of a Markdown table as four instead of one, so a document reaches the limit somewhat earlier than before. The refusal's `limit` is now that number of characters. The Markdown an engine converts to HTML with the contract's `markdown_as_html` is held to the same limit, for the whole document, and raises `MarkdownFormattingBudgetError` past it.
+
+### Fixed
+
+- **A run's Markdown output is formatted as HTML within a limit, and always delivered**: past `[runtime.markdown_conversion] max_characters`, `main_stuff.html` and the HTML tab of `main_stuff_viewer.html` now show the Markdown as plain text, with a line saying so, and `main_stuff.json` and `main_stuff.md` are written as usual. `pipelex run` and `pipelex-agent run` do the same, and `rendered_html()` on such a value in Python code raises `MarkdownTooLargeError`, as `input.too_large`.
+- **The built-in PDF engine bounds what a document's Markdown prints, not only its length**: a document past the limit is refused as `input.too_large` before it is built.
+
 ## [v0.146.1] - 2026-12-23
 
 ### Changed

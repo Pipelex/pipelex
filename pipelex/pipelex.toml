@@ -100,7 +100,8 @@ max_embedded_images_pixels = 2_000_000_000
 # in several places counting each time. The built-in PDF engine refuses an image of more than max_image_pixels pixels,
 # and a document whose images hold more than max_document_image_pixels in all, before decoding them, and scales an
 # image whose longer side passes max_image_side_pixels down to it. It converts about max_markdown_characters characters
-# of Markdown for one document, each cell of a Markdown table counted as one. The reads of one print's images, such as
+# of Markdown for one document, each cell of a Markdown table counted as four and each 128 characters the Markdown
+# converts into counted as one, and so does an engine that prints from HTML. The reads of one print's images, such as
 # images fetched over https, must end within print_reads_timeout_seconds.
 [runtime.doc_gen_limits]
 max_layout_cells = 50_000
@@ -110,6 +111,13 @@ max_document_image_pixels = 200_000_000
 max_image_side_pixels = 3000
 max_markdown_characters = 1_000_000
 print_reads_timeout_seconds = 300
+
+# How much Markdown is converted to HTML at once outside a template render: about max_characters characters, the
+# Markdown values of one run's output taken together, each cell of a Markdown table counted as four and each 128
+# characters of HTML counted as one. A run's output past it is delivered in full, its HTML showing the Markdown as plain
+# text instead of formatting it; a Markdown value converted in Python code is refused as input.too_large.
+[runtime.markdown_conversion]
+max_characters = 500_000
 
 ####################################################################################################
 # Log config

@@ -21,6 +21,7 @@ from pipelex.core.pipes.pipe_io_artifacts import INPUT_FORM_FILE_NAME, OUTPUT_FO
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.core.qualified_ref_exceptions import QualifiedRefError
 from pipelex.core.stuffs.exceptions import StoredValueNotLoadedError
+from pipelex.core.stuffs.output_html import render_output_html
 from pipelex.core.stuffs.stored_value_output import (
     holds_stored_values,
     load_stored_values_of_output,
@@ -631,10 +632,16 @@ class DeliveryExecutor:
         await self._try_add_rendered_file(
             files=files, filename="main_stuff.md", render=content.rendered_markdown_async(), content_type="text/markdown"
         )
-        await self._try_add_rendered_file(files=files, filename="main_stuff.html", render=content.rendered_html_async(), content_type="text/html")
+        await self._try_add_rendered_file(
+            files=files, filename="main_stuff.html", render=self._render_main_stuff_html(content=content), content_type="text/html"
+        )
         await self._try_add_rendered_file(
             files=files, filename="main_stuff_viewer.html", render=render_stuff_viewer(main_stuff), content_type="text/html"
         )
+
+    @classmethod
+    async def _render_main_stuff_html(cls, *, content: StuffContent) -> str:
+        return (await render_output_html(content=content)).html
 
     async def _generate_graph_files(
         self,

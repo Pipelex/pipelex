@@ -18,6 +18,7 @@ from pipelex.tools.audio_conversion.audio_conversion_config import AudioConversi
 from pipelex.tools.aws.aws_config import AwsConfig
 from pipelex.tools.document_conversion.document_conversion_config import DocumentConversionConfig
 from pipelex.tools.log.log_config import LogConfig
+from pipelex.tools.markdown.markdown_conversion_config import MarkdownConversionConfig
 from pipelex.tools.network.network_config import NetworkConfig
 from pipelex.tools.pdf.pdf_reading_config import PdfReadingConfig
 from pipelex.tools.secrets.secrets_config import SecretsProviderConfig
@@ -316,7 +317,7 @@ class RuntimeConfig(ConfigModel):
     The machinery present at execution time whatever is loaded, per
     ``docs/contribute/hub-layering.md``: storage, secrets, logging, cloud credentials,
     error tracking, reporting, tracing, observation, outbound network posture, document and audio conversion, spreadsheet and PDF reading limits,
-    the limits a document is laid out and printed under,
+    the limits a document is laid out and printed under, the Markdown converted to HTML at once,
     and the plugin system's own denylist.
     """
 
@@ -328,6 +329,7 @@ class RuntimeConfig(ConfigModel):
     table_reading: TableReadingConfig
     pdf_reading: PdfReadingConfig
     doc_gen_limits: DocGenLimitsConfig
+    markdown_conversion: MarkdownConversionConfig
     log: LogConfig
     error_tracking: ErrorTrackingConfig
     aws: AwsConfig

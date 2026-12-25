@@ -18,8 +18,8 @@ decoding it, and scales one whose longer side passes the limit down to it, a til
 a bounded size. It counts the bytes decoding and scaling an image take, from the bytes a pixel of its mode takes, and
 holds them from one budget for the process while it decodes, so the images of prints running at once wait their turn
 rather than add up (`IMAGE_DECODE_MEMORY`); an image taking more than the budget decodes alone, and one taking more
-than twice the budget is refused. And it parses each Markdown text once, charged to one budget for the render
-(`charged_parse`), as the other engines' conversion is.
+than twice the budget is refused. And it parses each Markdown text once, under one allowance for the render
+(`MarkdownAllowance`), which counts what the texts print as well as what they hold.
 
 A value is written as text, and a column found numeric, by the contract's rules (`layout_display.py`), which every
 engine shares, so a document reads the same whichever engine printed it.
@@ -101,8 +101,8 @@ from pipelex.providers.reportlab.pdf_elements import (
     text_cell,
 )
 from pipelex.reporting.reporting_protocol import ReportingProtocol
-from pipelex.tools.jinja2.jinja2_render_budget import MARKDOWN_UNITS_PER_CHARACTER, RenderBudget, RenderBudgetExceededError
-from pipelex.tools.markdown.markdown_parser import charged_parse, html_length_bound, markdown_syntax_tree
+from pipelex.tools.markdown.exceptions import MarkdownTooLargeError
+from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, markdown_syntax_tree
 
 PAGE_WIDTH, PAGE_HEIGHT = A4
 LEFT_MARGIN = RIGHT_MARGIN = 18 * mm
@@ -512,15 +512,13 @@ class _ImageScaling(NamedTuple):
 class _ParsedMarkdown:
     """The Markdown texts of one render, each parsed once before the build, and kept for both build passes.
 
-    The texts are parsed through `charged_parse`, as the other engines' conversion is (`format_markdown`), charged to
-    one budget for the whole render, for every character and every table cell before a text is parsed and for what its
-    tokens make after: about `max_markdown_characters` characters of Markdown in all (`[runtime.doc_gen_limits]`), each
-    cell of a table counted as a character.
+    The texts are parsed under one `MarkdownAllowance` for the whole render, charged for every character and every table
+    cell before a text is parsed, and for what its tokens make before it is built: about `max_markdown_characters`
+    characters of Markdown in all (`[runtime.doc_gen_limits]`).
     """
 
     def __init__(self, *, limits: DocGenLimitsConfig):
-        self._max_characters = limits.max_markdown_characters
-        self._budget = RenderBudget(total=MARKDOWN_UNITS_PER_CHARACTER * limits.max_markdown_characters)
+        self._allowance = MarkdownAllowance(max_characters=limits.max_markdown_characters, setting="[runtime.doc_gen_limits] max_markdown_characters")
         self._trees: dict[str, SyntaxTreeNode] = {}
 
     def preload(self, *, layout: LayoutDocument) -> None:
@@ -532,16 +530,14 @@ class _ParsedMarkdown:
         tree = self._trees.get(markdown_text)
         if tree is None:
             try:
-                parsed = charged_parse(
-                    markdown_text=markdown_text, budget=self._budget, operation=_MARKDOWN_CONVERSION, output_bound=html_length_bound
-                )
-            except RenderBudgetExceededError as exc:
+                parsed = self._allowance.parse(markdown_text=markdown_text, operation=_MARKDOWN_CONVERSION)
+            except MarkdownTooLargeError as exc:
                 msg = (
                     f"The PDF engine cannot print a Markdown text of {len(markdown_text):,} characters: with the document's other "
-                    f"Markdown, its text and its tables come to more than the about {self._max_characters:,} characters of Markdown "
-                    "a document may print ([runtime.doc_gen_limits])."
+                    f"Markdown, its text, its tables and what they print come to more than the about "
+                    f"{self._allowance.max_characters:,} characters of Markdown a document may print ([runtime.doc_gen_limits])."
                 )
-                raise MarkdownFormattingBudgetError(msg).with_params(limit=self._budget.total) from exc
+                raise MarkdownFormattingBudgetError(msg).with_params(limit=self._allowance.max_characters) from exc
             tree = markdown_syntax_tree(tokens=parsed.tokens)
             self._trees[markdown_text] = tree
         return tree

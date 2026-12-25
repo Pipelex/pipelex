@@ -1728,6 +1728,20 @@
       "default": "console",
       "open_node": false
     },
+    "runtime.markdown_conversion": {
+      "value_type": "table",
+      "required": true,
+      "open_node": false
+    },
+    "runtime.markdown_conversion.max_characters": {
+      "value_type": "int",
+      "required": true,
+      "default": 500000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
     "runtime.network": {
       "value_type": "table",
       "required": true,
