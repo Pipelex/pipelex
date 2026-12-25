@@ -11,7 +11,7 @@ commands never send, queue or print the notice.
 
 import time
 from collections.abc import Callable, Sequence
-from typing import Any, NamedTuple, Protocol, TypeVar, cast, runtime_checkable
+from typing import Any, NamedTuple, Protocol, TypeVar, runtime_checkable
 
 import click
 
@@ -107,10 +107,9 @@ def _format_feeds_errors(*, param: click.Parameter | None) -> bool:
     """
     if param is None:
         return False
-    param_type: click.ParamType = param.type
-    if not isinstance(param_type, click.Choice):
+    if not isinstance(param.type, click.Choice):
         return False
-    choices = cast("click.Choice[Any]", param_type).choices
+    choices = param.type.choices
     return frozenset(str(choice) for choice in choices) == _ERROR_FORMATS
 
 

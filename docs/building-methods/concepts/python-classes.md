@@ -245,6 +245,22 @@ sku: str = Field(max_length=8, pattern=r"^[A-Z]+$", description="Stock keeping u
 
 That metadata is not merely enforced at runtime — it is carried onto the [input-form descriptor](../../under-the-hood/input-form-descriptor.md), so a form renderer sees the bound. A pydantic default counts the same way: `in_stock: bool = Field(default=True, ...)` is reported as a field that is *not* required, carrying `True` as its default. Requiring a field and giving it a default are contradictory in both worlds — inline, the pair is rejected outright; on a class, a field with a default is simply not required.
 
+### Excluded fields stay out of every description
+
+A field marked `Field(exclude=True)` is never serialized, and Pipelex leaves it out of everything that describes the class to a caller: the input and output forms, the JSON Schemas of the pipe contracts and of the run graph, the inputs template and the output rendering.
+
+```python
+class Ticket(StructuredContent):
+    """A support ticket."""
+
+    subject: str = Field(description="What the ticket is about")
+    routing_key: str = Field(default="general", exclude=True, description="Set by our own code")
+```
+
+The class still validates and holds the field, so a caller may send it, and it takes its default otherwise. Give it a default when the concept is a method input: an excluded field that is required cannot be filled in from a form, and a run that leaves it out is refused.
+
+Do not exclude the field a discriminated union tells its variants apart by. Pydantic reads that field from the value it is given and never from its default, so a value without it is refused, and a serialized value, which leaves it out, cannot be read back. A union declared without `discriminator=` has no such need.
+
 ## Recommendations
 
 ### The Recommended Workflow

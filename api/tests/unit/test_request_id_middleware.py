@@ -5,7 +5,7 @@ import re
 import time
 
 import pytest
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from pipelex import log
 from pipelex.system.job_metadata import is_valid_request_id
@@ -38,6 +38,11 @@ async def probe(request: Request) -> dict[str, str | None]:
 async def emits_a_log_line() -> dict[str, str]:
     log.warning(_ROUTE_LOG_MESSAGE)
     return {"status": "logged"}
+
+
+@_router.get("/boom")
+async def boom() -> None:
+    raise HTTPException(status_code=400, detail="deliberate")
 
 
 def _build_client() -> TestClient:
@@ -148,3 +153,8 @@ class TestRequestIdMiddleware:
         time.sleep(0.002)
         second = generate_request_id()
         assert first < second
+
+    def test_header_present_on_handled_error_response(self):
+        response = _build_client().get("/boom")
+        assert response.status_code == 400
+        assert _ULID_RE.match(response.headers[REQUEST_ID_HEADER]) is not None

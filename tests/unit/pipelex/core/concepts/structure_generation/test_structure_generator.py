@@ -369,6 +369,83 @@ class PersonWithDefaults(StructuredContent):
         assert cast("type[StructuredContent]", generated_class).model_fields["path"].default == default_value
         assert cast("type[StructuredContent]", generated_class)().model_dump()["path"] == default_value
 
+    def test_nested_list_types(self):
+        """Test nested list types with different item types."""
+        structure_blueprint = {
+            "text_list": ConceptStructureBlueprint(
+                description="List of text items",
+                type=ConceptStructureBlueprintFieldType.LIST,
+                item_type="text",
+                required=False,
+            ),
+            "number_list": ConceptStructureBlueprint(
+                description="List of numbers",
+                type=ConceptStructureBlueprintFieldType.LIST,
+                item_type="number",
+                required=True,
+            ),
+            "integer_list": ConceptStructureBlueprint(
+                description="List of integers",
+                type=ConceptStructureBlueprintFieldType.LIST,
+                item_type="integer",
+                required=False,
+            ),
+        }
+
+        generated_class = StructureGenerator().generate_from_structure_blueprint(class_name="ListTypesModel", structure_blueprint=structure_blueprint)
+
+        expected_code = '''\
+class ListTypesModel(StructuredContent):
+    """Generated ListTypesModel class"""
+
+    text_list: list[str] | None = Field(default=None, description="List of text items")
+    number_list: list[float] = Field(..., description="List of numbers")
+    integer_list: list[int] | None = Field(default=None, description="List of integers")
+'''
+
+        assert_same_class(generated_class, expected_source=expected_code)
+        assert issubclass(generated_class, StructuredContent)
+
+    def test_nested_dict_types(self):
+        """Test nested dict types with different key/value combinations."""
+        structure_blueprint = {
+            "string_to_string": ConceptStructureBlueprint(
+                description="String to string mapping",
+                type=ConceptStructureBlueprintFieldType.DICT,
+                key_type="text",
+                value_type="text",
+                required=False,
+            ),
+            "string_to_number": ConceptStructureBlueprint(
+                description="String to number mapping",
+                type=ConceptStructureBlueprintFieldType.DICT,
+                key_type="text",
+                value_type="number",
+                required=True,
+            ),
+            "string_to_integer": ConceptStructureBlueprint(
+                description="String to integer mapping",
+                type=ConceptStructureBlueprintFieldType.DICT,
+                key_type="text",
+                value_type="integer",
+                required=False,
+            ),
+        }
+
+        generated_class = StructureGenerator().generate_from_structure_blueprint(class_name="DictTypesModel", structure_blueprint=structure_blueprint)
+
+        expected_code = '''\
+class DictTypesModel(StructuredContent):
+    """Generated DictTypesModel class"""
+
+    string_to_string: dict[str, str] | None = Field(default=None, description="String to string mapping")
+    string_to_number: dict[str, float] = Field(..., description="String to number mapping")
+    string_to_integer: dict[str, int] | None = Field(default=None, description="String to integer mapping")
+'''
+
+        assert_same_class(generated_class, expected_source=expected_code)
+        assert issubclass(generated_class, StructuredContent)
+
     def test_mixed_complexity_structure(self):
         """Test a structure with mixed complexity - simple and complex types together."""
         structure_blueprint = {

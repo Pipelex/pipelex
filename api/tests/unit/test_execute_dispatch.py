@@ -345,6 +345,22 @@ class TestExecuteDispatch:
         assert pipe_output["pipe_io_artifacts"] is None
         assert response.json()["state"] == "COMPLETED"
 
+    def test_pipe_io_artifacts_absent_when_the_run_carried_none(self, mocker: MockerFixture) -> None:
+        """A run that built no artifacts yields a null carrier, not a missing key or a fabricated empty one."""
+        stub = _StubOrchestrator()
+        _register_stub(mocker, mode="direct", stub=stub)
+
+        client = _build_client()
+        response = client.post(
+            "/v1/execute",
+            json={"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": {"text": "hello"}},
+        )
+
+        assert response.status_code == 200, response.text
+        pipe_output = response.json()["pipe_output"]
+        assert pipe_output["pipe_io_artifacts"] is None
+        assert pipe_output["pipe_io_artifacts_error"] is None
+
     def test_per_request_override_honored_when_policy_allows(self, mocker: MockerFixture) -> None:
         """With override ON, a per-request orchestration_mode is resolved and dispatched (symmetric with /start)."""
         _force_config(mocker, mode="direct", allow_override=True)

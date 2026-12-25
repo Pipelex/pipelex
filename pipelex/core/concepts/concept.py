@@ -14,6 +14,7 @@ from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBl
 from pipelex.core.concepts.exceptions import ConceptCodeError, ConceptValueError
 from pipelex.core.concepts.file_format_fields import FileFormatField
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.concepts.published_shape import PublishedJsonSchema
 from pipelex.core.concepts.validation import is_concept_ref_or_code_valid, validate_concept_code
 from pipelex.core.domains.domain import SpecialDomain
 from pipelex.core.domains.exceptions import DomainCodeError
@@ -227,7 +228,7 @@ class Concept(ConceptAbstract):
         output_format: ConceptRepresentationFormat,
         multiplicity: VariableMultiplicity | None = None,
         max_fields: int | None = None,
-        schema_generator: type[GenerateJsonSchema] = GenerateJsonSchema,
+        schema_generator: type[GenerateJsonSchema] = PublishedJsonSchema,
     ) -> tuple[dict[str, Any], set[str]]:
         """Render a representation for this concept.
 
@@ -243,8 +244,8 @@ class Concept(ConceptAbstract):
             max_fields: For the JSON and PYTHON formats, the most fields the example renders before a nested class
                 is named rather than expanded (`ConceptRepresentationGenerator`); `None` expands every nested class.
                 The SCHEMA render ignores it.
-            schema_generator: For the SCHEMA format, pydantic's JSON Schema generator: the default states the
-                content class as the runtime holds it, and `CallerInputJsonSchema` states what a caller sends.
+            schema_generator: For the SCHEMA format, the JSON Schema generator: the default states the content
+                class as the runtime holds it, less its fields marked `exclude=True`, and `CallerInputJsonSchema` states what a caller sends.
                 The JSON and PYTHON formats ignore it.
 
         Returns:

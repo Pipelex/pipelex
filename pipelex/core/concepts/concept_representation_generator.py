@@ -15,6 +15,7 @@ from typing import Any, Union, cast, get_args, get_origin
 from pydantic import BaseModel
 from pydantic.dataclasses import dataclass
 
+from pipelex.core.concepts.published_shape import published_fields
 from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIELDS, StoredValueContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.tools.misc.python_literals import escape_py_string
@@ -214,7 +215,7 @@ class ConceptRepresentationGenerator:
         if issubclass(content_class, StoredValueContent):
             stored_value_field_name = content_class.value_field_name
 
-        for field_name, field_info in content_class.model_fields.items():
+        for field_name, field_info in published_fields(model_class=content_class).items():
             if stored_value_field_name is not None and field_name in STORED_VALUE_REFERENCE_FIELDS:
                 continue
             # Skip optional fields if include_optional is False, but never the value of a stored-value content
@@ -375,7 +376,7 @@ class ConceptRepresentationGenerator:
         self._imports_needed.add(class_name)
 
         fields_dict: dict[str, Any] = {}
-        for field_name, field_info in model_class.model_fields.items():
+        for field_name, field_info in published_fields(model_class=model_class).items():
             field_type = field_info.annotation
             self._fields_rendered += 1
             field_value = self.generate_field_value(field_type, field_name=field_name)

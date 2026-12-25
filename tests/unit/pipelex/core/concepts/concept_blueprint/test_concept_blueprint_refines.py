@@ -19,3 +19,9 @@ class TestConceptBlueprintRefinesValidation:
                     "field1": "A field description",
                 },
             )
+
+    @pytest.mark.parametrize("refines", ["invalid", "native.text", "Not A Concept", ""])
+    def test_refines_that_is_no_concept_reference_is_refused(self, refines: str):
+        """Test that refines must be a concept ref or a concept code."""
+        with pytest.raises(ValidationError, match="must be a valid concept ref"):
+            ConceptBlueprint(description="A concept with invalid refines", refines=refines)
