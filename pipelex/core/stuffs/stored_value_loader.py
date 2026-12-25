@@ -21,9 +21,11 @@ refusal is an input's (`input.file_unreadable`, `input.too_large`), naming the s
 import asyncio
 import re
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
 from functools import partial
-from typing import Final
+from typing import Annotated, Final
+
+from pydantic import Field
+from pydantic.dataclasses import dataclass
 
 from pipelex.config import fetch_max_bytes
 from pipelex.core.stuffs.exceptions import StoredValuesBudgetError, StoredValueUnreadableError
@@ -31,7 +33,7 @@ from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.core.stuffs.stored_value_walker import StoredValueAtPath
 from pipelex.tools.misc.async_utils import gather_bounded
-from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
+from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, StorageProviderAbstract
 from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
 from pipelex.tools.uri.uri_text import count_parsed_url_text, load_text_from_any_uri, load_text_under_limit
 from pipelex.tools.uri.url_text_budget import RunUrlTextTally, scoped_run_url_text_budget
@@ -52,16 +54,16 @@ class StoredValuesBudget:
             one, and an object's keys do not count.
     """
 
-    max_bytes: int
-    max_json_values: int
+    max_bytes: Annotated[int, Field(ge=0)]
+    max_json_values: Annotated[int, Field(ge=0)]
 
 
-@dataclass
 class _BudgetTally:
     """What one call has loaded against its budget."""
 
-    text_bytes: RunUrlTextTally = field(default_factory=RunUrlTextTally)
-    json_values: int = 0
+    def __init__(self) -> None:
+        self.text_bytes = RunUrlTextTally()
+        self.json_values = 0
 
 
 async def load_stored_value(
@@ -260,15 +262,15 @@ async def _read_text_within_budget(
     """The text of one URL, its bytes counted once for each value naming it, read under what the budget has left.
 
     A read reserves the most it may load, so the reads in flight never pass the budget together. One reserving the whole
-    read cap would leave no room for the others, so the size a reference states is tried first, and the read cap only
-    when the text turns out larger than its reference says.
+    read cap would leave no room for the others, so the size the reference of a stored object states is tried first, and the
+    read cap only when the object turns out larger. Any other URL is asked for once, whatever size its reference states.
 
     Raises:
         StoredValuesBudgetError: The text would take the call past `budget.max_bytes`.
     """
     first = values[0]
     read_cap = fetch_max_bytes()
-    stated_size = first.content.size
+    stated_size = first.content.size if url.startswith(PIPELEX_STORAGE_SCHEME) else None
     caps = [stated_size, read_cap] if stated_size is not None and stated_size < read_cap else [read_cap]
     size = 0
     for cap in caps:

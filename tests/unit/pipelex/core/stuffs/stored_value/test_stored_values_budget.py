@@ -3,8 +3,10 @@ import string
 import threading
 from typing import Any
 
+import httpx
 import pytest
 from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
+from pydantic import ValidationError
 from pytest_mock import MockerFixture
 
 from pipelex.core.stuffs.exceptions import StoredValuesBudgetError
@@ -16,6 +18,7 @@ from pipelex.errors.problem import ProblemView
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.uri.exceptions import UriReadRefusedError, UriTextTooLargeError
 from tests.unit.pipelex.core.stuffs.stored_value.cases import FOREIGN_URL, JSON_KEY, JSON_URL, READ_SCOPE, STORED_JSON_OBJ, TEXT_KEY, TEXT_URL
+from tests.unit.pipelex.tools.misc.served_response import served_response
 
 AMPLE = 1_000_000
 STORED_JSON = json.dumps(STORED_JSON_OBJ, ensure_ascii=False)
@@ -100,6 +103,28 @@ class TestStoredValuesBudget:
             # The registry lists no unit for a count of values, so the sentence gives the numbers alone.
             detail = exc_info.value.to_problem(view=ProblemView.CALLER).detail
             assert detail == f"The input 'data_0' reaches {exc_info.value.size}, past the limit of {max_json_values}."
+
+    async def test_a_web_address_is_fetched_once_whatever_size_its_reference_states(self, mocker: MockerFixture):
+        """An address may answer only once, so a reference stating too small a size costs no second request."""
+        nb_requests = 0
+
+        def serve(_request: httpx.Request) -> httpx.Response:
+            nonlocal nb_requests
+            nb_requests += 1
+            return served_response(content=b"0123456789", headers={"Content-Type": "text/plain"})
+
+        mocker.patch("pipelex.tools.misc.file_fetch_utils.SsrfGuardedTransport", return_value=httpx.MockTransport(serve))
+        content = TextContent(url="https://example.com/note.txt", size=4)
+
+        await _load(roots={"note": content}, storage=_storage(), max_bytes=10)
+
+        assert content.require_text() == string.digits
+        assert nb_requests == 1
+
+    @pytest.mark.parametrize("limits", [{"max_bytes": -1, "max_json_values": 1}, {"max_bytes": 1, "max_json_values": -1}])
+    async def test_a_negative_budget_is_refused(self, limits: dict[str, int]):
+        with pytest.raises(ValidationError):
+            StoredValuesBudget(**limits)
 
     async def test_a_json_is_parsed_off_the_event_loop(self, mocker: MockerFixture):
         parsing_threads: list[int] = []
