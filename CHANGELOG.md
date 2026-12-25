@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **The API server takes at most 128 inline `.mthds` files per request on every route that takes them**: `MAX_MTHDS_FILES_PER_REQUEST` now defaults to `MAX_BUNDLE_FILES`, 128 unless it is set, where it defaulted to 16, so `POST /v1/validate` accepts in `mthds_contents` as many files as a run accepts in a `bundle_b64` archive. A deployment that sets `MAX_MTHDS_FILES_PER_REQUEST` keeps its value.
+
+### Fixed
+
+- **`POST /v1/execute` and `POST /v1/start` apply the inline file limits `POST /v1/validate` applies**: `mthds_contents` holds at most `MAX_MTHDS_FILES_PER_REQUEST` files, each of at most `MAX_MTHDS_FILE_KIB` (1 MiB by default), and past either the run is refused with the `422` `request.invalid` naming `mthds_contents` that a validation gives, before any file is parsed. The OpenAPI artifact states the file count on both routes. A deployment whose runs send more sets the two variables, or sends the method in `files`.
+- **The notes on a completed run's missing parts follow the reader's view**: in the caller view of a `POST /v1/execute` response, `pipe_output.graph_assembly_error`, `usage_assembly_error` and `pipe_io_artifacts_error` are now each a sentence naming the missing part and, in general terms, why, and the server's log carries the failure's own message, under `A completed run's result is missing a part`. The operator view still carries the message itself.
+- **`pipe_io_artifacts_error` names a pydantic refusal by its reasons**, as `graph_assembly_error` does, without the values it refused.
+
 ## [v0.146.1] - 2026-12-23
 
 ### Changed
