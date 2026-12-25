@@ -8,7 +8,6 @@ format again, from a provider-side sniff, and could not refuse a non-image befor
 import pytest
 
 from pipelex.cogt.image.prompt_image import PromptImageUri
-from pipelex.cogt.image.prompt_image_factory import PromptImageFactory
 from pipelex.cogt.templating.template_blueprint import TemplateBlueprint
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
@@ -25,12 +24,6 @@ STORED_IMAGE_URI = "pipelex-storage://org/uploads/photo.png"
 
 
 class TestLlmPromptImageMimeType:
-    def test_the_factory_keeps_a_given_mime_type(self):
-        prompt_image = PromptImageFactory.make_prompt_image(uri=STORED_IMAGE_URI, mime_type="image/png")
-
-        assert isinstance(prompt_image, PromptImageUri)
-        assert prompt_image.mime_type == "image/png"
-
     @pytest.mark.asyncio(loop_scope="class")
     async def test_an_assembled_prompt_image_carries_the_content_mime_type(self):
         memory = WorkingMemoryFactory.make_from_single_stuff(

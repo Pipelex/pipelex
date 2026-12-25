@@ -67,13 +67,6 @@ class TestCheck:
         report = run_codegen_check(root=tmp_path)
         assert any(d.path == "models.py" and d.category == DriftCategory.HAND_EDITED for d in report.drifts)
 
-    def test_stale_stamped_file_not_in_lock_is_orphan(self, tmp_path: Path) -> None:
-        self._generate(tmp_path)
-        # Copy a stamped file under a new name: it carries a stamp but the lock does not track it.
-        (tmp_path / "stray.py").write_text((tmp_path / "models.py").read_text(encoding="utf-8"), encoding="utf-8")
-        report = run_codegen_check(root=tmp_path)
-        assert any(d.path == "stray.py" and d.category == DriftCategory.ORPHAN for d in report.drifts)
-
     def test_unstamped_sibling_file_is_ignored(self, tmp_path: Path) -> None:
         self._generate(tmp_path)
         (tmp_path / "hand_written.py").write_text("x = 1\n", encoding="utf-8")  # no stamp -> not our artifact
@@ -101,14 +94,6 @@ class TestCheck:
         report = run_codegen_check(root=tmp_path)
         assert report.is_current
 
-    def test_nested_stamped_orphan_is_detected(self, tmp_path: Path) -> None:
-        self._generate(tmp_path)
-        nested = tmp_path / "sub" / "deep"
-        nested.mkdir(parents=True)
-        (nested / "stray.py").write_text((tmp_path / "models.py").read_text(encoding="utf-8"), encoding="utf-8")
-        report = run_codegen_check(root=tmp_path)
-        assert any(d.path == "sub/deep/stray.py" and d.category == DriftCategory.ORPHAN for d in report.drifts)
-
     def _restamp_without_relocking(self, root: Path, *, filename: str, content: str) -> None:
         """Write a stamped, self-consistent artifact while leaving the lock alone — i.e. a `modified` drift."""
         projection = build_stamped_projection(
@@ -135,10 +120,10 @@ class TestCheck:
         self._restamp_without_relocking(tmp_path, filename="models.py", content="# h\nclass B:\n    pass\n")
         (tmp_path / "types.ts").unlink()
         # Two orphans forming the adversarial pair: component-wise `sub/` precedes `sub.py`, string-wise
-        # `sub.py` precedes `sub/foo.py` because '.' sorts before '/'.
+        # `sub.py` precedes `sub/deep/foo.py` because '.' sorts before '/'.
         stamped = (tmp_path / "models.py").read_text(encoding="utf-8")
-        (tmp_path / "sub").mkdir()
-        (tmp_path / "sub" / "foo.py").write_text(stamped, encoding="utf-8")
+        (tmp_path / "sub" / "deep").mkdir(parents=True)
+        (tmp_path / "sub" / "deep" / "foo.py").write_text(stamped, encoding="utf-8")
         (tmp_path / "sub.py").write_text(stamped, encoding="utf-8")
 
         report = run_codegen_check(root=tmp_path)
@@ -149,5 +134,5 @@ class TestCheck:
             ("models.py", DriftCategory.MODIFIED),
             ("types.ts", DriftCategory.MISSING),
             ("sub.py", DriftCategory.ORPHAN),
-            ("sub/foo.py", DriftCategory.ORPHAN),
+            ("sub/deep/foo.py", DriftCategory.ORPHAN),
         ]

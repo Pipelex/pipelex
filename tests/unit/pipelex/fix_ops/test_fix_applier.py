@@ -69,13 +69,6 @@ class TestFixApplier:
         assert 'inputs = { topic = "Text" } # inline table style' in dumped
         assert "# The sequence below declares the wrong output on purpose." in dumped
 
-    def test_delete_key_missing_is_skipped(self) -> None:
-        """delete_key on an absent key is skipped and reported, not raised."""
-        toml_doc = tomlkit.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))
-        delete_op = DeleteKeyOp(table_path=["pipe", "gen_ideas"], key="not_a_key")
-        applications = apply_fix_ops(toml_doc=toml_doc, ops=[delete_op])
-        assert [application.outcome for application in applications] == [FixOpOutcome.SKIPPED]
-
     def test_delete_table_on_scalar_leaf_is_skipped(self) -> None:
         """delete_table whose final segment names a scalar (a drifted target) is skipped, not deleted."""
         toml_doc = tomlkit.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))

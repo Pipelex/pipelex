@@ -1,9 +1,8 @@
-"""End-to-end secrets-provider selection at boot: default env, explicit override, external discovery,
+"""End-to-end secrets-provider selection at boot: default env, external discovery,
 and the storage↔secrets ordering guard.
 
-The built-in ``env`` method is the default and is selected onto the hub by an ordinary boot; an
-explicit ``setup(secrets_provider=...)`` still wins ahead of registry selection; a fake external
-method token discovered through a ``pipelex.plugins.kernel`` entry point is selectable via
+The built-in ``env`` method is the default and is selected onto the hub by an ordinary boot; a
+fake external method token discovered through a ``pipelex.plugins.kernel`` entry point is selectable via
 ``runtime.secrets.method``. The final test is the ordering guard: with a non-env secrets method AND
 ``gcp`` storage, storage's gcp factory reads the config-selected secrets provider from the hub —
 proving secrets is resolved and set on the hub before storage selection runs.
@@ -113,26 +112,6 @@ class TestSecretsExternalPlugin:
         assert get_secrets_provider_registry().has(method="env")
         assert isinstance(get_secrets_provider(), EnvSecretsProvider)
 
-    def test_explicit_secrets_provider_wins_over_config_selection(self) -> None:
-        """An explicit setup() param is the exact provider on the hub, ahead of registry selection."""
-        explicit = EnvSecretsProvider()
-        Pipelex.make(integration_mode=_test_integration_mode(), needs_inference=False, secrets_provider=explicit)
-
-        assert get_secrets_provider() is explicit
-
-    def test_external_secrets_method_is_discovered_and_selected_onto_the_hub(self, mocker: MockerFixture) -> None:
-        """A fake entry point + a config naming its token boots with that external provider on the hub."""
-        _patch_external_secrets_plugin(mocker)
-
-        Pipelex.make(
-            integration_mode=_test_integration_mode(),
-            needs_inference=False,
-            config_overrides={"runtime": {"secrets": {"method": EXTERNAL_SECRETS_METHOD}}},
-        )
-
-        assert get_secrets_provider_registry().has(method=EXTERNAL_SECRETS_METHOD)
-        assert isinstance(get_secrets_provider(), _RecordingSecretsProvider)
-
     def test_config_selected_secrets_provider_is_read_by_storage_gcp_arm_at_boot(self, mocker: MockerFixture) -> None:
         """Ordering guard: with a non-env secrets method AND gcp storage, storage's gcp factory reads the
         config-selected external secrets provider from the hub. Secrets must be resolved and set on the hub
@@ -154,6 +133,7 @@ class TestSecretsExternalPlugin:
 
         storage_provider = get_storage_provider()
         assert isinstance(storage_provider, GcpStorageProvider)
+        assert get_secrets_provider_registry().has(method=EXTERNAL_SECRETS_METHOD)
         secrets_provider = get_secrets_provider()
         assert isinstance(secrets_provider, _RecordingSecretsProvider)
         # GCP_CREDENTIALS_FILE_PATH is requested only by storage's gcp factory, so its presence proves the

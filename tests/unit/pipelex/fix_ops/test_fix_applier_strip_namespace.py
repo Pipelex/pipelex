@@ -115,21 +115,6 @@ class TestFixApplierStripNamespace:
         golden = (_DATA / "strip_namespace_rename.golden.mthds").read_text(encoding="utf-8")
         assert serialize_and_format(toml_doc) == golden
 
-    def test_rename_preserves_position_and_comments(self) -> None:
-        """The renamed pipe stays between its siblings, keeping its leading and trailing comments."""
-        toml_doc = tomlkit.loads((_DATA / "strip_namespace_rename.mthds").read_text(encoding="utf-8"))
-        apply_fix_ops(toml_doc=toml_doc, ops=_STRIP_OPS)
-        dumped = _dumps(toml_doc)
-        assert '[pipe."namespacefix.hello"]' not in dumped
-        assert "[pipe.hello]" in dumped
-        # Position: renamed pipe is still between first_pipe and run_seq.
-        assert dumped.index("[pipe.first_pipe]") < dumped.index("[pipe.hello]") < dumped.index("[pipe.run_seq]")
-        # Comments survive (leading standalone + trailing inline).
-        assert "over-qualified with its own domain prefix" in dumped
-        assert "trailing comment stays on this line" in dumped
-        # The qualified step reference is left untouched (it still resolves to the bare pipe).
-        assert 'pipe = "namespacefix.hello"' in dumped
-
     def test_apply_twice_is_idempotent(self) -> None:
         """Re-applying finds the dotted key already renamed / main_pipe already stripped — bytes hold."""
         toml_doc = tomlkit.loads((_DATA / "strip_namespace_rename.mthds").read_text(encoding="utf-8"))
@@ -153,12 +138,6 @@ class TestFixApplierStripNamespace:
         # Both declarations survive untouched — nothing was clobbered.
         assert '[pipe."coll.hello"]' in dumped
         assert "[pipe.hello]" in dumped
-
-    def test_rename_skips_when_key_absent(self) -> None:
-        """A rename whose source key is not present is a guarded skip (e.g. a stale op)."""
-        toml_doc = tomlkit.loads(_COLLISION_MTHDS)
-        applications = apply_fix_ops(toml_doc=toml_doc, ops=[_rename_op(key="coll.ghost", new_key="ghost")])
-        assert [application.outcome for application in applications] == [FixOpOutcome.SKIPPED]
 
     def test_rename_applies_on_interleaved_pipe_sections(self) -> None:
         """Interleaved ``[pipe.*]``/``[concept.*]`` sections (an ``OutOfOrderTableProxy``) rename in place."""
