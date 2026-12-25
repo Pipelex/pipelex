@@ -68,9 +68,11 @@ from pipelex_api.openapi_responses import (
     PROBLEM_503_METHOD_FETCH,
     PROBLEM_504_PROVIDER_TIMEOUT,
 )
+from pipelex_api.problem_view import problem_view_of
 from pipelex_api.request_refusals import WHOLE_BODY_FIELD, callback_url_refusal_in, refused_request_error
 from pipelex_api.routes.pipelex.utils import get_current_iso_timestamp
 from pipelex_api.run_extras_binding import bind_run_extras
+from pipelex_api.run_notes import apply_run_notes_view
 from pipelex_api.run_webhooks import (
     caller_webhook_urls,
     ensure_caller_webhooks_signable,
@@ -1157,6 +1159,8 @@ async def execute(request: Request) -> JSONResponse:
     # `TokensUsageRecord` wire shape instead (pipelex owns the shape authority).
     response_dump = response.model_dump(mode="json", serialize_as_any=True, by_alias=True)
     apply_tokens_usage_wire_shape(response_dump, pipe_output=response.pipe_output)
+    # The notes on the parts the run could not build, in the reader's view, as every problem this server answers is.
+    apply_run_notes_view(pipe_output_dump=response_dump["pipe_output"], view=problem_view_of(request), pipeline_run_id=response.pipeline_run_id)
     # Provenance of a `method_ref` run (address, tag, resolved commit SHA, tree digest, the manifest's
     # display name) — attached only when the run was selected by reference, so the classic response
     # stays byte-identical.

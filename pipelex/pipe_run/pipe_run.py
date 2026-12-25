@@ -30,6 +30,7 @@ from pipelex.system.usage_stats.usage_stats_contract import UsageStatsOutcome
 from pipelex.system.usage_stats.usage_stats_runs import RunInferenceTally, tallying_inference_calls
 from pipelex.tools.log.error_fields import ERROR_CODE_FIELD, ERROR_TYPE_FIELD, error_fields
 from pipelex.tools.network.exceptions import SsrfBlockedError
+from pipelex.tools.typing.pydantic_utils import describe_exception_without_input
 from pipelex.tools.uri.url_text_budget import scoped_run_url_text_budget
 
 if TYPE_CHECKING:
@@ -500,4 +501,6 @@ class PipeRun(PipeRunProtocol):
             pipe_output.pipe_io_artifacts = build_pipe_io_artifacts(get_own_pipes())
         except Exception as build_error:  # ruff: ignore[blind-except]
             log.warning("The I/O artifacts of a run could not be built", fields=error_fields(exc=build_error))
-            pipe_output.pipe_io_artifacts_error = f"Failed to build the I/O artifacts for pipeline_run_id={pipeline_run_id}: {build_error}"
+            # The note travels on the run's output: a ValidationError is written by its reasons, never the values it quotes.
+            build_failure = describe_exception_without_input(exc=build_error)
+            pipe_output.pipe_io_artifacts_error = f"Failed to build the I/O artifacts for pipeline_run_id={pipeline_run_id}: {build_failure}"

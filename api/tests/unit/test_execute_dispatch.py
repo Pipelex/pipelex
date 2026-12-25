@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from mthds.protocol.input_form import PipeInputFormDescriptor, TextField
 from mthds.protocol.output_form import PipeOutputFormDescriptor
@@ -47,6 +47,7 @@ from pytest_mock import MockerFixture
 from pipelex_api.api_config import ApiConfig
 from pipelex_api.exception_handlers import register_exception_handlers
 from pipelex_api.middleware import REQUEST_ID_HEADER, RequestIdMiddleware
+from pipelex_api.problem_view import mark_operator_request
 from pipelex_api.routes import router as api_router
 from pipelex_api.routes.pipelex.pipeline import ApiRunner
 from tests.unit._constants import VALID_MTHDS
@@ -175,10 +176,10 @@ def _echo_pipe_io_artifacts() -> PipeIOArtifacts:
     )
 
 
-def _build_client(*, with_request_id_middleware: bool = False) -> TestClient:
+def _build_client(*, with_request_id_middleware: bool = False, is_operator: bool = False) -> TestClient:
     """Wire the real routes; `with_request_id_middleware` wraps the app the way `pipelex_api.main` does."""
     app = FastAPI()
-    app.include_router(api_router, prefix="/v1")
+    app.include_router(api_router, prefix="/v1", dependencies=[Depends(mark_operator_request)] if is_operator else [])
     register_exception_handlers(app)
     return TestClient(RequestIdMiddleware(app) if with_request_id_middleware else app)
 
@@ -325,13 +326,13 @@ class TestExecuteDispatch:
         tell "the build failed" from "no artifacts were requested" is that field arriving non-null
         beside a `null` carrier. This is what actually pins the key through the SPI round-trip:
         asserting it is `null` on a successful run would pass just as well if the route stopped
-        mapping it altogether.
+        mapping it altogether. It is read in the operator view, which carries the note as it was written.
         """
         message = "Failed to build the I/O artifacts for pipeline_run_id=run-1: contract will not render"
         stub = _StubOrchestrator(pipe_io_artifacts_error=message)
         _register_stub(mocker, mode="direct", stub=stub)
 
-        client = _build_client()
+        client = _build_client(is_operator=True)
         response = client.post(
             "/v1/execute",
             json={"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": {"text": "hello"}},
