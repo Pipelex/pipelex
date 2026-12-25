@@ -58,32 +58,19 @@ class TestTomlSyncNestedAccess:
         assert found is False
         assert value is None
 
-    def test_collect_leaf_key_paths_flat_doc(self) -> None:
-        """A flat document yields its top-level keys as leaf paths."""
-        doc = tomlkit.parse('alpha = 1\nbeta = "two"\ngamma = true\n')
-        assert collect_leaf_key_paths(doc) == ["alpha", "beta", "gamma"]
-
-    def test_collect_leaf_key_paths_nested_tables(self) -> None:
-        """Nested [section.sub] tables produce dotted leaf paths."""
-        doc = tomlkit.parse(NESTED_TOML_CONTENT)
-        assert collect_leaf_key_paths(doc) == ["title", "section.key", "section.sub.deep"]
-
-    def test_collect_leaf_key_paths_empty_doc(self) -> None:
-        """An empty document has no leaf paths."""
-        doc = tomlkit.parse("")
-        assert collect_leaf_key_paths(doc) == []
-
-    def test_collect_leaf_key_paths_array_is_single_leaf(self) -> None:
-        """A plain array value is a single leaf, not recursed into."""
-        doc = tomlkit.parse("nums = [1, 2, 3]\n")
-        assert collect_leaf_key_paths(doc) == ["nums"]
-
-    def test_collect_leaf_key_paths_aot_is_single_leaf(self) -> None:
-        """An [[array-of-tables]] is not a dict so the whole array is one leaf (synced wholesale)."""
-        doc = tomlkit.parse('[[servers]]\nname = "one"\n\n[[servers]]\nname = "two"\n')
-        assert collect_leaf_key_paths(doc) == ["servers"]
-
-    def test_collect_leaf_key_paths_inline_table_recurses(self) -> None:
-        """An inline table is a dict subclass so its keys become dotted leaf paths."""
-        doc = tomlkit.parse('inline = {alpha = 1, beta = "two"}\n')
-        assert collect_leaf_key_paths(doc) == ["inline.alpha", "inline.beta"]
+    @pytest.mark.parametrize(
+        ("toml_text", "expected"),
+        [
+            pytest.param('alpha = 1\nbeta = "two"\ngamma = true\n', ["alpha", "beta", "gamma"], id="flat_doc"),
+            pytest.param(NESTED_TOML_CONTENT, ["title", "section.key", "section.sub.deep"], id="nested_tables"),
+            pytest.param("", [], id="empty_doc"),
+            pytest.param("nums = [1, 2, 3]\n", ["nums"], id="array_is_single_leaf"),
+            # An [[array-of-tables]] is not a dict, so the whole array is one leaf, synced wholesale.
+            pytest.param('[[servers]]\nname = "one"\n\n[[servers]]\nname = "two"\n', ["servers"], id="array_of_tables_is_single_leaf"),
+            # An inline table is a dict subclass, so its keys become dotted leaf paths.
+            pytest.param('inline = {alpha = 1, beta = "two"}\n', ["inline.alpha", "inline.beta"], id="inline_table_recurses"),
+        ],
+    )
+    def test_collect_leaf_key_paths(self, toml_text: str, expected: list[str]) -> None:
+        """Every table, at any depth, yields the dotted paths of its leaf keys; any other value is one leaf."""
+        assert collect_leaf_key_paths(tomlkit.parse(toml_text)) == expected

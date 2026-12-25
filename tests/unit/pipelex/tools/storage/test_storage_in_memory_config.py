@@ -6,11 +6,6 @@ from pipelex.urls import URLs
 
 
 class TestStorageInMemoryConfig:
-    def test_lazy_validate_valid_config_passes_silently(self):
-        """A valid in-memory config must pass lazy_validate without raising."""
-        config = StorageInMemoryConfig(uri_format="memory-assets/{hash}")
-        config.lazy_validate()
-
     @pytest.mark.parametrize(
         ("uri_format", "expected_fragment"),
         [

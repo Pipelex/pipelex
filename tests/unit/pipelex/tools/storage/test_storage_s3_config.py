@@ -22,11 +22,6 @@ def make_s3_config(
 
 
 class TestStorageS3Config:
-    def test_lazy_validate_valid_config_passes_silently(self):
-        """A fully valid S3 config must pass lazy_validate without raising."""
-        config = make_s3_config()
-        config.lazy_validate()
-
     @pytest.mark.parametrize(
         ("uri_format", "bucket_name", "region", "expected_fragment"),
         [

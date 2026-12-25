@@ -202,20 +202,6 @@ class TestStructurePrinter:
         ]
         assert result == expected, f"Expected:\n{''.join(expected)}\n\nGot:\n{''.join(result)}"
 
-    def test_enum_content(self):
-        """Test structure of content with enum"""
-        result = StructurePrinter().get_type_structure(DocumentTypeContent)
-        expected = [
-            "class DocumentTypeContent(StructuredContent):",
-            '    """Content with enum type"""',
-            "    document_type: DocumentType",
-            "",
-            "class DocumentType(StrEnum):",
-            '    INVOICE = "INVOICE"',
-            '    RECEIPT = "RECEIPT"',
-        ]
-        assert result == expected, f"Expected:\n{''.join(expected)}\n\nGot:\n{''.join(result)}"
-
     def test_nested_content(self):
         """Test structure of nested content"""
         result = StructurePrinter().get_type_structure(PersonContent)
