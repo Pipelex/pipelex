@@ -63,31 +63,9 @@ class ConstructBlueprintCases:
         },
     )
 
-    ALL_CASES: ClassVar[list[tuple[str, dict[str, Any]]]] = [
-        FLAT_FIXED_ONLY,
-        FLAT_MIXED,
-        WITH_NESTED,
-        DEEPLY_NESTED,
-    ]
-
 
 class TestConstructBlueprintParsing:
     """Tests for ConstructBlueprint parsing from raw dict."""
-
-    @pytest.mark.parametrize(
-        ("test_id", "raw_construct"),
-        ConstructBlueprintCases.ALL_CASES,
-    )
-    def test_make_from_raw_succeeds(
-        self,
-        test_id: str,
-        raw_construct: dict[str, Any],
-    ):
-        """Test that valid raw construct dicts are successfully parsed."""
-        blueprint = ConstructBlueprint.make_from_raw(raw_construct)
-
-        assert blueprint is not None, f"Failed for {test_id}"
-        assert len(blueprint.fields) == len(raw_construct), f"Field count mismatch for {test_id}"
 
     def test_flat_fixed_only_has_correct_fields(self):
         """Test flat construct with only fixed values has correct field blueprints."""

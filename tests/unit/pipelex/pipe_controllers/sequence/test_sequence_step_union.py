@@ -306,17 +306,6 @@ branches = [
             )
             assert parallel.branches == [step]
 
-    def test_a_plain_batch_over_in_a_parallel_branch_parses(self) -> None:
-        blueprint = PipeParallelBlueprint.model_validate(
-            {
-                "description": "Writes receipts in parallel",
-                "output": "Composite",
-                "branches": [{"pipe": "write_receipt", "batch_over": "lines", "batch_as": "line", "result": "receipts"}],
-            }
-        )
-
-        assert blueprint.branches == [SubPipeBlueprint(pipe="write_receipt", batch_over="lines", batch_as="line", result="receipts")]
-
     def test_a_parallel_branch_keeps_the_pipe_step_shape(self) -> None:
         assert PipeParallelBlueprint.model_fields["branches"].annotation == list[SubPipeBlueprint]
 

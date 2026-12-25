@@ -23,6 +23,7 @@ from .fixtures.extract_fixtures import (
 )
 from .fixtures.generator_fixtures import content_generator, generated_content_factory
 from .fixtures.img_gen_fixtures import img_gen_job_params
+from .fixtures.library_fixtures import restore_current_library
 from .fixtures.llm_fixtures import llm_job_params, llm_preset_id
 from .fixtures.model_combo import ModelCombo
 from .fixtures.model_handle_fixtures import model_handle_for_anthropic, model_handle_for_openai
@@ -33,6 +34,8 @@ __all__ = [
     "stub_audio_plugin",
     # Model combo type
     "ModelCombo",
+    # Library fixtures
+    "restore_current_library",
     # LLM fixtures
     "llm_job_params",
     "llm_preset_id",

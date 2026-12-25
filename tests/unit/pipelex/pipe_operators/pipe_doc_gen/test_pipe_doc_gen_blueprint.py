@@ -74,10 +74,11 @@ class TestPipeDocGenBlueprint:
         with pytest.raises(ValidationError, match=expected_message):
             _blueprint(**overrides)
 
+    @pytest.mark.parametrize("file_origin", [None, BundleFileOrigin.SUBMITTED_FILES], ids=["no_context", "submitted_files"])
     @pytest.mark.parametrize("template_file", ["invoice.docx", "./invoice.docx", "templates/invoice.docx", "templates//invoice.docx"])
-    def test_a_path_inside_the_bundle_is_accepted_and_could_be_submitted(self, template_file: str) -> None:
+    def test_a_path_inside_the_bundle_is_accepted_and_could_be_submitted(self, template_file: str, file_origin: BundleFileOrigin | None) -> None:
         """A step's template file obeys the rule the files submitted with a bundle are keyed by, so it can always be submitted."""
-        blueprint = _blueprint(format="docx", template_file=template_file)
+        blueprint = _blueprint(file_origin=file_origin, format="docx", template_file=template_file)
         assert blueprint.template_file == template_file
         assert canonical_resource_path_or_none(path=template_file) is not None
 
@@ -108,11 +109,6 @@ class TestPipeDocGenBlueprint:
         assert "PipeDocGen's 'template_file' names a file submitted with its bundle" in error["msg"]
         assert expected_reason in error["msg"]
         assert template_file not in error["msg"]
-
-    @pytest.mark.parametrize("template_file", ["invoice.docx", "./invoice.docx", "templates/invoice.docx", "templates//invoice.docx"])
-    def test_a_bundle_reading_submitted_files_accepts_a_path_inside_it(self, template_file: str) -> None:
-        blueprint = _blueprint(file_origin=BundleFileOrigin.SUBMITTED_FILES, format="docx", template_file=template_file)
-        assert blueprint.template_file == template_file
 
     @pytest.mark.parametrize("template_file", ["/srv/methods/invoice.docx", "C:/srv/methods/invoice.docx", "srv\\methods\\invoice.docx"])
     def test_the_refusal_of_a_template_file_outside_its_bundle_never_repeats_it(self, template_file: str) -> None:
