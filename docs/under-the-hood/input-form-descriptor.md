@@ -67,7 +67,7 @@ Constraint slots (`minimum`, `exclusive_minimum`, `min_length`, `pattern`, …) 
 
 A field its author marked `Field(exclude=True)` on a registered class is left out of the descriptor whole: no node, so neither its name, its description, its default nor its constraints. The rule holds at every depth, for a field of a nested model, of a list's item, of an optional structure or of a base class, and however pydantic carries the mark, as the field's value or in `Annotated`. Pydantic's own reading of the class decides, so a subclass that declares the field again without the mark publishes it, and `exclude_if`, which depends on a value, leaves the field described. The mark exists on hand-written classes only: an authored structure table has no key for it.
 
-Every description of a structure class follows the same rule, which lives in `pipelex/core/concepts/published_shape.py`: `published_fields` for a reflection that walks a class's fields, `PublishedJsonSchema` for a JSON Schema pydantic generates.
+Every description of a structure class follows the same rule, which lives in `pipelex/core/concepts/published_shape.py`: `published_fields` for a reflection that walks a class's fields, `PublishedJsonSchema` for a JSON Schema pydantic generates. When the field a discriminated union tells its variants apart by is itself excluded, the schema names no discriminator and states the variants as plain alternatives, `anyOf`.
 
 | Description | Without the excluded fields |
 |---|---|
@@ -79,7 +79,7 @@ Every description of a structure class follows the same rule, which lives in `pi
 | Generated types | a class-backed concept is opaque to them, so no field of the class is written |
 | What a model is asked to generate, and what validation reads | unchanged: the whole class |
 
-**The runtime still reads an excluded field.** The input shaper validates a value with the whole class, so a caller who knows the field may send it, and a caller who fills the form in gets the field's default. An excluded field that is required and has no default therefore cannot be supplied from the form: a run started from it is refused by the class's own validation, with an error naming the missing field. The method stays valid, since a caller that sends the field, or a pipe that produces the value itself, runs as before. **Give an excluded field a default** when its concept is a method input people fill in. The vacuous-presence lint below stays silent on a concept whose class requires an excluded field: its form shows nothing required, yet the empty object does not satisfy it.
+**The runtime still reads an excluded field.** The input shaper validates a value with the whole class, so a caller who knows the field may send it, and a caller who fills the form in gets the field's default. Serialization leaves the field out, so a value sent for it does not outlive a hand-over of the run between processes, as on a Temporal worker, where the default applies again. An excluded field that is required and has no default therefore cannot be supplied from the form: a run started from it is refused by the class's own validation, with an error naming the missing field. The method stays valid, since a caller that sends the field, or a pipe that produces the value itself, runs as before. **Give an excluded field a default** when its concept is a method input people fill in. The vacuous-presence lint below stays silent on a concept whose class requires an excluded field: its form shows nothing required, yet the empty object does not satisfy it.
 
 ## Hints
 

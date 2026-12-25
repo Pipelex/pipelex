@@ -34,7 +34,9 @@ class CallerInputJsonSchema(PublishedJsonSchema):
     @override
     def model_schema(self, schema: core_schema.ModelSchema) -> JsonSchemaValue:
         json_schema = super().model_schema(schema)
-        if issubclass(schema["cls"], YesNoContent):
+        model_class = schema["cls"]
+        # A class that marks the producer's measure `exclude=True` already states none of it.
+        if issubclass(model_class, YesNoContent) and not model_class.model_fields[YES_NO_PRODUCER_ONLY_FIELD].exclude:
             # Indexing rather than `.pop(key, None)`: a renamed member must fail the render loudly
             # (the contract builder turns a `KeyError` into its structured error), never leave the
             # producer's measure quietly on the caller's side.

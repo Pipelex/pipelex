@@ -7,8 +7,10 @@ import pytest
 from pydantic import BaseModel, Field, RootModel
 from pydantic.json_schema import GenerateJsonSchema
 
+from pipelex.core.concepts.caller_input_json_schema import CallerInputJsonSchema
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.concepts.published_shape import PublishedJsonSchema, published_fields, requires_an_excluded_field
+from pipelex.core.stuffs.yes_no_content import YesNoContent
 
 
 class _Marked(BaseModel):
@@ -41,8 +43,28 @@ class _Dog(BaseModel):
     tricks: int
 
 
+class _Lynx(BaseModel):
+    species: Literal["lynx"] = Field(default="lynx", exclude=True)
+    gait: Literal["stalks"] = "stalks"
+
+
+class _Wolf(BaseModel):
+    species: Literal["wolf"] = Field(default="wolf", exclude=True)
+    gait: Literal["trots"] = "trots"
+
+
+class _Fish(BaseModel):
+    species: Literal["fish"] = "fish"
+
+
 class _MarkedUnion(BaseModel):
     pet: _Cat | _Dog = Field(discriminator="species")
+
+
+class _MarkedInnerUnion(BaseModel):
+    """A union nested in another, whose outer discriminator only the inner variants leave out."""
+
+    pet: Annotated[Annotated[_Lynx | _Wolf, Field(discriminator="gait")] | _Fish, Field(discriminator="species")]
 
 
 class _Circle(BaseModel):
@@ -64,6 +86,27 @@ class _PlainUnion(BaseModel):
     maybe: _ShapeRoot | None = None
 
 
+class _Leaf(BaseModel):
+    kind: Literal["leaf"] = "leaf"
+
+
+class _Branch(BaseModel):
+    kind: Literal["branch"] = "branch"
+    children: list[Annotated["_Leaf | _Branch", Field(discriminator="kind")]]
+
+
+class _Tree(BaseModel):
+    root: Annotated[_Leaf | _Branch, Field(discriminator="kind")]
+
+
+class _RootOfRequiresMarked(RootModel[_RequiresMarked]):
+    """A root model, which is described as the class it holds."""
+
+
+class _VerdictAlone(YesNoContent):
+    probability: float | None = Field(default=None, exclude=True)
+
+
 class TestPublishedShape:
     def test_marked_fields_are_left_out_however_the_mark_is_carried(self) -> None:
         assert list(published_fields(model_class=_Marked)) == ["shown", "unmarked"]
@@ -75,6 +118,7 @@ class TestPublishedShape:
 
     def test_a_required_marked_field_is_told_from_a_defaulted_one(self) -> None:
         assert requires_an_excluded_field(model_class=_RequiresMarked)
+        assert requires_an_excluded_field(model_class=_RootOfRequiresMarked)
         assert not requires_an_excluded_field(model_class=_Marked)
         assert "required" not in _RequiresMarked.model_json_schema(schema_generator=PublishedJsonSchema)
 
@@ -87,12 +131,25 @@ class TestPublishedShape:
         json_schema = _MarkedUnion.model_json_schema(schema_generator=PublishedJsonSchema)
 
         assert "species" not in json.dumps(json_schema)
-        assert len(json_schema["properties"]["pet"]["oneOf"]) == 2
+        assert len(json_schema["properties"]["pet"]["anyOf"]) == 2
+
+    def test_a_discriminator_marked_on_nested_variants_is_not_named(self) -> None:
+        pet = _MarkedInnerUnion.model_json_schema(schema_generator=PublishedJsonSchema)["properties"]["pet"]
+
+        assert "discriminator" not in pet
+        inner_union = next(variant for variant in pet["anyOf"] if "oneOf" in variant)
+        assert inner_union["discriminator"]["propertyName"] == "gait"
+
+    def test_a_yes_no_class_marking_its_probability_keeps_its_verdict_alone(self) -> None:
+        json_schema = _VerdictAlone.model_json_schema(schema_generator=CallerInputJsonSchema)
+
+        assert list(json_schema["properties"]) == ["yes_no"]
 
     @pytest.mark.parametrize(
         "model_class",
         [
             _PlainUnion,
+            _Tree,
             *[native_code.structure_class for native_code in NativeConceptCode if native_code.structure_class is not None],
         ],
     )

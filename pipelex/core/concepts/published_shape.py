@@ -14,11 +14,16 @@ It is a rule about descriptions only. The class still validates and holds the fi
 read, and what a model is asked to generate is still the whole class.
 """
 
+from collections.abc import Mapping
+from typing import Any, cast
+
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
-from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
+from pydantic.json_schema import GenerateJsonSchema, JsonSchemaMode, JsonSchemaValue
 from pydantic_core import core_schema
 from typing_extensions import override
+
+from pipelex.core.concepts.annotation_shapes import root_annotation_of
 
 # What pydantic asks `field_is_present` about: its own alias, `CoreSchemaField`, is private.
 PublishableField = core_schema.ModelField | core_schema.DataclassField | core_schema.TypedDictField | core_schema.ComputedField
@@ -30,7 +35,15 @@ def published_fields(*, model_class: type[BaseModel]) -> dict[str, FieldInfo]:
 
 
 def requires_an_excluded_field(*, model_class: type[BaseModel]) -> bool:
-    """Whether the class demands a field that its descriptions leave out, one marked `exclude=True` with no default."""
+    """Whether the class demands a field that its descriptions leave out, one marked `exclude=True` with no default.
+
+    A `RootModel` is its root value, so the question is asked of the class its root holds.
+    """
+    if model_class.__pydantic_root_model__:
+        root_annotation = root_annotation_of(root_model_class=model_class)
+        return (
+            isinstance(root_annotation, type) and issubclass(root_annotation, BaseModel) and requires_an_excluded_field(model_class=root_annotation)
+        )
     return any(field_info.exclude and field_info.is_required() for field_info in model_class.model_fields.values())
 
 
@@ -46,19 +59,69 @@ class PublishedJsonSchema(GenerateJsonSchema):
         return super().field_is_present(field) and not field.get("serialization_exclude")
 
     @override
-    def tagged_union_schema(self, schema: core_schema.TaggedUnionSchema) -> JsonSchemaValue:
-        """A discriminated union, naming its discriminator only when its variants state that field.
+    def generate(self, schema: core_schema.CoreSchema, mode: JsonSchemaMode = "validation") -> JsonSchemaValue:
+        """The schema, whose discriminated unions name their discriminator only when their variants state that field.
 
-        Pydantic names the discriminating field from the union itself, so a variant that leaves the field out is the one
-        sign that it is marked: a model is never a variant of the union without holding it.
+        Pydantic names the discriminating field from the union itself, so a variant leaving it out is the sign that the
+        field is marked. The unions are read once the schema is whole, since a recursive union refers to a definition
+        that does not exist yet while it is being written.
         """
-        json_schema = super().tagged_union_schema(schema)
-        discriminator = json_schema.get("discriminator")
-        if discriminator is None:
-            return json_schema
-        for variant in json_schema["oneOf"]:
-            properties = self.resolve_ref_schema(variant).get("properties")
-            if properties is not None and discriminator["propertyName"] not in properties:
-                del json_schema["discriminator"]
-                break
+        json_schema = super().generate(schema, mode=mode)
+        definitions = {self.ref_template.format(model=name): definition for name, definition in json_schema.get("$defs", {}).items()}
+        _drop_unstated_discriminators(node=json_schema, definitions=definitions)
         return json_schema
+
+
+# The keywords of a JSON Schema that hold a value rather than a schema.
+_VALUE_KEYWORDS = frozenset({"default", "examples", "const", "enum"})
+
+
+def _drop_unstated_discriminators(*, node: Any, definitions: Mapping[str, JsonSchemaValue]) -> None:
+    """Drop, in place and at every depth, the discriminator of each union one of whose variants leaves that field out.
+
+    The variants of such a union become plain alternatives, `anyOf`: without the field that told them apart, one value
+    may fit several of them, which `oneOf` refuses.
+    """
+    if isinstance(node, list):
+        for item in cast("list[Any]", node):
+            _drop_unstated_discriminators(node=item, definitions=definitions)
+        return
+    if not isinstance(node, dict):
+        return
+    json_schema = cast("JsonSchemaValue", node)
+    for keyword, value in json_schema.items():
+        if keyword in {"properties", "$defs"}:
+            # The keys are names, which may be spelled like a keyword.
+            for named_schema in value.values():
+                _drop_unstated_discriminators(node=named_schema, definitions=definitions)
+        elif keyword not in _VALUE_KEYWORDS:
+            _drop_unstated_discriminators(node=value, definitions=definitions)
+    discriminator = json_schema.get("discriminator")
+    if not isinstance(discriminator, dict) or "oneOf" not in json_schema:
+        return
+    property_name = cast("dict[str, Any]", discriminator).get("propertyName")
+    if isinstance(property_name, str) and any(
+        _leaves_property_out(json_schema=variant, property_name=property_name, definitions=definitions, visited=frozenset())
+        for variant in json_schema["oneOf"]
+    ):
+        del json_schema["discriminator"]
+        json_schema["anyOf"] = json_schema.pop("oneOf")
+
+
+def _leaves_property_out(
+    *, json_schema: JsonSchemaValue, property_name: str, definitions: Mapping[str, JsonSchemaValue], visited: frozenset[str]
+) -> bool:
+    """Whether an object schema, or one of the objects a reference or a nested union leads to, does not state a property."""
+    ref: str | None = json_schema.get("$ref")
+    if ref is not None:
+        if ref in visited or ref not in definitions:
+            return False
+        return _leaves_property_out(json_schema=definitions[ref], property_name=property_name, definitions=definitions, visited=visited | {ref})
+    properties: dict[str, Any] | None = json_schema.get("properties")
+    if properties is not None:
+        return property_name not in properties
+    alternatives: list[JsonSchemaValue] = [*json_schema.get("oneOf", []), *json_schema.get("anyOf", [])]
+    return any(
+        _leaves_property_out(json_schema=alternative, property_name=property_name, definitions=definitions, visited=visited)
+        for alternative in alternatives
+    )

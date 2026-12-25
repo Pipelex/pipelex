@@ -97,6 +97,7 @@ from pipelex.core.concepts.annotation_shapes import (
     is_union,
     list_item_annotation,
     native_code_for_content_class,
+    root_annotation_of,
     scalar_field_type,
     strip_optional,
 )
@@ -749,7 +750,7 @@ class InputFormDeriver:
             # it carries, and a root-valued concept IS the whole value.
             root_node = self._reflected_node(
                 name=name,
-                annotation=_root_annotation_of(root_model_class=structure_class),
+                annotation=root_annotation_of(root_model_class=structure_class),
                 seen=seen,
                 classes_seen=frozenset({structure_class}),
             )
@@ -868,7 +869,7 @@ class InputFormDeriver:
             if nested_class.__pydantic_root_model__:
                 # A `RootModel` IS its root value on the wire, so its node is the root annotation's:
                 # an `object` over the synthetic `root` field would state a shape `model_validate` rejects.
-                return self._reflected_node(name=name, annotation=_root_annotation_of(root_model_class=nested_class), seen=seen, classes_seen=deeper)
+                return self._reflected_node(name=name, annotation=root_annotation_of(root_model_class=nested_class), seen=seen, classes_seen=deeper)
             fields = self._reflected_class_fields(structure_class=nested_class, seen=seen, classes_seen=classes_seen)
             if fields is None:
                 return _unknown_node(name=name)
@@ -1035,16 +1036,6 @@ def _as_list_item(*, node: InputFormField) -> InputFormItem:
     `str` slot holding `None` — right on the wire, wrong on the type, and unnoticed at runtime.
     """
     return _LIST_ITEM_ADAPTER.validate_python({slot: value for slot, value in node if slot != "name"})
-
-
-def _root_annotation_of(*, root_model_class: type[BaseModel]) -> Any:
-    """The annotation a `RootModel`'s value actually takes: its `root` field's, optionality peeled.
-
-    Callers test `__pydantic_root_model__` — pydantic's own marker — rather than `issubclass(…, RootModel)`,
-    which narrows to an unparameterized generic the type checker then reports as partially unknown.
-    """
-    annotation, _ = strip_optional(annotation=root_model_class.model_fields["root"].annotation)
-    return annotation
 
 
 def _with_effective_hints(*, node: InputFormField, hints: dict[str, str] | None) -> InputFormField:
