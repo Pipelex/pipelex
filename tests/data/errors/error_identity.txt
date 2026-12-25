@@ -230,6 +230,7 @@ MainPipeUnresolvedError | method.pipe_unresolved
 ManifestPresentationError | one of method.package_invalid, method.resource_missing
 MarkdownFormattingBudgetError | input.too_large
 MarkdownParserDependencyError | pipelex.config.dependency_missing
+MarkdownTooLargeError | input.too_large
 MemoryTransportError | runtime.unexpected
 MethodDependencyFetchError | method.dependency_missing
 MethodDependencyNotShippedError | method.dependency_missing

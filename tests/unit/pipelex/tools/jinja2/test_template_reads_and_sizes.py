@@ -23,6 +23,8 @@ import pytest
 from mthds.protocol.problem.registry import PipeTemplateBudgetExceededOperation
 from pydantic import BaseModel
 
+from pipelex.core.stuffs.composite_content import CompositeContent
+from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.tools.jinja2 import jinja2_parsing, jinja2_rendering
@@ -182,6 +184,18 @@ class TestTemplateReadsAndSizes:
         value = _shared_parts(levels=6)
         text_length = len(str(value))
         assert text_length <= data_text_bound(value, limit=10**12) < 50 * text_length
+
+    def test_a_composite_is_estimated_from_its_components_as_it_holds_them(self) -> None:
+        """A component held in several places is totalled once, and two composites are never taken for one another."""
+        shared: Any = TextContent(text="a short leaf")
+        for _ in range(60):
+            shared = CompositeContent.model_validate({"left": shared, "right": shared})
+        assert data_text_bound(shared, limit=1_000_000) > 1_000_000
+
+        texts = ["x"] + ["x" * 10_000] * 20
+        composites = [CompositeContent.model_validate({"inner": _PlainText(text=text)}) for text in texts]
+        value = ListContent[CompositeContent](items=composites)
+        assert data_text_bound(value, limit=10**12) >= len(value.rendered_markdown())
 
     def test_the_conversion_is_estimated_at_every_object_it_converts(self) -> None:
         levels = 6

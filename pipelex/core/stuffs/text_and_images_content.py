@@ -7,6 +7,7 @@ from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.tools.jinja2.image_registry import ImageRegistry
+from pipelex.tools.markdown.pretty_markdown import pretty_markdown
 from pipelex.tools.misc.pretty import require_rich_for_rendering
 from pipelex.tools.templating.text_format import TextFormat
 
@@ -104,14 +105,14 @@ class TextAndImagesContent(StuffContent):
 
         # If only text is present, render as Markdown
         if self.text and not self.images:
-            return Markdown(self.text.require_text())
+            return pretty_markdown(markdown_text=self.text.require_text())
 
         group = Group()
 
         # Add text section if present
         if self.text:
             group.renderables.append(Text("Text:", style="bold cyan"))
-            group.renderables.append(Markdown(self.text.require_text()))
+            group.renderables.append(pretty_markdown(markdown_text=self.text.require_text()))
             if self.images:
                 group.renderables.append(Text())  # Add spacing
 

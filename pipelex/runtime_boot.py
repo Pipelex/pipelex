@@ -70,7 +70,7 @@ from pipelex.cogt.model_backends.backend_credentials import (
 )
 from pipelex.cogt.models.model_manager import ModelManager
 from pipelex.cogt.models.model_manager_abstract import ModelManagerAbstract
-from pipelex.config import get_config
+from pipelex.config import get_config, markdown_conversion_limits_from_config
 from pipelex.core.method_trees.method_file_store import LOCAL_METHOD_FILES
 from pipelex.core.registry_models import CoreRegistryModels
 from pipelex.core.stuffs.stuff_template_set import STUFF_TEMPLATE_SET
@@ -119,6 +119,7 @@ from pipelex.tools.document_conversion.document_converter_factory import make_op
 from pipelex.tools.jinja2.jinja2_template_loader import TemplateLoader
 from pipelex.tools.jinja2.jinja2_template_registry import TemplateRegistry
 from pipelex.tools.log.error_fields import error_fields
+from pipelex.tools.markdown.markdown_conversion_config import markdown_conversion_limits_slot
 from pipelex.tools.misc.package_utils import get_package_info
 from pipelex.tools.misc.pretty import PrettyPrintMode, require_rich_for_rendering
 from pipelex.tools.secrets.secrets_provider_abstract import SecretsProviderAbstract
@@ -265,6 +266,8 @@ class RuntimeBoot(metaclass=MetaSingleton):
         log_config = get_config().runtime.log
         self.runtime_hub.set_console_print_target(target=log_config.console_print_target)
         log.configure(log_config=log_config)
+        # Converting Markdown to HTML outside a template render reads its limit from the loaded config from now on.
+        markdown_conversion_limits_slot.install(resolver=markdown_conversion_limits_from_config)
         self.runtime_hub.set_pretty_print_mode(mode=log_config.pretty_print_mode)
         if (stale_warning := config_manager.take_stale_configuration_warning()) is not None:
             stale_warning.emit()
