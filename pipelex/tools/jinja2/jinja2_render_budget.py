@@ -558,8 +558,8 @@ RENDERED_DATA_HOOK: Final = "_rendered_data"
 def _data_children(*, value: object) -> Iterator[object] | None:
     """The parts of a value of the run's data its text is rendered from, or None when it is a leaf.
 
-    A wrapper gives the data it renders (`RENDERED_DATA_HOOK`); a content whose value lives in storage, the dict its
-    rendering reads in place of its fields (`rendered_value_form`); a pydantic model, its fields; a container, its
+    A wrapper gives the data it renders (`RENDERED_DATA_HOOK`); a content whose value lives in storage, and a composite,
+    the dict its rendering reads in place of its fields (`rendered_value_form`); a pydantic model, its fields; a container, its
     elements. Every hook is looked up on the value's class, never on the value.
     """
     value_type = type(value)

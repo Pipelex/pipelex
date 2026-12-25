@@ -9,6 +9,7 @@ from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.markdown_content import MarkdownContent
 from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
@@ -170,6 +171,16 @@ class TestCompositeContent:
         assert "cheerful tone" in markdown
         assert "length_result" in markdown
         assert "rather short" in markdown
+
+    def test_rendered_markdown_reads_a_stored_text_and_the_json_keeps_its_reference(self):
+        """A text loaded from storage renders as its text, as it does in a structure, wherever the composite sits."""
+        stored_report = MarkdownContent(url="pipelex-storage://runs/value.md", size=18, mime_type="text/markdown", preview="The whole")
+        stored_report.accept_loaded_text(text="The whole report.")
+        composite = CompositeContent.model_validate({"title": TextContent(text="Quarter"), "report": stored_report})
+        assert "The whole report." in composite.rendered_markdown()
+        assert "The whole report." in CompositeContent.model_validate({"inner": composite}).rendered_markdown()
+        assert "pipelex-storage://runs/value.md" in composite.rendered_json()
+        assert "The whole report." not in composite.rendered_json()
 
     def test_rendered_html_surfaces_named_sub_contents(self):
         composite = CompositeContent.model_validate(

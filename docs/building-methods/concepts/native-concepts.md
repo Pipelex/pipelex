@@ -531,7 +531,7 @@ class CompositeContent(StuffContent):
     model_config = ConfigDict(extra="allow")
 ```
 
-Each named sub-content is a top-level field of the composite — there is no wrapper key, so the serialized shape matches what a bespoke structured concept with the same field names would produce.
+Each named sub-content is a top-level field of the composite — there is no wrapper key, so the serialized shape matches what a bespoke structured concept with the same field names would produce. Its Markdown view reads a sub-content held in storage as its value, as a structured concept's does, and its JSON keeps the reference.
 
 **Use for:** Combining parallel branch results without declaring a bespoke concept.
 

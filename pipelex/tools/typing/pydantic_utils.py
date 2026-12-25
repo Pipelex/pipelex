@@ -633,8 +633,9 @@ class FieldVisibility(StrEnum):
 class ValueFormRenderable(Protocol):
     """A model whose fields are not what a reader renders: it gives the dict a rendering reads in their place.
 
-    A `Text`, `Html` or `JSON` content held in storage is the one case: its fields are a reference, while a rendering
-    reads its value, so it answers the dict its inline form holds, the stored value read in place of the reference.
+    A `Text`, `Html` or `JSON` content held in storage is one: its fields are a reference, while a rendering reads its
+    value, so it answers the dict its inline form holds, the stored value read in place of the reference. A `Composite`
+    is the other: its components are not declared fields, so it answers them by name.
     """
 
     def rendered_value_form(self) -> dict[str, Any]: ...

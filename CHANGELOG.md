@@ -15,6 +15,7 @@
 - **A run's Markdown output is formatted as HTML within a limit, and always delivered**: past `[runtime.markdown_conversion] max_characters`, `main_stuff.html` and the HTML tab of `main_stuff_viewer.html` now show the Markdown as plain text, with a line saying so, and `main_stuff.json` and `main_stuff.md` are written as usual. `pipelex run` and `pipelex-agent run` do the same, and `rendered_html()` on such a value in Python code raises `MarkdownTooLargeError`, as `input.too_large`.
 - **The pretty view formats a text as Markdown within the same limit**: the Pretty tab of `main_stuff_viewer.html` and the terminal show a `Text` or `Markdown` value past it as written.
 - **The built-in PDF engine bounds what a document's Markdown prints, not only its length**: a document past the limit is refused as `input.too_large` before it is built.
+- **A `Composite` output's Markdown holds its stored texts themselves**: `main_stuff.md`, a prompt and the plain-text form of `main_stuff.html` show the text of a sub-content kept in storage, as a structured output's do, where they showed its reference, and a structure holding a `Composite` now shows its sub-contents. Its JSON keeps the reference.
 
 ## [v0.146.1] - 2026-12-23
 

@@ -5,6 +5,7 @@ from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.markdown_content import MarkdownContent
 from pipelex.core.stuffs.output_html import UNFORMATTED_OUTPUT_NOTICE, render_output_html
@@ -60,6 +61,19 @@ class TestDeliveryLargeMarkdown:
         many = await render_output_html(content=ListContent[MarkdownContent](items=[item] * 6))
         assert many.startswith(f"<p>{UNFORMATTED_OUTPUT_NOTICE}</p>")
         assert many.count("Results of period 1\n") == 6
+
+    async def test_a_stored_text_of_a_composite_too_large_to_format_is_delivered_whole(self, mocker: MockerFixture) -> None:
+        text = "The report opens here.\n\n" + wide_tables(count=8) + "The report ends here.\n"
+        stored_report = MarkdownContent(url="pipelex-storage://runs/value.md", size=len(text), mime_type="text/markdown", preview=text[:20])
+        stored_report.accept_loaded_text(text=text)
+        files = await _delivered_files(mocker=mocker, content=CompositeContent.model_validate({"report": stored_report}))
+
+        assert files.keys() == _RESULT_FILES
+        assert files["main_stuff.html"].startswith(f"<p>{UNFORMATTED_OUTPUT_NOTICE}</p>")
+        for filename in ("main_stuff.md", "main_stuff.html", "main_stuff_viewer.html"):
+            assert "The report ends here." in files[filename]
+        assert "pipelex-storage://runs/value.md" in files["main_stuff.json"]
+        assert "The report ends here." not in files["main_stuff.json"]
 
     async def test_a_long_report_is_delivered_formatted(self, mocker: MockerFixture) -> None:
         report = long_report(length=300_000)
