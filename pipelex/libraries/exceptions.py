@@ -122,6 +122,8 @@ def _tree_limit_reason(*, kind: TreeLimitKind) -> MethodPackageReason:
             return MethodPackageReason.TREE_TOO_LARGE
         case TreeLimitKind.FILE_BYTES:
             return MethodPackageReason.FILE_TOO_LARGE
+        case TreeLimitKind.MATCH_STEPS:
+            return MethodPackageReason.TOO_MANY_MATCH_STEPS
 
 
 class MethodTreeChangedError(MethodTreeLoadError):

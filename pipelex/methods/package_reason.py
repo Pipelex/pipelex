@@ -16,6 +16,7 @@ class MethodPackageReason(StrEnum):
     TOO_MANY_FILES = "too_many_files"
     FILE_TOO_LARGE = "file_too_large"
     TREE_TOO_LARGE = "tree_too_large"
+    TOO_MANY_MATCH_STEPS = "too_many_match_steps"
     # The limits of a request's trees together.
     TOO_MANY_DEPENDENCIES = "too_many_dependencies"
     METHOD_TOO_LARGE = "method_too_large"

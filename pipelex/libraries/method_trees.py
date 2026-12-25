@@ -49,12 +49,12 @@ from mthds.method_tree.discovery import (
     on_disk_name,
     read_directory,
 )
-from mthds.method_tree.exceptions import MethodTreeRefusedError, TreeLimitError, TreeSourceError
-from mthds.method_tree.gitignore import PatternList
+from mthds.method_tree.exceptions import MatchStepLimitError, MethodTreeRefusedError, TreeLimitError, TreeSourceError
+from mthds.method_tree.gitignore import PatternList, StepCounter
 from mthds.method_tree.lister import hash_file, list_method_tree, list_method_tree_at_root
 from mthds.method_tree.models import MethodTree, TreeFile, TreeLimits
 from mthds.method_tree.tree_path import nfc
-from mthds.method_tree.vocabulary import ExclusionRule, TreeRefusalCode
+from mthds.method_tree.vocabulary import ExclusionRule, TreeLimitKind, TreeRefusalCode
 
 from pipelex import log
 from pipelex.base_exceptions import PipelexUnexpectedError
@@ -91,6 +91,27 @@ def local_tree_limits() -> TreeLimits:
         max_files=limits_config.max_files,
         max_total_bytes=limits_config.max_total_bytes,
         max_file_bytes=limits_config.max_file_bytes,
+        max_match_steps=limits_config.max_match_steps,
+    )
+
+
+def fetched_package_tree_limits(*, limits: TreeLimits, max_match_steps: int) -> TreeLimits:
+    """The limits a fetched package's tree is listed under: this machine's, with the smaller of the two step limits.
+
+    A fetched package is bounded in files and bytes when it is fetched (`pipelex.methods.fetch_limits`), far below what
+    this machine lists of its own methods, so the work of its exclusion patterns is held to a smaller number too.
+
+    Args:
+        limits: This machine's limits (`local_tree_limits`).
+        max_match_steps: The most steps the listing may spend matching the package's exclusion patterns.
+    """
+    if limits.max_match_steps is not None:
+        max_match_steps = min(max_match_steps, limits.max_match_steps)
+    return TreeLimits(
+        max_files=limits.max_files,
+        max_total_bytes=limits.max_total_bytes,
+        max_file_bytes=limits.max_file_bytes,
+        max_match_steps=max_match_steps,
     )
 
 
@@ -487,36 +508,51 @@ def _holds_a_bundle_name(*, directory: Path) -> bool:
 
 
 def _with_gitignore(
-    *, location: Path, tree_path: str, entries: list[DirectoryEntry], pattern_lists: tuple[PatternList, ...]
+    *, location: Path, tree_path: str, entries: list[DirectoryEntry], pattern_lists: tuple[PatternList, ...], counter: StepCounter
 ) -> tuple[PatternList, ...]:
-    """The pattern lists that apply to a directory's entries: its parents', and its own `.gitignore` file's when it holds one."""
+    """The pattern lists that apply to a directory's entries: its parents', and its own `.gitignore` file's when it holds one.
+
+    Raises:
+        MatchStepLimitError: When the steps counted, one for each byte of the file, pass the counter's limit.
+    """
     kind = kind_of_exact_name(entries, GITIGNORE_NAME)
     if kind is None or not kind.is_regular_file:
         return pattern_lists
+    gitignore_path = location / GITIGNORE_NAME
     try:
-        pattern_list = PatternList.make_from_bytes((location / GITIGNORE_NAME).read_bytes(), base=tree_path)
+        # A file larger than the steps left is never read.
+        counter.check(gitignore_path.stat().st_size)
+        pattern_list = PatternList.make_from_bytes(gitignore_path.read_bytes(), base=tree_path, counter=counter)
     except (OSError, UnicodeDecodeError):
-        # The listing that found this tree empty read the file; one that changed since keeps nothing out.
+        # A file that cannot be read keeps nothing out.
         return pattern_lists
     return (*pattern_lists, pattern_list)
 
 
-def _kept_out_by_patterns(*, tree_path: str, pattern_lists: tuple[PatternList, ...]) -> bool:
-    """Whether the `.gitignore` patterns keep a directory out, as git decides: the deepest file with a matching pattern."""
+def _kept_out_by_patterns(*, tree_path: str, pattern_lists: tuple[PatternList, ...], counter: StepCounter) -> bool:
+    """Whether the `.gitignore` patterns keep a directory out, as git decides: the deepest file with a matching pattern.
+
+    Raises:
+        MatchStepLimitError: When the steps counted pass the counter's limit.
+    """
     for pattern_list in reversed(pattern_lists):
-        matched = pattern_list.last_match(tree_path, is_dir=True)
+        matched = pattern_list.last_match(tree_path, is_dir=True, counter=counter)
         if matched is not None:
             return not matched.negative
     return False
 
 
-def _nested_tree_roots(*, directory: Path) -> list[Path]:
+def _nested_tree_roots(*, directory: Path, counter: StepCounter) -> list[Path]:
     """The roots of the packages and repositories nested in a directory whose own tree the membership rule leaves empty.
 
-    The lister refuses an empty tree without saying what it kept out, so this walks the directory as the lister does,
-    judging each directory by its name, then by its own entries, then by the `.gitignore` patterns, and descends into
-    every directory it keeps: a nested package or repository is a root, and what the rule keeps out is never entered.
+    The lister may leave such a directory unread, as it does one that is itself a virtual environment or that a `.gitignore`
+    above it keeps out, so this walks it as the lister walks a tree: judging each directory by its name, then by its own
+    entries, then by the `.gitignore` patterns, and descending into every directory it keeps. A nested package or
+    repository is a root, and what the rule keeps out is never entered.
     The tree is rooted at the directory itself, since a tree rooted at a `METHODS.toml` holds that file and is never empty.
+
+    Raises:
+        MatchStepLimitError: When the steps the patterns take pass the counter's limit.
     """
     roots: list[Path] = []
     pending: list[tuple[Path, str, tuple[PatternList, ...]]] = [(directory, "", ())]
@@ -526,7 +562,7 @@ def _nested_tree_roots(*, directory: Path) -> list[Path]:
             entries = read_directory(location)
         except OSError:
             continue
-        pattern_lists = _with_gitignore(location=location, tree_path=tree_path, entries=entries, pattern_lists=parent_pattern_lists)
+        pattern_lists = _with_gitignore(location=location, tree_path=tree_path, entries=entries, pattern_lists=parent_pattern_lists, counter=counter)
         children: list[tuple[Path, str, tuple[PatternList, ...]]] = []
         for entry in sorted(entries, key=lambda directory_entry: directory_entry.raw_name):
             name = nfc(entry.raw_name)
@@ -543,7 +579,7 @@ def _nested_tree_roots(*, directory: Path) -> list[Path]:
             if holds_git_entry(child_entries) or holds_manifest(child_entries):
                 roots.append(child_location)
                 continue
-            if _kept_out_by_patterns(tree_path=child_tree_path, pattern_lists=pattern_lists):
+            if _kept_out_by_patterns(tree_path=child_tree_path, pattern_lists=pattern_lists, counter=counter):
                 continue
             children.append((child_location, child_tree_path, pattern_lists))
         pending.extend(reversed(children))
@@ -551,9 +587,27 @@ def _nested_tree_roots(*, directory: Path) -> list[Path]:
 
 
 def _trees_nested_in_empty_directory(*, directory: Path, limits: TreeLimits) -> list[MethodTree]:
-    """The trees of the packages and repositories nested in a directory whose own tree is empty, and theirs."""
+    """The trees of the packages and repositories nested in a directory whose own tree is empty, and theirs.
+
+    Finding them may take as many match steps as listing one tree.
+
+    Raises:
+        MethodTreeLoadError: Finding the nested trees passed the limit of match steps, or one of them could not be listed.
+    """
+    try:
+        nested_roots = _nested_tree_roots(directory=directory, counter=StepCounter(limit=limits.max_match_steps))
+    except MatchStepLimitError as exc:
+        steps = TreeLimitKind.MATCH_STEPS
+        msg = (
+            f"Stopped looking for the methods nested in '{directory}' after reaching {exc.reached} {steps.description}, "
+            f"past the limit of {exc.limit}."
+        )
+        # The cause a refusal's reason and limit are read from.
+        limit_error = TreeLimitError(msg, root=directory, kind=steps, limit=exc.limit, reached=exc.reached)
+        msg = f"{msg} {LIMITS_ADVICE}"
+        raise MethodTreeLoadError(msg) from limit_error
     trees: list[MethodTree] = []
-    for nested_root in _nested_tree_roots(directory=directory):
+    for nested_root in nested_roots:
         trees.extend(_nested_library_trees(root=nested_root, limits=limits))
     return trees
 

@@ -756,6 +756,15 @@
         "ge": 1
       }
     },
+    "interpreter.method_tree_limits.max_match_steps": {
+      "value_type": "int",
+      "required": false,
+      "default": 50000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
     "interpreter.method_tree_limits.max_total_bytes": {
       "value_type": "int",
       "required": false,
