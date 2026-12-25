@@ -101,8 +101,7 @@ class TestExtractHuggingFaceMetadata:
     def test_another_error_reading_the_body_is_not_hidden(self, mocker: MockerFixture) -> None:
         """Only the clients' own unread-body errors count as a response with no text."""
         exc = _make_hf_http_error(503)
-        exc.response = mocker.MagicMock(status_code=503, headers={})
-        type(exc.response).text = mocker.PropertyMock(side_effect=RuntimeError("unrelated"))
+        mocker.patch.object(httpx2.Response, "text", new_callable=mocker.PropertyMock, side_effect=RuntimeError("unrelated"))
         with pytest.raises(RuntimeError, match="unrelated"):
             extract_huggingface_metadata(exc)
 
