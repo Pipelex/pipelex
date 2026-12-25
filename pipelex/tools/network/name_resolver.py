@@ -12,8 +12,10 @@ receiver of its completion callback, are resolved on ``callback_name_resolution_
 however many runs wait on slow names, their ends are still notified.
 
 **Which run.** The run is the one the log context names (:mod:`pipelex.tools.log.log_context`), which every entry into a
-run binds, in the process that serves it as in a worker. Work done for a request before its run has an id is counted
-against the request, and work done outside both, such as a script's own fetch, shares one count.
+run binds, in the process that serves it as in a worker. It is named by its run id and the id of the request that asked
+for it together (:class:`RunKey`): a caller may choose a run id, which another caller, or its own later run, may choose
+too. Work done for a request before its run has an id is counted against the request, and work done outside both, such as
+a script's own fetch, shares one count.
 
 **One lookup per name within a run.** Requests of one run that name the same host and port while it is being resolved
 share that lookup, so a host many of a run's values name holds one thread. Lookups are never shared between runs: a run
@@ -26,9 +28,10 @@ import threading
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from enum import StrEnum
+from typing import NamedTuple
 
 from pipelex.config import callback_name_resolution_threads, name_resolution_threads, name_resolution_threads_per_run
-from pipelex.tools.log.log_context import PIPELINE_RUN_ID_FIELD, REQUEST_ID_FIELD, get_log_context
+from pipelex.tools.log.log_context import get_log_context
 
 
 class NameOwner(StrEnum):
@@ -38,6 +41,13 @@ class NameOwner(StrEnum):
     """A run: a value's URL, or a webhook its caller registered."""
     DEPLOYMENT = "deployment"
     """The deployment: a webhook of the host's own, such as its completion callback."""
+
+
+class RunKey(NamedTuple):
+    """What the threads are counted against: a run of a request, or a request whose run has no id yet."""
+
+    request_id: str | None
+    pipeline_run_id: str | None
 
 
 class _Lookup:
@@ -108,16 +118,16 @@ class NameResolver:
         self.threads = threads
         self.threads_per_run = threads_per_run
         self._pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix=thread_name_prefix)
-        self._shares: dict[str | None, _RunShare] = {}
+        self._shares: dict[RunKey | None, _RunShare] = {}
         self._lock = threading.Lock()
 
-    def threads_held(self, *, run: str | None) -> int:
+    def threads_held(self, *, run: RunKey | None) -> int:
         """How many threads the run holds: those given to its lookups whose resolution has not returned."""
         with self._lock:
             share = self._shares.get(run)
             return share.threads_held if share is not None else 0
 
-    def look_up(self, *, run: str | None, host: str, port: int) -> Future[list[str]]:
+    def look_up(self, *, run: RunKey | None, host: str, port: int) -> Future[list[str]]:
         """Have ``host`` resolved for ``run``, on a thread of the pool once the run may hold one more.
 
         Args:
@@ -156,7 +166,7 @@ class NameResolver:
                 share.waiting.append(lookup)
             return answer
 
-    def _hand_to_pool(self, *, run: str | None, share: _RunShare, lookup: _Lookup) -> None:
+    def _hand_to_pool(self, *, run: RunKey | None, share: _RunShare, lookup: _Lookup) -> None:
         """Have the pool run a lookup its run already holds a thread for. The caller holds the lock.
 
         Raises:
@@ -170,13 +180,13 @@ class NameResolver:
             share.forget(lookup=lookup)
             raise
 
-    def _return_thread(self, *, run: str | None, share: _RunShare) -> None:
+    def _return_thread(self, *, run: RunKey | None, share: _RunShare) -> None:
         """Count one thread fewer against the run. The caller holds the lock."""
         share.threads_held -= 1
         if share.threads_held == 0:
             del self._shares[run]
 
-    def _run_lookup(self, *, run: str | None, share: _RunShare, lookup: _Lookup) -> None:
+    def _run_lookup(self, *, run: RunKey | None, share: _RunShare, lookup: _Lookup) -> None:
         """Resolve a lookup on this thread, hand the thread the run held to its next lookup, then give the answers."""
         addresses: list[str] = []
         failure: Exception | None = None
@@ -212,16 +222,12 @@ class NameResolver:
             refused_lookup.give_answers(addresses=[], failure=refusal)
 
 
-def current_run_key() -> str | None:
+def current_run_key() -> RunKey | None:
     """What a name resolved in this context is counted against: the run, else the request, else ``None``, one shared count."""
     log_context = get_log_context()
-    if log_context is None:
+    if log_context is None or (log_context.request_id is None and log_context.pipeline_run_id is None):
         return None
-    if log_context.pipeline_run_id is not None:
-        return f"{PIPELINE_RUN_ID_FIELD}:{log_context.pipeline_run_id}"
-    if log_context.request_id is not None:
-        return f"{REQUEST_ID_FIELD}:{log_context.request_id}"
-    return None
+    return RunKey(request_id=log_context.request_id, pipeline_run_id=log_context.pipeline_run_id)
 
 
 class ProcessResolvers:

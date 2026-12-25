@@ -606,8 +606,13 @@ async def pipeline_run_setup(
 
         # Seam 2: build the pipe job (pure — no registration, telemetry, graph open, or library mutation).
         # The mock inputs a run asks for are built under the run's maximum too, and within the dry run's budget of mock
-        # items, which the job carries to the run: its pipes spend the same budget, not a fresh one.
-        with scoped_max_declared_item_count(maximum=max_declared_item_count), scoped_dry_run_mock_budget() as run_mock_tally:
+        # items, which the job carries to the run: its pipes spend the same budget, not a fresh one. The run's ids are
+        # bound here as `PipeRun.run` binds them later, so that a file read to check the inputs is this run's own fetch.
+        with (
+            log.context(request_id=request_id, pipeline_run_id=pipeline_run_id),
+            scoped_max_declared_item_count(maximum=max_declared_item_count),
+            scoped_dry_run_mock_budget() as run_mock_tally,
+        ):
             pipe_job = await prepare_pipe_job(
                 pipe=pipe,
                 library_id=library_id,
