@@ -6,6 +6,7 @@ from pipelex.runtime_hub import get_optional_config, get_optional_integration_mo
 from pipelex.system.configuration.configs import PipelexConfig
 from pipelex.system.environment import get_optional_env
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
+from pipelex.tools.markdown.markdown_conversion_config import MARKDOWN_CONVERSION_FALLBACK, MarkdownConversionConfig
 from pipelex.tools.pdf.pdf_reading_config import PdfReadingConfig
 from pipelex.tools.tabular.table_reading_config import TableReadingConfig
 
@@ -284,6 +285,18 @@ def doc_gen_limits() -> DocGenLimitsConfig:
     if not isinstance(optional_config, PipelexConfig):
         return DOC_GEN_LIMITS_FALLBACK
     return optional_config.runtime.doc_gen_limits
+
+
+def markdown_conversion_limits_from_config() -> MarkdownConversionConfig:
+    """The limits converting Markdown to HTML outside a template render is held to in this process (non-raising).
+
+    The resolver `RuntimeBoot` installs in `pipelex.tools.markdown.markdown_conversion_config`, read at each conversion so a
+    config set later applies; :data:`MARKDOWN_CONVERSION_FALLBACK` when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return MARKDOWN_CONVERSION_FALLBACK
+    return optional_config.runtime.markdown_conversion
 
 
 def crate_class_cache_max_classes() -> int:

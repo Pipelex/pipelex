@@ -6,7 +6,6 @@ by the print, before the engine fills it.
 """
 
 import base64
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -23,7 +22,6 @@ from pipelex.config import get_config
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.errors.problem import ProblemView
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, set_current_library
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_operators.doc_gen.exceptions import PipeDocGenTemplateInputUnfitError
 from pipelex.pipeline import doc_gen_template_inputs, execution_seams, file_input_consumers
@@ -39,6 +37,8 @@ from pipelex.validation_error_types import TemplateCheckErrorType
 from tests.helpers.office_files import DOCX_MIME_TYPE, XLSX_MIME_TYPE, docx_bytes, xlsx_bytes
 from tests.integration.pipelex.pipes.operator.pipe_doc_gen.cases import PipeDocGenCases
 from tests.integration.pipelex.pipes.operator.pipe_doc_gen.doc_gen_helpers import StubEngines, only_problem_item, refusal_messages
+
+pytestmark = pytest.mark.usefixtures("restore_current_library")
 
 _APPEND_MTHDS = """
 domain = "doc_gen_append"
@@ -86,20 +86,6 @@ def _inputs_with_workbook(*, workbook_content: dict[str, str]) -> dict[str, Any]
             "content": [{"description": "Tea", "amount": 7.0}, {"description": "Cake", "amount": 4.5}],
         },
     }
-
-
-@pytest.fixture(autouse=True)
-def restore_the_outer_library() -> Iterator[None]:
-    """Tear down the library a validation left current, and restore the one the test started in."""
-    outer_library_id = get_current_library_id_or_none()
-    yield
-    leaked_library_id = get_current_library_id_or_none()
-    if leaked_library_id is not None and leaked_library_id != outer_library_id:
-        get_library_manager().teardown(library_id=leaked_library_id)
-    if outer_library_id is not None:
-        set_current_library(library_id=outer_library_id)
-    else:
-        clear_current_library()
 
 
 @pytest.mark.asyncio(loop_scope="class")

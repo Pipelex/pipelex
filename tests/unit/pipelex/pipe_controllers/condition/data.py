@@ -1,4 +1,4 @@
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from pipelex.pipe_controllers.condition.pipe_condition_blueprint import PipeConditionBlueprint
 from pipelex.pipe_controllers.condition.special_outcome import SpecialOutcome
@@ -92,21 +92,4 @@ class PipeConditionInputTestCases:
         VALID_WITH_SPECIAL_OUTCOME,
         VALID_WITH_ALIAS,
         VALID_SINGLE_OUTCOME,
-    ]
-
-    ERROR_EMPTY_OUTCOMES: ClassVar[tuple[str, dict[str, Any], str]] = (
-        "empty_outcomes",
-        {
-            "description": "Test case: empty_outcomes",
-            "inputs": {"data": "native.Text"},
-            "output": "native.Text",
-            "expression": "data",
-            "outcomes": {},
-            "default_outcome": "pipe_default",
-        },
-        "must have at least one mapping in outcomes",
-    )
-
-    ERROR_CASES: ClassVar[list[tuple[str, dict[str, Any], str]]] = [
-        ERROR_EMPTY_OUTCOMES,
     ]

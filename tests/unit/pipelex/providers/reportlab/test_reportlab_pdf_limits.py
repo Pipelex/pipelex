@@ -18,6 +18,8 @@ from pipelex.cogt.doc_gen.layout_tree import ImageBlock, LayoutBlock, MarkdownBl
 from pipelex.config import DOC_GEN_LIMITS_FALLBACK
 from pipelex.errors.problem import ProblemView
 from pipelex.providers.reportlab import reportlab_pdf_renderer
+from pipelex.tools.markdown.markdown_parser import MarkdownAllowance
+from tests.helpers.markdown_documents import fenced_manifests, long_report, reused_reference
 from tests.unit.pipelex.providers.reportlab.reportlab_test_helpers import (
     ResourceRead,
     StubRenderResources,
@@ -276,7 +278,7 @@ class TestReportlabPdfLimits:
         assert held_bytes[True] - held_bytes[False] == 800 * 400 * 3 * 2
 
     def test_a_markdown_text_is_parsed_once_for_both_build_passes(self, mocker: MockerFixture) -> None:
-        parse_spy = mocker.spy(reportlab_pdf_renderer, "charged_parse")
+        parse_spy = mocker.spy(MarkdownAllowance, "parse")
         notes = "# Notes\n\n| Item | Qty |\n| --- | --- |\n| Pens | 3 |\n"
         pdf_data = render_layout(blocks=[MarkdownBlock(markdown=notes), SectionBlock(title="Copy", level=1, blocks=[MarkdownBlock(markdown=notes)])])
         assert parse_spy.call_count == 1
@@ -299,3 +301,41 @@ class TestReportlabPdfLimits:
         render_layout(blocks=[MarkdownBlock(markdown=first_notes)])
         with pytest.raises(MarkdownFormattingBudgetError, match="1,500 characters"):
             render_layout(blocks=[MarkdownBlock(markdown=first_notes), MarkdownBlock(markdown=second_notes)])
+
+    @pytest.mark.builds_problems_without_required_params(
+        reason="the Markdown conversion knows neither the input it converts nor the size it would reach"
+    )
+    def test_what_a_markdown_text_prints_counts_against_the_limit(self, mocker: MockerFixture) -> None:
+        build_spy = mocker.spy(reportlab_pdf_renderer.ReportlabPdfWorker, "_build")
+        links = reused_reference(uses=6_600, address_length=46_500)
+        with pytest.raises(MarkdownFormattingBudgetError, match="what they print") as caught:
+            render_layout(blocks=[MarkdownBlock(markdown=links)])
+        assert build_spy.call_count == 0
+        caller = caught.value.to_problem(view=ProblemView.CALLER)
+        assert caller.code == "input.too_large"
+        assert caller.params is not None
+        assert caller.params.as_wire() == {"limit": DOC_GEN_LIMITS_FALLBACK.max_markdown_characters}
+
+    def test_what_the_markdown_texts_of_a_document_print_counts_together(self, mocker: MockerFixture) -> None:
+        _use_limits(mocker, max_markdown_characters=12_000)
+        first_links = reused_reference(uses=100, address_length=1_000)
+        second_links = "Again: " + first_links
+        render_layout(blocks=[MarkdownBlock(markdown=first_links)])
+        with pytest.raises(MarkdownFormattingBudgetError):
+            render_layout(blocks=[MarkdownBlock(markdown=first_links), MarkdownBlock(markdown=second_links)])
+
+    def test_a_markdown_text_counts_at_every_place_it_prints(self, mocker: MockerFixture) -> None:
+        _use_limits(mocker, max_markdown_characters=12_000)
+        links = reused_reference(uses=100, address_length=1_000)
+        render_layout(blocks=[MarkdownBlock(markdown=links)])
+        with pytest.raises(MarkdownFormattingBudgetError):
+            render_layout(blocks=[MarkdownBlock(markdown=links), SectionBlock(title="Copy", level=1, blocks=[MarkdownBlock(markdown=links)])])
+
+    def test_a_long_report_prints(self) -> None:
+        pdf_data = render_layout(blocks=[MarkdownBlock(markdown=long_report(length=100_000))])
+        assert "Results of period 200" in document_text(pdf_data=pdf_data)
+
+    def test_a_long_code_block_prints_whatever_its_lines_look_like(self) -> None:
+        text = document_text(pdf_data=render_layout(blocks=[MarkdownBlock(markdown=fenced_manifests(count=400))]))
+        assert "probe-399" in text
+        assert "That is all." in text

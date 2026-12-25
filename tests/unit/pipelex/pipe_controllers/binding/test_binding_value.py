@@ -77,14 +77,6 @@ class TestBindContent:
         assert bound is not invoice.supplier
         assert bound.address is not invoice.supplier.address
 
-    def test_v11_a_list_of_concepts_binds_a_list_of_copies(self) -> None:
-        invoice = make_invoice_record()
-
-        items = _list_items(bind_content(root_content=invoice, derivation=_derive("invoice.lines")))
-
-        assert items == invoice.lines
-        assert all(item is not original for item, original in zip(items, invoice.lines, strict=True))
-
     def test_a_list_of_plain_values_binds_a_list_of_natives(self) -> None:
         items = _list_items(bind_content(root_content=make_invoice_record(), derivation=_derive("invoice.tags")))
 

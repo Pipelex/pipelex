@@ -15,6 +15,7 @@ from pipelex.cogt.usage.cost_registry import CostRegistry
 from pipelex.config import get_config
 from pipelex.core.memory.absence import AbsenceRecord
 from pipelex.core.memory.absence_render import build_absence_html, build_absence_json, build_absence_markdown, build_absence_payload
+from pipelex.core.stuffs.output_html import render_output_html
 from pipelex.core.stuffs.stored_value_output import (
     load_stored_values_of_output,
     render_reference_form_json,
@@ -160,7 +161,7 @@ async def run_pipeline_core(
             main_stuff_json = {
                 "json": await main_stuff.content.rendered_json_async(),
                 "markdown": await main_stuff.content.rendered_markdown_async(),
-                "html": await main_stuff.content.rendered_html_async(),
+                "html": await render_output_html(content=main_stuff.content),
             }
         else:
             main_stuff_json = {

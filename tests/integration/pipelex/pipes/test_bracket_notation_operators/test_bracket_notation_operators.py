@@ -1,5 +1,7 @@
 from typing import Callable
 
+import pytest
+
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.list_content import ListContent
@@ -32,15 +34,25 @@ def process_function(working_memory: WorkingMemory) -> ListContent[TextContent]:
 class TestBracketNotationInOperators:
     """Test that operator factories correctly handle bracket notation in inputs and outputs."""
 
-    def test_pipe_llm_with_bracket_output_variable_list(self, load_empty_library: Callable[[], None]):
+    @pytest.mark.parametrize(
+        ("inputs", "output", "prompt", "expected_multiplicity"),
+        [
+            ({"topic": "Text"}, "Text[]", "Generate items about $topic", True),
+            ({}, "Text[5]", "Generate 5 items", 5),
+        ],
+        ids=["variable_list", "fixed_count"],
+    )
+    def test_pipe_llm_with_bracket_output(
+        self,
+        inputs: dict[str, str],
+        output: str,
+        prompt: str,
+        expected_multiplicity: bool | int,
+        load_empty_library: Callable[[], None],
+    ):
+        """Test PipeLLM factory with a variable list output and with a fixed count output."""
         load_empty_library()
-        """Test PipeLLM factory with variable list output (Text[])."""
-        blueprint = PipeLLMBlueprint(
-            description="Generate multiple items",
-            inputs={"topic": NativeConceptCode.TEXT},
-            output=f"{NativeConceptCode.TEXT}[]",
-            prompt="Generate items about $topic",
-        )
+        blueprint = PipeLLMBlueprint(description="Generate several items", inputs=inputs, output=output, prompt=prompt)
 
         pipe = PipeFactory[PipeLLM].make_from_blueprint(
             domain_code="test",
@@ -49,26 +61,8 @@ class TestBracketNotationInOperators:
         )
 
         assert pipe.output.concept.code == "Text"
-        assert pipe.output_multiplicity is True
-
-    def test_pipe_llm_with_bracket_output_fixed_count(self, load_empty_library: Callable[[], None]):
-        load_empty_library()
-        """Test PipeLLM factory with fixed count output (Text[5])."""
-        blueprint = PipeLLMBlueprint(
-            description="Generate exactly 5 items",
-            inputs={},
-            output=f"{NativeConceptCode.TEXT}[5]",
-            prompt="Generate 5 items",
-        )
-
-        pipe = PipeFactory[PipeLLM].make_from_blueprint(
-            domain_code="test",
-            pipe_code="test_llm",
-            blueprint=blueprint,
-        )
-
-        assert pipe.output.concept.code == "Text"
-        assert pipe.output_multiplicity == 5
+        # `True == 1`, so the type is part of what is checked.
+        assert (type(pipe.output_multiplicity), pipe.output_multiplicity) == (type(expected_multiplicity), expected_multiplicity)
 
     def test_pipe_llm_with_bracket_inputs(self, load_empty_library: Callable[[], None]):
         load_empty_library()

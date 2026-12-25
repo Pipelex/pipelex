@@ -1,10 +1,11 @@
 import html as html_module
-from typing import Any
+from typing import Any, cast
 
-from pydantic import ConfigDict
+from pydantic import BaseModel, ConfigDict
 from typing_extensions import override
 
 from pipelex.core.stuffs.html_rendering import render_value_html
+from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIELDS, StoredValueContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.tools.misc.markdown_utils import convert_to_markdown
 
@@ -41,9 +42,13 @@ class CompositeContent(StuffContent):
         component_names = ", ".join(self.components) or "nothing"
         return f"composite of {component_names}"
 
+    def rendered_value_form(self) -> dict[str, Any]:
+        """The components by name, as they are held, for a rendering to read in place of the declared fields, of which there are none."""
+        return self.components
+
     @override
     def rendered_markdown(self, *, level: int = 1, is_pretty: bool = False) -> str:
-        return convert_to_markdown(data=self.smart_dump(), level=level, is_pretty=is_pretty)
+        return convert_to_markdown(data=_with_stored_values(value=self, dumped=self.smart_dump()), level=level, is_pretty=is_pretty)
 
     @override
     def rendered_html(self) -> str:
@@ -54,3 +59,35 @@ class CompositeContent(StuffContent):
         if not rows:
             return "<table><tr><td><em>empty</em></td></tr></table>"
         return f"<table>{''.join(rows)}</table>"
+
+
+def _with_stored_values(*, value: Any, dumped: Any) -> Any:
+    """What `value` serialized into, the reference of each content held in storage replaced by its value.
+
+    Anything else stays as it was serialized: a field its model leaves out or writes in its own way, a stored content's included.
+
+    Raises:
+        StoredValueNotLoadedError: A stored content's value was never loaded.
+    """
+    if isinstance(dumped, dict):
+        dumped_dict = cast("dict[Any, Any]", dumped)
+        if isinstance(value, StoredValueContent) and value.is_stored and dumped_dict == value.smart_dump():
+            other_fields = {name: item for name, item in dumped_dict.items() if name not in STORED_VALUE_REFERENCE_FIELDS}
+            return {value.value_field_name: value.require_value(), **other_fields}
+        parts: dict[Any, Any]
+        if isinstance(value, CompositeContent):
+            parts = value.components
+        elif isinstance(value, BaseModel):
+            parts = {name: getattr(value, name) for name in type(value).model_fields}
+        elif isinstance(value, dict):
+            parts = cast("dict[Any, Any]", value)
+        else:
+            return dumped_dict
+        return {key: _with_stored_values(value=parts[key], dumped=item) if key in parts else item for key, item in dumped_dict.items()}
+    if isinstance(value, (list, tuple)) and isinstance(dumped, (list, tuple)):
+        items = cast("list[Any] | tuple[Any, ...]", value)
+        dumped_items = cast("list[Any] | tuple[Any, ...]", dumped)
+        if len(items) != len(dumped_items):
+            return dumped_items
+        return [_with_stored_values(value=item, dumped=dumped_item) for item, dumped_item in zip(items, dumped_items, strict=True)]
+    return dumped

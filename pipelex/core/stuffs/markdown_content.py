@@ -5,7 +5,7 @@ from typing_extensions import override
 
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.tools.markdown.markdown_parser import render_markdown_as_html
-from pipelex.tools.misc.pretty import require_rich_for_rendering
+from pipelex.tools.markdown.pretty_markdown import pretty_markdown
 
 if TYPE_CHECKING:
     from pipelex.tools.misc.pretty import PrettyPrintable
@@ -50,10 +50,7 @@ class MarkdownContent(TextContent):
         if not self.is_loaded:
             return self.rendered_reference_pretty()
         text = self.require_text()
-        require_rich_for_rendering()
-        from rich.markdown import Markdown
-
-        return Markdown(text)
+        return pretty_markdown(markdown_text=text)
 
     def __html__(self) -> str:
         """The HTML that markupsafe inserts as it is: the converted Markdown, which holds no raw HTML from the source."""
