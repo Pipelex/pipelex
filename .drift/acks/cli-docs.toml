@@ -1,8 +1,8 @@
 contract = "cli-docs"
-digest = "sha256:59ca773b11a75fca13ae271485e8ecdff58b8f806109a39160d502931eace487"
+digest = "sha256:c9b3df8e7cef5e1fa9d400ac2a7e3327a95907f15764363dac49153e847e8570"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-25T17:29:35Z"
-rationale = "clean-pass: the CLI change is a type annotation and a typing cast for click 8.5, no command, option or output changes"
+reviewed_at = "2026-12-25T20:52:13Z"
+rationale = "real-catch: run-by-address.md said a reference that misses the installed methods is fetched, and did not say that an installed copy at another version than the pinned tag refuses it; the other CLI pages say nothing of which installed version a pin runs"
 
 [trigger_files]
 "pipelex/cli/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
@@ -133,7 +133,7 @@ rationale = "clean-pass: the CLI change is a type annotation and a typing cast f
 "pipelex/cli/deck_notice.py" = "blob:542877125e89e35b02bc969cfee952155b0d7c2c"
 "pipelex/cli/error_handlers.py" = "blob:649461025ca7a84b2e73bfe63cd2649d472f4088"
 "pipelex/cli/exceptions.py" = "blob:29dc6accb6dc81c6a06ad484fd3763f5c4eddc75"
-"pipelex/cli/installed_methods.py" = "blob:2e55005458b0ae9b8122dbcfb3f709c81a64a55a"
+"pipelex/cli/installed_methods.py" = "blob:2337be326027b119052edb2969a6d8f7c66bed2b"
 "pipelex/cli/judged_target.py" = "blob:626ccf65bc3b15e06422d9f16c0b1a8083041b59"
 "pipelex/cli/method_resolver.py" = "blob:54fe2e6036b637c2e298f18bbfd10cfc616ef4a8"
 "pipelex/cli/readiness.py" = "blob:6d185324ed0784663e1dc78d1194a28312c54798"
