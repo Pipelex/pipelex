@@ -71,13 +71,15 @@ Python declaring a structure class is refused on a sandbox-hosted deployment wha
 
 ## Limits and the tree digest
 
-Listing a tree reads and hashes every file in it. A local load lists each tree under this machine's own limits, set under `[interpreter.method_tree_limits]`: `max_files` (10,000 by default) and `max_total_bytes` (1 GiB by default), with `max_file_bytes`, the size of one file, unchecked unless you set it. The lister counts before it hashes anything, so a folder handed over by mistake, such as a home directory, is refused in moments, and the refusal says to run the method's own folder or to raise the limits in your project's `.pipelex/pipelex.toml`:
+Listing a tree reads and hashes every file in it. A local load lists each tree under this machine's own limits, set under `[interpreter.method_tree_limits]`: `max_files` (10,000 by default) and `max_total_bytes` (1 GiB by default), with `max_file_bytes`, the size of one file, unchecked unless you set it, and `max_match_steps` (50,000,000 by default), explained below. The lister counts before it hashes anything, so a folder handed over by mistake, such as a home directory, is refused in moments, and the refusal says to run the method's own folder or to raise the limits in your project's `.pipelex/pipelex.toml`:
 
 ```toml
 [interpreter.method_tree_limits]
 max_files = 50000
 max_total_bytes = 4294967296
 ```
+
+`max_match_steps` bounds the work of matching the tree's exclusion patterns, those of its `.gitignore` files and of its manifest's `exclude`, against every entry the listing visits, the excluded ones and the directories included, which the other limits do not count. The work is counted in steps rather than by the clock, so a tree takes the same number on every machine: a tree of 10,000 files under 200 ordinary patterns takes some millions. A package Pipelex fetched because a method calls it by address is held to a smaller number, 5,000,000 unless the environment variable `PIPELEX_MAX_FETCHED_PACKAGE_MATCH_STEPS` says otherwise, or to `max_match_steps` when that is lower.
 
 These limits are not the hosted API's. A deployment sets its own, which a local run cannot know, and applying them locally would refuse a method rooted in a cluttered folder that loads today; a sender warned of the hosted limits before it sends is the hosted run's concern, not a local load's.
 

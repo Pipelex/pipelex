@@ -319,15 +319,20 @@ def ensure_tree_within_limits(*, tree: RequestTree, label: str) -> None:
     )
 
 
+def ensure_dependency_count_within_limit(*, dependency_count: int, label: str) -> None:
+    """Refuse a method carrying more dependency trees than this runner takes, with a 422 `method.package_invalid`."""
+    if dependency_count > MAX_METHOD_DEPENDENCIES:
+        msg = f"{label} carries {dependency_count} dependencies, past this runner's limit of {MAX_METHOD_DEPENDENCIES} dependency trees."
+        raise RequestMethodError(msg).with_params(reason=MethodPackageReason.TOO_MANY_DEPENDENCIES, limit=MAX_METHOD_DEPENDENCIES)
+
+
 def ensure_trees_within_request_limits(*, dependency_count: int, total_bytes: int, label: str) -> None:
     """Refuse a method whose trees together pass this runner's limits, with a 422 `method.package_invalid`.
 
     Each tree is held to the tree limits on its own; these bound what one request carries in all, its method's tree and
     every dependency tree beside it, so the memory and the disk a request takes do not grow with its dependencies.
     """
-    if dependency_count > MAX_METHOD_DEPENDENCIES:
-        msg = f"{label} carries {dependency_count} dependencies, past this runner's limit of {MAX_METHOD_DEPENDENCIES} dependency trees."
-        raise RequestMethodError(msg).with_params(reason=MethodPackageReason.TOO_MANY_DEPENDENCIES, limit=MAX_METHOD_DEPENDENCIES)
+    ensure_dependency_count_within_limit(dependency_count=dependency_count, label=label)
     if total_bytes > MAX_METHOD_REQUEST_TOTAL_BYTES:
         msg = (
             f"{label} holds {total_bytes} bytes across its tree and its dependency trees, past this runner's limit of "

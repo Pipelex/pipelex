@@ -13,6 +13,7 @@ from pipelex.system.environment import get_positive_int_env
 
 DEFAULT_MAX_FETCHED_PACKAGE_FILES = 256
 DEFAULT_MAX_FETCHED_PACKAGE_TOTAL_KIB = 8 * 1024  # 8 MiB across the selected package
+DEFAULT_MAX_FETCHED_PACKAGE_MATCH_STEPS = 5_000_000  # steps one listing spends on its .gitignore and exclude patterns
 DEFAULT_MAX_MANIFEST_FILE_KIB = 256  # per METHODS.toml read during package location
 DEFAULT_MAX_SCANNED_MANIFESTS = 100  # METHODS.toml files considered per fetched repository
 DEFAULT_MAX_FETCHES_PER_LOAD = 32  # distinct packages one library load fetches on a miss
@@ -28,6 +29,9 @@ DEFAULT_MAX_KEPT_FETCHED_TOTAL_MIB = 1024  # their bytes together, 1 GiB
 MAX_FETCHED_PACKAGE_FILES = get_positive_int_env(env_var="PIPELEX_MAX_FETCHED_PACKAGE_FILES", default=DEFAULT_MAX_FETCHED_PACKAGE_FILES)
 MAX_FETCHED_PACKAGE_TOTAL_BYTES = (
     get_positive_int_env(env_var="PIPELEX_MAX_FETCHED_PACKAGE_TOTAL_KIB", default=DEFAULT_MAX_FETCHED_PACKAGE_TOTAL_KIB) * 1024
+)
+MAX_FETCHED_PACKAGE_MATCH_STEPS = get_positive_int_env(
+    env_var="PIPELEX_MAX_FETCHED_PACKAGE_MATCH_STEPS", default=DEFAULT_MAX_FETCHED_PACKAGE_MATCH_STEPS
 )
 MAX_MANIFEST_FILE_BYTES = get_positive_int_env(env_var="PIPELEX_MAX_MANIFEST_FILE_KIB", default=DEFAULT_MAX_MANIFEST_FILE_KIB) * 1024
 MAX_SCANNED_MANIFESTS = get_positive_int_env(env_var="PIPELEX_MAX_SCANNED_MANIFESTS", default=DEFAULT_MAX_SCANNED_MANIFESTS)
