@@ -144,32 +144,20 @@ class TestParallelOptionalCombineValidation:
             parallel.validate_with_libraries()
         assert exc_info.value.error_type == PipeValidationErrorType.OPTIONAL_BRANCH_REQUIRED_FIELD
 
-    def test_non_required_field_absorbs_the_maybe_absent_branch(self, load_empty_library: Callable[[], str]):
+    @pytest.mark.parametrize(
+        ("output_ref", "structure_class_names", "source_ref"),
+        [
+            pytest.param("ParTaintReport", ["ParTaintReport"], "Text?", id="non_required_field_absorbs_the_maybe_absent_branch"),
+            pytest.param("Composite", [], "Text?", id="composite_accepts_maybe_absent_branches"),
+            pytest.param("ParTaintStrictReport", ["ParTaintStrictReport"], "Text", id="plain_inputs_feed_a_required_field"),
+        ],
+    )
+    def test_accepted_combination(self, load_empty_library: Callable[[], str], output_ref: str, structure_class_names: list[str], source_ref: str):
         load_empty_library()
         _register_branch_pipes()
         parallel = _build_parallel(
-            output_ref="ParTaintReport",
-            structure_class_names=["ParTaintReport"],
-            inputs={"source": "Text?", "topic": "Text"},
-        )
-        parallel.validate_with_libraries()
-
-    def test_composite_output_accepts_maybe_absent_branches(self, load_empty_library: Callable[[], str]):
-        load_empty_library()
-        _register_branch_pipes()
-        parallel = _build_parallel(
-            output_ref="Composite",
-            structure_class_names=[],
-            inputs={"source": "Text?", "topic": "Text"},
-        )
-        parallel.validate_with_libraries()
-
-    def test_all_plain_inputs_keep_todays_rules(self, load_empty_library: Callable[[], str]):
-        load_empty_library()
-        _register_branch_pipes()
-        parallel = _build_parallel(
-            output_ref="ParTaintStrictReport",
-            structure_class_names=["ParTaintStrictReport"],
-            inputs={"source": "Text", "topic": "Text"},
+            output_ref=output_ref,
+            structure_class_names=structure_class_names,
+            inputs={"source": source_ref, "topic": "Text"},
         )
         parallel.validate_with_libraries()

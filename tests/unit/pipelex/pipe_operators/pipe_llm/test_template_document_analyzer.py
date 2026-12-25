@@ -3,6 +3,8 @@
 from pathlib import Path
 from typing import Callable
 
+import pytest
+
 from pipelex.kernel.prompt_references import DocumentReferenceKind
 from pipelex.pipe_operators.shared.template_document_analyzer import TemplateDocumentAnalyzer
 
@@ -76,78 +78,44 @@ class TestTemplateDocumentAnalyzer:
     # No Documents Cases
     # --------------------------------------------------------------------------
 
-    def test_plain_text_variable_no_documents(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that plain Text variable does NOT create document reference."""
+    @pytest.mark.parametrize(
+        ("template_source", "input_specs"),
+        [
+            pytest.param("Process this:\n@text", {"text": "Text"}, id="text"),
+            pytest.param("Look at:\n@image", {"image": "Image"}, id="image"),
+            pytest.param("Hello $name, your age is $age", {"name": "Text", "age": "Text"}, id="several_texts"),
+        ],
+    )
+    def test_no_document_reference(self, load_test_library: Callable[[list[Path]], None], template_source: str, input_specs: dict[str, str]) -> None:
+        """A template that reads no Document yields no document reference."""
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
 
         result = TemplateDocumentAnalyzer.analyze_template_for_documents(
-            template_source="Process this:\n@text",
-            input_specs={"text": "Text"},
+            template_source=template_source,
+            input_specs=input_specs,
             domain_code="test_pipes",
         )
 
-        assert len(result) == 0
-
-    def test_image_variable_no_documents(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that Image variable does NOT create document reference."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateDocumentAnalyzer.analyze_template_for_documents(
-            template_source="Look at:\n@image",
-            input_specs={"image": "Image"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 0
-
-    def test_template_without_document_inputs(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test template with no document-related inputs."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateDocumentAnalyzer.analyze_template_for_documents(
-            template_source="Hello $name, your age is $age",
-            input_specs={"name": "Text", "age": "Text"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 0
+        assert result == []
 
     # --------------------------------------------------------------------------
     # Template Syntax Variations
     # --------------------------------------------------------------------------
 
-    def test_dollar_syntax_document(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test $variable syntax for document."""
+    @pytest.mark.parametrize(
+        "template_source",
+        [
+            pytest.param("Analyze: $report", id="dollar"),
+            pytest.param("Analyze:\n@report", id="at"),
+            pytest.param("Analyze: {{ report }}", id="jinja2"),
+        ],
+    )
+    def test_every_syntax_creates_a_direct_reference(self, load_test_library: Callable[[list[Path]], None], template_source: str) -> None:
+        """A Document read with `$`, `@` or bare Jinja2 is a DIRECT reference."""
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
 
         result = TemplateDocumentAnalyzer.analyze_template_for_documents(
-            template_source="Analyze: $report",
-            input_specs={"report": "Document"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 1
-        assert result[0].kind == DocumentReferenceKind.DIRECT
-
-    def test_at_syntax_document(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test @variable syntax for document."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateDocumentAnalyzer.analyze_template_for_documents(
-            template_source="Analyze:\n@report",
-            input_specs={"report": "Document"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 1
-        assert result[0].kind == DocumentReferenceKind.DIRECT
-
-    def test_jinja2_syntax_document(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test {{ variable }} Jinja2 syntax for document."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateDocumentAnalyzer.analyze_template_for_documents(
-            template_source="Analyze: {{ report }}",
+            template_source=template_source,
             input_specs={"report": "Document"},
             domain_code="test_pipes",
         )

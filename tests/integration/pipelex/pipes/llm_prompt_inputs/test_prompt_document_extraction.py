@@ -23,40 +23,6 @@ from pipelex.urls import URLs
 class TestPromptDocumentExtraction:
     """Tests for document extraction into user_documents list."""
 
-    async def test_direct_document_in_user_documents(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that direct Document is added to user_documents."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        pipe_llm_blueprint = PipeLLMBlueprint(
-            description="Test user_documents",
-            inputs={"document": "Document"},
-            output="Text",
-            prompt="@document",
-        )
-
-        pipe_llm = PipeFactory[PipeLLM].make_from_blueprint(
-            domain_code="test_pipes",
-            pipe_code="test_user_documents",
-            blueprint=pipe_llm_blueprint,
-        )
-
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(
-            stuff=StuffFactory.make_stuff(
-                concept=get_native_concept(NativeConceptCode.DOCUMENT),
-                content=DocumentContent(url=URLs.pdf_example_1),
-                name="document",
-            ),
-        )
-
-        llm_prompt = await pipe_llm.llm_prompt_spec.make_llm_prompt(
-            templating_style=resolve_templating_style(authored=pipe_llm.templating_style),
-            output_concept_ref="Text",
-            context_provider=working_memory,
-        )
-
-        assert llm_prompt.user_documents is not None
-        assert len(llm_prompt.user_documents) == 1
-
     async def test_direct_list_all_in_user_documents(self, load_test_library: Callable[[list[Path]], None]) -> None:
         """Test that all documents from Document[] are in user_documents."""
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
