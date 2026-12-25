@@ -1733,6 +1733,24 @@
       "required": true,
       "open_node": false
     },
+    "runtime.network.callback_name_resolution_threads": {
+      "value_type": "int",
+      "required": true,
+      "default": 8,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.network.fetch_timeout_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 300.0,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
+      }
+    },
     "runtime.network.is_fetch_ssrf_guard_enabled": {
       "value_type": "bool",
       "required": true,
@@ -1770,6 +1788,15 @@
       "value_type": "int",
       "required": true,
       "default": 32,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.network.name_resolution_threads_per_run": {
+      "value_type": "int",
+      "required": true,
+      "default": 8,
       "open_node": false,
       "constraints": {
         "ge": 1
