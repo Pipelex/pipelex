@@ -92,9 +92,13 @@ class TestPipeConditionContinueDelivery:
         # bridge serializes SpecialPipelineId.UNTITLED and callers track the wrong run.
         assert pipe_output.pipeline_run_id == job_metadata.run_metadata.pipeline_run_id
 
-    async def test_continue_supersedes_previous_main_stuff(self, job_metadata: JobMetadata, load_test_library: Callable[[list[Path]], None]):
+    @pytest.mark.parametrize("pipe_run_mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
+    async def test_continue_supersedes_previous_main_stuff(
+        self, job_metadata: JobMetadata, load_test_library: Callable[[list[Path]], None], pipe_run_mode: PipeRunMode
+    ):
         """A previous main stuff no longer passes through: it stays under its own name while the
         condition's output resolves absent (the migration idiom — consume it explicitly downstream).
+        A dry run follows the same rule as a live one.
         """
         load_test_library([Path("tests/integration/pipelex/pipes/controller/pipe_condition")])
         pipe_condition = _make_continue_only_condition()
@@ -105,7 +109,7 @@ class TestPipeConditionContinueDelivery:
         pipe_output = await pipe_condition.run_pipe(
             job_metadata=job_metadata,
             working_memory=working_memory,
-            pipe_run_params=_make_run_params(PipeRunMode.LIVE),
+            pipe_run_params=_make_run_params(pipe_run_mode),
         )
 
         result_memory = pipe_output.working_memory
@@ -169,25 +173,3 @@ class TestPipeConditionContinueDelivery:
         message = str(exc_info.value)
         assert "fail_only_gate" in message
         assert "fail" in message
-
-    async def test_dry_run_all_special_outcomes_supersedes_previous_main_stuff(
-        self, job_metadata: JobMetadata, load_test_library: Callable[[list[Path]], None]
-    ):
-        """Dry-run parity with the live supersede rule: a pre-existing main stuff stays under its
-        own name while the condition's output resolves absent.
-        """
-        load_test_library([Path("tests/integration/pipelex/pipes/controller/pipe_condition")])
-        pipe_condition = _make_continue_only_condition()
-        input_text_stuff = _make_input_text_stuff()
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(input_text_stuff)
-
-        pipe_output = await pipe_condition.run_pipe(
-            job_metadata=job_metadata,
-            working_memory=working_memory,
-            pipe_run_params=_make_run_params(PipeRunMode.DRY),
-        )
-
-        result_memory = pipe_output.working_memory
-        assert isinstance(result_memory.resolve_main_stuff(), AbsenceRecord)
-        assert result_memory.get_optional_stuff("input_text") is not None
-        assert pipe_output.pipeline_run_id == job_metadata.run_metadata.pipeline_run_id

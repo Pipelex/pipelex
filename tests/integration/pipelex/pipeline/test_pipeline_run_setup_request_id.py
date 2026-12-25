@@ -1,11 +1,9 @@
-"""Integration tests for :func:`pipeline_run_setup` threading ``request_id``
-onto :class:`JobMetadata`.
+"""Integration tests for the ``request_id`` of :func:`pipeline_run_setup`.
 
 The ``X-Request-ID`` reaches the worker by riding the workflow input
-(``arg.pipe_job.job_metadata.run_metadata.request_id``); there is no ContextVar layer. This
-test pins the dispatcher-side contract: passing ``request_id`` to
-``pipeline_run_setup`` produces a :class:`PipeJob` whose ``job_metadata``
-carries it.
+(``arg.pipe_job.job_metadata.run_metadata.request_id``); there is no ContextVar layer. These
+tests pin that the job is prepared under the id it was given, and that an omitted id stays
+``None``. ``test_execute_request_id.py`` pins the id itself on the job the pipe run receives.
 """
 
 from typing import Any
@@ -40,22 +38,6 @@ prompt = "Echo the $subject as a topic"
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipelineRunSetupRequestId:
-    async def test_request_id_threads_onto_job_metadata(self) -> None:
-        """``pipeline_run_setup(..., request_id=...)`` puts the value on ``job_metadata.run_metadata.request_id``."""
-        execution_config = get_config().interpreter.pipeline_execution.with_execution_overrides(
-            generate_graph=False,
-        )
-        pipe_job, _, _ = await pipeline_run_setup(
-            storage_scope="test/scope",
-            read_scope=None,
-            user_id="test-user",
-            execution_config=execution_config,
-            mthds_contents=[_MINIMAL_MTHDS],
-            pipe_code="echo_topic",
-            request_id="r-pipeline-setup-abc-123",
-        )
-        assert pipe_job.job_metadata.run_metadata.request_id == "r-pipeline-setup-abc-123"
-
     async def test_the_job_is_prepared_under_the_ids_of_its_run(self, mocker: MockerFixture) -> None:
         """What preparing the job reads from the network is counted as the run's own, which has its id by then."""
         prepare_pipe_job = pipeline_run_setup_module.prepare_pipe_job

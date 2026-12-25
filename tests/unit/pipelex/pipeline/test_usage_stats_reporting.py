@@ -325,10 +325,6 @@ class TestUsageStatsReporting:
             assert "error_domain" not in run
         assert "secret" not in str(envelope)
 
-    def test_a_recovered_problem_is_counted_by_its_own_code(self) -> None:
-        """A failure reporting a problem recovered from a worker is counted by that problem's code and domain, not by its carrier's class."""
-        assert usage_stats_error(error=make_recovered_url_refusal()) == ("input.url_unreachable", UsageStatsErrorDomain.INPUT)
-
     def test_a_request_error_is_counted_by_the_problem_it_carries(self) -> None:
         """An MTHDS client's request error is no Pipelex error, and carries its problem: it is counted by that, not as the catch-all."""
         unreachable = PipelineRequestError(

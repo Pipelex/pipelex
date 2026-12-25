@@ -7,82 +7,47 @@ from pipelex.validation_error_types import PipeValidationErrorType
 
 
 class TestPipeBatchValidation:
-    def test_accepts_valid_batch_config(self):
-        """Valid PipeBatch config passes validation."""
-        blueprint = PipeBatchBlueprint(
-            description="Process each item",
-            inputs={"items": "Item[]", "context": "Text"},
-            output="Result[]",
-            branch_pipe_code="process_item",
-            input_list_name="items",
-            input_item_name="item",
-        )
-        assert blueprint.input_item_name == "item"
-        assert blueprint.input_list_name == "items"
-
-    def test_rejects_input_item_name_same_as_input_list_name(self):
-        """Blueprint validation rejects input_item_name == input_list_name with PipeValidationError."""
+    @pytest.mark.parametrize(
+        ("inputs", "input_item_name", "expected_message"),
+        [
+            pytest.param({"items": "Item[]"}, "items", "must not be the same as input list name", id="the-list-name"),
+            pytest.param({"items": "Item[]", "context": "Text"}, "context", "must not be the same as any key in inputs", id="another-input"),
+        ],
+    )
+    def test_rejects_an_input_item_name_that_is_an_input_name(self, inputs: dict[str, str], input_item_name: str, expected_message: str) -> None:
+        """An item name taking the list's name, or shadowing another input, is refused with a typed PipeValidationError."""
         with pytest.raises(ValidationError) as exc_info:
             PipeBatchBlueprint(
                 description="Process each item",
-                inputs={"items": "Item[]"},
+                inputs=inputs,
                 output="Result[]",
                 branch_pipe_code="process_item",
                 input_list_name="items",
-                input_item_name="items",
+                input_item_name=input_item_name,
             )
-        error_str = str(exc_info.value)
-        assert "must not be the same as input list name" in error_str
-        # Verify the underlying error is a PipeValidationError with the correct type
+        assert expected_message in str(exc_info.value)
         raw_errors = exc_info.value.errors()
         assert len(raw_errors) == 1
-        ctx = raw_errors[0].get("ctx", {})
-        original_error = ctx.get("error")
+        original_error = raw_errors[0].get("ctx", {}).get("error")
         assert isinstance(original_error, PipeValidationError)
         assert original_error.error_type == PipeValidationErrorType.BATCH_ITEM_NAME_COLLISION
 
-    def test_rejects_input_item_name_in_inputs(self):
-        """Blueprint validation rejects input_item_name that shadows an inputs key."""
-        with pytest.raises(ValidationError) as exc_info:
+    @pytest.mark.parametrize(
+        ("inputs", "input_item_name", "match"),
+        [
+            pytest.param({"other": "Text"}, "item", "Input list name", id="missing-list-name"),
+            pytest.param({"items": "Item[]"}, "", "Empty input item name", id="empty-item-name"),
+        ],
+    )
+    def test_rejects_a_list_name_not_in_inputs_or_an_empty_item_name(self, inputs: dict[str, str], input_item_name: str, match: str) -> None:
+        with pytest.raises(ValidationError, match=match):
             PipeBatchBlueprint(
                 description="Process each item",
-                inputs={"items": "Item[]", "context": "Text"},
+                inputs=inputs,
                 output="Result[]",
                 branch_pipe_code="process_item",
                 input_list_name="items",
-                input_item_name="context",
-            )
-        error_str = str(exc_info.value)
-        assert "must not be the same as any key in inputs" in error_str
-        raw_errors = exc_info.value.errors()
-        assert len(raw_errors) == 1
-        ctx = raw_errors[0].get("ctx", {})
-        original_error = ctx.get("error")
-        assert isinstance(original_error, PipeValidationError)
-        assert original_error.error_type == PipeValidationErrorType.BATCH_ITEM_NAME_COLLISION
-
-    def test_rejects_missing_input_list_name(self):
-        """Blueprint validation rejects when input_list_name is not in inputs."""
-        with pytest.raises(ValidationError, match="Input list name"):
-            PipeBatchBlueprint(
-                description="Process each item",
-                inputs={"other": "Text"},
-                output="Result[]",
-                branch_pipe_code="process_item",
-                input_list_name="items",
-                input_item_name="item",
-            )
-
-    def test_rejects_empty_input_item_name(self):
-        """Blueprint validation rejects empty input_item_name."""
-        with pytest.raises(ValidationError, match="Empty input item name"):
-            PipeBatchBlueprint(
-                description="Process each item",
-                inputs={"items": "Item[]"},
-                output="Result[]",
-                branch_pipe_code="process_item",
-                input_list_name="items",
-                input_item_name="",
+                input_item_name=input_item_name,
             )
 
     @pytest.mark.parametrize(

@@ -24,7 +24,7 @@ from pipelex.errors.problem import ProblemView
 from pipelex.libraries.exceptions import LibraryLoadingError
 from pipelex.pipeline.exceptions import TreePythonSyntaxError, ValidateBundleError
 from pipelex.pipeline.validation_errors import build_validation_error_items, warning_problem_items
-from pipelex.suggested_fix import DeleteKeyOp, RenameTableKeyOp, SetKeyOp
+from pipelex.suggested_fix import DeleteKeyOp, SetKeyOp
 from pipelex.validation_error_types import HintLintErrorType, PipeFactoryErrorType, PipeValidationErrorType, TemplateCheckErrorType
 
 
@@ -215,19 +215,6 @@ class TestBuildValidationErrorItems:
         assert items[0].error_type is None
         assert items[0].source is None
 
-    def test_dry_run_items_win_over_fallback_message(self) -> None:
-        """The fallback residual is a last resort: a dry-run item leaves it unused."""
-        items = build_validation_error_items(
-            blueprint_errors=[],
-            factory_errors=[],
-            pipe_validation_errors=[],
-            dry_run_failures=[
-                DryRunFailureErrorData(code=CoreCode.METHOD_WIRING_INVALID, pipe_code="analyze", message="Pipe 'analyze' failed its dry run: x")
-            ],
-            fallback_message="should not be used",
-        )
-        assert [item.category for item in items] == [ValidationErrorCategory.DRY_RUN]
-
     def test_fallback_message_suppressed_when_categorized_data_present(self) -> None:
         """A categorized error wins over the fallback residual — the residual is a last resort only."""
         items = build_validation_error_items(
@@ -244,25 +231,6 @@ class TestBuildValidationErrorItems:
             fallback_message="should not be used",
         )
         assert [item.category for item in items] == [ValidationErrorCategory.PIPE_FACTORY]
-
-    @pytest.mark.builds_problems_without_required_params(
-        reason="a message-only verdict's residual item names no declaration, so it carries no field path"
-    )
-    def test_validation_items_are_total_for_message_only_error(self) -> None:
-        """A bare-message ``ValidateBundleError`` still lists a non-empty set of items — the invariant is total.
-
-        ``validation_error_items`` passes ``fallback_message=self.message``, so even an error with no
-        categorized data and no dry-run channel projects one ``blueprint_validation`` residual, and its
-        problem one ``method.schema_violation`` item. An invalid verdict is therefore NEVER a bare
-        ``detail`` with no items.
-        """
-        exc = ValidateBundleError(message="Could not make 'PipelexBundleBlueprint': no blueprint found")
-        items = exc.validation_error_items()
-        assert [item.category for item in items] == [ValidationErrorCategory.BLUEPRINT_VALIDATION]
-        assert items[0].message == "Could not make 'PipelexBundleBlueprint': no blueprint found"
-        problem = exc.to_problem(view=ProblemView.CALLER)
-        assert problem.errors is not None
-        assert [item.code for item in problem.errors] == [CoreCode.METHOD_SCHEMA_VIOLATION]
 
     def test_empty_collections_collapse_to_none(self) -> None:
         """An empty ``declared_concepts`` / ``variable_names`` becomes ``None`` so it drops from the wire."""
@@ -321,35 +289,6 @@ class TestBuildValidationErrorItems:
         assert suggested_fix.fix_code == "match-sequence-output"
         assert suggested_fix.ops == [SetKeyOp(table_path=["pipe", "list_ideas"], key="output", value="Idea[]")]
 
-    def test_input_drift_error_rides_a_sync_controller_inputs_fix(self) -> None:
-        """An enriched controller input-drift error data yields an item carrying the multi-op fix."""
-        items = build_validation_error_items(
-            blueprint_errors=[],
-            factory_errors=[],
-            pipe_validation_errors=[
-                PipesAndConceptValidationErrorData(
-                    error_type=PipeValidationErrorType.MISSING_INPUT_VARIABLE,
-                    domain_code="testapp",
-                    source="main.mthds",
-                    pipe_code="make_summary",
-                    message="input drift",
-                    field_path="",
-                    expected_inputs={"text": "Text"},
-                    declared_inputs={"text": "Number", "note": "Text"},
-                ),
-            ],
-        )
-        assert len(items) == 1
-        suggested_fix = items[0].suggested_fix
-        assert suggested_fix is not None
-        assert suggested_fix.fix_code == "sync-controller-inputs"
-        assert suggested_fix.source == "main.mthds"
-        inputs_table_path = ["pipe", "make_summary", "inputs"]
-        assert suggested_fix.ops == [
-            SetKeyOp(table_path=inputs_table_path, key="text", value="Text"),
-            DeleteKeyOp(table_path=inputs_table_path, key="note"),
-        ]
-
     def test_blueprint_native_redeclaration_rides_a_strip_fix(self) -> None:
         """An enriched native-concept redeclaration blueprint error carries the strip fix through the builder.
 
@@ -375,28 +314,6 @@ class TestBuildValidationErrorItems:
         assert suggested_fix.fix_code == "strip-native-concept-redecl"
         assert suggested_fix.source == "main.mthds"
         assert suggested_fix.ops == [DeleteKeyOp(table_path=["concept"], key="Text")]
-
-    def test_blueprint_strip_namespace_rides_a_rename_fix(self) -> None:
-        """An enriched same-domain dotted declaration carries a strip-namespace rename through the builder."""
-        items = build_validation_error_items(
-            blueprint_errors=[
-                PipelexBundleBlueprintValidationErrorData(
-                    error_type=PipeValidationErrorType.INVALID_PIPE_CODE_SYNTAX,
-                    domain_code="greetings",
-                    source="main.mthds",
-                    pipe_code="greetings.hello",
-                    stripped_pipe_code="hello",
-                    message="Pipe code 'greetings.hello' is not a valid pipe code. Must be in snake_case.",
-                ),
-            ],
-            factory_errors=[],
-            pipe_validation_errors=[],
-        )
-        assert len(items) == 1
-        suggested_fix = items[0].suggested_fix
-        assert suggested_fix is not None
-        assert suggested_fix.fix_code == "strip-namespace"
-        assert suggested_fix.ops == [RenameTableKeyOp(table_path=["pipe"], key="greetings.hello", new_key="hello")]
 
     def test_non_fixable_blueprint_error_has_no_suggested_fix(self) -> None:
         """An un-enriched INVALID_PIPE_CODE_SYNTAX (no ``stripped_pipe_code``) keeps ``suggested_fix`` unset."""

@@ -118,12 +118,21 @@ class TestValidateBundleLibraryLifecycle:
         assert "linked.mthds" in raised.value.message
         open_library_spy.assert_not_called()
 
-    async def test_validate_bundle_tears_down_on_base_exception_in_pre_try_window(
+    @pytest.mark.parametrize(
+        "window_error",
+        [
+            pytest.param(asyncio.CancelledError("simulated cancellation in pre-try window"), id="base_exception"),
+            # What a malformed ``library_dirs`` element, such as ``None``, raises at ``Path(None)``.
+            pytest.param(TypeError("simulated invalid library_dirs element"), id="type_error"),
+        ],
+    )
+    async def test_validate_bundle_tears_down_on_an_error_in_pre_try_window(
         self,
         load_empty_library: Callable[[], str],
         mocker: MockerFixture,
+        window_error: BaseException,
     ) -> None:
-        """Pin: a ``BaseException`` (e.g. ``CancelledError``) raised in the pre-try window still triggers teardown.
+        """Pin: a ``BaseException`` (e.g. ``CancelledError``) or an ``Exception`` raised in the pre-try window still triggers teardown.
 
         The IDE/server use case is the trigger — a caller that cancels in-flight
         validation on every keystroke would otherwise leak one library per
@@ -134,9 +143,8 @@ class TestValidateBundleLibraryLifecycle:
         ``try`` block so the ``finally`` runs.
 
         Simulated here by patching ``resolve_library_dirs`` (which runs in that
-        window) to raise ``CancelledError``. The shape — a ``BaseException`` in
-        the pre-try window — is the property under test, not the specific call
-        site.
+        window) to raise ``window_error``. The shape — an error in the pre-try
+        window — is the property under test, not the specific call site.
         """
         load_empty_library()
         library_manager = get_library_manager()
@@ -145,42 +153,11 @@ class TestValidateBundleLibraryLifecycle:
         mocker.patch.object(
             validate_bundle_module,
             "resolve_library_dirs",
-            side_effect=asyncio.CancelledError("simulated cancellation in pre-try window"),
+            side_effect=window_error,
         )
 
         teardown_calls_before = teardown_spy.call_count
-        with pytest.raises(asyncio.CancelledError):
-            await validate_bundle(mthds_contents=[_VALID_MTHDS])
-
-        assert teardown_spy.call_count == teardown_calls_before + 1
-        latest_call = teardown_spy.call_args_list[-1]
-        opened_library_id, _ = open_library_spy.spy_return
-        assert latest_call.kwargs["library_id"] == opened_library_id
-
-    async def test_validate_bundle_tears_down_on_resolve_library_dirs_failure(
-        self,
-        load_empty_library: Callable[[], str],
-        mocker: MockerFixture,
-    ) -> None:
-        """Pin: a ``TypeError`` from ``resolve_library_dirs`` still triggers teardown.
-
-        ``resolve_library_dirs`` runs between ``open_library`` and the helper
-        ``with`` block. A malformed ``library_dirs`` element (e.g. ``None`` in
-        the sequence) raises ``TypeError`` at ``Path(None)``. The pre-try-leak
-        fix moves it inside the ``try`` block so the ``finally`` runs.
-        """
-        load_empty_library()
-        library_manager = get_library_manager()
-        open_library_spy = mocker.spy(library_manager, "open_library")
-        teardown_spy = mocker.spy(library_manager, "teardown")
-        mocker.patch.object(
-            validate_bundle_module,
-            "resolve_library_dirs",
-            side_effect=TypeError("simulated invalid library_dirs element"),
-        )
-
-        teardown_calls_before = teardown_spy.call_count
-        with pytest.raises(TypeError):
+        with pytest.raises(type(window_error)):
             await validate_bundle(mthds_contents=[_VALID_MTHDS])
 
         assert teardown_spy.call_count == teardown_calls_before + 1

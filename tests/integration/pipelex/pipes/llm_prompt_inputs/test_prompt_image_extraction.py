@@ -321,17 +321,22 @@ class TestPromptImageExtraction:
         assert len(llm_prompt.user_images) == 2
         pretty_print(llm_prompt.user_text, title="with_images | tag - images extracted AND wrapped in tags")
 
-    async def test_direct_nested_image_via_dotted_path(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """`@page.page_view`, read through the root `page = "Page"`, is attached as an image and produces an [Image N] token.
+    @pytest.mark.parametrize(
+        "prompt",
+        [
+            pytest.param("Describe this image:\n@page.page_view", id="at"),
+            pytest.param("Describe this image: {{ page.page_view }}", id="bare_jinja2"),
+            pytest.param("Describe this image: $page.page_view", id="dollar"),
+        ],
+    )
+    async def test_dotted_path_image_produces_placeholder(self, load_test_library: Callable[[list[Path]], None], prompt: str) -> None:
+        """An image field read by its path, through the root `page = "Page"`, is attached and produces an [Image N] token.
 
-        This tests the case where:
-        - inputs declare only the root, `page = "Page"`: an input name is a plain name, never a path into a field
-        - prompt uses @page.page_view which becomes {{ page.page_view|tag("page.page_view") }}
-        - the image is detected by the concept the path reaches, `Image`, through the pinned structure of `Page`
-        - The tag filter should detect the registered image and return [Image N]
-
-        This verifies that the tag filter correctly substitutes registered images,
-        which is essential for nested image fields on structured content like PageContent.
+        The inputs declare only the root, since an input name is a plain name, never a path into a field: the image is
+        detected by the concept the path reaches, `Image`, through the pinned structure of `Page`. `@page.page_view`
+        becomes `{{ page.page_view|tag("page.page_view") }}` and `$page.page_view` becomes
+        `{{ page.page_view|format() }}`; the tag filter, the format filter and the Jinja2 finalize callback, which takes
+        the bare form, each return the token instead of the image's URL.
         """
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
 
@@ -339,7 +344,7 @@ class TestPromptImageExtraction:
             description="Test direct nested image reference",
             inputs={"page": "Page"},
             output="Text",
-            prompt="Describe this image:\n@page.page_view",
+            prompt=prompt,
         )
 
         pipe_llm = PipeFactory[PipeLLM].make_from_blueprint(
@@ -378,79 +383,33 @@ class TestPromptImageExtraction:
         assert "[Image 1]" in llm_prompt.user_text
         # Verify it doesn't contain the URL directly (would indicate failed substitution)
         assert ImageTestCases.IMAGE_FILE_PATH_PNG_1 not in llm_prompt.user_text
-        pretty_print(llm_prompt.user_text, title="Direct nested image via dotted path")
+        pretty_print(llm_prompt.user_text, title="Nested image via dotted path")
 
-    async def test_dollar_syntax_for_direct_image_produces_placeholder(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that $image syntax (format filter) produces [Image N] for registered images.
+    @pytest.mark.parametrize(
+        "prompt",
+        [
+            pytest.param("Describe this: $image", id="dollar"),
+            pytest.param("Describe this: {{ image }}", id="bare_jinja2"),
+        ],
+    )
+    async def test_direct_image_produces_placeholder(self, load_test_library: Callable[[list[Path]], None], prompt: str) -> None:
+        """An Image input is attached and produces an [Image N] token, never its URL nor the name of its wrapper.
 
-        The $image syntax becomes {{ image|format() }}. For direct images that are
-        registered via user_image_references, this should produce [Image N] tokens
-        in the prompt text, NOT the raw URL.
-
-        This test verifies that the format filter properly integrates with the ImageRegistry
-        to substitute registered images with their placeholders.
+        `$image` becomes `{{ image|format() }}`, whose filter reads the ImageRegistry; the bare `{{ image }}` goes
+        through the default string conversion of StuffArtefact, which reads it too.
         """
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
 
         pipe_llm_blueprint = PipeLLMBlueprint(
-            description="Test $image syntax produces placeholder",
+            description="Test direct image produces placeholder",
             inputs={"image": "Image"},
             output="Text",
-            prompt="Describe this: $image",
+            prompt=prompt,
         )
 
         pipe_llm = PipeFactory[PipeLLM].make_from_blueprint(
             domain_code="test_pipes",
-            pipe_code="test_dollar_image_syntax",
-            blueprint=pipe_llm_blueprint,
-        )
-
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(
-            stuff=StuffFactory.make_stuff(
-                concept=get_native_concept(NativeConceptCode.IMAGE),
-                content=ImageContent(url=ImageTestCases.IMAGE_FILE_PATH_PNG_1),
-                name="image",
-            ),
-        )
-
-        llm_prompt = await pipe_llm.llm_prompt_spec.make_llm_prompt(
-            templating_style=resolve_templating_style(authored=pipe_llm.templating_style),
-            output_concept_ref="Text",
-            context_provider=working_memory,
-        )
-
-        # Image should be extracted
-        assert llm_prompt.user_images is not None
-        assert len(llm_prompt.user_images) == 1
-
-        # The prompt text should contain [Image 1], NOT the URL
-        assert llm_prompt.user_text is not None
-        assert "[Image 1]" in llm_prompt.user_text, f"Expected '[Image 1]' in prompt, got: {llm_prompt.user_text}"
-        assert ImageTestCases.IMAGE_FILE_PATH_PNG_1 not in llm_prompt.user_text, f"URL should not appear in prompt text: {llm_prompt.user_text}"
-        pretty_print(llm_prompt.user_text, title="$image syntax - should show [Image 1]")
-
-    async def test_plain_jinja2_image_produces_placeholder(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that plain {{ image }} syntax produces [Image N] for registered images.
-
-        When rendering a direct image without any filter (plain {{ image }}),
-        the image should still be substituted with [Image N] since it's registered
-        via user_image_references.
-
-        This test verifies that the default string conversion of StuffArtefact
-        properly integrates with the ImageRegistry.
-        """
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        pipe_llm_blueprint = PipeLLMBlueprint(
-            description="Test plain {{ image }} produces placeholder",
-            inputs={"image": "Image"},
-            output="Text",
-            prompt="Describe this: {{ image }}",
-        )
-
-        pipe_llm = PipeFactory[PipeLLM].make_from_blueprint(
-            domain_code="test_pipes",
-            pipe_code="test_plain_jinja2_image",
+            pipe_code="test_direct_image",
             blueprint=pipe_llm_blueprint,
         )
 
@@ -477,7 +436,7 @@ class TestPromptImageExtraction:
         assert "[Image 1]" in llm_prompt.user_text, f"Expected '[Image 1]' in prompt, got: {llm_prompt.user_text}"
         assert "StuffArtefact" not in llm_prompt.user_text, f"StuffArtefact should not appear in prompt text: {llm_prompt.user_text}"
         assert ImageTestCases.IMAGE_FILE_PATH_PNG_1 not in llm_prompt.user_text, f"URL should not appear in prompt text: {llm_prompt.user_text}"
-        pretty_print(llm_prompt.user_text, title="plain {{ image }} - should show [Image 1]")
+        pretty_print(llm_prompt.user_text, title="Direct image - should show [Image 1]")
 
     async def test_at_and_dollar_syntax_render_same_content(self, load_test_library: Callable[[list[Path]], None]) -> None:
         """Test that @image and $image render the same content (except for tags).
@@ -646,112 +605,6 @@ class TestPromptImageExtraction:
                 pipe_code="test_with_images_single",
                 blueprint=pipe_llm_blueprint,
             )
-
-    async def test_dotted_path_bare_jinja2_produces_placeholder(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that bare {{ page.page_view }} syntax produces [Image N] for registered images.
-
-        When a dotted path references a nested image field on a structured content
-        like PageContent, the Jinja2 finalize callback should intercept the
-        ImageContent before str() conversion and replace it with [Image N].
-        """
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        pipe_llm_blueprint = PipeLLMBlueprint(
-            description="Test bare Jinja2 dotted path image",
-            inputs={"page": "Page"},
-            output="Text",
-            prompt="Describe this image: {{ page.page_view }}",
-        )
-
-        pipe_llm = PipeFactory[PipeLLM].make_from_blueprint(
-            domain_code="test_pipes",
-            pipe_code="test_bare_jinja2_dotted_image",
-            blueprint=pipe_llm_blueprint,
-        )
-
-        page_content = PageContent(
-            text_and_images=TextAndImagesContent(
-                text=TextContent(text="Some text content"),
-                images=[],
-            ),
-            page_view=ImageContent(url=ImageTestCases.IMAGE_FILE_PATH_PNG_1),
-        )
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(
-            stuff=StuffFactory.make_stuff(
-                concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.PAGE),
-                content=page_content,
-                name="page",
-            ),
-        )
-
-        llm_prompt = await pipe_llm.llm_prompt_spec.make_llm_prompt(
-            templating_style=resolve_templating_style(authored=pipe_llm.templating_style),
-            output_concept_ref="Text",
-            context_provider=working_memory,
-        )
-
-        # The nested image should be extracted to user_images
-        assert llm_prompt.user_images is not None
-        assert len(llm_prompt.user_images) == 1
-
-        # The prompt text should contain [Image 1] placeholder, NOT the raw URL
-        assert llm_prompt.user_text is not None
-        assert "[Image 1]" in llm_prompt.user_text, f"Expected '[Image 1]' in prompt, got: {llm_prompt.user_text}"
-        assert ImageTestCases.IMAGE_FILE_PATH_PNG_1 not in llm_prompt.user_text, f"URL should not appear in prompt text: {llm_prompt.user_text}"
-        pretty_print(llm_prompt.user_text, title="Bare {{ page.page_view }} - should show [Image 1]")
-
-    async def test_dotted_path_dollar_syntax_produces_placeholder(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that $page.page_view syntax produces [Image N] for registered images.
-
-        The $ syntax becomes {{ page.page_view|format() }}. The format filter should
-        detect the registered image via the ImageRegistry and return the placeholder
-        instead of calling rendered_plain() which would produce the URL.
-        """
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        pipe_llm_blueprint = PipeLLMBlueprint(
-            description="Test dollar dotted path image",
-            inputs={"page": "Page"},
-            output="Text",
-            prompt="Describe this image: $page.page_view",
-        )
-
-        pipe_llm = PipeFactory[PipeLLM].make_from_blueprint(
-            domain_code="test_pipes",
-            pipe_code="test_dollar_dotted_image",
-            blueprint=pipe_llm_blueprint,
-        )
-
-        page_content = PageContent(
-            text_and_images=TextAndImagesContent(
-                text=TextContent(text="Some text content"),
-                images=[],
-            ),
-            page_view=ImageContent(url=ImageTestCases.IMAGE_FILE_PATH_PNG_1),
-        )
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(
-            stuff=StuffFactory.make_stuff(
-                concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.PAGE),
-                content=page_content,
-                name="page",
-            ),
-        )
-
-        llm_prompt = await pipe_llm.llm_prompt_spec.make_llm_prompt(
-            templating_style=resolve_templating_style(authored=pipe_llm.templating_style),
-            output_concept_ref="Text",
-            context_provider=working_memory,
-        )
-
-        # The nested image should be extracted to user_images
-        assert llm_prompt.user_images is not None
-        assert len(llm_prompt.user_images) == 1
-
-        # The prompt text should contain [Image 1] placeholder, NOT the raw URL
-        assert llm_prompt.user_text is not None
-        assert "[Image 1]" in llm_prompt.user_text, f"Expected '[Image 1]' in prompt, got: {llm_prompt.user_text}"
-        assert ImageTestCases.IMAGE_FILE_PATH_PNG_1 not in llm_prompt.user_text, f"URL should not appear in prompt text: {llm_prompt.user_text}"
-        pretty_print(llm_prompt.user_text, title="$page.page_view - should show [Image 1]")
 
     async def test_dotted_path_to_a_scalar_through_the_root_renders_its_value(self, load_test_library: Callable[[list[Path]], None]) -> None:
         """`{{ page.page_view.url }}` reads a text field through the root `page = "Page"`, so it renders as text and attaches no image."""

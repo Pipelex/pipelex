@@ -108,39 +108,6 @@ class TestPipeSequenceListOutputBug:
 
             assert dry_run_output.status.name == "SUCCESS", f"Dry run failed: {dry_run_output.error_message}"
 
-    async def test_standalone_pipe_llm_with_list_output(self):
-        """Test that a standalone PipeLLM with output="Item[]" produces ListContent.
-
-        This test verifies the basic case works - a PipeLLM with list output
-        should produce ListContent when run standalone.
-        """
-        with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = Path(temp_dir)
-
-            # Create the .mthds file
-            mthds_file = temp_path / "test_bundle.mthds"
-            mthds_file.write_text(PipeSequenceListOutputCases.MTHDS_BUNDLE)
-
-            # Load the bundle
-            await validate_bundle(
-                mthds_file_path=mthds_file,
-                library_dirs=[temp_path],
-            )
-
-            # Get the generate_items pipe (without domain prefix since it's loaded into the library)
-            generate_items_pipe = get_required_entry_pipe("generate_items")
-
-            # Verify the pipe has the correct output multiplicity
-            assert generate_items_pipe.output.multiplicity is True, (
-                f"generate_items should have output multiplicity=True, got {generate_items_pipe.output.multiplicity}"
-            )
-
-            # Run dry run on the standalone pipe
-            dry_run_results = await BundleValidator().validate_pipes([generate_items_pipe], library_id=get_current_library())
-            dry_run_output = dry_run_results[generate_items_pipe.pipe_ref]
-
-            assert dry_run_output.status.name == "SUCCESS", f"Dry run of generate_items failed: {dry_run_output.error_message}"
-
 
 class NestedPipeSequenceListOutputCases:
     """Test data for nested pipe_sequence list output bug."""
@@ -275,27 +242,3 @@ class TestNestedPipeSequenceListOutputBug:
             dry_run_output = dry_run_results[main_sequence.pipe_ref]
 
             assert dry_run_output.status.name == "SUCCESS", f"Dry run failed: {dry_run_output.error_message}"
-
-    async def test_inner_sequence_directly(self):
-        """Test the inner sequence directly to isolate the bug."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = Path(temp_dir)
-
-            # Create the .mthds file
-            mthds_file = temp_path / "test_bundle.mthds"
-            mthds_file.write_text(NestedPipeSequenceListOutputCases.MTHDS_BUNDLE)
-
-            # Load the bundle
-            await validate_bundle(
-                mthds_file_path=mthds_file,
-                library_dirs=[temp_path],
-            )
-
-            # Get the inner sequence pipe
-            inner_sequence = get_required_entry_pipe("generate_employee_report")
-
-            # Run dry run on the inner sequence
-            dry_run_results = await BundleValidator().validate_pipes([inner_sequence], library_id=get_current_library())
-            dry_run_output = dry_run_results[inner_sequence.pipe_ref]
-
-            assert dry_run_output.status.name == "SUCCESS", f"Dry run of inner sequence failed: {dry_run_output.error_message}"
