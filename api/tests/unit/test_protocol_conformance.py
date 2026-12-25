@@ -176,8 +176,9 @@ class TestProtocolConformance:
 
         # --- relax every SSRF layer for the loopback receiver (test-only) ---------
         mocker.patch("pipelex_api.schemas.models.is_disallowed_host", return_value=False)
-        mocker.patch("pipelex.pipe_run.delivery_executor.SsrfGuardedTransport", httpx.AsyncHTTPTransport)
-        mocker.patch("pipelex.pipe_run.caller_webhook_delivery.SsrfGuardedTransport", httpx.AsyncHTTPTransport)
+        # Each hop opens one client, whose close closes its transport, so each is given one of its own.
+        mocker.patch("pipelex.pipe_run.delivery_executor.SsrfGuardedTransport", return_value=httpx.AsyncHTTPTransport())
+        mocker.patch("pipelex.pipe_run.caller_webhook_delivery.SsrfGuardedTransport", return_value=httpx.AsyncHTTPTransport())
 
         # The secrets are pinned HERE rather than relying on the ambient env: `make agent-test` exports every `.env` key
         # name (including commented ones) into the child env as EMPTY strings, and `os.environ.setdefault` in

@@ -5,6 +5,10 @@ activity argument at a process entry elsewhere); a process entry binds them here
 :func:`bind_log_context`, and the dispatch stamps them onto every record until the block exits. The
 contextvar is in-process plumbing after deserialization and nothing else: it never crosses a process
 boundary, and a record emitted outside any bound context carries none of the identifiers.
+
+Records are not its only reader: the threads that resolve host names are shared out between the runs
+this context names (:mod:`pipelex.tools.network.name_resolver`), so an entry that serves a run without
+binding it here has its names counted with those of every other unbound entry.
 """
 
 from __future__ import annotations
