@@ -296,8 +296,8 @@ class _StructureShape(NamedTuple):
 
 def _structure_shape(*, concept: "Concept") -> _StructureShape:
     if concept.is_described_only:
-        # The class is a text placeholder, whose description no model reads.
-        return _StructureShape(class_name=concept.structure_class_name, description=None, refines=None, fields=[])
+        # Such a concept refines `Text` or nothing depending on whether its class was registered already, which says nothing of it.
+        return _StructureShape(class_name=concept.structure_class_name, description=concept.description, refines=None, fields=[])
     fields: list[ResolvedField] = []
     if concept.declared_structure is not None:
         fields = resolve_structure_fields(concept.declared_structure, local_domain=concept.domain_code)
@@ -2264,8 +2264,13 @@ class LibraryManager(LibraryManagerAbstract):
         if not QualifiedRef.is_address_based_alias(alias):
             return
         loaded_packages = self._dependency_packages.get(library_id, {})
+        address = split_address_reference(full_address=alias).address.casefold()
         for loaded_alias, loaded_library in library.dependency_libraries.items():
-            if not QualifiedRef.is_address_based_alias(loaded_alias) or loaded_packages.get(loaded_alias) != package:
+            if not QualifiedRef.is_address_based_alias(loaded_alias):
+                continue
+            # The address alone tells two versions of a package its author renamed, and the manifest alone two spellings of its address.
+            is_same_address = split_address_reference(full_address=loaded_alias).address.casefold() == address
+            if not is_same_address and loaded_packages.get(loaded_alias) != package:
                 continue
             loaded_concepts = {concept.concept_ref: concept for concept in loaded_library.concept_library.root.values()}
             for concept in concepts:

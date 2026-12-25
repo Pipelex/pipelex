@@ -230,7 +230,7 @@ class TestRuntimeStoreVersions:
         _run(pinned)
 
         timeouts = [call.kwargs["timeout_seconds"] for call in remote.check_mock.call_args_list]
-        assert timeouts == [LS_REMOTE_TIMEOUT_SECONDS, TAG_CHECK_TIMEOUT_SECONDS]
+        assert timeouts == [LS_REMOTE_TIMEOUT_SECONDS, pytest.approx(TAG_CHECK_TIMEOUT_SECONDS, abs=1)]  # pyright: ignore[reportUnknownMemberType]
         assert TAG_CHECK_TIMEOUT_SECONDS < LS_REMOTE_TIMEOUT_SECONDS
 
     def test_a_check_that_fails_runs_what_another_load_learnt_meanwhile(self, store_root: Path, remote: _Remote) -> None:
@@ -342,6 +342,28 @@ class TestRuntimeStoreVersions:
 
         assert _run(pinned) == "# one"
         assert remote.check_mock.call_count == 1
+
+    @pytest.mark.parametrize(("limit", "checks"), [(30, 1), (0.05, 0)], ids=["time left to ask", "no time left"])
+    def test_the_wait_for_a_fetch_slot_is_part_of_the_time_to_check_a_tag(
+        self, store_root: Path, remote: _Remote, mocker: MockerFixture, limit: float, checks: int
+    ) -> None:
+        pinned = f"{FULL_ADDRESS}@v1.0.0"
+        _run(pinned)
+        _make_checks_due(store_root)
+        remote.check_mock.reset_mock()
+        mocker.patch("pipelex.methods.fetch_on_miss.TAG_CHECK_TIMEOUT_SECONDS", limit)
+        slots = mocker.patch("pipelex.methods.fetch_on_miss._FETCH_SLOTS")
+
+        def acquire_late(**_kwargs: object) -> bool:
+            time.sleep(0.1)
+            return True
+
+        slots.acquire.side_effect = acquire_late
+
+        assert _run(pinned) == "# one"
+        assert remote.check_mock.call_count == checks
+        for call in remote.check_mock.call_args_list:
+            assert call.kwargs["timeout_seconds"] <= limit - 0.1
 
     def test_a_tag_checked_while_the_load_waited_is_not_checked_again(self, store_root: Path, remote: _Remote, mocker: MockerFixture) -> None:
         """A load whose tag is due finds, once it holds its fetch slot, that another load checked it meanwhile."""

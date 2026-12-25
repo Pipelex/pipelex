@@ -586,7 +586,7 @@ def _fetch_and_install(*, ref: MethodRef, methods_dir: Path | None, store_root: 
     return installed
 
 
-def _load_tag(*, ref: MethodRef, store_root: Path, held: HeldCopy | None) -> InstalledMethod:
+def _load_tag(*, ref: MethodRef, store_root: Path, held: HeldCopy | None, seconds_left: float) -> InstalledMethod:
     """Resolve the tag `ref` pins to its commit, and load that commit's copy of the store, fetching it when it is missing.
 
     Args:
@@ -595,6 +595,7 @@ def _load_tag(*, ref: MethodRef, store_root: Path, held: HeldCopy | None) -> Ins
         held: The copy the tag named when it was last checked, when the store still holds it. It answers for the tag when
             the repository cannot be reached, or does not answer within `TAG_CHECK_TIMEOUT_SECONDS`, and until the next
             check, so an unreachable repository is not asked by every load; a tag known to have moved, or gone, is never answered by it.
+        seconds_left: How long the check of a tag whose copy is held may still take, the wait for its fetch slot deducted.
 
     Raises:
         MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
@@ -605,7 +606,7 @@ def _load_tag(*, ref: MethodRef, store_root: Path, held: HeldCopy | None) -> Ins
     checked_at_ns = time_ns()
     with _remembering_failure(ref=ref):
         try:
-            timeout_seconds = LS_REMOTE_TIMEOUT_SECONDS if held is None else min(TAG_CHECK_TIMEOUT_SECONDS, LS_REMOTE_TIMEOUT_SECONDS)
+            timeout_seconds = LS_REMOTE_TIMEOUT_SECONDS if held is None else min(seconds_left, TAG_CHECK_TIMEOUT_SECONDS, LS_REMOTE_TIMEOUT_SECONDS)
             commit_sha = find_remote_commit_sha(ref=ref, timeout_seconds=timeout_seconds)
         except MethodFetchError as exc:
             # Read again: another load may have learnt meanwhile that the tag moved.
@@ -793,12 +794,14 @@ def _fetch_missing(
     """Fetch and install the package `ref` names, or check its tag, in one of the process's fetch slots.
 
     Raises:
-        MethodDependencyFetchError: No slot freed within `seconds_left`, the fetch failed, or failed lately, or another
-            version was installed meanwhile where only one can be.
+        MethodFetchBoundsReachedError: No slot freed within `seconds_left`.
+        MethodDependencyFetchError: The fetch failed, or failed lately, or another version was installed meanwhile where only
+            one can be.
         MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
         MethodInstallError: Installing the package failed.
     """
     store_root = runtime_methods_store() if methods_dir is None else None
+    deadline = monotonic() + seconds_left
     with _fetch_slot(ref=ref, seconds_left=seconds_left):
         # While this load waited for its slot, another may have fetched the package, or failed to: the store and the
         # failures are read again, so the package is not fetched twice.
@@ -819,7 +822,10 @@ def _fetch_missing(
             elif ref.tag is None:
                 installed = _fetch_and_install(ref=ref, methods_dir=None, store_root=store_root)
             else:
-                installed = _load_tag(ref=ref, store_root=store_root, held=held)
+                seconds_to_check = deadline - monotonic()
+                if held is not None and seconds_to_check <= 0:
+                    raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
+                installed = _load_tag(ref=ref, store_root=store_root, held=held, seconds_left=seconds_to_check)
             mark_held_copy_used(store_root=store_root, ref=ref, method=installed)
     if load_fetches is None:
         keep = {installed.path}

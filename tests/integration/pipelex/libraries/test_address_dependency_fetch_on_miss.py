@@ -118,6 +118,10 @@ TWO_DEPENDENCIES_BUNDLE = CONSUMER_BUNDLE.replace(
 
 REPOSITORY_ADDRESS = DEP_ALIAS.rsplit("/", 1)[0]
 
+SCORE_DESCRIPTION = 'description = "A weighted score result"\n'
+ANOTHER_FIELD_IN_EACH = SCORE_DESCRIPTION + 'structure = {{ {field} = {{ type = "number", description = "The score" }} }}'
+OTHER_HINTS_IN_EACH = SCORE_DESCRIPTION + 'structure = {{ score = {{ type = "number", description = "The score", hints = {{ shown = "{tag}" }} }} }}'
+
 TWO_VERSIONS_BUNDLE = CONSUMER_BUNDLE.replace(
     f'  {{ pipe = "{DEP_ALIAS}->fom_scoring.fom_compute_score" }},\n',
     f'  {{ pipe = "{DEP_ALIAS}@v1.0.0->fom_scoring.fom_compute_score", result = "first" }},\n'
@@ -154,18 +158,19 @@ def _make_fetched_dep(tmp_path: Path, *, with_python: bool = False) -> FetchedMe
     )
 
 
-def _make_fetched_version(package_dir: Path, *, ref: MethodRef, commit_sha: str, bundle: str) -> FetchedMethodPackage:
+def _make_fetched_version(package_dir: Path, *, ref: MethodRef, commit_sha: str, bundle: str, name: str = "scoring") -> FetchedMethodPackage:
     """The dependency as a fetch of `ref` gives it, holding `bundle`."""
     package_dir.mkdir()
-    (package_dir / "METHODS.toml").write_text(DEP_MANIFEST, encoding="utf-8")
+    manifest = DEP_MANIFEST.replace('name = "scoring"', f'name = "{name}"')
+    (package_dir / "METHODS.toml").write_text(manifest, encoding="utf-8")
     (package_dir / "scoring.mthds").write_text(bundle, encoding="utf-8")
     return FetchedMethodPackage(
         ref=ref,
-        full_address=DEP_ALIAS,
+        full_address=f"{REPOSITORY_ADDRESS}/{name}",
         commit_sha=commit_sha,
         clone_dir=package_dir.parent,
         package_dir=package_dir,
-        manifest=parse_methods_toml(DEP_MANIFEST),
+        manifest=parse_methods_toml(manifest),
     )
 
 
@@ -196,29 +201,34 @@ class TestAddressDependencyFetchOnMiss:
 
     @pytest.mark.usefixtures("global_methods_dir", "serving_callers")
     @pytest.mark.parametrize(
-        ("structure", "second_address", "is_loaded"),
+        ("concept", "addresses", "is_loaded"),
         [
-            pytest.param("", DEP_ALIAS, True, id="no structure"),
+            pytest.param(SCORE_DESCRIPTION, (DEP_ALIAS, DEP_ALIAS), True, id="no structure"),
             pytest.param(
-                'structure = {{ score = {{ type = "number", description = "The score", hints = {{ shown = "{tag}" }} }} }}',
-                DEP_ALIAS,
+                OTHER_HINTS_IN_EACH,
+                (DEP_ALIAS, DEP_ALIAS),
                 True,
                 id="other hints alone",
             ),
+            pytest.param('description = "The score at {tag}"\n', (DEP_ALIAS, DEP_ALIAS), False, id="another description, with no structure"),
             pytest.param(
-                'structure = {{ score = {{ type = "number", description = "Score at {tag}" }} }}', DEP_ALIAS, False, id="another field description"
-            ),
-            pytest.param('structure = {{ {field} = {{ type = "number", description = "The score" }} }}', DEP_ALIAS, False, id="another field"),
-            pytest.param(
-                'structure = {{ {field} = {{ type = "number", description = "The score" }} }}',
-                REPOSITORY_ADDRESS,
+                'description = "The score at {tag}"\nstructure = {{ score = {{ type = "number", description = "The score" }} }}',
+                (DEP_ALIAS, DEP_ALIAS),
                 False,
-                id="another field, the second version called by its repository's address",
+                id="another description, with one structure",
             ),
+            pytest.param(
+                f'{SCORE_DESCRIPTION}structure = {{{{ score = {{{{ type = "number", description = "Score at {{tag}}" }}}} }}}}',
+                (DEP_ALIAS, DEP_ALIAS),
+                False,
+                id="another field description",
+            ),
+            pytest.param(ANOTHER_FIELD_IN_EACH, (DEP_ALIAS, REPOSITORY_ADDRESS), False, id="another field, the package's address written two ways"),
+            pytest.param(ANOTHER_FIELD_IN_EACH, (REPOSITORY_ADDRESS, REPOSITORY_ADDRESS), False, id="another field, in a package renamed since"),
         ],
     )
     def test_two_tags_of_one_package_load_side_by_side_where_callers_methods_run(
-        self, tmp_path: Path, mocker: MockerFixture, structure: str, second_address: str, is_loaded: bool
+        self, tmp_path: Path, mocker: MockerFixture, concept: str, addresses: tuple[str, str], is_loaded: bool
     ) -> None:
         """A method calling one package at two tags gets each version under its own reference, unless they declare a concept differently."""
         mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
@@ -226,10 +236,10 @@ class TestAddressDependencyFetchOnMiss:
 
         def fetch_version(*, ref: MethodRef, **_kwargs: object) -> FetchedMethodPackage:
             assert ref.tag is not None
-            described = 'description = "A weighted score result"\n'
             bundle = DEP_BUNDLE.replace("Compute a weighted score for", f"Score at {ref.tag}")
-            bundle = bundle.replace(described, described + structure.format(tag=ref.tag, field=f"score_{ref.tag[1]}"))
-            return _make_fetched_version(tmp_path / f"fetched-{ref.tag}", ref=ref, commit_sha=commits[ref.tag], bundle=bundle)
+            bundle = bundle.replace(SCORE_DESCRIPTION, concept.format(tag=ref.tag, field=f"score_{ref.tag[1]}"))
+            name = f"scoring_{ref.tag[1]}" if addresses == (REPOSITORY_ADDRESS, REPOSITORY_ADDRESS) else "scoring"
+            return _make_fetched_version(tmp_path / f"fetched-{ref.tag}", ref=ref, commit_sha=commits[ref.tag], bundle=bundle, name=name)
 
         def find_commit(*, ref: MethodRef, **_kwargs: object) -> str:
             assert ref.tag is not None
@@ -241,8 +251,8 @@ class TestAddressDependencyFetchOnMiss:
         library_manager = get_library_manager()
         library_id, library = library_manager.open_library()
         try:
-            second_alias = f"{second_address}@v2.0.0"
-            bundle = TWO_VERSIONS_BUNDLE.replace(f"{DEP_ALIAS}@v2.0.0", second_alias)
+            second_alias = f"{addresses[1]}@v2.0.0"
+            bundle = TWO_VERSIONS_BUNDLE.replace(f"{DEP_ALIAS}@v1.0.0", f"{addresses[0]}@v1.0.0").replace(f"{DEP_ALIAS}@v2.0.0", second_alias)
             blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=bundle)
             if not is_loaded:
                 with pytest.raises(LibraryLoadingError, match="with different fields or descriptions") as exc_info:
