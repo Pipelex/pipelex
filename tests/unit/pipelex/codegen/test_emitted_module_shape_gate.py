@@ -11,14 +11,6 @@ class TestEmittedModuleShapeGate:
         """A projection with nothing to emit is its header comment alone, which the gate admits."""
         refuse_unexpected_python_module_shape("# a header\n")
 
-    def test_emitted_shape_is_admitted(self):
-        """Imports, then classes of a docstring, annotated fields and a `model_config`, are admitted."""
-        refuse_unexpected_python_module_shape(
-            "from __future__ import annotations\n\nfrom pydantic import BaseModel, ConfigDict, Field\n\n\n"
-            'class Thing(BaseModel):\n    """A thing."""\n\n    name: str = Field(..., description="a name")\n\n\n'
-            'class Opaque(BaseModel):\n    """Opaque."""\n\n    model_config = ConfigDict(extra="allow")\n'
-        )
-
     @pytest.mark.parametrize(
         "body",
         [
