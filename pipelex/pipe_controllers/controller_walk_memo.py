@@ -45,7 +45,7 @@ without end. A controller holds a memo from its creation, an empty one that is v
 comparison weighs a memo against none. A copy of a memo, by `copy`, `deepcopy` or pickling, is empty.
 """
 
-from typing import Any, Self, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from weakref import WeakValueDictionary
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -60,13 +60,18 @@ from pipelex.pipe_controllers.exceptions import NeededInputsWalkBudgetError
 from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 
+if TYPE_CHECKING:
+    from pipelex.pipe_controllers.binding.binding_derivation import WalkableConcept
+
 # How many lookups count as one step. A lookup only reads a name or a call already at hand, where a step reads a pipe's answer
 # and carries it on, which takes tens of times as long.
 _LOOKUPS_PER_STEP = 10
 
 
 class LibraryWalks:
-    """What the walks made in one state of the libraries share: the loops of the pipes, and the count of their steps."""
+    """What the walks made in one state of the libraries share: the loops of the pipes, the declared structures their bindings
+    go through, and the count of their steps.
+    """
 
     def __init__(self, *, max_steps: int) -> None:
         self.max_steps = max_steps
@@ -75,6 +80,9 @@ class LibraryWalks:
         self._pending_lookup_count = 0
         # By `visit_key`, the loop each pipe reached so far is on, None for a pipe on none.
         self._loops_by_key: dict[str, PipeLoop | None] = {}
+        # By library key, the concepts read so far whose fields are declared (`LibraryConceptWalkResolver`), so that a concept
+        # many bindings read has its fields read once. Any change to the concepts makes another state, with walks of its own.
+        self.declared_structures: dict[str, WalkableConcept] = {}
 
     def count_steps(self, *, nb_steps: int) -> None:
         """Count steps taken by a walk, refusing the method once the walks take more than their budget.

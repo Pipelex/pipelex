@@ -45,7 +45,7 @@ from pipelex.pipe_controllers.binding.binding_concept_resolvers import LibraryCo
 from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivation, BindingRoot, derive_binding
 from pipelex.pipe_controllers.binding.binding_step import BindingStep
 from pipelex.pipe_controllers.binding.exceptions import BindingPathUnresolvedError
-from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo
+from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, LibraryWalks
 from pipelex.pipe_controllers.sub_pipe import SubPipe
 from pipelex.pipe_machinery.memory_writes import (
     MemoryWrite,
@@ -175,8 +175,11 @@ def binding_path_unresolved_error(
     ).with_params(path=exc.path, segment=exc.failed_segment, available_fields=exc.available_fields)
 
 
-def derive_binding_spec(*, binding_step: BindingStep, root_spec: StuffSpec, sequence_code: str, domain_code: str) -> DerivedBinding:
-    """Derive what a binding step binds from the spec of its root.
+def derive_binding_spec(
+    *, binding_step: BindingStep, root_spec: StuffSpec, sequence_code: str, domain_code: str, walks: LibraryWalks
+) -> DerivedBinding:
+    """Derive what a binding step binds from the spec of its root. `walks` are those of the current state of the libraries,
+    which keep the structures the paths go through.
 
     Raises:
         PipeValidationError: ``BINDING_PATH_UNRESOLVED`` when the path cannot be walked from the root's concept, or when the
@@ -190,7 +193,7 @@ def derive_binding_spec(*, binding_step: BindingStep, root_spec: StuffSpec, sequ
         derivation = derive_binding(
             path=binding_step.from_path,
             root=BindingRoot(concept_ref=root_concept_key, multiplicity=root_spec.multiplicity),
-            resolver=LibraryConceptWalkResolver(concept_library=concept_library),
+            resolver=LibraryConceptWalkResolver(concept_library=concept_library, declared_structures=walks.declared_structures),
         )
     except BindingPathUnresolvedError as exc:
         raise binding_path_unresolved_error(sequence_code=sequence_code, domain_code=domain_code, binding_step=binding_step, exc=exc) from exc
@@ -328,7 +331,7 @@ def build_sequence_typed_flow(
                 slots[step.output_name] = FlowSlot(stuff_spec=None, binding_step_index=step_index, producer_step_index=step_index)
                 continue
             derived_binding = derive_binding_spec(
-                binding_step=step, root_spec=root_slot.stuff_spec, sequence_code=sequence_code, domain_code=domain_code
+                binding_step=step, root_spec=root_slot.stuff_spec, sequence_code=sequence_code, domain_code=domain_code, walks=memo.walks
             )
             binding_derivations[step_index] = derived_binding.derivation
             binding_specs[step_index] = derived_binding.stuff_spec

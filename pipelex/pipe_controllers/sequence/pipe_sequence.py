@@ -406,6 +406,9 @@ class PipeSequence(PipeController):
         against each of them, each read as what stored it. The refusal is returned rather than raised, so that the same check
         answers which declared inputs are accepted (`_accepted_declared_names`).
 
+        The slots are given in the order the pipe declares its inputs, as the typed flow keeps them, and the first refused is
+        returned. Only they are looked up in the declaration, so asking about one name costs the same however many it holds.
+
         Returns:
             ``INPUT_STUFF_SPEC_MISMATCH`` naming the step, the name and what stored it, or `None`.
         """
@@ -427,11 +430,9 @@ class PipeSequence(PipeController):
                 )
                 if list_refusal is not None:
                     return list_refusal
-        for input_name, needed_spec in step_contract.items:
-            if input_name == batch_item_name:
-                continue
-            slot = slots.get(input_name)
-            if slot is None:
+        for input_name, slot in slots.items():
+            needed_spec = step_contract.root.get(input_name)
+            if needed_spec is None or input_name == batch_item_name:
                 continue
             read_refusal = self._slot_read_refusal(
                 step_index=step_index, step_pipe=step_pipe, variable_name=input_name, slot=slot, needed_spec=needed_spec
@@ -1354,6 +1355,7 @@ class PipeSequence(PipeController):
                 root_spec=StuffSpec(concept=root_stuff.concept, multiplicity=root_multiplicity),
                 sequence_code=self.code,
                 domain_code=self.domain_code,
+                walks=self._current_flow_memo().walks,
             )
         except PipeValidationError as exc:
             msg = (
