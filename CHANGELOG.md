@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A method's `requirements.txt` has a size limit**: at most 64 KiB, and at most 1,000 characters on a line, a comment included. A method past either is refused when it loads, before the file is parsed, with the `MethodRequirementsFileError` (`method.package_invalid`) that a refused line gives, naming the limit, and the line when one is too long. The limits are the runtime's, not the MTHDS standard's.
+- **Scrubbing a long log record takes a time that follows its length**: the pattern that removes a `Cookie` or `Set-Cookie` header now reads a cookie's name up to 1,024 characters.
+- **A host can set a budget for the stored values it hands to a sandbox**: `inline_stored_values_for_sandbox` and `load_stored_values` take an optional `budget`, a `StoredValuesBudget` of `max_bytes` and `max_json_values`. The bytes are checked as the values are read and the JSON values before a text is parsed, which then happens off the event loop. Values past the budget raise `StoredValuesBudgetError`, as `input.too_large`. Without a budget nothing changes.
+
 ## [v0.147.0] - 2026-12-25
 
 ### Added
@@ -31,9 +39,6 @@
 - **The lines of a code block no longer count as a Markdown table**: a report quoting a long file in a code block, such as a stream of YAML documents, was charged for table cells it does not have, in a template's render budget and in a document's `max_markdown_characters`, and could be refused. The auto-layout of a document no longer refuses it past `max_layout_cells` either, up to 100,000 bytes of text.
 - **A `Composite` output's Markdown holds its stored texts themselves**: `main_stuff.md`, a prompt and the plain-text form of `main_stuff.html` show the text of a sub-content kept in storage, as a structured output's do, where they showed its reference, and a structure holding a `Composite` now shows its sub-contents. A stored text in a list, a tuple or a dictionary shows its text too, at any depth, and a `Composite` holding a tuple renders as Markdown, where it failed. Its JSON keeps the reference.
 - **A step whose output holds a stored text prints in the `poor` mode**: with `[runtime.log] pretty_print_mode = "poor"`, a step passing on a text kept in storage or given as a URL now prints its output as JSON, with that text's location, size and start, where the print failed the run.
-- **A method's `requirements.txt` has a size limit**: at most 64 KiB, and at most 1,000 characters on a line, a comment included. A method past either is refused when it loads, before the file is parsed, with the `MethodRequirementsFileError` (`method.package_invalid`) that a refused line gives, naming the limit, and the line when one is too long. The limits are the runtime's, not the MTHDS standard's.
-- **Scrubbing a long log record takes a time that follows its length**: the pattern that removes a `Cookie` or `Set-Cookie` header now reads a cookie's name up to 1,024 characters.
-- **A host can set a budget for the stored values it hands to a sandbox**: `inline_stored_values_for_sandbox` and `load_stored_values` take an optional `budget`, a `StoredValuesBudget` of `max_bytes` and `max_json_values`. The bytes are checked as the values are read and the JSON values before a text is parsed, which then happens off the event loop. Values past the budget raise `StoredValuesBudgetError`, as `input.too_large`. Without a budget nothing changes.
 
 ## [v0.146.1] - 2026-12-23
 
