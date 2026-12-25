@@ -16,7 +16,7 @@ import datetime
 from decimal import Decimal
 from enum import Enum
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, Final
 
 from mthds.protocol.problem.registry import InputTooLargeUnit
 from pydantic import BaseModel
@@ -54,7 +54,7 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.core.stuffs.time_content import TimeContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
-from pipelex.tools.markdown.markdown_parser import table_cells_bound
+from pipelex.tools.markdown.markdown_parser import table_cells_bound, table_lines_bound
 from pipelex.tools.tabular.csv_codec import flat_field_names
 from pipelex.tools.tabular.exceptions import CsvFlatnessError
 from pipelex.tools.uri.data_url import is_data_url
@@ -134,6 +134,11 @@ def _text_bytes(*, text: str) -> int:
 
 # What a list of scalars is joined with, in the one field it is laid out as.
 _LIST_SEPARATOR = ", "
+
+
+# How much text a layout holds at most while the cells of its Markdown tables are counted as they parse, which takes about as
+# long as the parse: as much as the built-in PDF engine converts by default. Past it, they are bounded from their lines.
+_MAX_COUNTED_TEXT_BYTES: Final = 1_000_000
 
 
 class _LayoutMeter:
@@ -313,7 +318,8 @@ def _html_paragraphs(*, html: str, meter: _LayoutMeter) -> ParagraphsBlock:
 def _markdown(*, markdown: str, meter: _LayoutMeter) -> MarkdownBlock:
     """A Markdown text, charged a cell for itself and one for every cell its tables parse into, padded rows included."""
     meter.charge_text(text=markdown)
-    meter.charge_cells(cell_count=1 + table_cells_bound(markdown_text=markdown))
+    count_cells = table_cells_bound if meter.text_bytes <= _MAX_COUNTED_TEXT_BYTES else table_lines_bound
+    meter.charge_cells(cell_count=1 + count_cells(markdown_text=markdown))
     return MarkdownBlock(markdown=markdown)
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
 import pytest
@@ -13,6 +14,7 @@ from pipelex.core.stuffs.markdown_content import MarkdownContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
+from tests.helpers.markdown_documents import fenced_manifests
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -78,6 +80,15 @@ class TestLayoutBuilderLimits:
         limits = DOC_GEN_LIMITS_FALLBACK.model_copy(update={"max_layout_cells": 1000})
         with pytest.raises(DocGenLayoutTooLargeError, match="1,000 cells"):
             build_layout_document(title="Notes", named_contents=[("notes", MarkdownContent(text=wide_table))], limits=limits)
+
+    @pytest.mark.parametrize(
+        ("manifest_count", "is_accepted"), [pytest.param(5_500, True, id="counted"), pytest.param(6_500, False, id="too_long_to_count")]
+    )
+    def test_a_code_block_counts_no_cells_in_a_text_short_enough_to_be_counted(self, manifest_count: int, is_accepted: bool) -> None:
+        """Past the length whose cells are counted, the layout is bounded from the lines, in no more time than reading them."""
+        named_contents: list[tuple[str, StuffContent]] = [("report", MarkdownContent(text=fenced_manifests(count=manifest_count)))]
+        with nullcontext() if is_accepted else pytest.raises(DocGenLayoutTooLargeError):
+            build_layout_document(title="Report", named_contents=named_contents, limits=DOC_GEN_LIMITS_FALLBACK)
 
     def test_without_given_limits_the_process_limits_apply(self, mocker: MockerFixture) -> None:
         mocker.patch.object(layout_builder, "doc_gen_limits", return_value=DOC_GEN_LIMITS_FALLBACK.model_copy(update={"max_layout_cells": 3}))

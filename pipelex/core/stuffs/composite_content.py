@@ -5,9 +5,9 @@ from pydantic import BaseModel, ConfigDict
 from typing_extensions import override
 
 from pipelex.core.stuffs.html_rendering import render_value_html
+from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIELDS, StoredValueContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.tools.misc.markdown_utils import convert_to_markdown
-from pipelex.tools.typing.pydantic_utils import ValueFormRenderable
 
 
 class CompositeContent(StuffContent):
@@ -62,11 +62,18 @@ class CompositeContent(StuffContent):
 
 
 def _with_stored_values(*, value: Any, dumped: Any) -> Any:
-    """What `value` serialized into, each content held in storage replaced by its value: nothing its models leave out is added."""
-    if isinstance(value, ValueFormRenderable) and not isinstance(value, CompositeContent):
-        return value.rendered_value_form()
+    """What `value` serialized into, the reference of each content held in storage replaced by its value.
+
+    Anything else stays as it was serialized: a field its model leaves out or writes in its own way, a stored content's included.
+
+    Raises:
+        StoredValueNotLoadedError: A stored content's value was never loaded.
+    """
     if isinstance(dumped, dict):
         dumped_dict = cast("dict[Any, Any]", dumped)
+        if isinstance(value, StoredValueContent) and value.is_stored and dumped_dict.get("url") == value.url:
+            other_fields = {name: item for name, item in dumped_dict.items() if name not in STORED_VALUE_REFERENCE_FIELDS}
+            return {value.value_field_name: value.require_value(), **other_fields}
         parts: dict[Any, Any]
         if isinstance(value, CompositeContent):
             parts = value.components

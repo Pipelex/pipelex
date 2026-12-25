@@ -367,12 +367,13 @@ def table_cells_bound(*, markdown_text: str, parser: MarkdownIt | None = None) -
     hundred one-character rows makes sixty thousand cells, about sixty megabytes of tokens, out of two
     kilobytes of text.
 
-    A text with no line like a table's delimiter row has none (`_table_lines_bound`). In any other, the parser's own
+    A text with no line like a table's delimiter row has none (`table_lines_bound`). In any other, the parser's own
     block rules count the cells, so the lines of a code block, which often look like a table's, count for nothing
     wherever the block is. Past `_MAX_COUNTED_CELLS`, the bound is the one taken from the lines. The parser is Pipelex's
     own (`get_markdown_parser`) unless another is given: the count is that of the parser the text is then parsed with.
+    It takes about as long as the parse, so a caller bounds the text's length first.
     """
-    lines_bound = _table_lines_bound(markdown_text=markdown_text)
+    lines_bound = table_lines_bound(markdown_text=markdown_text)
     if lines_bound == 0:
         return 0
     parser = parser or get_markdown_parser()
@@ -384,13 +385,14 @@ def table_cells_bound(*, markdown_text: str, parser: MarkdownIt | None = None) -
     return state.cell_count
 
 
-def _table_lines_bound(*, markdown_text: str) -> int:
+def table_lines_bound(*, markdown_text: str) -> int:
     """At most the number of cells the tables of `markdown_text` parse into, taken from its lines alone.
 
-    A table needs a delimiter row, a line of `|`, `-`, `:`, spaces and tabs under its header once its container's
-    indentation and `>` markers are left out, under a header line holding a `|`; it has as many columns as its
-    delimiter row has cells between its `|`, the outer ones left out, since the parser refuses a header of another
-    width; and its rows end at the latest at the next blank line.
+    It takes far less time than a parse, and counts the lines of a code block that look like a table's as one. A table
+    needs a delimiter row, a line of `|`, `-`, `:`, spaces and tabs under its header once its container's indentation
+    and `>` markers are left out, under a header line holding a `|`; it has as many columns as its delimiter row has
+    cells between its `|`, the outer ones left out, since the parser refuses a header of another width; and its rows
+    end at the latest at the next blank line.
     """
     lines = LINE_ENDING.split(markdown_text)
     total = 0

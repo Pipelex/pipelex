@@ -19,14 +19,23 @@ from pipelex.runtime_bridge.primitives.hydration import hydrate_working_memory
 from tests.unit.pipelex.core.stuffs.composite_content_cases import CompositeContentCases
 
 
+class SignedText(TextContent):
+    author: str
+
+
 class QuoteWithNote(StructuredContent):
     price: float
     note: str = Field(exclude=True)
     report: MarkdownContent
+    source: SignedText
 
     @field_serializer("price")
     def serialize_price(self, price: float) -> str:
         return f"{price:.2f} EUR"
+
+    @field_serializer("source")
+    def serialize_source(self, source: SignedText) -> str:
+        return f"signed by {source.author}"
 
 
 class TestCompositeContent:
@@ -196,15 +205,25 @@ class TestCompositeContent:
         assert "The whole report." not in composite.rendered_json()
 
     def test_rendered_markdown_shows_what_a_component_serializes(self):
-        """A field its model leaves out of the JSON stays out of the Markdown, beside a stored text that is read."""
+        """A field its model leaves out of the JSON, or writes in its own way, is the same in the Markdown, beside a stored text that is read."""
         stored_report = MarkdownContent(url="pipelex-storage://runs/value.md", size=18, mime_type="text/markdown", preview="The whole")
         stored_report.accept_loaded_text(text="The whole report.")
-        quote = QuoteWithNote(price=12.5, note="Kept in the program", report=stored_report)
+        quote = QuoteWithNote(price=12.5, note="Kept in the program", report=stored_report, source=SignedText(text="Kept as well", author="Ana"))
         for component in (quote, [quote], {"q1": quote}):
             markdown = CompositeContent.model_validate({"quote": component}).rendered_markdown()
             assert "12.50 EUR" in markdown
             assert "The whole report." in markdown
-            assert "Kept in the program" not in markdown
+            assert "signed by Ana" in markdown
+            assert "Kept" not in markdown
+
+    def test_rendered_markdown_keeps_the_fields_a_text_class_adds(self):
+        stored_text = SignedText(url="pipelex-storage://runs/value.txt", size=18, mime_type="text/plain", preview="The whole", author="Ben")
+        stored_text.accept_loaded_text(text="The whole report.")
+        inline_text = SignedText(text="A short note.", author="Ana")
+        markdown = CompositeContent.model_validate({"stored": stored_text, "inline": inline_text}).rendered_markdown()
+        for shown in ("The whole report.", "Ben", "A short note.", "Ana"):
+            assert shown in markdown
+        assert "pipelex-storage" not in markdown
 
     def test_rendered_html_surfaces_named_sub_contents(self):
         composite = CompositeContent.model_validate(
