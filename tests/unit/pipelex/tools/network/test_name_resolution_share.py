@@ -42,7 +42,8 @@ class _StubbedResolver:
             self.most_threads_in_use = max(self.most_threads_in_use, self.threads_in_use)
         try:
             if host.endswith(SLOW_SUFFIX):
-                self.release.wait(timeout=HANG_GUARD_SECONDS)
+                # Longer than any request waits, so that one kept waiting for this thread fails rather than gets it in time.
+                self.release.wait(timeout=2 * HANG_GUARD_SECONDS)
             if host.startswith("unknown"):
                 msg = "name or service not known"
                 raise socket.gaierror(msg)
