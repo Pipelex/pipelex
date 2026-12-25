@@ -1,3 +1,5 @@
+import pytest
+
 from pipelex.core.stuffs.document_content import DocumentContent
 from tests.unit.pipelex.core.stuffs.document_content.cases import DocumentContentCases
 
@@ -34,3 +36,31 @@ class TestDocumentContentRenders:
         """Verify rendered_for_prompt returns markdown format."""
         content = DocumentContent(url=DocumentContentCases.SAMPLE_URL)
         assert content.rendered_for_prompt() == DocumentContentCases.EXPECTED_RENDERED_FOR_PROMPT
+
+    @pytest.mark.asyncio
+    async def test_rendered_plain_async(self):
+        """Verify async rendered_plain returns the same as sync version."""
+        content = DocumentContent(url=DocumentContentCases.SAMPLE_URL)
+        result = await content.rendered_plain_async()
+        assert result == DocumentContentCases.EXPECTED_RENDERED_PLAIN
+
+    @pytest.mark.asyncio
+    async def test_rendered_markdown_async(self):
+        """Verify async rendered_markdown returns the same as sync version."""
+        content = DocumentContent(url=DocumentContentCases.SAMPLE_URL)
+        result = await content.rendered_markdown_async()
+        assert result == DocumentContentCases.EXPECTED_RENDERED_MARKDOWN
+
+    @pytest.mark.asyncio
+    async def test_rendered_html_async(self):
+        """Verify async rendered_html returns the same as sync version."""
+        content = DocumentContent(url=DocumentContentCases.SAMPLE_URL)
+        result = await content.rendered_html_async()
+        assert result == DocumentContentCases.EXPECTED_RENDERED_HTML
+
+    @pytest.mark.asyncio
+    async def test_rendered_json_async(self):
+        """Verify async rendered_json returns the same as sync version."""
+        content = DocumentContent(url=DocumentContentCases.SAMPLE_URL)
+        result = await content.rendered_json_async()
+        assert result == content.rendered_json()

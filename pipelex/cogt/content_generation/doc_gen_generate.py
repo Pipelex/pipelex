@@ -84,6 +84,7 @@ from pipelex.core.pipes.declared_item_count import dry_leaf_limits
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.runtime_hub import get_report_delegate, get_template_file_stage
+from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, sharing_markdown_allowance
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.tabular.exceptions import TableRangeUnclearError
 from pipelex.tools.uri.uri_bytes import load_bytes_and_mime_type_from_any_uri
@@ -618,7 +619,12 @@ async def _print_document(*, render_assignment: RenderDocumentAssignment, storag
                 # Read on the loop, so the print's thread does only the engine's own work.
                 await resources.preload_images(layout=render_job.layout)
             # The context is carried into the thread, as `asyncio.to_thread` would, so the engine logs under the run.
-            run_context = contextvars.copy_context()
+            # The Markdown the engine converts to HTML from its own code spends, for the whole document, from one allowance.
+            markdown_allowance = MarkdownAllowance(
+                max_characters=doc_gen_limits().max_markdown_characters, setting="[runtime.doc_gen_limits] max_markdown_characters"
+            )
+            with sharing_markdown_allowance(allowance=markdown_allowance):
+                run_context = contextvars.copy_context()
 
             def _render() -> RenderedDocument:
                 return run_context.run(worker.render, job=render_job, resources=resources)

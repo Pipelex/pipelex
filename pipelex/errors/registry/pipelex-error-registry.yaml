@@ -979,6 +979,23 @@ codes:
     see:
       - {title: "Pipe Run Configuration", href: "configuration/config-practical/pipe-run-config.md"}
 
+  - code: pipelex.deployment.needed_inputs_walk_budget_exceeded
+    title: "Finding the inputs a method's pipes need would take more steps than this runtime allows"
+    domain: method
+    retry: "no"
+    raised_as: problem
+    status: 422
+    detail: "Finding the inputs the pipes of the method need would take more than {budget} steps, the most this runtime takes for one method."
+    steps:
+      actor: {kind: change_method, detail: "Make the method's loops of pipes shorter, or have fewer pipes call back into them, so that finding the inputs its pipes need takes at most {budget} steps, then run it again."}
+      other: {kind: contact_owner, detail: "Ask the method's owner to make its loops of pipes shorter, or to have fewer pipes call back into them, so that finding the inputs its pipes need takes at most {budget} steps."}
+    params:
+      budget: {type: integer, description: "The most steps this runtime takes to find the inputs the pipes of one method need."}
+    meaning: "When a method loads, each sequence, parallel and condition is checked against the inputs the pipes it calls need, which this runtime finds by walking those pipes. What a pipe needs is worked out once wherever it is called from, but inside a loop of pipes it depends on which pipes of the loop the walk came through, so a loop is walked again for each of its pipes, and once more for each way in when its pipes call one another in many ways. Every walk made for one method, whichever pipe it starts from, counts its steps against one budget, mostly one for each pipe it looks at and one for each input or stored name it carries from it. The count does not depend on what a run is given, so a validation reports a method past the budget as its invalid verdict, and a run of it is refused before it starts. The method is valid MTHDS, but this runtime refuses to load it. A method of ordinary size takes far fewer steps, loops included."
+    what_to_do: "Have fewer pipes of a loop call one another, such as one condition choosing the pipe that starts the loop over, rather than several each calling back into it, and keep the loop short: its steps grow with the square of its length, times the inputs its pipes take and the results they store, so a loop of a few dozen sequences can pass the budget by its length alone. On your own runtime, the budget is `max_needed_inputs_walk_steps` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`."
+    see:
+      - {title: "Library Configuration", href: "configuration/config-technical/library-config.md"}
+
   - code: pipelex.deployment.pipe_run_budget_exceeded
     title: "A run of the method would start more pipe runs than this runtime allows"
     domain: method

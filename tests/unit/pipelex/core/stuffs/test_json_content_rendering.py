@@ -1,3 +1,4 @@
+import json
 import re
 from typing import Any
 
@@ -20,6 +21,20 @@ class TestJSONContentRendering:
 
     # rendered_plain() tests
 
+    async def test_rendered_plain_nested(self):
+        """Test plain rendering of nested JSON."""
+        json_obj = {
+            "user": {"name": "John", "age": 30},
+            "active": True,
+        }
+        content = JSONContent(json_obj=json_obj)
+        output = await content.rendered_plain_async()
+
+        parsed = json.loads(output)
+        assert parsed == json_obj
+        assert "John" in output
+        assert "30" in output
+
     async def test_rendered_plain_empty(self):
         """Test plain rendering of empty JSON."""
         json_obj: dict[str, Any] = {}
@@ -27,6 +42,28 @@ class TestJSONContentRendering:
         output = await content.rendered_plain_async()
 
         assert output.strip() == "{}"
+
+    # rendered_json() tests
+
+    async def test_rendered_json_matches_plain(self):
+        """Test that rendered_json produces same output as rendered_plain."""
+        json_obj = {"name": "test", "value": 42, "nested": {"key": "value"}}
+        content = JSONContent(json_obj=json_obj)
+
+        json_output = await content.rendered_json_async()
+        plain_output = await content.rendered_plain_async()
+
+        assert json_output == plain_output
+
+    async def test_rendered_json_valid_format(self):
+        """Test that rendered_json produces valid JSON."""
+        json_obj = {"items": [1, 2, 3], "metadata": {"count": 3}}
+        content = JSONContent(json_obj=json_obj)
+        output = await content.rendered_json_async()
+
+        # Should be parseable
+        parsed = json.loads(output)
+        assert parsed == json_obj
 
     # rendered_markdown() tests
 
@@ -43,6 +80,21 @@ class TestJSONContentRendering:
         # (exact format depends on convert_to_markdown implementation)
         assert output_level1 != output_level2
         assert output_level2 != output_level3
+
+    async def test_rendered_markdown_nested(self):
+        """Test markdown rendering of nested JSON."""
+        json_obj = {
+            "user": {"name": "John", "age": 30},
+            "settings": {"theme": "dark"},
+        }
+        content = JSONContent(json_obj=json_obj)
+        output = await content.rendered_markdown_async()
+
+        # Should contain nested structure
+        assert "user" in output
+        assert "John" in output
+        assert "settings" in output
+        assert "dark" in output
 
     async def test_rendered_markdown_pretty_mode(self):
         """Test markdown rendering with pretty mode."""

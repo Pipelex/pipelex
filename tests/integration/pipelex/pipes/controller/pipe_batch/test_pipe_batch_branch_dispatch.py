@@ -1,23 +1,19 @@
-"""PipeBatch's branch dispatch: it goes through the `run_batch_branch` hook, and its fan-out bound
-comes off the payload rather than live config.
+"""PipeBatch's branch dispatch: its fan-out bound comes off the payload rather than live config, and the batch keeps each
+branch's result, never its memory.
 
-Both are the core half of the flat-topology seam. The hook is the ONLY signal a distributed router
-gets that a dispatch is a per-item fan-out branch (the branch job is otherwise indistinguishable
-from a sequence step); the frozen bound is what keeps the order in which branches start a pure
-function of the run, so a config redeploy cannot reshape an in-flight batch.
+The frozen bound is what keeps the order in which branches start a pure function of the run, so a config redeploy cannot
+reshape an in-flight batch.
 """
 
 from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from typing_extensions import override
 
 from pipelex.config import get_config
 from pipelex.core.memory.absence import AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
-from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.stuff_factory import StuffFactory
@@ -29,7 +25,6 @@ from pipelex.pipe_controllers.batch.pipe_batch_blueprint import PipeBatchBluepri
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
 from pipelex.pipe_operators.func.pipe_func import PipeFunc
 from pipelex.pipe_operators.func.pipe_func_blueprint import PipeFuncBlueprint
-from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipe_run.pipe_router import PipeRouter
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.system.job_metadata import JobMetadata
@@ -45,25 +40,6 @@ _DOMAIN_CODE = "test_batch_branch_dispatch"
 @pipe_func()
 def batch_branch_dispatch_shout_item(working_memory: WorkingMemory) -> TextContent:
     return TextContent(text=working_memory.get_stuff_as_str(name="item").upper())
-
-
-class _HookCountingRouter(PipeRouter):
-    """Real in-process router that records which dispatch door each job came through."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.branch_dispatched_pipe_codes: list[str] = []
-        self.plain_run_pipe_codes: list[str] = []
-
-    @override
-    async def run(self, pipe_job: PipeJob) -> PipeOutput:
-        self.plain_run_pipe_codes.append(pipe_job.pipe.code)
-        return await super().run(pipe_job)
-
-    @override
-    async def run_batch_branch(self, pipe_job: PipeJob) -> PipeOutput:
-        self.branch_dispatched_pipe_codes.append(pipe_job.pipe.code)
-        return await super().run_batch_branch(pipe_job)
 
 
 def _build_batch() -> PipeBatch:
@@ -110,22 +86,6 @@ def _make_items_memory(batch: PipeBatch, texts: list[str]):
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeBatchBranchDispatch:
-    async def test_branches_dispatch_through_the_hook(self, job_metadata: JobMetadata, load_empty_library: Callable[[], str]):
-        """One `run_batch_branch` call per item, and the batch itself never enters through the hook."""
-        load_empty_library()
-        batch = _build_batch()
-        router = _HookCountingRouter()
-
-        with scoped_pipe_router(router):
-            await batch.run_pipe(
-                job_metadata=job_metadata,
-                working_memory=_make_items_memory(batch, ["alpha", "beta", "gamma"]),
-                pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=PipeRunMode.LIVE),
-            )
-
-        assert router.branch_dispatched_pipe_codes == ["branch_dispatch_shout"] * 3
-        assert "branch_dispatch_batch" not in router.branch_dispatched_pipe_codes
-
     async def test_fan_out_bound_comes_off_the_payload_not_live_config(
         self,
         job_metadata: JobMetadata,
@@ -160,7 +120,7 @@ class TestPipeBatchBranchDispatch:
             run_params = PipeRunParamsFactory.make_run_params(pipe_run_mode=PipeRunMode.LIVE)
             execution_config.max_concurrency = 5
 
-            with scoped_pipe_router(_HookCountingRouter()):
+            with scoped_pipe_router(PipeRouter()):
                 await batch.run_pipe(
                     job_metadata=job_metadata,
                     working_memory=_make_items_memory(batch, ["alpha", "beta", "gamma"]),
@@ -199,7 +159,7 @@ class TestPipeBatchBranchDispatch:
 
         monkeypatch.setattr(pipe_batch_module, "gather_bounded", _spying_gather_bounded)
 
-        with scoped_pipe_router(_HookCountingRouter()):
+        with scoped_pipe_router(PipeRouter()):
             batch_output = await batch.run_pipe(
                 job_metadata=job_metadata,
                 working_memory=_make_items_memory(batch, ["alpha", "beta", "gamma"]),

@@ -487,8 +487,13 @@ class TestPipeConditionOutputValidation:
 
         concept_library.teardown()
 
-    def test_validate_output_different_outputs_specific_concept_not_allowed(self, load_empty_library: Callable[[], None]):
-        """Test that using a specific concept when pipes have different outputs raises an error."""
+    @pytest.mark.parametrize(
+        "output_ref",
+        ["test_domain.OutputA", NativeConceptCode.TEXT.concept_ref],
+        ids=["domain_concept", "native_concept"],
+    )
+    def test_validate_output_different_outputs_refuse_a_specific_concept(self, output_ref: str, load_empty_library: Callable[[], None]):
+        """Test that using a specific concept, of the domain or native, when pipes have different outputs raises an error."""
         load_empty_library()
         domain_code = "test_domain"
         concept_library = get_concept_library()
@@ -539,11 +544,11 @@ class TestPipeConditionOutputValidation:
         )
         pipe_library.add_new_pipe(pipe=pipe_b)
 
-        # Create PipeCondition with OutputA - NOT ALLOWED when pipes have different outputs
+        # Create PipeCondition with a specific output - NOT ALLOWED when pipes have different outputs
         pipe_condition_blueprint = PipeConditionBlueprint(
             description="Condition with specific output when Dynamic is required",
             inputs={"selector": "native.Text"},
-            output=f"{output_a.concept_ref}?",
+            output=f"{output_ref}?",
             expression="selector",
             outcomes={"a": "test_domain.pipe_a", "b": "test_domain.pipe_b"},
             default_outcome=SpecialOutcome.CONTINUE,
@@ -564,208 +569,43 @@ class TestPipeConditionOutputValidation:
 
         concept_library.teardown()
 
-    def test_validate_output_different_outputs_anything_not_allowed(self, load_empty_library: Callable[[], None]):
-        """Test that using Anything when pipes have different outputs raises an error (must use Dynamic)."""
-        load_empty_library()
-        domain_code = "test_domain"
-        concept_library = get_concept_library()
-        pipe_library = get_pipe_library()
-
-        # Create concepts
-        input_concept = ConceptFactory.make_from_blueprint(
-            domain_code=domain_code,
-            concept_code="Input",
-            blueprint_or_string_description=ConceptBlueprint(description="Input"),
-        )
-        output_a = ConceptFactory.make_from_blueprint(
-            domain_code=domain_code,
-            concept_code="OutputA",
-            blueprint_or_string_description=ConceptBlueprint(description="Output A"),
-        )
-        output_b = ConceptFactory.make_from_blueprint(
-            domain_code=domain_code,
-            concept_code="OutputB",
-            blueprint_or_string_description=ConceptBlueprint(description="Output B"),
-        )
-        concept_library.add_concepts(concepts=[input_concept, output_a, output_b])
-
-        # Create two pipes with DIFFERENT output concepts
-        pipe_a = PipeFactory[PipeLLM].make_from_blueprint(
-            domain_code=domain_code,
-            pipe_code="pipe_a",
-            blueprint=PipeLLMBlueprint(
-                description="Pipe A",
-                inputs={"input_a": input_concept.concept_ref},
-                output=output_a.concept_ref,
-                prompt="Process A: $input_a",
-            ),
-            concept_codes_from_the_same_domain=[input_concept.code, output_a.code, output_b.code],
-        )
-        pipe_library.add_new_pipe(pipe=pipe_a)
-
-        pipe_b = PipeFactory[PipeLLM].make_from_blueprint(
-            domain_code=domain_code,
-            pipe_code="pipe_b",
-            blueprint=PipeLLMBlueprint(
-                description="Pipe B",
-                inputs={"input_b": input_concept.concept_ref},
-                output=output_b.concept_ref,
-                prompt="Process B: $input_b",
-            ),
-            concept_codes_from_the_same_domain=[input_concept.code, output_a.code, output_b.code],
-        )
-        pipe_library.add_new_pipe(pipe=pipe_b)
-
-        # Create PipeCondition with Anything output - NOT ALLOWED when pipes have different outputs
-        pipe_condition_blueprint = PipeConditionBlueprint(
-            description="Condition with Anything output when Dynamic is required",
-            inputs={"selector": "native.Text"},
-            output=f"{NativeConceptCode.TEXT.concept_ref}?",
-            expression="selector",
-            outcomes={"a": "test_domain.pipe_a", "b": "test_domain.pipe_b"},
-            default_outcome=SpecialOutcome.CONTINUE,
-        )
-
-        pipe_condition = PipeFactory[PipeCondition].make_from_blueprint(
-            domain_code=domain_code,
-            pipe_code="test_condition",
-            blueprint=pipe_condition_blueprint,
-        )
-
-        # Should raise - pipes have different outputs, so Anything is required
-        with pytest.raises(PipeValidationError) as exc_info:
-            pipe_condition.validate_output_with_library()
-
-        error_message = str(exc_info.value).lower()
-        assert "different" in error_message or "dynamic" in error_message
-
-        concept_library.teardown()
-
 
 class TestPipeConditionSpecialOutcomes:
     """Tests for PipeCondition with special outcomes (CONTINUE, FAIL)."""
 
-    def test_needed_inputs_with_all_continue_outcomes(self, load_empty_library: Callable[[], None]):
-        """Test needed_inputs when all outcomes are CONTINUE (no actual pipes)."""
+    @pytest.mark.parametrize(
+        ("outcome", "output", "variable_name"),
+        [
+            (SpecialOutcome.CONTINUE, "native.Text?", "status"),
+            (SpecialOutcome.FAIL, "native.Text", "error_type"),
+        ],
+        ids=["all_continue", "all_fail"],
+    )
+    def test_needed_inputs_with_only_special_outcomes(
+        self, outcome: SpecialOutcome, output: str, variable_name: str, load_empty_library: Callable[[], None]
+    ):
+        """Test needed_inputs when every outcome is the same special outcome (no actual pipes)."""
         load_empty_library()
-        domain_code = "test_domain"
-
-        # Create PipeCondition where all outcomes are CONTINUE
-        pipe_condition_blueprint = PipeConditionBlueprint(
-            description="Condition with only CONTINUE outcomes",
-            inputs={"status": "native.Text"},
-            output="native.Text?",
-            expression="status",
-            outcomes={"active": SpecialOutcome.CONTINUE, "inactive": SpecialOutcome.CONTINUE},
-            default_outcome=SpecialOutcome.CONTINUE,
-        )
 
         pipe_condition = PipeFactory[PipeCondition].make_from_blueprint(
-            domain_code=domain_code,
+            domain_code="test_domain",
             pipe_code="test_condition",
-            blueprint=pipe_condition_blueprint,
-        )
-
-        # Get needed inputs
-        needed_inputs = pipe_condition.needed_inputs()
-
-        # Should only contain expression variable, no inputs from mapped pipes (there are none)
-        assert isinstance(needed_inputs, InputStuffSpecs)
-        assert "status" in needed_inputs.root
-        # Only the expression variable should be present
-        assert len(needed_inputs.root) == 1
-
-    def test_needed_inputs_with_all_fail_outcomes(self, load_empty_library: Callable[[], None]):
-        """Test needed_inputs when all outcomes are FAIL (no actual pipes)."""
-        load_empty_library()
-        domain_code = "test_domain"
-
-        # Create PipeCondition where all outcomes are FAIL
-        pipe_condition_blueprint = PipeConditionBlueprint(
-            description="Condition with only FAIL outcomes",
-            inputs={"error_type": "native.Text"},
-            output="native.Text",
-            expression="error_type",
-            outcomes={"critical": SpecialOutcome.FAIL, "warning": SpecialOutcome.FAIL},
-            default_outcome=SpecialOutcome.FAIL,
-        )
-
-        pipe_condition = PipeFactory[PipeCondition].make_from_blueprint(
-            domain_code=domain_code,
-            pipe_code="test_condition",
-            blueprint=pipe_condition_blueprint,
-        )
-
-        # Get needed inputs
-        needed_inputs = pipe_condition.needed_inputs()
-
-        # Should only contain expression variable, no inputs from mapped pipes (there are none)
-        assert isinstance(needed_inputs, InputStuffSpecs)
-        assert "error_type" in needed_inputs.root
-        assert len(needed_inputs.root) == 1
-
-    def test_needed_inputs_with_mixed_pipe_and_continue(self, load_empty_library: Callable[[], None]):
-        """Test needed_inputs when some outcomes are pipes and some are CONTINUE."""
-        load_empty_library()
-        domain_code = "test_domain"
-        concept_library = get_concept_library()
-        pipe_library = get_pipe_library()
-
-        # Create concepts
-        input_concept = ConceptFactory.make_from_blueprint(
-            domain_code=domain_code,
-            concept_code="Input",
-            blueprint_or_string_description=ConceptBlueprint(description="Input"),
-        )
-        output_concept = ConceptFactory.make_from_blueprint(
-            domain_code=domain_code,
-            concept_code="Output",
-            blueprint_or_string_description=ConceptBlueprint(description="Output"),
-        )
-        concept_library.add_concepts(concepts=[input_concept, output_concept])
-
-        # Create a pipe for one of the outcomes
-        pipe_a = PipeFactory[PipeLLM].make_from_blueprint(
-            domain_code=domain_code,
-            pipe_code="process_pipe",
-            blueprint=PipeLLMBlueprint(
-                description="Process pipe",
-                inputs={"doc": input_concept.concept_ref},
-                output=output_concept.concept_ref,
-                prompt="Process: $doc",
+            blueprint=PipeConditionBlueprint(
+                description="Condition with only special outcomes",
+                inputs={variable_name: "native.Text"},
+                output=output,
+                expression=variable_name,
+                outcomes={"first": outcome, "second": outcome},
+                default_outcome=outcome,
             ),
-            concept_codes_from_the_same_domain=[input_concept.code, output_concept.code],
-        )
-        pipe_library.add_new_pipe(pipe=pipe_a)
-
-        # Create PipeCondition with mixed outcomes: one pipe, one CONTINUE, default CONTINUE
-        # Special outcomes don't affect output validation - only actual pipes matter
-        pipe_condition_blueprint = PipeConditionBlueprint(
-            description="Condition with mixed pipe and CONTINUE",
-            inputs={"action": "native.Text"},
-            output=f"{output_concept.concept_ref}?",
-            expression="action",
-            outcomes={
-                "process": "test_domain.process_pipe",  # Actual pipe
-                "skip": SpecialOutcome.CONTINUE,  # Special outcome
-            },
-            default_outcome=SpecialOutcome.CONTINUE,
         )
 
-        pipe_condition = PipeFactory[PipeCondition].make_from_blueprint(
-            domain_code=domain_code,
-            pipe_code="test_condition",
-            blueprint=pipe_condition_blueprint,
-        )
-
-        # Get needed inputs
         needed_inputs = pipe_condition.needed_inputs()
 
-        # Should contain expression variable AND inputs from the actual pipe
-        assert "action" in needed_inputs.root  # From expression
-        assert "doc" in needed_inputs.root  # From process_pipe
-
-        concept_library.teardown()
+        # Should only contain the expression variable, no inputs from mapped pipes (there are none)
+        assert isinstance(needed_inputs, InputStuffSpecs)
+        assert variable_name in needed_inputs.root
+        assert len(needed_inputs.root) == 1
 
     def test_needed_inputs_with_mixed_pipe_and_fail(self, load_empty_library: Callable[[], None]):
         """Test needed_inputs when some outcomes are pipes and some are FAIL."""

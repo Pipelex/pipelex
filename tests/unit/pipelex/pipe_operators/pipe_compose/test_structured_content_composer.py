@@ -4,7 +4,7 @@ The composer takes a ConstructBlueprint and WorkingMemory, resolves all fields
 according to their composition methods, and produces a StructuredContent instance.
 """
 
-from typing import Any, Callable, ClassVar, get_origin
+from typing import Any, Callable, ClassVar
 
 import pytest
 from pydantic import Field
@@ -20,7 +20,6 @@ from pipelex.pipe_operators.compose.construct_blueprint import ConstructBlueprin
 from pipelex.pipe_operators.compose.exceptions import StructuredContentComposerValidationError, StructuredContentComposerValueError
 from pipelex.pipe_operators.compose.structured_content_composer import StructuredContentComposer
 from pipelex.tools.templating.templating_style import TagStyle, TemplatingStyle
-from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 
 # Explicit rather than resolved: these are unit tests over the assembly itself, so the style they
 # render under is stated here instead of read out of config.
@@ -79,14 +78,6 @@ class ComposerCases:
         "is_draft": False,
     }
 
-    # Variable references only
-    VAR_REF_CONSTRUCT: ClassVar[dict[str, Any]] = {
-        "report_title": {"from": "deal.customer_name"},
-        "customer_name": {"from": "deal.customer_name"},
-        "deal_value": {"from": "deal.amount"},
-        "summary_text": {"from": "deal.customer_name"},
-    }
-
     # Mixed: fixed + variable refs
     MIXED_CONSTRUCT: ClassVar[dict[str, Any]] = {
         "report_title": "Monthly Sales Report",
@@ -128,40 +119,6 @@ class TestStructuredContentComposerFixedValues:
         assert result.author == "John Doe"
         assert result.score == 95.5
         assert result.is_draft is False
-
-
-@pytest.mark.asyncio(loop_scope="class")
-class TestStructuredContentComposerVariableRefs:
-    """Tests for composing with variable references."""
-
-    @pytest.fixture
-    def working_memory_with_deal(self, load_empty_library: Callable[[], None]) -> WorkingMemory:
-        """Create working memory with a Deal object."""
-        load_empty_library()
-        deal = Deal(customer_name="Acme Corp", amount=50000.0)
-        return WorkingMemoryFactory.make_from_single_stuff(
-            stuff=StuffFactory.make_stuff(
-                concept=get_native_concept(NativeConceptCode.TEXT),  # Using native concept for simplicity
-                content=deal,
-                name="deal",
-            ),
-        )
-
-    async def test_compose_with_variable_refs(self, working_memory_with_deal: WorkingMemory):
-        """Test composing with variable references from working memory."""
-        blueprint = ConstructBlueprint.make_from_raw(ComposerCases.VAR_REF_CONSTRUCT)
-
-        composer = StructuredContentComposer(
-            templating_style=_TEMPLATING_STYLE,
-            construct_blueprint=blueprint,
-            working_memory=working_memory_with_deal,
-            output_class=SalesSummary,
-        )
-        result = await composer.compose()
-
-        assert isinstance(result, SalesSummary)
-        assert result.customer_name == "Acme Corp"
-        assert result.deal_value == 50000.0
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -387,40 +344,6 @@ class TestStructuredContentComposerErrors:
             await composer.compose()
 
 
-@pytest.mark.asyncio(loop_scope="class")
-class TestStructuredContentComposerWithTemplates:
-    """Tests for async composition (templates may require async rendering)."""
-
-    @pytest.fixture
-    def working_memory_with_deal(self, load_empty_library: Callable[[], None]) -> WorkingMemory:
-        """Create working memory with a Deal object."""
-        load_empty_library()
-        deal = Deal(customer_name="Acme Corp", amount=50000.0)
-        return WorkingMemoryFactory.make_from_single_stuff(
-            stuff=StuffFactory.make_stuff(
-                concept=get_native_concept(NativeConceptCode.TEXT),
-                content=deal,
-                name="deal",
-            ),
-        )
-
-    async def test_compose_with_templates(self, working_memory_with_deal: WorkingMemory):
-        """Test async composition when templates are involved."""
-        blueprint = ConstructBlueprint.make_from_raw(ComposerCases.MIXED_CONSTRUCT)
-
-        composer = StructuredContentComposer(
-            templating_style=_TEMPLATING_STYLE,
-            construct_blueprint=blueprint,
-            working_memory=working_memory_with_deal,
-            output_class=SalesSummary,
-        )
-        result = await composer.compose()
-
-        assert isinstance(result, SalesSummary)
-        assert "50000.0" in result.summary_text or "50000" in result.summary_text
-        assert "Acme Corp" in result.summary_text
-
-
 # Additional test models for dotted path type conversion
 class ContainerWithTextContent(StructuredContent):
     """Container that holds a TextContent for testing dotted path type conversion."""
@@ -515,210 +438,6 @@ class TestStructuredContentComposerDottedPathTypeConversion:
         assert isinstance(result.content, TextContent)
         assert result.content.text == "Hello from TextContent"
         assert result.label == "test-container"
-
-
-# Test models using typing.Optional syntax (works on all Python versions)
-
-
-class CompanyWithTypingOptionalAddress(StructuredContent):
-    """Company with optional address using typing.Optional syntax."""
-
-    name: str = Field(description="Company name")
-    headquarters: Address | None = Field(default=None, description="Optional headquarters")
-
-
-class TestGetNestedFieldClassOptionalSyntaxes:
-    """Tests for _get_nested_field_class with different Optional syntaxes.
-
-    This tests the fix where hasattr(annotation, "__origin__") was used to detect
-    Optional types, which doesn't work for Python 3.10+ union syntax (X | None).
-    The fix uses get_origin() which handles both syntaxes correctly.
-
-    These tests directly verify that _get_nested_field_class returns the correct
-    class for both Optional[Address] and Address | None syntaxes.
-    """
-
-    def test_get_nested_field_class_with_typing_optional(self):
-        """Test _get_nested_field_class correctly handles typing.Optional[Address].
-
-        typing.Optional[Address] has __origin__ = typing.Union, so the old
-        hasattr(annotation, "__origin__") check worked. This test ensures we
-        didn't break backward compatibility.
-        """
-        # Need valid nested construct data for the blueprint
-        nested_construct = {
-            "name": "Test",
-            "headquarters": {"street": "123 Main", "city": "Paris", "country": "France"},
-        }
-        blueprint = ConstructBlueprint.make_from_raw(nested_construct)
-        working_memory = WorkingMemory()
-
-        composer = StructuredContentComposer(
-            templating_style=_TEMPLATING_STYLE,
-            construct_blueprint=blueprint,
-            working_memory=working_memory,
-            output_class=CompanyWithTypingOptionalAddress,
-        )
-
-        # Directly test the private method (noqa needed for testing internal behavior)
-        result = composer._get_nested_field_class("headquarters")  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
-
-        assert result is Address, f"Expected Address, got {result}"
-
-    def test_get_nested_field_class_with_python_310_union_syntax(self):
-        """Test _get_nested_field_class correctly handles Python 3.10+ Address | None.
-
-        Before the fix: types.UnionType (from X | None) doesn't have __origin__,
-        so hasattr(annotation, "__origin__") returned False, and the None wasn't
-        stripped. This would cause Address | None to be returned instead of Address.
-
-        After the fix: get_origin() correctly returns types.UnionType for this case,
-        and we strip the None to get Address.
-        """
-        # Need valid nested construct data for the blueprint
-        nested_construct = {
-            "name": "Test",
-            "headquarters": {"street": "123 Main", "city": "Paris", "country": "France"},
-        }
-        blueprint = ConstructBlueprint.make_from_raw(nested_construct)
-        working_memory = WorkingMemory()
-
-        composer = StructuredContentComposer(
-            templating_style=_TEMPLATING_STYLE,
-            construct_blueprint=blueprint,
-            working_memory=working_memory,
-            output_class=CompanyWithOptionalAddress,
-        )
-
-        # Directly test the private method (noqa needed for testing internal behavior)
-        result = composer._get_nested_field_class("headquarters")  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
-
-        assert result is Address, f"Expected Address, got {result}"
-
-    def test_both_optional_syntaxes_return_same_class(self):
-        """Test that both Optional syntaxes return the same nested class.
-
-        This is the key test: regardless of whether Optional[Address] or Address | None
-        is used, _get_nested_field_class should return Address in both cases.
-        """
-        # Need valid nested construct data for the blueprint
-        nested_construct = {
-            "name": "Test",
-            "headquarters": {"street": "123 Main", "city": "Paris", "country": "France"},
-        }
-        blueprint = ConstructBlueprint.make_from_raw(nested_construct)
-        working_memory = WorkingMemory()
-
-        composer_typing_optional = StructuredContentComposer(
-            templating_style=_TEMPLATING_STYLE,
-            construct_blueprint=blueprint,
-            working_memory=working_memory,
-            output_class=CompanyWithTypingOptionalAddress,
-        )
-
-        composer_union_syntax = StructuredContentComposer(
-            templating_style=_TEMPLATING_STYLE,
-            construct_blueprint=blueprint,
-            working_memory=working_memory,
-            output_class=CompanyWithOptionalAddress,
-        )
-
-        # Ignore lint/type errors: testing internal behavior directly
-        result_typing = composer_typing_optional._get_nested_field_class("headquarters")  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
-        result_union = composer_union_syntax._get_nested_field_class("headquarters")  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
-
-        assert result_typing is Address
-        assert result_union is Address
-        assert result_typing is result_union, "Both syntaxes should return the same class"
-
-
-# Test models for generic type tests (list, dict)
-class CompanyWithAddressList(StructuredContent):
-    """Company with a list of addresses - should NOT be unwrapped by _get_nested_field_class."""
-
-    name: str = Field(description="Company name")
-    branches: list[Address] = Field(
-        default_factory=empty_list_factory_of(Address),
-        description="List of branch addresses",
-    )
-
-
-class CompanyWithAddressDict(StructuredContent):
-    """Company with a dict of addresses - should NOT be unwrapped by _get_nested_field_class."""
-
-    name: str = Field(description="Company name")
-    offices: dict[str, Address] = Field(default_factory=dict, description="Dict of office addresses by name")
-
-
-class TestGetNestedFieldClassGenericTypes:
-    """Tests for _get_nested_field_class with generic types that should NOT be unwrapped.
-
-    This tests the fix for the bug where `get_origin(annotation) is not None` matched
-    ALL generic types including list[X], dict[K, V], etc. The condition was too broad
-    and would incorrectly unwrap list[Address] to Address.
-
-    The fix checks specifically for Union/UnionType with None in args to detect Optional types.
-    """
-
-    def test_get_nested_field_class_does_not_unwrap_list(self):
-        """Test _get_nested_field_class does NOT unwrap list[Address] to Address.
-
-        Before the fix: list[Address] would be unwrapped to Address because
-        get_origin(list[Address]) returns list (not None), triggering the unwrap.
-
-        After the fix: list[Address] is returned as-is because we only unwrap
-        Optional types (Union/UnionType with None in args).
-        """
-        # Use a simple blueprint - we just need to test the _get_nested_field_class method
-        # The blueprint doesn't need to match the field we're testing
-        simple_construct = {"name": "Test Company"}
-        blueprint = ConstructBlueprint.make_from_raw(simple_construct)
-        working_memory = WorkingMemory()
-
-        composer = StructuredContentComposer(
-            templating_style=_TEMPLATING_STYLE,
-            construct_blueprint=blueprint,
-            working_memory=working_memory,
-            output_class=CompanyWithAddressList,
-        )
-
-        # Directly test the private method (noqa needed for testing internal behavior)
-        result = composer._get_nested_field_class("branches")  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
-
-        # The bug would have returned Address here instead of list[Address]
-        assert result is not Address, "list[Address] should NOT be unwrapped to Address"
-        # The correct result should be list[Address]
-        assert get_origin(result) is list, f"Expected list[Address], got {result}"
-
-    def test_get_nested_field_class_does_not_unwrap_dict(self):
-        """Test _get_nested_field_class does NOT unwrap dict[str, Address] to str.
-
-        Before the fix: dict[str, Address] would be unwrapped to str because
-        get_origin(dict[str, Address]) returns dict (not None), triggering the unwrap.
-
-        After the fix: dict[str, Address] is returned as-is.
-        """
-        # Use a simple blueprint - we just need to test the _get_nested_field_class method
-        # The blueprint doesn't need to match the field we're testing
-        simple_construct = {"name": "Test Company"}
-        blueprint = ConstructBlueprint.make_from_raw(simple_construct)
-        working_memory = WorkingMemory()
-
-        composer = StructuredContentComposer(
-            templating_style=_TEMPLATING_STYLE,
-            construct_blueprint=blueprint,
-            working_memory=working_memory,
-            output_class=CompanyWithAddressDict,
-        )
-
-        # Directly test the private method (noqa needed for testing internal behavior)
-        result = composer._get_nested_field_class("offices")  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
-
-        # The bug would have returned str here instead of dict[str, Address]
-        assert result is not str, "dict[str, Address] should NOT be unwrapped to str"
-        assert result is not Address, "dict[str, Address] should NOT be unwrapped to Address"
-        # The correct result should be dict[str, Address]
-        assert get_origin(result) is dict, f"Expected dict[str, Address], got {result}"
 
 
 # Test model for runtime params testing

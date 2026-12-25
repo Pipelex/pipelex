@@ -21,6 +21,7 @@ from pipelex.core.pipes.pipe_io_artifacts import INPUT_FORM_FILE_NAME, OUTPUT_FO
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.core.qualified_ref_exceptions import QualifiedRefError
 from pipelex.core.stuffs.exceptions import StoredValueNotLoadedError
+from pipelex.core.stuffs.output_html import render_output_html
 from pipelex.core.stuffs.stored_value_output import (
     holds_stored_values,
     load_stored_values_of_output,
@@ -46,6 +47,7 @@ from pipelex.system.error_tracking.error_report import build_operator_problem, u
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.json_utils import clean_json_dumps
 from pipelex.tools.network.exceptions import SsrfBlockedError
+from pipelex.tools.network.name_resolver import NameOwner
 from pipelex.tools.network.ssrf_guard import SsrfGuardedTransport
 from pipelex.tools.network.status_only_send import post_reading_status_only
 from pipelex.tools.storage.exceptions import StorageKeyedWriteUnsupportedError
@@ -631,7 +633,9 @@ class DeliveryExecutor:
         await self._try_add_rendered_file(
             files=files, filename="main_stuff.md", render=content.rendered_markdown_async(), content_type="text/markdown"
         )
-        await self._try_add_rendered_file(files=files, filename="main_stuff.html", render=content.rendered_html_async(), content_type="text/html")
+        await self._try_add_rendered_file(
+            files=files, filename="main_stuff.html", render=render_output_html(content=content), content_type="text/html"
+        )
         await self._try_add_rendered_file(
             files=files, filename="main_stuff_viewer.html", render=render_stuff_viewer(main_stuff), content_type="text/html"
         )
@@ -784,6 +788,8 @@ class DeliveryExecutor:
         :class:`pipelex.tools.network.exceptions.SsrfBlockedError`, which (being a
         security signal) is deliberately *not* caught and re-wrapped as a
         ``WebhookDeliveryError`` here — it propagates so the delivery aborts loudly.
+        The host's name is resolved on the threads kept for the deployment's own
+        webhooks, so the run's slow names, or other runs', never keep it waiting.
         """
         try:
             payload: dict[str, Any] = dict(webhook.payload)
@@ -800,7 +806,7 @@ class DeliveryExecutor:
             if problem_wire is not None:
                 payload["error"] = problem_wire
 
-            async with httpx.AsyncClient(transport=SsrfGuardedTransport()) as client:
+            async with httpx.AsyncClient(transport=SsrfGuardedTransport(name_owner=NameOwner.DEPLOYMENT)) as client:
                 # Only the status is read: the receiver's reply body is closed unread, whatever it holds.
                 response = await post_reading_status_only(
                     client=client,

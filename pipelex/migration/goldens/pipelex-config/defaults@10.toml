@@ -37,9 +37,12 @@ uri_format = "generated-{hash}.{extension}"
 [runtime.network]
 is_fetch_ssrf_guard_enabled = true
 max_fetch_bytes = 100_000_000
+fetch_timeout_seconds = 300.0
 max_run_url_text_bytes = 500_000_000
 max_prompt_media_bytes = 500_000_000
 name_resolution_threads = 32
+name_resolution_threads_per_run = 8
+callback_name_resolution_threads = 8
 name_resolution_timeout_seconds = 10.0
 
 [runtime.secrets]
@@ -100,7 +103,8 @@ max_embedded_images_pixels = 2_000_000_000
 # in several places counting each time. The built-in PDF engine refuses an image of more than max_image_pixels pixels,
 # and a document whose images hold more than max_document_image_pixels in all, before decoding them, and scales an
 # image whose longer side passes max_image_side_pixels down to it. It converts about max_markdown_characters characters
-# of Markdown for one document, each cell of a Markdown table counted as one. The reads of one print's images, such as
+# of Markdown for one document, each cell of a Markdown table counted as four and each 128 characters the Markdown
+# converts into counted as one, and so does an engine that prints from HTML. The reads of one print's images, such as
 # images fetched over https, must end within print_reads_timeout_seconds.
 [runtime.doc_gen_limits]
 max_layout_cells = 50_000
@@ -110,6 +114,14 @@ max_document_image_pixels = 200_000_000
 max_image_side_pixels = 3000
 max_markdown_characters = 1_000_000
 print_reads_timeout_seconds = 300
+
+# How much Markdown is converted to HTML at once outside a template render: about max_characters characters, the
+# Markdown values of one run's output taken together, each cell of a Markdown table counted as four and each 128
+# characters of HTML counted as one. A run's output past it is delivered in full, its HTML showing the Markdown as plain
+# text instead of formatting it, and so does the pretty view of a text; a Markdown value converted to HTML in Python code
+# is refused as input.too_large.
+[runtime.markdown_conversion]
+max_characters = 500_000
 
 ####################################################################################################
 # Log config
@@ -676,6 +688,12 @@ max_expected_shape_fields = 1000
 # validation, which walks each pipe it dry-runs, and by a run with file inputs before any input is stored. A method of
 # ordinary size visits far fewer.
 max_file_input_walk_visits = 10000
+# The most steps the walks finding what a method's pipes need may take in all: one for each pipe they look at, and one
+# for each input or stored name they carry from it. What a pipe needs is kept once found, so an ordinary method takes a
+# few hundred steps; only a very long loop, or one whose pipes call each other back in many ways, multiplies them. All
+# the walks of one loaded library share the budget, whichever pipe they start from. A method past it is refused by its
+# validation, before any run. A request cannot change it.
+max_needed_inputs_walk_steps = 200000
 # The most nodes one description of shapes holds, counting a concept or a class at every place it is held: the input and
 # output form descriptors of a method's pipes, each derived once for all of them, and the shape of one input of a
 # PipeDocGen step that its template is checked against. A concept whose fields each hold several fields of the next one

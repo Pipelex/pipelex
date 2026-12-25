@@ -6,6 +6,8 @@ CLI can render consistent advice and agent JSON can be typed.
 
 from __future__ import annotations
 
+from enum import StrEnum
+
 import pytest
 from pydantic import ValidationError
 
@@ -51,3 +53,6 @@ class TestUserAction:
         rebuilt = UserAction.model_validate(dumped)
         assert rebuilt == action
         assert dumped == {"kind": "check_billing", "detail": "Account quota exceeded"}
+
+    def test_user_action_kind_is_strenum(self) -> None:
+        assert issubclass(UserActionKind, StrEnum)

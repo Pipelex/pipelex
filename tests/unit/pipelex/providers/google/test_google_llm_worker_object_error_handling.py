@@ -177,9 +177,16 @@ class TestGoogleLLMWorkerObjectErrorHandling:
         assert metadata is not None
         assert metadata.status_code == 400
 
-    async def test_wrapped_auth_error_is_configuration(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        ("status_code", "message", "status"),
+        [
+            pytest.param(401, "Request had invalid authentication credentials", "UNAUTHENTICATED", id="unauthenticated"),
+            pytest.param(403, "Permission denied", "PERMISSION_DENIED", id="permission_denied"),
+        ],
+    )
+    async def test_wrapped_credential_error_is_configuration(self, mocker: MockerFixture, status_code: int, message: str, status: str) -> None:
         worker = _make_worker(mocker)
-        sdk_exc = _make_client_error(401, "Request had invalid authentication credentials", status="UNAUTHENTICATED")
+        sdk_exc = _make_client_error(status_code, message, status=status)
         wrapped = wrap_in_instructor_retry(sdk_exc)
         worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
 
@@ -191,23 +198,7 @@ class TestGoogleLLMWorkerObjectErrorHandling:
         assert exc_info.value.user_action.kind is UserActionKind.CHECK_CREDENTIALS
         metadata = exc_info.value.provider_metadata
         assert metadata is not None
-        assert metadata.status_code == 401
-
-    async def test_wrapped_forbidden_is_configuration(self, mocker: MockerFixture) -> None:
-        worker = _make_worker(mocker)
-        sdk_exc = _make_client_error(403, "Permission denied", status="PERMISSION_DENIED")
-        wrapped = wrap_in_instructor_retry(sdk_exc)
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHECK_CREDENTIALS
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.status_code == 403
+        assert metadata.status_code == status_code
 
     async def test_wrapped_not_found_raises_llm_model_not_found_error(self, mocker: MockerFixture) -> None:
         worker = _make_worker(mocker)

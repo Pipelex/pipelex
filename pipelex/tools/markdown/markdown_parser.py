@@ -9,7 +9,7 @@ read Markdown an LLM or a person wrote, so they parse it the same way, here:
   `http://README.md` and `config.py` to `http://config.py`, `.md` and `.py` being country domains, so fuzzy
   links and fuzzy emails are off, and `www.` addresses and bare emails stay text.
 
-The parser joins the text fragments emphasis leaves behind in one pass (`_join_text_fragments`), where
+The parser joins the text fragments emphasis leaves behind in one pass (`join_text_fragments`), where
 markdown-it's own rule holds a copy of every prefix of a run of fragments at once: 64,000 characters of
 unclosed `**a ` peaked at 1.5 GB with it and at 19 MB with this one, for the same tokens.
 
@@ -23,6 +23,12 @@ left before it renders, since a reference link's destination and title are writt
 every link that uses the reference. The formatting a document engine prints from (`markdown_formatting.py`) is
 charged the same way, so both parse through `charged_parse`, which holds that order.
 
+Outside any template render, a conversion spends from a `MarkdownAllowance`: about a number of characters, each table
+cell counting as several and the output counting too. The HTML conversion takes the one shared at the time
+(`sharing_markdown_allowance`), which is how the Markdown values of one output, or the Markdown blocks of one printed
+document, are bounded together, and one of its own otherwise, sized by `[runtime.markdown_conversion]`; the built-in PDF
+engine gives each document its own. A text past its allowance is refused with `MarkdownTooLargeError`.
+
 A converter that walks the syntax tree rather than the flat tokens, the built-in PDF engine and that formatting,
 builds it with `markdown_syntax_tree`, which caps how deep inline markup nests first (`cap_inline_nesting`):
 markdown-it caps the nesting of blocks, but not that of emphasis, and the tree and every walk of it recurse once
@@ -30,19 +36,30 @@ per level, so four hundred nested `*a ` would overflow Python's stack.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import cache
-from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Protocol
 
 from markdown_it import MarkdownIt
+from markdown_it.rules_block import StateBlock
+from markdown_it.token import Token
 from markdown_it.tree import SyntaxTreeNode
+from typing_extensions import override
 
-from pipelex.tools.jinja2.jinja2_render_budget import MARKDOWN_UNITS_PER_CHARACTER, BudgetKind, RenderBudget, active_render_budget
-from pipelex.tools.markdown.exceptions import MarkdownParserDependencyError
+from pipelex.tools.jinja2.jinja2_render_budget import (
+    MARKDOWN_UNITS_PER_CHARACTER,
+    BudgetKind,
+    RenderBudget,
+    RenderBudgetExceededError,
+    active_render_budget,
+)
+from pipelex.tools.markdown.exceptions import MarkdownParserDependencyError, MarkdownTooLargeError
+from pipelex.tools.markdown.markdown_conversion_config import markdown_conversion_limits_slot
 
 if TYPE_CHECKING:
     from markdown_it.rules_inline import StateInline
-    from markdown_it.token import Token
 
 _CONVERTING: Final = "converting Markdown to HTML"
 
@@ -52,6 +69,15 @@ _TOKEN_MARKUP_UNITS: Final = 48
 
 # The factor by which escaping can grow a text: `"` becomes `&quot;`.
 _ESCAPE_FACTOR: Final = 6
+
+# What a `MarkdownAllowance` charges for a table cell, as that many characters: parsing a cell takes about ten
+# microseconds and a kilobyte of tokens, several times what a character of the densest text measured takes.
+ALLOWANCE_CHARACTERS_PER_CELL: Final = 4
+
+# What a `MarkdownAllowance` charges for each character of the output's bound, so 128 of them cost what a character of
+# the source does: a report's output, bounded at about twenty characters for one of its source, adds about a seventh to
+# its cost, while an allowance of 500,000 characters never makes more than about 64 million characters of bound.
+_ALLOWANCE_UNITS_PER_OUTPUT_CHARACTER: Final = MARKDOWN_UNITS_PER_CHARACTER // 128
 
 # markdown-it's line endings (its `normalize` rule), and nothing else: `str.splitlines` would also break at
 # characters markdown-it keeps inside a line. A text cut at these has the lines a parsed token's `map` counts.
@@ -74,11 +100,11 @@ def get_markdown_parser() -> MarkdownIt:
         msg = "markdown-it-py found no linkify-it-py: Pipelex requires markdown-it-py[linkify]."
         raise MarkdownParserDependencyError(msg)
     linkify.set({"fuzzy_link": False, "fuzzy_email": False})  # pyright: ignore[reportUnknownMemberType]
-    parser.inline.ruler2.at("fragments_join", _join_text_fragments)
+    parser.inline.ruler2.at("fragments_join", join_text_fragments)
     return parser
 
 
-def _join_text_fragments(state: "StateInline") -> None:
+def join_text_fragments(state: "StateInline") -> None:
     """markdown-it's `fragments_join`, joining each run of adjacent text tokens once instead of pair by pair.
 
     Emphasis and strikethrough leave each unmatched delimiter as a text token of its own, which this joins
@@ -112,12 +138,18 @@ def render_markdown_as_html(markdown_text: str) -> str:
     """Markdown as an HTML fragment, with any raw HTML in the source escaped.
 
     Inside a template render, the conversion is charged to the render's budget, which refuses it with
-    `RenderBudgetExceededError` before it parses a source, or renders an output, larger than what is left.
+    `RenderBudgetExceededError` before it parses a source, or renders an output, larger than what is left. Outside
+    one, it spends from the allowance shared at the time (`sharing_markdown_allowance`), or from one of its own.
+
+    Raises:
+        RenderBudgetExceededError: inside a template render, the conversion would overdraw the render's budget.
+        MarkdownTooLargeError: outside any render, the conversion would pass its allowance.
     """
     parser = get_markdown_parser()
     budget = active_render_budget()
     if budget is None:
-        html: str = parser.render(markdown_text)
+        allowed = current_markdown_allowance().parse(markdown_text=markdown_text, operation=_CONVERTING)
+        html: str = parser.renderer.render(allowed.tokens, parser.options, allowed.env)
         return html
     parsed = charged_parse(markdown_text=markdown_text, budget=budget, operation=_CONVERTING, output_bound=html_length_bound)
     rendered: str = parser.renderer.render(parsed.tokens, parser.options, parsed.env)
@@ -128,42 +160,149 @@ def render_markdown_as_html(markdown_text: str) -> str:
 class TokensBound(Protocol):
     """At most the work units of what a conversion builds out of parsed tokens, taken without building it."""
 
-    def __call__(self, *, tokens: Sequence["Token"]) -> int: ...
+    def __call__(self, *, tokens: Sequence[Token]) -> int: ...
 
 
 class ParsedMarkdown(NamedTuple):
-    """A Markdown text's tokens, and the environment the parser filled, holding its reference definitions."""
+    """A Markdown text's tokens, the environment the parser filled, holding its reference definitions, and what it was charged.
 
-    tokens: list["Token"]
+    `source_units` is what its characters and its tables' cells were charged before the parse, and `output_units` the
+    bound of what the conversion builds out of its tokens.
+    """
+
+    tokens: list[Token]
     env: dict[str, Any]
+    source_units: int
+    output_units: int
 
 
-def charged_parse(*, markdown_text: str, budget: RenderBudget, operation: str, output_bound: TokensBound) -> ParsedMarkdown:
+def charged_parse(
+    *,
+    markdown_text: str,
+    budget: RenderBudget,
+    operation: str,
+    output_bound: TokensBound,
+    cell_units: int = MARKDOWN_UNITS_PER_CHARACTER,
+    parser: MarkdownIt | None = None,
+) -> ParsedMarkdown:
     """Parse a Markdown text for a conversion charged to `budget`, refusing it at the first step the budget cannot afford.
 
     In this order: its length, before anything reads it, since the table scan reads every line; then the cells of its
-    tables, before the parser pads them (`table_cells_bound`); then the parse; and then what the conversion builds out
+    tables, before the parser pads them (`table_cells_bound`), at `cell_units` each; then the parse; and then what the conversion builds out
     of the tokens, bounded from them by `output_bound`, must fit what is left. The caller builds its output and
-    charges what it built.
+    charges what it built. The parser is Pipelex's own (`get_markdown_parser`) unless another is given.
 
     Raises:
         RenderBudgetExceededError: a step would overdraw the budget, `operation` naming the conversion.
     """
-    budget.charge(units=MARKDOWN_UNITS_PER_CHARACTER * len(markdown_text), operation=operation, kind=BudgetKind.OUTPUT)
-    budget.charge(units=MARKDOWN_UNITS_PER_CHARACTER * table_cells_bound(markdown_text=markdown_text), operation=operation, kind=BudgetKind.OUTPUT)
+    text_units = MARKDOWN_UNITS_PER_CHARACTER * len(markdown_text)
+    budget.charge(units=text_units, operation=operation, kind=BudgetKind.OUTPUT)
+    parser = parser or get_markdown_parser()
+    max_cells = budget.remaining // cell_units
+    table_units = cell_units * table_cells_bound(markdown_text=markdown_text, max_cells=max_cells, parser=parser)
+    budget.charge(units=table_units, operation=operation, kind=BudgetKind.OUTPUT)
     env: dict[str, Any] = {}
-    tokens = get_markdown_parser().parse(markdown_text, env)
-    budget.afford(units=output_bound(tokens=tokens), operation=operation, kind=BudgetKind.OUTPUT)
-    return ParsedMarkdown(tokens=tokens, env=env)
+    tokens = parser.parse(markdown_text, env)
+    output_units = output_bound(tokens=tokens)
+    budget.afford(units=output_units, operation=operation, kind=BudgetKind.OUTPUT)
+    return ParsedMarkdown(tokens=tokens, env=env, source_units=text_units + table_units, output_units=output_units)
 
 
-def markdown_syntax_tree(*, tokens: Sequence["Token"]) -> SyntaxTreeNode:
+class MarkdownAllowance:
+    """How much Markdown may be converted outside a template render, by every conversion that shares it.
+
+    It is `max_characters` characters of source, each table cell counting as `ALLOWANCE_CHARACTERS_PER_CELL` of them, and
+    what the conversions make counting too, as HTML (`html_length_bound`), so what they make is bounded with what they
+    read. `setting` names the configuration `max_characters` comes from, for the refusal to say.
+    """
+
+    __slots__ = ("_budget", "_setting", "max_characters")
+
+    def __init__(self, *, max_characters: int, setting: str) -> None:
+        self.max_characters = max_characters
+        self._setting = setting
+        self._budget = RenderBudget(total=MARKDOWN_UNITS_PER_CHARACTER * max_characters)
+
+    def parse(self, *, markdown_text: str, operation: str, parser: MarkdownIt | None = None) -> ParsedMarkdown:
+        """Parse a Markdown text and charge it, with the bound of its output, refusing it before the step that would pass the allowance.
+
+        The parser is Pipelex's own unless another is given, as the pretty view gives Rich's.
+
+        Raises:
+            MarkdownTooLargeError: the text, its tables or what they convert into come to more than what is left.
+        """
+        try:
+            parsed = charged_parse(
+                markdown_text=markdown_text,
+                budget=self._budget,
+                operation=operation,
+                output_bound=_allowance_output_units,
+                cell_units=ALLOWANCE_CHARACTERS_PER_CELL * MARKDOWN_UNITS_PER_CHARACTER,
+                parser=parser,
+            )
+        except RenderBudgetExceededError as exc:
+            raise self._too_large_error(markdown_text=markdown_text) from exc
+        self._budget.charge(units=parsed.output_units, operation=operation, kind=BudgetKind.OUTPUT)
+        return parsed
+
+    def charge_again(self, *, markdown_text: str, parsed: ParsedMarkdown, operation: str) -> None:
+        """Charge a text already parsed for one more place it is converted at, as if it were another text of the same size.
+
+        Raises:
+            MarkdownTooLargeError: the text, its tables and what they convert into come to more than what is left.
+        """
+        try:
+            self._budget.charge(units=parsed.source_units + parsed.output_units, operation=operation, kind=BudgetKind.OUTPUT)
+        except RenderBudgetExceededError as exc:
+            raise self._too_large_error(markdown_text=markdown_text) from exc
+
+    def _too_large_error(self, *, markdown_text: str) -> MarkdownTooLargeError:
+        msg = (
+            f"A Markdown text of {len(markdown_text):,} characters is too large to convert: with the Markdown converted "
+            f"beside it, its text, its tables and what they convert into come to more than about {self.max_characters:,} "
+            f"characters of Markdown ({self._setting})."
+        )
+        return MarkdownTooLargeError(msg, limit=self.max_characters)
+
+
+def _allowance_output_units(*, tokens: Sequence[Token]) -> int:
+    return _ALLOWANCE_UNITS_PER_OUTPUT_CHARACTER * html_length_bound(tokens=tokens)
+
+
+def _configured_allowance() -> MarkdownAllowance:
+    limits = markdown_conversion_limits_slot.resolve()
+    return MarkdownAllowance(max_characters=limits.max_characters, setting="[runtime.markdown_conversion] max_characters")
+
+
+def current_markdown_allowance() -> MarkdownAllowance:
+    """The allowance shared at the time (`sharing_markdown_allowance`), or a new one sized by `[runtime.markdown_conversion]`."""
+    return _SHARED_ALLOWANCE.get() or _configured_allowance()
+
+
+_SHARED_ALLOWANCE: Final[ContextVar[MarkdownAllowance | None]] = ContextVar("pipelex_shared_markdown_allowance", default=None)
+
+
+@contextmanager
+def sharing_markdown_allowance(*, allowance: MarkdownAllowance | None = None) -> Generator[None, None, None]:
+    """Make the HTML conversions of this block, outside any template render, spend from one allowance together.
+
+    It is `allowance`, or else one sized by `[runtime.markdown_conversion]`. A template rendered in the block still
+    charges its own budget.
+    """
+    token = _SHARED_ALLOWANCE.set(allowance or _configured_allowance())
+    try:
+        yield
+    finally:
+        _SHARED_ALLOWANCE.reset(token)
+
+
+def markdown_syntax_tree(*, tokens: Sequence[Token]) -> SyntaxTreeNode:
     """The syntax tree of parsed tokens, their inline nesting capped first (`cap_inline_nesting`)."""
     cap_inline_nesting(tokens=tokens)
     return SyntaxTreeNode(tokens)
 
 
-def cap_inline_nesting(*, tokens: Sequence["Token"]) -> None:
+def cap_inline_nesting(*, tokens: Sequence[Token]) -> None:
     """Drop the inline markup of `tokens` that nests deeper than `MAX_INLINE_NESTING`, keeping its text.
 
     markdown-it caps the nesting of blocks at twenty, but emphasis is paired up after its delimiters are read, so it
@@ -198,16 +337,63 @@ def cap_inline_nesting(*, tokens: Sequence["Token"]) -> None:
         parent.children = kept
 
 
-def table_cells_bound(*, markdown_text: str) -> int:
-    """At most the number of cells the tables of `markdown_text` parse into, taken from its lines.
+class _TooManyCellsError(Exception):
+    """A text's tables have more cells than its caller affords."""
+
+
+class _CellCountingState(StateBlock):
+    """markdown-it's state of a block parse, counting the cells of the tables instead of building their tokens."""
+
+    cell_count = 0
+    max_cells: int | None = None
+
+    @override
+    def push(self, ttype: str, tag: str, nesting: Literal[-1, 0, 1]) -> Token:
+        if ttype in {"th_open", "td_open"}:
+            self.cell_count += 1
+            if self.max_cells is not None and self.cell_count > self.max_cells:
+                raise _TooManyCellsError
+        if self.parentType == "table":
+            return Token(ttype, tag, nesting)
+        return super().push(ttype, tag, nesting)
+
+
+def table_cells_bound(*, markdown_text: str, max_cells: int | None = None, parser: MarkdownIt | None = None) -> int:
+    """At most the number of cells the tables of `markdown_text` parse into, taken without building them.
 
     The table rule gives every row as many cells as its header, padding a short row with empty ones, so a
     table costs the parser its cells rather than its characters: a header of two hundred columns over three
     hundred one-character rows makes sixty thousand cells, about sixty megabytes of tokens, out of two
-    kilobytes of text. A table needs a delimiter row, a line of `|`, `-`, `:`, spaces and tabs under its
-    header once its container's indentation and `>` markers are left out, under a header line holding a `|`;
-    it has as many columns as its delimiter row has cells between its `|`, the outer ones left out, since the
-    parser refuses a header of another width; and its rows end at the latest at the next blank line.
+    kilobytes of text.
+
+    A text with no line like a table's delimiter row has none (`table_lines_bound`). In any other, the parser's own
+    block rules count the cells, so the lines of a code block, which often look like a table's, count for nothing
+    wherever the block is. The count stops past `max_cells`, what the caller affords, and the bound is then the one taken
+    from the lines, larger still. The parser is Pipelex's own (`get_markdown_parser`) unless another is given: the count
+    is that of the parser the text is then parsed with.
+    It takes about as long as the parse, so a caller bounds the text's length first.
+    """
+    lines_bound = table_lines_bound(markdown_text=markdown_text)
+    if lines_bound == 0:
+        return 0
+    parser = parser or get_markdown_parser()
+    state = _CellCountingState(LINE_ENDING.sub("\n", markdown_text), parser, {}, [])
+    state.max_cells = max_cells
+    try:
+        parser.block.tokenize(state, state.line, state.lineMax)
+    except _TooManyCellsError:
+        return lines_bound
+    return state.cell_count
+
+
+def table_lines_bound(*, markdown_text: str) -> int:
+    """At most the number of cells the tables of `markdown_text` parse into, taken from its lines alone.
+
+    It takes far less time than a parse, and counts the lines of a code block that look like a table's as one. A table
+    needs a delimiter row, a line of `|`, `-`, `:`, spaces and tabs under its header once its container's indentation
+    and `>` markers are left out, under a header line holding a `|`; it has as many columns as its delimiter row has
+    cells between its `|`, the outer ones left out, since the parser refuses a header of another width; and its rows
+    end at the latest at the next blank line.
     """
     lines = LINE_ENDING.split(markdown_text)
     total = 0
@@ -228,7 +414,7 @@ def table_cells_bound(*, markdown_text: str) -> int:
     return total
 
 
-def html_length_bound(*, tokens: Sequence["Token"]) -> int:
+def html_length_bound(*, tokens: Sequence[Token]) -> int:
     """At most the length of the HTML the renderer makes of `tokens`, taken without rendering them.
 
     Every token counts its tag, its attributes and its content as if all were escaped, and an image counts
@@ -250,7 +436,7 @@ def html_length_bound(*, tokens: Sequence["Token"]) -> int:
     return total
 
 
-def _inline_text_length(*, tokens: Sequence["Token"]) -> int:
+def _inline_text_length(*, tokens: Sequence[Token]) -> int:
     """The length of the text an image's `alt` is made of: its text, and that of the images inside it."""
     total = 0
     pending: list[Sequence[Token]] = [tokens]

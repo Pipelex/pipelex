@@ -101,15 +101,22 @@ is_fetch_ssrf_guard_enabled = true
 # uncompressed response declaring a larger Content-Length is refused before its body is read, and one
 # that keeps coming is cut off at this size. Raise it if your methods read larger files from URLs you trust.
 max_fetch_bytes = 100_000_000
+# The longest one such fetch may take as a whole, in seconds: resolving the name, connecting, every redirect and
+# reading the body. Raise it if your methods read large files over slow links.
+fetch_timeout_seconds = 300.0
 # The most bytes of text one run loads from the URLs its Text, Markdown, Html and JSON values carry, all
 # together: a run whose texts pass it is refused as too large. Raise it if your methods read many large texts.
 max_run_url_text_bytes = 500_000_000
 # The most bytes of the images and documents one inference call loads to send its model inline, all together:
 # a call whose files pass it is refused as too large. Raise it if your prompts carry many large files.
 max_prompt_media_bytes = 500_000_000
-# Host names are resolved on a thread pool of their own, this many threads, each resolution given at most
-# this many seconds, a wait for a free thread included.
+# Host names are resolved on a thread pool of their own, this many threads, of which one run holds at most
+# name_resolution_threads_per_run at a time, to be kept well below it. The names of the deployment's own webhooks,
+# such as its completion callback, have callback_name_resolution_threads threads apart. Each resolution is given at
+# most name_resolution_timeout_seconds, a wait for a free thread included.
 name_resolution_threads = 32
+name_resolution_threads_per_run = 8
+callback_name_resolution_threads = 8
 name_resolution_timeout_seconds = 10.0
 
 ####################################################################################################
@@ -351,6 +358,9 @@ max_expected_shape_fields = 1000
 # The most pipes visited to find which steps read a run's file inputs; a method past it is refused, by its validation
 # as by a run's setup.
 max_file_input_walk_visits = 10000
+# The most steps taken to find the inputs a method's pipes need, all its pipes together; a method past it, which takes
+# a very long loop or one whose pipes call each other back in many ways, is refused when it loads.
+max_needed_inputs_walk_steps = 200000
 # The most nodes one description of shapes holds, such as a method's input form descriptors, counting a concept at every
 # place it is held; past it, every further concept is described as unknown.
 max_shape_description_nodes = 100000

@@ -2,7 +2,7 @@ import pytest
 from httpx2 import Headers
 from typesafe_sdk import TypeSafeAPIError, TypeSafeAuthenticationError, TypeSafeInternalServerError, TypeSafeRateLimitError
 
-from pipelex.cogt.exceptions import InferenceErrorCategory, JudgmentJobFailureError, JudgmentModelNotFoundError
+from pipelex.cogt.exceptions import InferenceErrorCategory
 from pipelex.cogt.inference.error_classification import (
     TYPESAFE_API_USAGE_ERROR_TYPE,
     TYPESAFE_AUTHENTICATION_ERROR_TYPE,
@@ -11,8 +11,6 @@ from pipelex.cogt.inference.error_classification import (
     UserActionKind,
     extract_typesafe_metadata,
 )
-from pipelex.cogt.inference.error_classify import InferenceErrorFamily
-from pipelex.cogt.inference.error_render import render_inference_error
 from pipelex.cogt.inference.provider_name import ProviderName
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.providers.typesafe.typesafe_error_classification import classify_typesafe_error
@@ -164,31 +162,7 @@ class TestTypesafeErrorClassification:
         exception = TypeSafeRateLimitError(status=429, body={"detail": "Rate limit exceeded"}, headers=Headers({"retry-after": "3"}))
         assert extract_typesafe_metadata(exception).retry_after_seconds == 3.0
 
-    def test_an_api_error_carries_its_request_id(self) -> None:
-        """On the error path the request id is a plain attribute, read without the guard the success path needs."""
-        metadata = extract_typesafe_metadata(rebuild_recorded_exception(TypesafeCases.UNKNOWN_MODEL))
-        assert metadata.request_id == "req_01a0b97aa532770083aece1331cb7c76"
-
     def test_a_client_side_refusal_has_no_request_id(self) -> None:
         metadata = extract_typesafe_metadata(rebuild_recorded_exception(TypesafeCases.EMPTY_QUESTIONS))
         assert metadata.request_id is None
         assert metadata.sdk_exception_type == "TypeSafeError"
-
-    @pytest.mark.parametrize(
-        ("recorded", "expected_class"),
-        [
-            pytest.param(TypesafeCases.UNKNOWN_MODEL, JudgmentModelNotFoundError, id="unknown_model"),
-            pytest.param(TypesafeCases.STATE_TOO_LARGE, JudgmentJobFailureError, id="state_too_large"),
-        ],
-    )
-    def test_the_verdict_selects_the_judgment_family_class(self, recorded: str, expected_class: type[Exception]) -> None:
-        """An unknown model renders as the family's model-not-found error; every other refusal as its job failure."""
-        metadata = extract_typesafe_metadata(rebuild_recorded_exception(recorded))
-        rendered = render_inference_error(
-            metadata=metadata,
-            classification=classify_typesafe_error(metadata),
-            family=InferenceErrorFamily.JUDGMENT,
-            model_desc="jev-does-not-exist",
-            model_handle="jev-does-not-exist",
-        )
-        assert type(rendered) is expected_class

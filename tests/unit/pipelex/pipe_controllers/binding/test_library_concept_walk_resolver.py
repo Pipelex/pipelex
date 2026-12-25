@@ -16,7 +16,7 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.libraries.concept.concept_library_abstract import ConceptLibraryAbstract
 from pipelex.libraries.concept.exceptions import ConceptLibraryError
 from pipelex.pipe_controllers.binding.binding_concept_resolvers import BlueprintConceptWalkResolver, LibraryConceptWalkResolver, library_concept_key
-from pipelex.pipe_controllers.binding.binding_derivation import BindingRoot, BindingValueKind, ConceptShape, derive_binding
+from pipelex.pipe_controllers.binding.binding_derivation import BindingRoot, BindingValueKind, ConceptShape, WalkableConcept, derive_binding
 from pipelex.pipe_controllers.binding.exceptions import BindingPathUnresolvedError
 
 
@@ -238,6 +238,25 @@ class TestLibraryConceptWalkResolver:
         assert walkable.concept_ref == "harbour.GuestBerth"
         assert walkable.shape == ConceptShape.STRUCTURE
         assert walkable.field_names == ["number"]
+
+    def test_only_declared_structures_are_kept_from_one_resolver_to_the_next(self, mocker: MockerFixture) -> None:
+        """A concept declaring its fields, or refining one that does, is read once; one backed by a class is read each time."""
+        concepts_by_key = {**_CONCEPTS, "harbour.Tug": _concept(code="Tug", structure_class_name="_VesselRecord", refines="Vessel")}
+        concept_library = _make_concept_library(mocker, concepts_by_key=concepts_by_key)
+        kept: dict[str, WalkableConcept] = {}
+        first, second = (
+            {
+                concept_ref: LibraryConceptWalkResolver(concept_library=concept_library, declared_structures=kept).resolve_walkable_concept(
+                    concept_ref=concept_ref
+                )
+                for concept_ref in ("harbour.GuestBerth", "harbour.Berth", "harbour.Tug", "harbour.Vessel", "harbour.Lost")
+            }
+            for _ in range(2)
+        )
+
+        assert first == second
+        assert {concept_ref for concept_ref in first if first[concept_ref] is second[concept_ref]} == {"harbour.Berth", "harbour.GuestBerth"}
+        assert set(kept) == {"harbour.Berth", "harbour.GuestBerth"}
 
     def test_a_native_is_read_off_its_pinned_definition(self, resolver: LibraryConceptWalkResolver) -> None:
         walkable = resolver.resolve_walkable_concept(concept_ref="native.Page")

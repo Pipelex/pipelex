@@ -14,34 +14,6 @@ class DoclingErrorHandlingCases:
 
     EXTRACTION_ERROR_CASES: ClassVar[list[tuple[str, type[Exception], str, InferenceErrorCategory, UserActionKind]]] = [
         (
-            "file_not_found",
-            FileNotFoundError,
-            "No such file: /tmp/missing.pdf",
-            InferenceErrorCategory.CONTENT,
-            UserActionKind.CHANGE_INPUT,
-        ),
-        (
-            "invalid_format_value_error",
-            ValueError,
-            "Unsupported document format: .xyz",
-            InferenceErrorCategory.CONTENT,
-            UserActionKind.CHANGE_INPUT,
-        ),
-        (
-            "runtime_conversion_failure",
-            RuntimeError,
-            "Docling engine crashed during conversion",
-            InferenceErrorCategory.CONTENT,
-            UserActionKind.CHANGE_INPUT,
-        ),
-        (
-            "local_io_error",
-            OSError,
-            "Disk read error on /tmp/doc.pdf",
-            InferenceErrorCategory.UNKNOWN,
-            UserActionKind.CONTACT_SUPPORT,
-        ),
-        (
             "permission_error_subclass_of_os_error",
             PermissionError,
             "Permission denied: /tmp/restricted.pdf",

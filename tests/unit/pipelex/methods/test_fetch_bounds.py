@@ -15,7 +15,14 @@ from mthds.package.manifest.parser import parse_methods_toml
 from pipelex.cli.installed_methods import find_method_by_full_address, install_method_package
 from pipelex.libraries.method_load_threads import METHOD_LOAD_THREADS, run_method_load
 from pipelex.methods.exceptions import MethodDependencyFetchError, MethodFetchError, MethodInstallError, MethodStructuresRefusedError
-from pipelex.methods.fetch_on_miss import LoadFetches, addresses_to_fetch, defer_fetches, fetching_off_the_load, resolve_address_based_method
+from pipelex.methods.fetch_on_miss import (
+    AddressesToFetch,
+    LoadFetches,
+    addresses_to_fetch,
+    defer_fetches,
+    fetching_off_the_load,
+    resolve_address_based_method,
+)
 from pipelex.methods.fetching import FetchedMethodPackage
 from pipelex.methods.method_ref import MethodRef, parse_method_ref
 from pipelex.tools.misc.async_utils import WorkerThreads
@@ -137,13 +144,13 @@ class TestFetchBounds:
             full_addresses=[FULL_ADDRESS, "example.com/foo/bar", f"{other_address}@v1.0.0", f"{other_address}@v2.0.0"],
         )
 
-        assert to_fetch == [f"{other_address}@v1.0.0"]
+        assert to_fetch == AddressesToFetch(missing=[f"{other_address}@v1.0.0"], to_check=[])
 
     @pytest.mark.usefixtures("isolated_methods_dirs")
     def test_addresses_to_fetch_is_empty_when_fetching_is_off(self, mocker: MockerFixture) -> None:
         mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=False)
 
-        assert addresses_to_fetch(full_addresses=[FULL_ADDRESS]) == []
+        assert addresses_to_fetch(full_addresses=[FULL_ADDRESS]) == AddressesToFetch(missing=[], to_check=[])
 
     @pytest.mark.usefixtures("isolated_methods_dirs")
     def test_a_failed_fetch_answers_only_its_tag_as_written(self, mocker: MockerFixture) -> None:
@@ -190,12 +197,13 @@ class TestFetchBounds:
         mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
         install_method_package(package_dir=_make_package_dir(tmp_path), name="scoring", methods_dir=isolated_methods_dirs)
         installed = find_method_by_full_address(FULL_ADDRESS)
-        mocker.patch("pipelex.methods.fetch_on_miss.find_method_by_full_address", side_effect=[None, installed])
+        lookup_mock = mocker.patch("pipelex.methods.fetch_on_miss.find_methods_by_full_address", side_effect=[[], [installed]])
         fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package")
 
         resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
 
         assert resolved == installed
+        assert lookup_mock.call_count == 2
         fetch_mock.assert_not_called()
 
     @pytest.mark.usefixtures("isolated_methods_dirs")
@@ -226,7 +234,7 @@ class TestFetchBounds:
 
         to_fetch = addresses_to_fetch(full_addresses=[failed_address, FULL_ADDRESS], load_fetches=load_fetches)
 
-        assert to_fetch == []
+        assert to_fetch == AddressesToFetch(missing=[], to_check=[])
         assert load_fetches.relied_on_copies == {installed.path}
 
     def test_a_fetch_keeps_the_copies_its_load_relies_on(self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture) -> None:
@@ -262,7 +270,7 @@ class TestFetchesOffTheLoad:
         def load() -> Path:
             events.append(("load", threading.current_thread().name))
             to_fetch = addresses_to_fetch(full_addresses=[FULL_ADDRESS])
-            defer_fetches(full_addresses=to_fetch, extra_search_dirs=None, load_fetches=LoadFetches())
+            defer_fetches(full_addresses=to_fetch.missing, extra_search_dirs=None, load_fetches=LoadFetches())
             return resolve_address_based_method(full_address=FULL_ADDRESS).path
 
         resolved_path = await fetching_off_the_load(load=lambda: run_method_load(load))
@@ -450,7 +458,7 @@ class TestFetchesOffTheLoad:
             for full_address in (FULL_ADDRESS, OTHER_ADDRESS):
                 load_fetches = LoadFetches(batch=frozenset([full_address]))
                 to_fetch = addresses_to_fetch(full_addresses=[full_address], load_fetches=load_fetches)
-                defer_fetches(full_addresses=to_fetch, extra_search_dirs=None, load_fetches=load_fetches)
+                defer_fetches(full_addresses=to_fetch.missing, extra_search_dirs=None, load_fetches=load_fetches)
                 paths.append(resolve_address_based_method(full_address=full_address, load_fetches=load_fetches).path)
             return paths
 

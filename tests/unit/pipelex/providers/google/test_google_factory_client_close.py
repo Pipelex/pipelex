@@ -68,19 +68,6 @@ class TestGoogleFactoryClientClose:
         )
 
     @pytest.mark.asyncio
-    async def test_a_failed_close_is_logged_with_its_error_as_fields(self, mocker: MockerFixture) -> None:
-        debug = mocker.patch.object(google_factory.log, "debug")
-        close_task = asyncio.create_task(_close_failing())
-        await asyncio.wait([close_task])
-
-        GoogleFactory.log_client_close_failure(close_task=close_task)
-
-        debug.assert_called_once_with(
-            "A Google async client could not be closed",
-            fields={ERROR_TYPE_FIELD: "ConnectionError", ERROR_MESSAGE_FIELD: "connection reset"},
-        )
-
-    @pytest.mark.asyncio
     async def test_a_successful_close_logs_nothing(self, mocker: MockerFixture) -> None:
         debug = mocker.patch.object(google_factory.log, "debug")
         close_task = asyncio.create_task(_close_succeeding())

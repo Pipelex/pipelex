@@ -189,7 +189,6 @@ class TypesafeCases:
     THREE_SHAPES = "01_three_shapes"
     USAGE_ONE_QUESTION = "02_usage_one_question"
     CHOICE_NULL_DESCRIPTIONS = "04_choice_null_descriptions"
-    SCORE_TEN_LEVELS = "04_score_ten_levels"
 
     # Refusals — exception envelopes. The first four are the four verdicts a `400` can mean.
     STATE_TOO_LARGE = "04b_state_200k_chars_error"

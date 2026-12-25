@@ -1,4 +1,3 @@
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -7,7 +6,6 @@ from mthds.protocol.problem.registry import CoreCode
 from pipelex.cogt.doc_gen.template_check import TemplateFinding, TemplateFindingSeverity
 from pipelex.errors.problem import ProblemView
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, set_current_library
 from pipelex.pipeline.exceptions import HostLibraryLoadRefusalError, ValidateBundleError
 from pipelex.pipeline.validate_bundle_translation import HOST_LIBRARY_FILE_PLACEHOLDER
 from pipelex.pipeline.validate_in_process import validate_bundles_in_process
@@ -20,21 +18,9 @@ from tests.integration.pipelex.pipes.operator.pipe_doc_gen.doc_gen_helpers impor
     write_bundle,
 )
 
+pytestmark = pytest.mark.usefixtures("restore_current_library")
+
 _HOST_TEMPLATE_FILE = "templates/host-invoice.docx"
-
-
-@pytest.fixture(autouse=True)
-def restore_the_outer_library() -> Iterator[None]:
-    """Tear down whatever library a refused validation left current, and restore the one the test started in."""
-    outer_library_id = get_current_library_id_or_none()
-    yield
-    leaked_library_id = get_current_library_id_or_none()
-    if leaked_library_id is not None and leaked_library_id != outer_library_id:
-        get_library_manager().teardown(library_id=leaked_library_id)
-    if outer_library_id is not None:
-        set_current_library(library_id=outer_library_id)
-    else:
-        clear_current_library()
 
 
 async def _caller_verdict(*, mthds_content: str, host_dir: Path) -> ValidateBundleError:

@@ -70,7 +70,7 @@ Fetched packages are bounded: the clone has a fixed timeout, and the selected pa
 
 ## Referencing a Method by Address from Your Own Method
 
-The same addresses work *inside* a bundle: a pipe step can reference another method's pipe as `github.com/...->domain.pipe_code`, and a reference that misses the installed methods is fetched and installed automatically (fetch-on-miss). See [Packages → Include by Address](../../building-methods/packages.md#include-by-address-fetch-on-miss).
+The same addresses work *inside* a bundle: a pipe step can reference another method's pipe as `github.com/...->domain.pipe_code`, and a reference that misses the installed methods is fetched and installed automatically (fetch-on-miss). A reference pinning a `@<tag>` is refused when the installed copy is another version. See [Packages → Include by Address](../../building-methods/packages.md#include-by-address-fetch-on-miss).
 
 ## Related Documentation
 

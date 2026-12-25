@@ -7,7 +7,6 @@ hands the checker no mock data under an update, since mock records match no real
 """
 
 import base64
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -15,12 +14,13 @@ import pytest
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.cogt.doc_gen.table_fill import CellPolicy, TableFill
-from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, set_current_library
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.pipeline.validate_bundle import validate_bundle
 from tests.helpers.office_files import XLSX_MIME_TYPE, xlsx_bytes
 from tests.integration.pipelex.pipes.operator.pipe_doc_gen.doc_gen_helpers import METHOD_MANIFEST, StubEngines, only_problem_item, refusal_messages
+
+pytestmark = pytest.mark.usefixtures("restore_current_library")
 
 _CONCEPTS = """
 domain = "doc_gen_update"
@@ -98,20 +98,6 @@ def _inputs(*, workbook_bytes: bytes) -> dict[str, Any]:
             ],
         },
     }
-
-
-@pytest.fixture(autouse=True)
-def restore_the_outer_library() -> Iterator[None]:
-    """Tear down the library a validation left current, and restore the one the test started in."""
-    outer_library_id = get_current_library_id_or_none()
-    yield
-    leaked_library_id = get_current_library_id_or_none()
-    if leaked_library_id is not None and leaked_library_id != outer_library_id:
-        get_library_manager().teardown(library_id=leaked_library_id)
-    if outer_library_id is not None:
-        set_current_library(library_id=outer_library_id)
-    else:
-        clear_current_library()
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -227,31 +213,19 @@ class TestPipeDocGenTableUpdate:
         assert expected_finding in params["finding"]
         assert updating_xlsx_stub_engines.engine.jobs == []
 
-    async def test_a_nested_list_carrying_the_key_is_accepted(self, updating_xlsx_stub_engines: StubEngines) -> None:
-        bundle = _bundle(inputs='workbook = "Document", report = "ExpenseReport"', step_fields='match_on = ["invoice_number"]')
-
-        await validate_bundle(mthds_contents=[bundle])
-
-        assert updating_xlsx_stub_engines.engine.jobs == []
-
-    async def test_a_list_lacking_the_key_beside_one_carrying_it_is_accepted(self, updating_xlsx_stub_engines: StubEngines) -> None:
-        """The report's notes fill no Table, so the load does not hold them to the key its completions carry."""
-        bundle = _bundle(inputs='workbook = "Document", report = "AnnotatedExpenseReport"', step_fields='match_on = ["invoice_number"]')
-
-        await validate_bundle(mthds_contents=[bundle])
-
-        assert updating_xlsx_stub_engines.engine.jobs == []
-
-    async def test_a_list_holding_the_key_with_the_wrong_kind_beside_one_that_can_match_is_accepted(
-        self, updating_xlsx_stub_engines: StubEngines
-    ) -> None:
-        """Which list fills which Table is the engine's to know, so the attachments' list of keys does not refuse the completions' update."""
-        bundle = _bundle(
-            inputs='workbook = "Document", completions = "ExpenseCompletion[]", attachments = "ExpenseAttachment[]"',
-            step_fields='match_on = ["invoice_number"]',
-        )
-
-        await validate_bundle(mthds_contents=[bundle])
+    @pytest.mark.parametrize(
+        "inputs",
+        [
+            'workbook = "Document", report = "ExpenseReport"',
+            # The report's notes fill no Table, so the load does not hold them to the key its completions carry.
+            'workbook = "Document", report = "AnnotatedExpenseReport"',
+            # Which list fills which Table is the engine's to know, so the attachments' list of keys does not refuse the completions' update.
+            'workbook = "Document", completions = "ExpenseCompletion[]", attachments = "ExpenseAttachment[]"',
+        ],
+        ids=["nested_list_carrying_the_key", "a_list_lacking_the_key_beside_one_carrying_it", "a_key_of_the_wrong_kind_beside_one_that_can_match"],
+    )
+    async def test_the_load_accepts_a_step_some_list_of_which_can_match(self, inputs: str, updating_xlsx_stub_engines: StubEngines) -> None:
+        await validate_bundle(mthds_contents=[_bundle(inputs=inputs, step_fields='match_on = ["invoice_number"]')])
 
         assert updating_xlsx_stub_engines.engine.jobs == []
 

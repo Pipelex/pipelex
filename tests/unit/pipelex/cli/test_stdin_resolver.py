@@ -261,6 +261,12 @@ class TestStdinResolver:
         result = parse_cli_inputs(inputs_arg="~/inputs.json", stdin_fallback=False)
         assert result.pipeline_inputs == {"tilde": "expanded"}
 
+    def test_inputs_wins_over_stdin(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """When --inputs is provided, stdin is ignored."""
+        monkeypatch.setattr("sys.stdin", io.StringIO('{"from_stdin": true}'))
+        result = parse_cli_inputs(inputs_arg='{"from_arg": true}')
+        assert result.pipeline_inputs == {"from_arg": True}
+
     def test_stdin_tty_returns_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """When stdin is a TTY, returns None (no read attempted)."""
         mock_stdin = io.StringIO("")

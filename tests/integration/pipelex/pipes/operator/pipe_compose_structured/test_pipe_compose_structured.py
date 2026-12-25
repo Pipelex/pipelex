@@ -83,19 +83,6 @@ class TestPipeComposeStructured:
 
         pretty_print(report, title="SimpleReport with fixed values")
 
-    @pytest.fixture
-    def working_memory_with_deal(self, load_empty_library: Callable[[], None]) -> WorkingMemory:
-        """Create working memory with a Deal object."""
-        load_empty_library()
-        deal = Deal(customer_name="Acme Corp", amount=50000.0)
-        return WorkingMemoryFactory.make_from_single_stuff(
-            stuff=StuffFactory.make_stuff(
-                concept=get_native_concept(NativeConceptCode.TEXT),
-                content=deal,
-                name="deal",
-            ),
-        )
-
     async def test_compose_with_variable_refs_and_templates(
         self,
         job_metadata: JobMetadata,
