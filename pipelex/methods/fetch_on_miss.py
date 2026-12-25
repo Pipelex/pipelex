@@ -8,10 +8,18 @@ provenance recorded, and hands it back so library loading can proceed.
 
 A runtime that serves callers (the API server, `runs_methods_for_callers`) installs what it fetches into a store of its
 own instead (:func:`runtime_methods_store`), ``pipelex/fetched-methods/`` in the user's cache directory, one directory per package keyed by
-the package's address and the commit fetched, so two packages sharing a name never share a directory. The person's
-``~/.mthds/methods/``, laid out as the ``mthds`` CLI installer lays it out, is still read there but never written. A miss that cannot be
-bridged — fetch disabled, an unfetchable address, a failed fetch — raises a diagnostic that
-names the address and the remedy; it is never a silent pass.
+the package's address and the commit fetched, so two packages sharing a name never share a directory, nor do two versions
+of one package. There, a reference is answered by its own copy (`pipelex.methods.fetched_references`), so what one
+request fetches never decides the version another request's reference runs: a ``@<tag>`` is resolved to its commit, asked
+of its repository again once ``TAG_CHECK_SECONDS`` have passed, and loads that commit's copy, fetched when the store does
+not hold it; when the repository cannot be reached, the copy the tag last named is used. A reference pinning no tag keeps
+the first copy an unpinned reference fetched. The person's ``~/.mthds/methods/``, laid out as the ``mthds`` CLI installer
+lays it out, is still read there but never written.
+
+An installed copy answers a ``@<tag>`` only when it is that tag (:func:`_is_at_tag`). The installed layout holds one copy
+per method name, so where the runtime keeps no store of its own, a reference pinning another tag than the installed copy's
+is refused, naming the remedy. A miss that cannot be bridged — fetch disabled, an unfetchable address, a failed fetch —
+raises a diagnostic that names the address and the remedy; it is never a silent pass.
 
 A load can also be handed methods directories of its own, holding the packages a request ships
 with its bundle under `.mthds/methods/<name>/`. They are looked up first, by the same manifest
@@ -37,27 +45,54 @@ from collections.abc import Awaitable, Callable, Generator, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from time import monotonic
+from time import monotonic, time_ns
 from typing import Any, NamedTuple, TypeVar
 
 from pipelex import log
-from pipelex.cli.installed_methods import InstalledMethod, discover_installed_methods, find_method_by_full_address, install_method_package
+from pipelex.cli.installed_methods import (
+    InstalledMethod,
+    discover_installed_methods,
+    find_method_by_full_address,
+    find_methods_by_full_address,
+    install_method_package,
+)
 from pipelex.config import METHODS_FETCH_ON_MISS_ENV_VAR, is_method_fetch_on_miss_enabled, is_pipe_func_sandbox_hosted, runs_methods_for_callers
 from pipelex.methods.exceptions import (
     MethodDependencyFetchError,
+    MethodFetchBoundsReachedError,
     MethodFetchDisabledError,
+    MethodFetchError,
     MethodFetchesDeferred,
     MethodInstallError,
     MethodRefError,
     MethodRefParseError,
     MethodStructuresRefusedError,
 )
-from pipelex.methods.fetch_limits import FAILED_FETCH_RETRY_SECONDS, LOAD_FETCH_SECONDS, MAX_CONCURRENT_FETCHES, MAX_FETCHES_PER_LOAD
+from pipelex.methods.fetch_limits import (
+    FAILED_FETCH_RETRY_SECONDS,
+    LOAD_FETCH_SECONDS,
+    MAX_CONCURRENT_FETCHES,
+    MAX_FETCHES_PER_LOAD,
+    TAG_CHECK_TIMEOUT_SECONDS,
+)
 from pipelex.methods.fetched_copies import bound_fetched_copies, mark_fetched_copy_used
-from pipelex.methods.fetching import FetchedMethodPackage, fetch_method_package
+from pipelex.methods.fetched_references import (
+    HeldCopy,
+    bound_references,
+    find_copy_at_commit,
+    find_held_copy,
+    forget_reference,
+    mark_held_copy_used,
+    put_off_check,
+    record_reference,
+    reference_key,
+)
+from pipelex.methods.fetching import fetch_method_package
 from pipelex.methods.method_ref import MethodRef, looks_like_method_ref, parse_method_ref
+from pipelex.methods.remote_commit import LS_REMOTE_TIMEOUT_SECONDS, find_remote_commit_sha, no_such_commit_error
 from pipelex.methods.structures_check import describe_structured_content_violations, scan_structured_content_classes
 from pipelex.system.telemetry.otel_constants import OTelLogAttr
+from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
 from pipelex.tools.misc.async_utils import WorkerThreads, loop_takes_callbacks_from_other_threads
 
@@ -108,26 +143,8 @@ def runtime_store_dir_name(*, name: str, full_address: str, commit_sha: str) -> 
     return f"{name}-{address_digest}-{commit_sha}"
 
 
-def _installed_search_dirs(*, extra_search_dirs: list[Path] | None) -> list[Path] | None:
-    """The directories an installed lookup scans besides the project's and the person's: ``extra_search_dirs`` first,
-    then the runtime's own store when it keeps one.
-    """
-    store = runtime_methods_store()
-    if store is None:
-        return extra_search_dirs
-    return [*(extra_search_dirs or []), store]
-
-
 # The fetches running at once in the process, across every load: a fetch waits for a slot within its load's time.
 _FETCH_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_FETCHES)
-
-
-def _failure_key(*, ref: MethodRef) -> str:
-    """The key a reference's failed fetch is remembered under: its address case-folded, as the store looks it up, and its
-    tag as written, since git tags are case-sensitive.
-    """
-    folded_address = ref.address.casefold()
-    return folded_address if ref.tag is None else f"{folded_address}@{ref.tag}"
 
 
 class _FailedFetches:
@@ -135,12 +152,12 @@ class _FailedFetches:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        # failure key -> (when the fetch failed, on the monotonic clock; the error it raised)
+        # reference key -> (when the fetch failed, on the monotonic clock; the error it raised)
         self._failures: dict[str, tuple[float, MethodRefError]] = {}
 
     def recent_failure(self, *, ref: MethodRef) -> MethodRefError | None:
         """The error a fetch of `ref` raised less than `FAILED_FETCH_RETRY_SECONDS` ago, or None."""
-        key = _failure_key(ref=ref)
+        key = reference_key(ref=ref)
         with self._lock:
             failure = self._failures.get(key)
             if failure is None:
@@ -157,7 +174,7 @@ class _FailedFetches:
             expired = [key for key, (failed_at, _error) in self._failures.items() if now - failed_at >= FAILED_FETCH_RETRY_SECONDS]
             for key in expired:
                 del self._failures[key]
-            self._failures[_failure_key(ref=ref)] = (now, error)
+            self._failures[reference_key(ref=ref)] = (now, error)
 
     def forget_all(self) -> None:
         with self._lock:
@@ -190,6 +207,7 @@ class LoadFetches:
     def __init__(self, *, batch: frozenset[str] | None = None) -> None:
         self.batch: frozenset[str] = batch or frozenset()
         self._fetch_count = 0
+        self._tag_check_count = 0
         self._deadline: float | None = None
         self._relied_on_copies: set[Path] = set()
 
@@ -202,25 +220,32 @@ class LoadFetches:
         """The installed copies the load resolves packages to, found before its fetches or installed by them."""
         return frozenset(self._relied_on_copies)
 
-    def claim(self, *, ref: MethodRef) -> float:
+    def claim(self, *, ref: MethodRef, is_tag_check: bool = False) -> float:
         """Count one more fetch of the load, the fetch of `ref`, and return the seconds the load has left to fetch.
 
+        The check of a tag whose copy the store holds (`is_tag_check`) is counted apart, to the same bound, so that checks
+        never take the place of the fetch of a package the runtime does not hold, and waits `TAG_CHECK_TIMEOUT_SECONDS` at
+        most, since the load can run that copy.
+
         Raises:
-            MethodDependencyFetchError: The load already fetched `MAX_FETCHES_PER_LOAD` packages, or spent its
+            MethodFetchBoundsReachedError: The load already fetched `MAX_FETCHES_PER_LOAD` packages, or spent its
                 `LOAD_FETCH_SECONDS` of fetching.
         """
         now = monotonic()
         if self._deadline is None:
             self._deadline = now + LOAD_FETCH_SECONDS
-        if self._fetch_count >= MAX_FETCHES_PER_LOAD:
+        if (self._tag_check_count if is_tag_check else self._fetch_count) >= MAX_FETCHES_PER_LOAD:
             msg = (
                 f"Method '{ref.ref_str}' is referenced but not installed, and this load already fetched {MAX_FETCHES_PER_LOAD} packages, "
                 f"as many as one load fetches. {_SHIP_OR_INSTALL_HINT}"
             )
-            raise MethodDependencyFetchError(msg)
+            raise MethodFetchBoundsReachedError(msg)
         seconds_left = self._deadline - now
         if seconds_left <= 0:
-            raise MethodDependencyFetchError(_out_of_fetch_time_message(ref=ref))
+            raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
+        if is_tag_check:
+            self._tag_check_count += 1
+            return min(seconds_left, TAG_CHECK_TIMEOUT_SECONDS)
         self._fetch_count += 1
         return seconds_left
 
@@ -236,7 +261,7 @@ def _out_of_fetch_time_message(*, ref: MethodRef) -> str:
 def _fetch_slot(*, ref: MethodRef, seconds_left: float) -> Generator[None, None, None]:
     """Hold one of the process's fetch slots for a fetch, waiting no longer than the load has left to fetch."""
     if not _FETCH_SLOTS.acquire(timeout=seconds_left):
-        raise MethodDependencyFetchError(_out_of_fetch_time_message(ref=ref))
+        raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
     try:
         yield
     finally:
@@ -270,6 +295,71 @@ def _lookup_address(*, full_address: str) -> _LookupAddress:
     return _LookupAddress(address=ref.address, ref=ref, parse_error=None)
 
 
+def _is_at_tag(*, method: InstalledMethod, tag: str) -> bool:
+    """Whether an installed copy is the package at `tag`: fetched at it, or, when another installer wrote the copy and so
+    recorded no fetch, of the version the tag names, written bare or with a leading ``v``.
+    """
+    if method.provenance is not None:
+        return method.provenance.tag == tag
+    return _tag_names_version(tag=tag, version=method.manifest.version)
+
+
+def _tag_names_version(*, tag: str, version: str) -> bool:
+    return tag in {version, f"v{version}"}
+
+
+def _other_version_error(*, ref: MethodRef, installed: InstalledMethod, is_fetch_enabled: bool = True) -> MethodDependencyFetchError:
+    """The refusal of a pinned reference whose package is installed, but not at its tag.
+
+    The copy's path goes to the log alone: the message reaches whoever sent the bundle.
+    """
+    fields: dict[str, str | None] = {
+        "method_ref": ref.ref_str,
+        "package_version": installed.manifest.version,
+        OTelLogAttr.FILE_PATH: str(installed.path),
+        USER_ACTION_FIELD: "Remove the installed copy to fetch the pinned tag"
+        if is_fetch_enabled
+        else "Install the package at the pinned tag in place of the installed copy",
+    }
+    version = installed.manifest.version
+    if installed.provenance is None:
+        described_copy = f"of version {version}, records no tag and is of another version than the one that tag names"
+        other_remedy = f"pin the tag of the version {version} in every reference to the package"
+    else:
+        # Absent when the copy's provenance was never recorded, and None when the copy was fetched with no tag.
+        fields["installed_tag"] = installed.provenance.tag
+        if installed.provenance.tag is None:
+            described_copy = f"of version {version}, was fetched with no tag"
+            other_remedy = "pin no tag in any reference to the package"
+        else:
+            described_copy = f"of version {version}, was fetched at the tag {installed.provenance.tag}"
+            other_remedy = f"pin the tag {installed.provenance.tag} in every reference to the package"
+    tag_remedy = (
+        "Remove the installed copy so that the pinned tag is fetched"
+        if is_fetch_enabled
+        else "Fetching is disabled on this runtime, so install the package at the pinned tag in place of that copy"
+    )
+    log.warning("A method's installed copy is not the pinned tag, so it was not used", fields=fields)
+    msg = (
+        f"Method '{ref.ref_str}' pins the tag {ref.tag}, but the copy of the package installed where this runtime runs, {described_copy}, "
+        f"so it is not used. {tag_remedy}, or {other_remedy}."
+    )
+    return MethodDependencyFetchError(msg)
+
+
+class _InstalledLookup(NamedTuple):
+    """What the installed stores hold for a reference: the copy answering it, or a copy at another version than it pins."""
+
+    answering: InstalledMethod | None
+    other_version: InstalledMethod | None
+
+
+def _look_up_installed(*, address: str, tag: str | None, methods: list[InstalledMethod]) -> _InstalledLookup:
+    copies = find_methods_by_full_address(full_address=address, methods=methods)
+    answering = next((copy for copy in copies if tag is None or _is_at_tag(method=copy, tag=tag)), None)
+    return _InstalledLookup(answering=answering, other_version=copies[0] if copies and answering is None else None)
+
+
 class AddressReference(NamedTuple):
     """An address-based reference split into the address it names and the tag it pins."""
 
@@ -292,7 +382,7 @@ def find_vendored_method(*, full_address: str, methods_dirs: list[Path]) -> Inst
     root) and hold the packages a request ships with its bundle. A package matches by the manifest identity the
     installed stores are matched by, any ``@<tag>`` stripped, so a vendored copy answers an address this runtime could
     not fetch too. The installed stores are not read, and nothing is fetched or installed. A ``@<tag>`` pin answered by
-    a vendored copy uses the copy, as an installed copy is used, with a warning unless the copy's version is that tag.
+    a vendored copy uses the copy, which the caller chose, with a warning unless the copy's version is that tag.
 
     Args:
         full_address: The address-based alias as written in the bundle, with any ``@<tag>``.
@@ -306,12 +396,25 @@ def find_vendored_method(*, full_address: str, methods_dirs: list[Path]) -> Inst
     vendored = find_method_by_full_address(lookup.address, methods=vendored_methods)
     if vendored is not None and lookup.ref is not None and lookup.ref.tag is not None:
         version = vendored.manifest.version
-        if lookup.ref.tag not in {version, f"v{version}"}:
+        if not _tag_names_version(tag=lookup.ref.tag, version=version):
             log.warning(
                 "A shipped method copy was used though its version is not the pinned tag",
                 fields={"method_ref": lookup.ref.ref_str, "package_version": version},
             )
     return vendored
+
+
+class AddressesToFetch(NamedTuple):
+    """The references a load has fetched before it resolves any, as the bundles write them.
+
+    Attributes:
+        missing: Those whose package the runtime does not hold, which the load is refused for when they are too many.
+        to_check: Those pinning a tag whose copy the runtime's own store holds, and whose repository is due to be asked
+            which commit it names now. None of them refuses the load: the copy held answers when it cannot be checked.
+    """
+
+    missing: list[str]
+    to_check: list[str]
 
 
 def addresses_to_fetch(
@@ -320,13 +423,16 @@ def addresses_to_fetch(
     methods_dirs: list[Path] | None = None,
     extra_search_dirs: list[Path] | None = None,
     load_fetches: LoadFetches | None = None,
-) -> list[str]:
+) -> AddressesToFetch:
     """The references among ``full_addresses`` a load would fetch, found before anything is fetched.
 
     A reference is fetched when fetch-on-miss is enabled, its address is one this runtime fetches, no package the load
     was handed (``methods_dirs``) nor any installed one answers it, and its fetch did not fail lately (that failure is
-    given again without a fetch). References naming one address with different tags are answered by one fetch, so only
-    the first of them is listed.
+    given again without a fetch), nor was made already under `fetching_off_the_load`. In a runtime with a store of its own,
+    each tag of an address is a fetch, and a tag whose copy is held is listed apart once it is due to be checked with its
+    repository. Elsewhere, one installed copy answers for an address: references naming it with different tags make one
+    fetch, so only the first of them is listed, and a reference pinning another tag than the installed copy's is refused
+    without a fetch.
 
     Args:
         full_addresses: The address-based aliases the load's bundles call, as written, with any ``@<tag>``.
@@ -336,47 +442,61 @@ def addresses_to_fetch(
             remove them before the load reaches them.
 
     Returns:
-        The references the load would fetch, in the order given.
+        The references the load would fetch, each list in the order given.
     """
+    to_fetch = AddressesToFetch(missing=[], to_check=[])
     if not is_method_fetch_on_miss_enabled():
-        return []
+        return to_fetch
     vendored_methods = discover_installed_methods(include_global=False, include_project=False, extra_search_dirs=methods_dirs) if methods_dirs else []
-    installed_methods = discover_installed_methods(extra_search_dirs=_installed_search_dirs(extra_search_dirs=extra_search_dirs))
-    to_fetch: list[str] = []
-    seen_addresses: set[str] = set()
+    installed_methods = discover_installed_methods(extra_search_dirs=extra_search_dirs)
+    store_root = runtime_methods_store()
+    fetch_rounds = _FETCH_ROUNDS.get()
+    seen_keys: set[str] = set()
     for full_address in full_addresses:
         lookup = _lookup_address(full_address=full_address)
-        if lookup.ref is None:
+        ref = lookup.ref
+        if ref is None:
             # Not an address this runtime fetches: refused without a fetch.
             continue
-        folded_address = lookup.address.casefold()
-        if folded_address in seen_addresses:
+        fetch_key = ref.address.casefold() if store_root is None else reference_key(ref=ref)
+        if fetch_key in seen_keys:
             continue
-        seen_addresses.add(folded_address)
-        if find_method_by_full_address(lookup.address, methods=vendored_methods) is not None:
+        if find_method_by_full_address(ref.address, methods=vendored_methods) is not None:
             continue
-        installed = find_method_by_full_address(lookup.address, methods=installed_methods)
-        if installed is not None:
-            if load_fetches is not None:
-                load_fetches.rely_on(method_dir=installed.path)
+        if fetch_rounds is not None and fetch_rounds.was_fetched(ref=ref):
+            fetched_copy = fetch_rounds.fetched_copy(ref=ref)
+            if fetched_copy is not None and load_fetches is not None:
+                load_fetches.rely_on(method_dir=fetched_copy.path)
             continue
-        if _FAILED_FETCHES.recent_failure(ref=lookup.ref) is not None:
+        installed = _look_up_installed(address=ref.address, tag=ref.tag, methods=installed_methods)
+        held = find_held_copy(store_root=store_root, ref=ref) if store_root is not None else None
+        answering = installed.answering or (held.method if held is not None else None)
+        if answering is not None and load_fetches is not None:
+            load_fetches.rely_on(method_dir=answering.path)
+        if installed.answering is not None or (held is not None and held.is_current):
             continue
-        to_fetch.append(full_address)
+        if installed.other_version is not None and store_root is None:
+            continue
+        if _FAILED_FETCHES.recent_failure(ref=ref) is not None:
+            continue
+        seen_keys.add(fetch_key)
+        if held is None:
+            to_fetch.missing.append(full_address)
+        else:
+            to_fetch.to_check.append(full_address)
     return to_fetch
 
 
-def _fetch_package(*, ref: MethodRef, clone_dir: Path) -> FetchedMethodPackage:
-    """Fetch the package `ref` names into `clone_dir`, a failure remembered so the reference is not fetched again at once.
+@contextmanager
+def _remembering_failure(*, ref: MethodRef) -> Generator[None, None, None]:
+    """Give a failure to fetch the package `ref` names its diagnostic, remembered so the reference is not fetched again at once.
 
     Raises:
         MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
         MethodDependencyFetchError: The fetch failed.
     """
     try:
-        # Sandbox-hosted deployments hard-refuse fetched packages that declare in-process
-        # Python structure classes (the security seam); locally the caller's scan warns instead.
-        return fetch_method_package(ref=ref, dest_dir=clone_dir, refuse_structures=is_pipe_func_sandbox_hosted())
+        yield
     except MethodStructuresRefusedError as exc:
         # Already the rule-naming refusal — surfaced as-is, not as a generic fetch failure, and given again as-is.
         _FAILED_FETCHES.record(ref=ref, error=exc)
@@ -392,17 +512,24 @@ def _fetch_package(*, ref: MethodRef, clone_dir: Path) -> FetchedMethodPackage:
         raise MethodDependencyFetchError(msg) from exc
 
 
-def _fetch_and_install(*, ref: MethodRef, methods_dir: Path | None) -> tuple[FetchedMethodPackage, InstalledMethod]:
-    """Fetch the package `ref` names and install it into the store, a failure to install remembered like a failed fetch.
+def _fetch_and_install(*, ref: MethodRef, methods_dir: Path | None, store_root: Path | None) -> InstalledMethod:
+    """Fetch the package `ref` names and install it, a failure to install remembered like a failed fetch.
+
+    It goes into the runtime's own store, `store_root`, keyed by its address and commit, when the runtime keeps one, and
+    else into the person's store, or `methods_dir` when given, keyed by its name as the `mthds` CLI keys it.
 
     Raises:
         MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
         MethodDependencyFetchError: The fetch failed.
         MethodInstallError: Installing the package failed.
     """
+    fetched_at_ns = time_ns()
     clone_dir = Path(tempfile.mkdtemp(prefix="mthds_fetch_on_miss_"))
     try:
-        fetched = _fetch_package(ref=ref, clone_dir=clone_dir)
+        with _remembering_failure(ref=ref):
+            # Sandbox-hosted deployments hard-refuse fetched packages that declare in-process
+            # Python structure classes (the security seam); locally the caller's scan warns instead.
+            fetched = fetch_method_package(ref=ref, dest_dir=clone_dir, refuse_structures=is_pipe_func_sandbox_hosted())
 
         violations = scan_structured_content_classes(package_dir=fetched.package_dir)
         if violations:
@@ -417,16 +544,14 @@ def _fetch_and_install(*, ref: MethodRef, methods_dir: Path | None) -> tuple[Fet
             )
 
         name = fetched.manifest.name or fetched.package_dir.name
-        # A runtime that serves callers installs into its own store, keyed by address and commit, unless the caller
-        # named the store; anyone else installs into the person's store, keyed by name as the `mthds` CLI keys it.
-        install_root = methods_dir
         dir_name: str | None = None
-        if methods_dir is None:
-            install_root = runtime_methods_store()
-            if install_root is not None:
-                dir_name = runtime_store_dir_name(name=name, full_address=fetched.full_address, commit_sha=fetched.commit_sha)
-                # The store holds what callers' fetches installed, which no other user of the host reads or writes.
-                install_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if store_root is not None:
+            # The commit is the clone's own, not the one the tag was resolved to: a tag moved in between is keyed by what was fetched.
+            # The address ends with the package's name, or with its repository's when the manifest declares none.
+            address_name = fetched.full_address.rsplit("/", 1)[-1]
+            dir_name = runtime_store_dir_name(name=address_name, full_address=fetched.full_address, commit_sha=fetched.commit_sha)
+            # The store holds what callers' fetches installed, which no other user of the host reads or writes.
+            store_root.mkdir(mode=0o700, parents=True, exist_ok=True)
         # An occupied install target is resolved by identity inside install_method_package: a
         # concurrent install of the same package (by full address) is returned and used, while a
         # different occupant — two packages sharing the bare name — is a loud collision error.
@@ -436,7 +561,7 @@ def _fetch_and_install(*, ref: MethodRef, methods_dir: Path | None) -> tuple[Fet
                 name=name,
                 full_address=fetched.full_address,
                 provenance=fetched.provenance,
-                methods_dir=install_root,
+                methods_dir=store_root or methods_dir,
                 dir_name=dir_name,
             )
         except MethodInstallError as exc:
@@ -444,24 +569,90 @@ def _fetch_and_install(*, ref: MethodRef, methods_dir: Path | None) -> tuple[Fet
             raise
     finally:
         shutil.rmtree(clone_dir, ignore_errors=True)
-    return fetched, installed
+    log.info(
+        "Fetched a method package and installed it",
+        fields={"package_address": fetched.full_address, "commit_sha": fetched.commit_sha, OTelLogAttr.FILE_PATH: str(installed.path)},
+    )
+    if store_root is not None:
+        # The directory is the commit's, whichever reference it was first fetched for: the copy is this fetch's too.
+        copy_fetched = installed.model_copy(update={"provenance": fetched.provenance})
+        return record_reference(store_root=store_root, ref=ref, method=copy_fetched, checked_at_ns=fetched_at_ns)
+    if ref.tag is not None and not _is_at_tag(method=installed, tag=ref.tag):
+        # The one directory the package's name has holds another version: installed meanwhile by another process, or under
+        # the address its manifest declares, which a reference to the repository's address alone does not find.
+        other_version_error = _other_version_error(ref=ref, installed=installed)
+        _FAILED_FETCHES.record(ref=ref, error=other_version_error)
+        raise other_version_error
+    return installed
 
 
-def _warn_on_tag_mismatch(*, installed: InstalledMethod, ref: MethodRef | None) -> None:
-    """Warn when a tag-pinned reference resolves to an installed copy that is not that tag."""
-    if ref is None or ref.tag is None:
-        return
-    if installed.provenance is not None and installed.provenance.tag == ref.tag:
-        return
-    mismatch_fields: dict[str, str | None] = {
-        "method_ref": ref.ref_str,
-        OTelLogAttr.FILE_PATH: str(installed.path),
-        USER_ACTION_FIELD: "Remove the installed copy to fetch the pinned tag",
-    }
-    if installed.provenance is not None:
-        # Absent when the copy's provenance was never recorded, and None when the copy was fetched with no tag.
-        mismatch_fields["installed_tag"] = installed.provenance.tag
-    log.warning("A method's installed copy was used though not fetched at the pinned tag", fields=mismatch_fields)
+def _load_tag(*, ref: MethodRef, store_root: Path, held: HeldCopy | None, seconds_left: float) -> InstalledMethod:
+    """Resolve the tag `ref` pins to its commit, and load that commit's copy of the store, fetching it when it is missing.
+
+    Args:
+        ref: The reference, which pins a tag.
+        store_root: The runtime's own store.
+        held: The copy the tag named when it was last checked, when the store still holds it. It answers for the tag when
+            the repository cannot be reached, or does not answer within `TAG_CHECK_TIMEOUT_SECONDS`, and until the next
+            check, so an unreachable repository is not asked by every load; a tag known to have moved, or gone, is never answered by it.
+        seconds_left: How long the check of a tag whose copy is held may still take, the wait for its fetch slot deducted.
+
+    Raises:
+        MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
+        MethodDependencyFetchError: The repository has no such tag, or cannot be reached while no copy is held, or the
+            fetch failed.
+        MethodInstallError: Installing the package failed.
+    """
+    checked_at_ns = time_ns()
+    with _remembering_failure(ref=ref):
+        try:
+            timeout_seconds = LS_REMOTE_TIMEOUT_SECONDS if held is None else min(seconds_left, TAG_CHECK_TIMEOUT_SECONDS, LS_REMOTE_TIMEOUT_SECONDS)
+            commit_sha = find_remote_commit_sha(ref=ref, timeout_seconds=timeout_seconds)
+        except MethodFetchError as exc:
+            # Read again: another load may have learnt meanwhile that the tag moved.
+            held = find_held_copy(store_root=store_root, ref=ref)
+            if held is None:
+                raise
+            log.warning(
+                "The tag of a method could not be checked, so the copy it last named was used",
+                fields={"method_ref": ref.ref_str, "commit_sha": held.commit_sha, **error_fields(exc=exc)},
+            )
+            put_off_check(store_root=store_root, ref=ref)
+            return held.method
+        if held is not None and held.commit_sha != commit_sha:
+            forget_reference(store_root=store_root, ref=ref, checked_at_ns=checked_at_ns)
+        if commit_sha is None:
+            raise no_such_commit_error(ref=ref)
+    # Looked for again: the bound may have removed a copy held before the check, which took a while.
+    if held is not None and held.commit_sha == commit_sha and held.method.path.is_dir():
+        return record_reference(store_root=store_root, ref=ref, method=held.method, checked_at_ns=checked_at_ns)
+    copy_at_commit = find_copy_at_commit(store_root=store_root, ref=ref, commit_sha=commit_sha)
+    if copy_at_commit is not None:
+        return record_reference(store_root=store_root, ref=ref, method=copy_at_commit, checked_at_ns=checked_at_ns)
+    return _fetch_and_install(ref=ref, methods_dir=None, store_root=store_root)
+
+
+def _is_tag_check(*, ref: MethodRef) -> bool:
+    """Whether fetching `ref` is checking a tag whose copy the runtime's own store holds."""
+    store_root = runtime_methods_store()
+    return store_root is not None and ref.tag is not None and find_held_copy(store_root=store_root, ref=ref) is not None
+
+
+def _copy_held_unchecked(*, ref: MethodRef, bounds_error: MethodFetchBoundsReachedError) -> InstalledMethod | None:
+    """The copy the tag `ref` pins named when it was last checked, for a load whose bounds left it no time to check it again.
+
+    Its record is left as it is, so the next load checks the tag.
+    """
+    store_root = runtime_methods_store()
+    held = find_held_copy(store_root=store_root, ref=ref) if store_root is not None else None
+    if store_root is None or held is None:
+        return None
+    log.warning(
+        "A load reached its fetch limits before checking a tag, so its last copy was used",
+        fields={"method_ref": ref.ref_str, "commit_sha": held.commit_sha, **error_fields(exc=bounds_error)},
+    )
+    mark_held_copy_used(store_root=store_root, ref=ref, method=held.method)
+    return held.method
 
 
 def resolve_address_based_method(
@@ -473,11 +664,11 @@ def resolve_address_based_method(
 ) -> InstalledMethod:
     """Resolve an address-based method reference to an installed method, fetching on a miss.
 
-    Looks the address up among installed methods first (with any ``@<tag>`` stripped for the
-    lookup — the installed store is keyed by address alone). On a miss, when fetch-on-miss is
-    enabled and the address is fetchable, fetches the package by reference and installs it
-    into the installed-methods store, recording the fetch provenance (address, tag, commit
-    SHA, and the manifest's display name) beside the manifest.
+    Looks the address up among installed methods first, a copy answering a ``@<tag>`` only when it is
+    that tag, then, in a runtime with a store of its own, looks up the copy that store holds for the
+    reference. On a miss, when fetch-on-miss is enabled and the address is fetchable, fetches the
+    package by reference and installs it, recording the fetch provenance (address, tag, commit SHA,
+    and the manifest's display name) beside the manifest.
 
     Args:
         full_address: The address-based alias as written in the bundle, e.g.
@@ -496,7 +687,8 @@ def resolve_address_based_method(
         MethodFetchDisabledError: The method is not installed and fetch-on-miss is disabled.
         MethodDependencyFetchError: The method is not installed and its address cannot be
             parsed or fetched, the fetch failed (or failed lately and is not tried again yet),
-            or the load already reached its bounds on fetching.
+            the load already reached its bounds on fetching, or the installed copy is not at the tag
+            the reference pins and this runtime keeps no store that could hold both.
         MethodStructuresRefusedError: On a sandbox-hosted deployment, the fetched package
             declares in-process Python structure classes (locally this is a warning instead).
         MethodInstallError: The fetch succeeded but installing the package failed — including
@@ -507,14 +699,17 @@ def resolve_address_based_method(
     ref = lookup.ref
     parse_error = lookup.parse_error
 
-    search_dirs = _installed_search_dirs(extra_search_dirs=extra_search_dirs)
-    installed = find_method_by_full_address(lookup.address, extra_search_dirs=search_dirs)
-    if installed is not None:
-        _warn_on_tag_mismatch(installed=installed, ref=ref)
-        mark_fetched_copy_used(method_dir=installed.path)
+    store_root = runtime_methods_store() if methods_dir is None else None
+    installed = _look_up_installed(
+        address=lookup.address,
+        tag=ref.tag if ref is not None else None,
+        methods=discover_installed_methods(extra_search_dirs=extra_search_dirs),
+    )
+    if installed.answering is not None:
+        mark_fetched_copy_used(method_dir=installed.answering.path)
         if load_fetches is not None:
-            load_fetches.rely_on(method_dir=installed.path)
-        return installed
+            load_fetches.rely_on(method_dir=installed.answering.path)
+        return installed.answering
 
     if parse_error is not None:
         msg = (
@@ -528,15 +723,31 @@ def resolve_address_based_method(
             f"are fetchable. Correct the address, {VENDORING_HINT}, or {MANUAL_INSTALL_HINT}."
         )
         raise MethodDependencyFetchError(msg)
-    if not is_method_fetch_on_miss_enabled():
+    is_fetch_enabled = is_method_fetch_on_miss_enabled()
+    fetch_rounds = _FETCH_ROUNDS.get()
+    if store_root is not None:
+        # A copy this load's own handed-out fetch gave comes first, so every attempt of one load runs one version.
+        held_method = fetch_rounds.fetched_copy(ref=ref) if fetch_rounds is not None else None
+        if held_method is None or not held_method.path.is_dir():
+            held = find_held_copy(store_root=store_root, ref=ref)
+            # With fetching disabled the network is never touched, so a tag is never checked and its copy answers as it is.
+            held_method = held.method if held is not None and (held.is_current or not is_fetch_enabled) else None
+        if held_method is not None:
+            mark_held_copy_used(store_root=store_root, ref=ref, method=held_method)
+            if load_fetches is not None:
+                load_fetches.rely_on(method_dir=held_method.path)
+            return held_method
+    elif installed.other_version is not None:
+        raise _other_version_error(ref=ref, installed=installed.other_version, is_fetch_enabled=is_fetch_enabled)
+    if not is_fetch_enabled:
+        at_that_tag = " at that tag" if installed.other_version is not None else ""
         msg = (
-            f"Method '{ref.ref_str}' is referenced but not installed, and fetch-on-miss is disabled on this runtime, so it does not "
+            f"Method '{ref.ref_str}' is referenced but not installed{at_that_tag}, and fetch-on-miss is disabled on this runtime, so it does not "
             f"fetch it. Correct the address if it is wrong, {VENDORING_HINT}, or {MANUAL_INSTALL_HINT}. Fetch-on-miss is enabled by "
             f"`fetch_on_miss = true` under [interpreter.methods] in the runtime's pipelex.toml, or {METHODS_FETCH_ON_MISS_ENV_VAR}=1."
         )
         raise MethodFetchDisabledError(msg)
 
-    fetch_rounds = _FETCH_ROUNDS.get()
     if fetch_rounds is not None:
         # Under `fetching_off_the_load`, a package is fetched off this load's thread: a fetch the load handed out
         # already is answered by what it did, and any other is handed out now, before this thread waits for it.
@@ -558,44 +769,72 @@ def resolve_address_based_method(
         )
 
     _raise_recent_failure(ref=ref)
-    seconds_left = (load_fetches or LoadFetches()).claim(ref=ref)
-    return _fetch_missing(ref=ref, search_dirs=search_dirs, methods_dir=methods_dir, load_fetches=load_fetches, seconds_left=seconds_left)
+    try:
+        seconds_left = (load_fetches or LoadFetches()).claim(ref=ref, is_tag_check=store_root is not None and _is_tag_check(ref=ref))
+        return _fetch_missing(
+            ref=ref, extra_search_dirs=extra_search_dirs, methods_dir=methods_dir, load_fetches=load_fetches, seconds_left=seconds_left
+        )
+    except MethodFetchBoundsReachedError as exc:
+        unchecked_copy = _copy_held_unchecked(ref=ref, bounds_error=exc) if store_root is not None else None
+        if unchecked_copy is None:
+            raise
+        if load_fetches is not None:
+            load_fetches.rely_on(method_dir=unchecked_copy.path)
+        return unchecked_copy
 
 
 def _fetch_missing(
     *,
     ref: MethodRef,
-    search_dirs: list[Path] | None,
+    extra_search_dirs: list[Path] | None,
     methods_dir: Path | None,
     load_fetches: LoadFetches | None,
     seconds_left: float,
 ) -> InstalledMethod:
-    """Fetch and install the package `ref` names, which the store did not hold, in one of the process's fetch slots.
+    """Fetch and install the package `ref` names, or check its tag, in one of the process's fetch slots.
 
     Raises:
-        MethodDependencyFetchError: No slot freed within `seconds_left`, the fetch failed, or failed lately.
+        MethodFetchBoundsReachedError: No slot freed within `seconds_left`.
+        MethodDependencyFetchError: The fetch failed, or failed lately, or another version was installed meanwhile where only
+            one can be.
         MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
         MethodInstallError: Installing the package failed.
     """
+    store_root = runtime_methods_store() if methods_dir is None else None
+    deadline = monotonic() + seconds_left
     with _fetch_slot(ref=ref, seconds_left=seconds_left):
         # While this load waited for its slot, another may have fetched the package, or failed to: the store and the
         # failures are read again, so the package is not fetched twice.
         _raise_recent_failure(ref=ref)
-        installed = find_method_by_full_address(ref.address, extra_search_dirs=search_dirs)
-        if installed is not None:
+        found = _look_up_installed(address=ref.address, tag=ref.tag, methods=discover_installed_methods(extra_search_dirs=extra_search_dirs))
+        held = find_held_copy(store_root=store_root, ref=ref) if store_root is not None else None
+        installed: InstalledMethod
+        if found.answering is not None:
+            installed = found.answering
             mark_fetched_copy_used(method_dir=installed.path)
+        elif store_root is None:
+            if found.other_version is not None:
+                raise _other_version_error(ref=ref, installed=found.other_version)
+            installed = _fetch_and_install(ref=ref, methods_dir=methods_dir, store_root=None)
         else:
-            fetched, installed = _fetch_and_install(ref=ref, methods_dir=methods_dir)
-            log.info(
-                "Fetched a method package and installed it",
-                fields={"package_address": fetched.full_address, "commit_sha": fetched.commit_sha, OTelLogAttr.FILE_PATH: str(installed.path)},
-            )
+            if held is not None and held.is_current:
+                installed = held.method
+            elif ref.tag is None:
+                installed = _fetch_and_install(ref=ref, methods_dir=None, store_root=store_root)
+            else:
+                seconds_to_check = deadline - monotonic()
+                if held is not None and seconds_to_check <= 0:
+                    raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
+                installed = _load_tag(ref=ref, store_root=store_root, held=held, seconds_left=seconds_to_check)
+            mark_held_copy_used(store_root=store_root, ref=ref, method=installed)
     if load_fetches is None:
         keep = {installed.path}
     else:
         load_fetches.rely_on(method_dir=installed.path)
         keep = set(load_fetches.relied_on_copies)
     bound_fetched_copies(store_root=installed.path.parent, keep=keep)
+    if store_root is not None:
+        bound_references(store_root=store_root)
     return installed
 
 
@@ -649,21 +888,22 @@ def _fetch_once_started(
     fetch_start: _FetchStart,
     deadline: float,
     ref: MethodRef,
-    search_dirs: list[Path] | None,
+    extra_search_dirs: list[Path] | None,
     load_fetches: LoadFetches,
 ) -> InstalledMethod:
     """Run in the fetch pool: fetch the package `ref` names unless the fetch was withdrawn, with what is left until `deadline`.
 
     Raises:
-        MethodDependencyFetchError: The fetch was withdrawn, its load's time being spent, or `_fetch_missing` raised it.
+        MethodFetchBoundsReachedError: The fetch was withdrawn, its load's time being spent.
+        MethodDependencyFetchError: `_fetch_missing` raised it.
         MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
         MethodInstallError: Installing the package failed.
     """
     if not fetch_start.start():
-        raise MethodDependencyFetchError(_out_of_fetch_time_message(ref=ref))
+        raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
     return _fetch_missing(
         ref=ref,
-        search_dirs=search_dirs,
+        extra_search_dirs=extra_search_dirs,
         methods_dir=None,
         load_fetches=load_fetches,
         seconds_left=max(deadline - monotonic(), 0.0),
@@ -674,7 +914,7 @@ class _FetchRounds:
     """The fetches the loads under one `fetching_off_the_load` handed out, each with what it did: installed, or an error."""
 
     def __init__(self) -> None:
-        # failure key -> the copy the fetch installed, else the error it raised
+        # reference key -> the copy the fetch installed, else the error it raised
         self._outcomes: dict[str, InstalledMethod | MethodRefError] = {}
         # The bounds of each batch of a load, by its aliases: each batch runs again, and fetches, over its rounds, what it
         # would have fetched on its own thread, within the bounds it had there.
@@ -682,17 +922,17 @@ class _FetchRounds:
 
     def was_fetched(self, *, ref: MethodRef) -> bool:
         """Whether a load already handed out the fetch of `ref`, which is then never handed out again."""
-        return _failure_key(ref=ref) in self._outcomes
+        return reference_key(ref=ref) in self._outcomes
 
     def raise_failure(self, *, ref: MethodRef) -> None:
         """Raise again the error the handed-out fetch of `ref` raised, when it raised one."""
-        outcome = self._outcomes.get(_failure_key(ref=ref))
+        outcome = self._outcomes.get(reference_key(ref=ref))
         if isinstance(outcome, MethodRefError):
             raise outcome.with_traceback(None)
 
     def fetched_copy(self, *, ref: MethodRef) -> InstalledMethod | None:
         """The copy the handed-out fetch of `ref` installed, when it installed one."""
-        outcome = self._outcomes.get(_failure_key(ref=ref))
+        outcome = self._outcomes.get(reference_key(ref=ref))
         return outcome if isinstance(outcome, InstalledMethod) else None
 
     def not_fetched(self, *, full_addresses: Iterable[str]) -> list[str]:
@@ -707,7 +947,6 @@ class _FetchRounds:
     async def fetch(self, *, deferred: MethodFetchesDeferred) -> None:
         """Fetch the packages a load handed out, one after the other as the load would have, in the fetch pool."""
         load_fetches = self._batch_fetches.setdefault(deferred.batch, LoadFetches(batch=deferred.batch))
-        search_dirs = _installed_search_dirs(extra_search_dirs=deferred.extra_search_dirs)
         for relied_on_copy in deferred.relied_on_copies:
             load_fetches.rely_on(method_dir=relied_on_copy)
         installed_paths: list[Path] = []
@@ -718,12 +957,17 @@ class _FetchRounds:
             outcome: InstalledMethod | MethodRefError
             try:
                 _raise_recent_failure(ref=ref)
-                seconds_left = load_fetches.claim(ref=ref)
-                outcome = await self._fetch_in_the_pool(ref=ref, search_dirs=search_dirs, load_fetches=load_fetches, seconds_left=seconds_left)
-                installed_paths.append(outcome.path)
+                seconds_left = load_fetches.claim(ref=ref, is_tag_check=_is_tag_check(ref=ref))
+                outcome = await self._fetch_in_the_pool(
+                    ref=ref, extra_search_dirs=deferred.extra_search_dirs, load_fetches=load_fetches, seconds_left=seconds_left
+                )
+            except MethodFetchBoundsReachedError as exc:
+                outcome = _copy_held_unchecked(ref=ref, bounds_error=exc) or exc
             except MethodRefError as exc:
                 outcome = exc
-            self._outcomes[_failure_key(ref=ref)] = outcome
+            if isinstance(outcome, InstalledMethod):
+                installed_paths.append(outcome.path)
+            self._outcomes[reference_key(ref=ref)] = outcome
         # The load runs again at once and finds these copies installed: they count as used now, so no bound removes them first.
         for installed_path in installed_paths:
             mark_fetched_copy_used(method_dir=installed_path)
@@ -732,7 +976,7 @@ class _FetchRounds:
     async def _fetch_in_the_pool(
         *,
         ref: MethodRef,
-        search_dirs: list[Path] | None,
+        extra_search_dirs: list[Path] | None,
         load_fetches: LoadFetches,
         seconds_left: float,
     ) -> InstalledMethod:
@@ -751,7 +995,7 @@ class _FetchRounds:
                 fetch_start=fetch_start,
                 deadline=monotonic() + seconds_left,
                 ref=ref,
-                search_dirs=search_dirs,
+                extra_search_dirs=extra_search_dirs,
                 load_fetches=load_fetches,
             )
         )
@@ -766,7 +1010,7 @@ class _FetchRounds:
                 if not fetch_task.cancelled():
                     # The thread's refusal, superseded by the one raised here.
                     fetch_task.exception()
-                raise MethodDependencyFetchError(_out_of_fetch_time_message(ref=ref))
+                raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
             return await fetch_task
         finally:
             if not fetch_task.done():

@@ -208,6 +208,31 @@ def discover_methods_from_library_dirs(
     return methods
 
 
+def find_methods_by_full_address(
+    *,
+    full_address: str,
+    methods: list[InstalledMethod] | None = None,
+    extra_search_dirs: list[Path] | None = None,
+) -> list[InstalledMethod]:
+    """Find every installed copy of a method by its full address, in the order the stores are searched.
+
+    Several stores may each hold a copy of one package, at different versions: a reference pinning a version picks
+    among them. Matching is that of :func:`find_method_by_full_address`, which gives the first.
+
+    Args:
+        full_address: The full package address to search for
+        methods: Pre-discovered methods list; if None, runs discovery
+        extra_search_dirs: Additional .mthds/methods/ directories to scan
+
+    Returns:
+        The matching installed methods, empty when there is none
+    """
+    if methods is None:
+        methods = discover_installed_methods(extra_search_dirs=extra_search_dirs)
+    folded = full_address.casefold()
+    return [method for method in methods if f"{method.manifest.address}/{method.name}".casefold() == folded]
+
+
 def find_method_by_full_address(
     full_address: str,
     *,
@@ -231,16 +256,7 @@ def find_method_by_full_address(
     Returns:
         The matching InstalledMethod, or None if no match is found
     """
-    if methods is None:
-        methods = discover_installed_methods(extra_search_dirs=extra_search_dirs)
-
-    folded = full_address.casefold()
-    for method in methods:
-        candidate_address = f"{method.manifest.address}/{method.name}"
-        if candidate_address.casefold() == folded:
-            return method
-
-    return None
+    return next(iter(find_methods_by_full_address(full_address=full_address, methods=methods, extra_search_dirs=extra_search_dirs)), None)
 
 
 def find_method_by_name(
@@ -301,7 +317,11 @@ def _resolve_occupied_install_target(*, final_dir: Path, name: str, full_address
         MethodInstallError: The occupant is not the same package.
     """
     occupant = discover_method_at(final_dir, seen_dirs=set())
-    occupant_address = f"{occupant.manifest.address}/{occupant.name}" if occupant is not None else None
+    occupant_address: str | None = None
+    if occupant is not None:
+        # A fetched copy records the address it was fetched under, which its directory's name does not alter when the
+        # manifest declares no name.
+        occupant_address = occupant.provenance.address if occupant.provenance is not None else f"{occupant.manifest.address}/{occupant.name}"
     if occupant is not None and full_address is not None and occupant_address is not None and occupant_address.casefold() == full_address.casefold():
         return occupant
     requested = full_address or name

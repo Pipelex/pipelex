@@ -17,7 +17,7 @@ references, propagating from each pipe that ends to the pipes that call it.
 """
 
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from mthds.protocol.problem.registry import CoreCode
 
@@ -30,22 +30,23 @@ if TYPE_CHECKING:
 
 PipeResolver = Callable[[str], "PipeAbstract | None"]
 
+# A loop of pipes calling each other: the `visit_key` of each of its pipes, with those of the pipes of the loop it calls.
+PipeLoop = dict[str, tuple[str, ...]]
 
-def find_loop_without_exit(*, pipes: Iterable["PipeAbstract"], resolve_pipe: PipeResolver) -> list["PipeAbstract"] | None:
-    """The first loop of pipes calling each other that no condition on it can leave, None when every loop has a way out.
 
-    Args:
-        pipes: The pipes of the library, each with the pipes it calls.
-        resolve_pipe: Resolves a reference a pipe makes to the pipe it names, None for one that names no loaded pipe,
-            such as a pipe of a package this library did not load, which cannot call back into it.
+class PipeCallGraph(NamedTuple):
+    """The pipes reached from some pipes through the pipes they call, and what each calls, by `visit_key`."""
 
-    Returns:
-        The pipes around the loop, starting and ending with the same pipe, or None.
-    """
+    pipes_by_key: dict[str, "PipeAbstract"]
+    # Each pipe's callees, once each and in a stable order, so what is read from the graph is the same on every load.
+    callees_by_key: dict[str, list[str]]
+
+
+def make_pipe_call_graph(*, pipes: Iterable["PipeAbstract"], resolve_pipe: PipeResolver) -> PipeCallGraph:
+    """The call graph of `pipes` and of every pipe they reach, a reference `resolve_pipe` resolves to None left out."""
     pipes_by_key: dict[str, PipeAbstract] = {}
     for pipe in pipes:
         pipes_by_key.setdefault(pipe.visit_key, pipe)
-    # The call graph, each pipe's callees in a stable order so the loop reported is the same on every load.
     callees_by_key: dict[str, list[str]] = {}
     pending = list(pipes_by_key.values())
     while pending:
@@ -61,11 +62,41 @@ def find_loop_without_exit(*, pipes: Iterable["PipeAbstract"], resolve_pipe: Pip
             callee_keys.append(callee.visit_key)
             pending.append(callee)
         callees_by_key[pipe.visit_key] = list(dict.fromkeys(callee_keys))
+    return PipeCallGraph(pipes_by_key=pipes_by_key, callees_by_key=callees_by_key)
 
+
+def find_loop_of_each_pipe(*, pipe: "PipeAbstract", resolve_pipe: PipeResolver) -> dict[str, PipeLoop | None]:
+    """The loop each pipe reached from `pipe` is on, itself included, by `visit_key`: None for a pipe on no loop.
+
+    Loops sharing a pipe count as one, so two pipes are on one loop exactly when each reaches the other. It takes a time
+    linear in the pipes reached and their references.
+    """
+    callees_by_key = make_pipe_call_graph(pipes=[pipe], resolve_pipe=resolve_pipe).callees_by_key
+    loops_by_key: dict[str, PipeLoop | None] = {}
+    for component in _strongly_connected_components(callees_by_key=callees_by_key):
+        loop: PipeLoop | None = None
+        if _is_loop(component=component, callees_by_key=callees_by_key):
+            loop = {key: tuple(callee_key for callee_key in callees_by_key[key] if callee_key in component) for key in component}
+        loops_by_key.update(dict.fromkeys(component, loop))
+    return loops_by_key
+
+
+def find_loop_without_exit(*, pipes: Iterable["PipeAbstract"], resolve_pipe: PipeResolver) -> list["PipeAbstract"] | None:
+    """The first loop of pipes calling each other that no condition on it can leave, None when every loop has a way out.
+
+    Args:
+        pipes: The pipes of the library, each with the pipes it calls.
+        resolve_pipe: Resolves a reference a pipe makes to the pipe it names, None for one that names no loaded pipe,
+            such as a pipe of a package this library did not load, which cannot call back into it.
+
+    Returns:
+        The pipes around the loop, starting and ending with the same pipe, or None.
+    """
+    pipes_by_key, callees_by_key = make_pipe_call_graph(pipes=pipes, resolve_pipe=resolve_pipe)
     components = _strongly_connected_components(callees_by_key=callees_by_key)
     cyclic_keys: set[str] = set()
     for component in components:
-        if len(component) > 1 or any(key in callees_by_key[key] for key in component):
+        if _is_loop(component=component, callees_by_key=callees_by_key):
             cyclic_keys |= component
     ending_keys = _pipes_that_can_end(pipes_by_key=pipes_by_key, callees_by_key=callees_by_key, cyclic_keys=cyclic_keys, resolve_pipe=resolve_pipe)
     for component in components:
@@ -160,6 +191,11 @@ def _has_an_outcome_that_ends(*, outcomes: set[str], is_on_a_loop: bool, resolve
         if resolve_pipe(outcome) is None:
             return True
     return False
+
+
+def _is_loop(*, component: set[str], callees_by_key: dict[str, list[str]]) -> bool:
+    """Whether the pipes of a strongly connected component call each other round a loop: several pipes, or one calling itself."""
+    return len(component) > 1 or any(key in callees_by_key[key] for key in component)
 
 
 def _strongly_connected_components(*, callees_by_key: dict[str, list[str]]) -> list[set[str]]:
