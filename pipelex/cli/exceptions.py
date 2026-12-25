@@ -8,7 +8,8 @@ from pipelex.errors.error_code_declaration import ErrorCodeDeclaration, Inherits
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
 
-class PipelexCLIError(PipelexError, ClickException):
+# click 8.5 types `message` as final, and each base sets it to the same text
+class PipelexCLIError(PipelexError, ClickException):  # type: ignore[misc]
     """Raised when there's an error in CLI usage or operation.
 
     Most raise sites wrap the error that decides the code, so the class takes its cause's code. A raise site

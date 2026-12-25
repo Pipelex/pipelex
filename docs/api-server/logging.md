@@ -128,6 +128,16 @@ A file a request names by its hash is read from the runner's blob store and chec
 
 Its keys are the blob's hash under `blob_sha256`, the size the store holds it at under `blob_size_bytes`, the size of the bytes read under `read_size_bytes`, and the kind of storage under `storage_scheme`, `null` for a storage plugin whose kind the registry does not list. Never the bytes themselves, which are a caller's file.
 
+## Missing-part lines
+
+A run can complete without a best-effort part of its result, its execution graph, its token usage or the description of its inputs and outputs. The `200` then carries a note beside the missing part, and a reader of the caller view reads a fixed sentence there (see [Pipe Run](pipe-run.md)). The server writes one line at `WARNING` with the notes as the runtime worded them, each under the field it was in:
+
+```json
+{"time": "2026-12-25T10:41:09.204Z", "severity": "WARNING", "logger": "pipelex_api.run_notes", "message": "A completed run's result is missing a part", "request_id": "01M2TCP02W04RZG6DTM8AR508C", "pipeline_run_id": "run-1", "pipe_output.usage_assembly_error": "Tracing assembly failed to read events for pipeline_run_id=run-1: [Errno 13] Permission denied: '/var/traces/run-1/main.ndjson'"}
+```
+
+A reader of the operator view has the notes in the response, so no such line is written for it.
+
 ## Uvicorn's own lines
 
 Uvicorn logs through its own handlers, not through the sink above, so its startup banner and its access log are plain text rather than JSON: the banner on stderr, the access log on stdout. Uvicorn also logs, with its traceback, any exception that leaves the app it runs, and Starlette's own catch-all raises the exception it answered again for that purpose; the server stops every exception there (`AnsweredErrorBarrier` in `pipelex_api/exception_handlers.py`), so uvicorn never writes an exception's text. The error line above stays the one record of a failure the catch-all answered, even one that ended a response already streaming, since Starlette runs the catch-all then too. A failure no handler recorded, the catch-all's own failure while a response was streaming or while the barrier built its answer, is written at `ERROR` before it is dropped, and reaches the error trackers; so is any other exception raised while sending the answer the barrier built, a fault of the code between the barrier and the server. Only a failure to send that answer because the client hung up, an `OSError` or Starlette's `ClientDisconnect`, is written at `WARNING` and reported to no tracker, since it is the delivery's and the catch-all already reported the failure that answer was for. Both are written as `A request failed after its response had started`, with `url.path`, the status already sent under `http.response.status_code`, absent when the catch-all failed before any status was sent, and `error.type` and `error.chain` naming its classes, never any exception's text. No response answers it: the status and part of the body had already left. Pass `--no-access-log` to turn the access log off, which is what the hosted deployment does; configure uvicorn's `--log-config` if you want its lines structured too.

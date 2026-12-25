@@ -50,6 +50,9 @@ class TestRefreshGraphUiSri:
 
         content = target.read_text(encoding="utf-8")
         assert 'MTHDS_UI_VERSION = "1.2.3"' in content
+        assert 'ELKJS_VERSION = "9.9.9"' in content
+        for asset_bytes in (self._MTHDS_UI_JS_BYTES, self._MTHDS_UI_CSS_BYTES, self._ELKJS_BYTES):
+            assert f'integrity="{self._expected_sri(asset_bytes)}"' in content
 
         namespace: dict[str, object] = {}
         exec(compile(content, str(target), "exec"), namespace)

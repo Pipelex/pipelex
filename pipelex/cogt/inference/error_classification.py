@@ -114,12 +114,21 @@ def _is_transport_error(*, exc: BaseException) -> bool:
     """
     if isinstance(exc, httpx.TransportError):
         return True
-    for module_name, class_name in _OPTIONAL_TRANSPORT_ERRORS:
-        module = sys.modules.get(module_name)
-        error_class = getattr(module, class_name, None) if module is not None else None
-        if isinstance(error_class, type) and isinstance(exc, error_class):
-            return True
-    return False
+    return any(
+        _is_error_of_imported_module(exc=exc, module_name=module_name, class_name=class_name)
+        for module_name, class_name in _OPTIONAL_TRANSPORT_ERRORS
+    )
+
+
+def _is_unread_body_error(*, exc: BaseException) -> bool:
+    """Whether the exception says a response's body was never read, by httpx or by httpx2, which huggingface_hub 2 sends through."""
+    return isinstance(exc, httpx.StreamError) or _is_error_of_imported_module(exc=exc, module_name="httpx2", class_name="StreamError")
+
+
+def _is_error_of_imported_module(*, exc: BaseException, module_name: str, class_name: str) -> bool:
+    """Whether the exception is of the named class, read from the module only if something already imported it."""
+    error_class = getattr(sys.modules.get(module_name), class_name, None)
+    return isinstance(error_class, type) and isinstance(exc, error_class)
 
 
 class ProviderErrorMetadata(BaseModel):
@@ -1033,10 +1042,12 @@ def _parse_response_text_body(response: Any) -> tuple[Any | None, str | None]:
         return None, None
     try:
         raw_text = getattr(response, "text", None)
-    except httpx.StreamError:
-        # An httpx.Response whose body was never buffered (e.g. hub 1.x async
-        # streaming errors) raises ResponseNotRead/StreamConsumed on ``.text``,
-        # and the body cannot be recovered synchronously — treat as "no text".
+    except RuntimeError as exc:
+        # A response whose body was never buffered (e.g. the hub's async streaming
+        # errors) raises ResponseNotRead/StreamConsumed on ``.text``, and the body
+        # cannot be recovered synchronously — treat as "no text".
+        if not _is_unread_body_error(exc=exc):
+            raise
         return None, None
     if not isinstance(raw_text, str) or not raw_text:
         return None, None
@@ -1279,10 +1290,10 @@ def extract_fal_metadata(exc: BaseException) -> ProviderErrorMetadata:
 def extract_huggingface_metadata(exc: BaseException) -> ProviderErrorMetadata:
     """Distill a HuggingFace ``HfHubHTTPError`` / ``InferenceTimeoutError`` into a ``ProviderErrorMetadata``.
 
-    HuggingFace (hub 1.x) wraps an ``httpx.Response``; the ``request_id`` is
+    HuggingFace wraps an ``httpx.Response`` (hub 1.x) or an ``httpx2.Response`` (hub 2.x); the ``request_id`` is
     mirrored onto ``exc.request_id`` by ``HfHubHTTPError.__init__`` (sourced from
     headers like ``X-Request-Id`` / ``X-Amzn-Trace-Id`` / ``X-Amz-Cf-Id``).
-    Network-level failures (``InferenceTimeoutError``, raw ``httpx`` exceptions)
+    Network-level failures (``InferenceTimeoutError``, raw ``httpx`` or ``httpx2`` exceptions)
     carry no response metadata; every status field comes back as ``None``. The hub
     renders a body's ``error`` and ``errors`` into its text and drops any other
     shape, such as ``{"detail": ...}``, whose sentence the message then adds (see

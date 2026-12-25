@@ -139,6 +139,7 @@ class TestLogCallGuard:
             ("an errno", "[Errno 2] No such file or directory"),
             ("an index that is no style", "items[index] is missing"),
             ("an escaped tag", "\\[red] stays literal"),
+            ("an escaped tag after text", "An escaped tag prints as written: \\[bold]"),
             ("no bracket", "Loaded the library"),
             ("the cycle marker", "The content refers to itself: [cycle]"),
             ("a backend table", "Add 'enabled = false' under '[openai]' in '.pipelex/inference/backends.toml'"),

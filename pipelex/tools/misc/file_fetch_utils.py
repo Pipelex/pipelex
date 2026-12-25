@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Generator
 from contextlib import contextmanager
 
@@ -5,7 +6,7 @@ import httpx
 from httpx import USE_CLIENT_DEFAULT, Timeout
 from mthds.protocol.problem.registry import CoreCode
 
-from pipelex.config import fetch_max_bytes, is_fetch_ssrf_guard_enabled
+from pipelex.config import fetch_max_bytes, fetch_timeout_seconds, is_fetch_ssrf_guard_enabled
 from pipelex.tools.misc.bounded_body_decoder import ACCEPTED_CONTENT_CODINGS, BoundedBodyDecoder, content_coding_of
 from pipelex.tools.misc.exceptions import RemoteFileFetchError
 from pipelex.tools.misc.fetched_file_checks import judge_fetched_file
@@ -85,10 +86,16 @@ async def _guarded_get(
     # the code that invites a retry, `input.url_unreachable`, takes it as its declared `host` parameter, and a code a
     # catch site chooses instead, which does not declare it, is given nothing it would refuse.
     host = _host_of(url=url)
+    whole_fetch_timeout = fetch_timeout_seconds()
     raw_bytes: bytes
     declared_content_type: str | None
     try:
-        async with httpx.AsyncClient(headers={"User-Agent": user_agent, "Accept-Encoding": ACCEPTED_CONTENT_CODINGS}, transport=transport) as client:
+        # httpx's timeouts bound each step and each wait for more of the body, never their sum. When this deadline passes,
+        # what is awaited is cancelled, and the response and the client are closed on the way out, their connection with them.
+        async with (
+            asyncio.timeout(whole_fetch_timeout),
+            httpx.AsyncClient(headers={"User-Agent": user_agent, "Accept-Encoding": ACCEPTED_CONTENT_CODINGS}, transport=transport) as client,
+        ):
             # Built here, where the timeout is chosen: every redirect request httpx builds from it keeps its timeout.
             request = client.build_request("GET", url, timeout=timeout)
             response = await _send_following_redirects(client=client, request=request)
@@ -130,6 +137,12 @@ async def _guarded_get(
     except httpx.TimeoutException as exc:
         msg = "Could not fetch a remote file: the request timed out"
         raise RemoteFileFetchError(msg, host=host).with_error_code(CoreCode.INPUT_URL_UNREACHABLE) from exc
+    except TimeoutError as exc:
+        # The whole fetch's deadline: httpx raises its own timeouts, caught above. The server was answering all along, or a
+        # step's own timeout would have ended the fetch first, so a retry would take as long: not a URL that is unreachable.
+        reason = f"the download did not finish within {whole_fetch_timeout:g} seconds"
+        msg = f"Could not fetch a remote file: {reason}, the most `fetch_timeout_seconds` under `[runtime.network]` allows"
+        raise RemoteFileFetchError(msg, host=host, reason=reason) from exc
     except httpx.ConnectError as exc:
         msg = "Could not fetch a remote file: the host could not be reached"
         raise RemoteFileFetchError(msg, host=host).with_error_code(CoreCode.INPUT_URL_UNREACHABLE) from exc
@@ -181,6 +194,10 @@ async def fetch_file_and_content_type_from_url_httpx(
     compressed body that is truncated or carries trailing data other than NUL padding after a
     gzip member.
 
+    The whole fetch, resolving the host, connecting, every redirect and reading the body, ends within
+    ``runtime.network.fetch_timeout_seconds``, however steadily the server keeps sending: past it, the
+    request is ended and its connection closed.
+
     Args:
         url: The http(s) URL to fetch.
         max_bytes: A tighter limit of the caller's own, in bytes. The cap is the smaller of it and
@@ -202,7 +219,8 @@ async def fetch_file_and_content_type_from_url_httpx(
             compressed bytes past the compressed bound, which its ``bound`` names. It is a
             ``RemoteFileFetchError``, so every catch site of a failed download catches it.
         RemoteFileFetchError: The server answered with an error status, refused the
-            connection, did not answer in time, redirected too many times, or answered in a
+            connection, did not answer in time, had not sent the whole file when the fetch's
+            deadline passed, redirected too many times, or answered in a
             content coding the runtime does not read or a compressed body that does not decode,
             or the URL does not parse.
         SsrfBlockedError: The destination, or a redirect hop's, is not a globally routable

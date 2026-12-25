@@ -54,8 +54,17 @@ PIPELEX_ENV=dev
 # A JSON body may also nest its arrays and objects at most 128 levels deep. That bound is
 # fixed, not configurable (see error-responses.md).
 
-# The editor tooling, POST /v1/lint and /v1/format (see mthds-tools.md). Read at startup.
-# MAX_MTHDS_FILE_KIB=1024        # bytes of the one .mthds file a request carries (default 1 MiB)
+# A method sent the older ways to /v1/execute, /v1/start and /v1/validate (see pipe-run.md):
+# inline in `mthds_contents`, or, on the run routes, as a `bundle_b64` archive. Over any of
+# them is a 422. Read at startup.
+# MAX_MTHDS_FILES_PER_REQUEST=128  # .mthds files in one `mthds_contents` (default MAX_BUNDLE_FILES)
+# MAX_MTHDS_FILE_KIB=1024          # bytes of each of them (default 1 MiB), and of the one file
+#                                  # the editor tooling below takes
+# MAX_BUNDLE_FILES=128             # files in one archive
+# MAX_BUNDLE_TOTAL_KIB=8192        # bytes across one archive, decompressed (default 8 MiB)
+
+# The editor tooling, POST /v1/lint and /v1/format (see mthds-tools.md), which takes one
+# .mthds file of at most MAX_MTHDS_FILE_KIB. Read at startup.
 # The body of these routes is bounded to six times that file limit plus 64 KiB, room for a
 # file at the limit with every byte escaped; past it is a 413, before the body is parsed.
 # MAX_FORMATTED_MTHDS_KIB=8192   # bytes of the file /v1/format answers with; past it is a 413
@@ -365,7 +374,7 @@ Clients now need `Authorization: Bearer your-strong-secret`.
 
 ### Documents on an intranet host, or egress through a proxy
 
-When a run fetches a URL that a value carries (a document to extract, a prompt image for a provider that does not take URLs, a generated image a provider returned as a link), the runtime refuses a host that is `localhost`, a cloud metadata alias, or that resolves to a private, loopback, link-local or metadata address, on the first request and on every redirect hop. The pipe fails with `SsrfBlockedError` naming the host. The guarded fetch also connects directly, ignoring `HTTP_PROXY` and `HTTPS_PROXY`. The image ships with the guard on, which is right for any deployment that runs methods it did not write.
+When a run fetches a URL that a value carries (a document to extract, a prompt image for a provider that does not take URLs, a generated image a provider returned as a link), the runtime refuses a host that is `localhost`, a cloud metadata alias, or that resolves to a private, loopback, link-local or metadata address, on the first request and on every redirect hop. The pipe fails with `SsrfBlockedError`, whose message says that the destination was refused and names neither the host nor the address it resolved to. The guarded fetch also connects directly, ignoring `HTTP_PROXY` and `HTTPS_PROXY`. The image ships with the guard on, which is right for any deployment that runs methods it did not write.
 
 A deployment whose documents live on an intranet host, or whose only way out is an HTTP proxy, turns it off in a `pipelex_override.toml`:
 
