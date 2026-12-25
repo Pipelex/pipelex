@@ -55,7 +55,8 @@ class TestRejectBareStrOrPath:
     def test_public_sequence_consumers_reject_a_bare_path(self, func: Callable[[Any], object], bad_value: str | Path) -> None:
         """Each public function taking ``Sequence[str | Path]`` rejects a bare ``str`` or ``Path`` at its boundary.
 
-        Pins the guard wiring so a future refactor that drops a call is caught.
+        Pins the guard wiring so a future refactor that drops a call is caught: the message is the guard's own,
+        since unpacking a bare ``Path`` without the guard raises a ``TypeError`` too.
         """
-        with pytest.raises(TypeError):
+        with pytest.raises(TypeError, match="must be a sequence of paths"):
             func(bad_value)

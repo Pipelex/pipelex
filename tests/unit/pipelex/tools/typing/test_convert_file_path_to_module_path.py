@@ -55,6 +55,7 @@ class TestConvertFilePathToModulePath:
             pytest.param("my-module.py", ["my", "module"], id="hyphen"),
             pytest.param("my_module_123.py", ["my_module_123"], id="underscores_and_digits"),
             pytest.param("123module.py", ["123module"], id="leading_digits"),
+            pytest.param("123_module.py", ["123_module"], id="leading_digits_and_underscore"),
             pytest.param("special@chars#here.py", ["special", "chars", "here"], id="at_and_hash"),
         ],
     )
@@ -74,6 +75,14 @@ class TestConvertFilePathToModulePath:
         result1 = convert_file_path_to_module_path(Path(path))
         result2 = convert_file_path_to_module_path(Path(path))
         assert result1 == result2
+
+    def test_different_paths_produce_different_results(self, tmp_path: Path):
+        """Test that different absolute paths produce different results."""
+        path1 = str(tmp_path / "module1.py")
+        path2 = str(tmp_path / "module2.py")
+        result1 = convert_file_path_to_module_path(Path(path1))
+        result2 = convert_file_path_to_module_path(Path(path2))
+        assert result1 != result2
 
     def test_uses_absolute_path(self, tmp_path: Path):
         """Test that the function converts to absolute path."""
