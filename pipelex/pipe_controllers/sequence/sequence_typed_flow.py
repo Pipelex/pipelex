@@ -45,9 +45,16 @@ from pipelex.pipe_controllers.binding.binding_concept_resolvers import LibraryCo
 from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivation, BindingRoot, derive_binding
 from pipelex.pipe_controllers.binding.binding_step import BindingStep
 from pipelex.pipe_controllers.binding.exceptions import BindingPathUnresolvedError
-from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo
+from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, LibraryWalks
 from pipelex.pipe_controllers.sub_pipe import SubPipe
-from pipelex.pipe_machinery.memory_writes import MemoryWrite, SpecDisagreement, is_same_value_spec, possible_values
+from pipelex.pipe_machinery.memory_writes import (
+    MemoryWrite,
+    SpecDisagreement,
+    distinct_stored_specs,
+    is_same_value_spec,
+    possible_values,
+    size_of_writes,
+)
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.validation_error_types import PipeValidationErrorType
 
@@ -91,7 +98,8 @@ class SequenceTypedFlow(BaseModel):
     binding_derivations: dict[int, BindingDerivation]
     # By step index, the derived spec of each binding step whose root the flow types.
     binding_specs: dict[int, StuffSpec]
-    # By pipe-step index, every slot visible when the step runs: the declared inputs and what earlier steps stored.
+    # By pipe-step index, the slots its pipe reads as the step runs, among the declared inputs and what earlier steps stored:
+    # each input the pipe declares, and the list the step batches over. None for a step whose pipe does not resolve.
     slots_by_pipe_step: dict[int, dict[str, FlowSlot]]
     # The flow after the last step.
     final_slots: dict[str, FlowSlot]
@@ -167,8 +175,11 @@ def binding_path_unresolved_error(
     ).with_params(path=exc.path, segment=exc.failed_segment, available_fields=exc.available_fields)
 
 
-def derive_binding_spec(*, binding_step: BindingStep, root_spec: StuffSpec, sequence_code: str, domain_code: str) -> DerivedBinding:
-    """Derive what a binding step binds from the spec of its root.
+def derive_binding_spec(
+    *, binding_step: BindingStep, root_spec: StuffSpec, sequence_code: str, domain_code: str, walks: LibraryWalks
+) -> DerivedBinding:
+    """Derive what a binding step binds from the spec of its root. `walks` are those of the current state of the libraries,
+    which keep the structures the paths go through.
 
     Raises:
         PipeValidationError: ``BINDING_PATH_UNRESOLVED`` when the path cannot be walked from the root's concept, or when the
@@ -182,7 +193,7 @@ def derive_binding_spec(*, binding_step: BindingStep, root_spec: StuffSpec, sequ
         derivation = derive_binding(
             path=binding_step.from_path,
             root=BindingRoot(concept_ref=root_concept_key, multiplicity=root_spec.multiplicity),
-            resolver=LibraryConceptWalkResolver(concept_library=concept_library),
+            resolver=LibraryConceptWalkResolver(concept_library=concept_library, declared_structures=walks.declared_structures),
         )
     except BindingPathUnresolvedError as exc:
         raise binding_path_unresolved_error(sequence_code=sequence_code, domain_code=domain_code, binding_step=binding_step, exc=exc) from exc
@@ -212,6 +223,18 @@ def step_memory_writes(*, step: SubPipe, step_pipe: PipeAbstract, visited_pipes:
     if step.batch_params is not None:
         return {}
     return step_pipe.memory_writes(visited_pipes=visited_pipes)
+
+
+def _slots_read_by_step(*, step: SubPipe, step_pipe: PipeAbstract, slots: dict[str, FlowSlot]) -> dict[str, FlowSlot]:
+    """The slots a step's pipe reads, among those given: each input it declares, and the list the step batches over.
+
+    They are all that the check of the step reads (`PipeSequence._step_input_refusal`). A flow is kept for as long as its
+    library is, so a sequence of many steps keeps for each what the step reads rather than every slot the flow holds by then.
+    """
+    read_names = list(step_pipe.inputs.root)
+    if step.batch_params is not None:
+        read_names.append(step.batch_params.input_list_stuff_name)
+    return {name: slots[name] for name in read_names if name in slots}
 
 
 def slot_after_write(*, prior_slot: FlowSlot | None, memory_write: MemoryWrite, step_index: int, step_label: str) -> FlowSlot:
@@ -245,7 +268,7 @@ def slot_after_write(*, prior_slot: FlowSlot | None, memory_write: MemoryWrite, 
     if prior_values is None or written_values is None:
         disagreement = prior_slot.disagreement or memory_write.disagreement
     else:
-        disagreement = SpecDisagreement(stored_specs=prior_values + written_values)
+        disagreement = SpecDisagreement(stored_specs=distinct_stored_specs(stored_specs=prior_values + written_values))
     return FlowSlot(stuff_spec=None, disagreement=disagreement, producer_step_index=step_index)
 
 
@@ -268,6 +291,7 @@ def build_sequence_typed_flow(
     sequence_code: str,
     domain_code: str,
     visited_pipes: set[str],
+    memo: SequenceFlowMemo,
 ) -> SequenceTypedFlow:
     """Build the typed flow of a sequence's steps, deriving every binding whose root it types.
 
@@ -278,8 +302,10 @@ def build_sequence_typed_flow(
         domain_code: The sequence's domain, for messages.
         visited_pipes: The `visit_key` of each pipe whose flow is being built, the sequence's own included, so a pipe
             reached again through its own steps contributes nothing more.
+        memo: The memo the flow is built for, which counts the steps of the walk building it.
 
     Raises:
+        NeededInputsWalkBudgetError: The walks of this state of the libraries passed their budget.
         PipeValidationError: ``BINDING_PATH_UNRESOLVED`` when a binding's path cannot be walked from its root's concept,
             when the concept it derives is not in the library, or when the values its root may hold have different specs.
     """
@@ -305,14 +331,13 @@ def build_sequence_typed_flow(
                 slots[step.output_name] = FlowSlot(stuff_spec=None, binding_step_index=step_index, producer_step_index=step_index)
                 continue
             derived_binding = derive_binding_spec(
-                binding_step=step, root_spec=root_slot.stuff_spec, sequence_code=sequence_code, domain_code=domain_code
+                binding_step=step, root_spec=root_slot.stuff_spec, sequence_code=sequence_code, domain_code=domain_code, walks=memo.walks
             )
             binding_derivations[step_index] = derived_binding.derivation
             binding_specs[step_index] = derived_binding.stuff_spec
             slots[step.output_name] = FlowSlot(stuff_spec=derived_binding.stuff_spec, binding_step_index=step_index, producer_step_index=step_index)
             continue
 
-        slots_by_pipe_step[step_index] = dict(slots)
         step_pipe = get_optional_pipe(pipe_code=step.pipe_code)
         if step_pipe is None:
             if step.output_name:
@@ -320,16 +345,20 @@ def build_sequence_typed_flow(
                 always_written_names.add(step.output_name)
                 slots[step.output_name] = FlowSlot(stuff_spec=None, producer_step_index=step_index)
             continue
+        slots_by_pipe_step[step_index] = _slots_read_by_step(step=step, step_pipe=step_pipe, slots=slots)
+        memo.count_lookups(nb_lookups=len(step_pipe.inputs.root))
         step_writes = step_memory_writes(step=step, step_pipe=step_pipe, visited_pipes=visited_pipes)
+        memo.count_steps(nb_steps=1 + size_of_writes(writes=step_writes))
         memory_writes_by_pipe_step[step_index] = step_writes
         step_label = f"step {authored_step_number(steps=steps, step_index=step_index)} (pipe '{step_pipe.code}')"
         for written_name, memory_write in step_writes.items():
             written_names.add(written_name)
             if memory_write.is_always_written:
                 always_written_names.add(written_name)
-            slots[written_name] = slot_after_write(
-                prior_slot=slots.get(written_name), memory_write=memory_write, step_index=step_index, step_label=step_label
-            )
+            prior_slot = slots.get(written_name)
+            if prior_slot is not None and prior_slot.disagreement is not None:
+                memo.count_steps(nb_steps=len(prior_slot.disagreement.stored_specs))
+            slots[written_name] = slot_after_write(prior_slot=prior_slot, memory_write=memory_write, step_index=step_index, step_label=step_label)
         if step.output_name:
             written_names.add(step.output_name)
             always_written_names.add(step.output_name)

@@ -53,21 +53,16 @@ class TestExtractAzureMetadata:
         metadata = extract_azure_metadata(exc)
         assert metadata.retry_after_seconds == 12.0
 
-    def test_extracts_provider_error_code_from_nested_error(self) -> None:
-        exc = _make_status_error(
-            400,
-            text='{"error": {"code": "invalid_request_error", "message": "bad"}}',
-        )
-        metadata = extract_azure_metadata(exc)
-        assert metadata.provider_error_code == "invalid_request_error"
-
-    def test_extracts_provider_error_code_from_flat_body(self) -> None:
-        exc = _make_status_error(
-            400,
-            text='{"code": "ContentFilter", "message": "blocked"}',
-        )
-        metadata = extract_azure_metadata(exc)
-        assert metadata.provider_error_code == "ContentFilter"
+    @pytest.mark.parametrize(
+        ("text", "expected_code"),
+        [
+            pytest.param('{"error": {"code": "invalid_request_error", "message": "bad"}}', "invalid_request_error", id="nested_error"),
+            pytest.param('{"code": "ContentFilter", "message": "blocked"}', "ContentFilter", id="flat_body"),
+        ],
+    )
+    def test_extracts_provider_error_code(self, text: str, expected_code: str) -> None:
+        metadata = extract_azure_metadata(_make_status_error(400, text=text))
+        assert metadata.provider_error_code == expected_code
 
     @pytest.mark.parametrize(
         ("text", "words"),

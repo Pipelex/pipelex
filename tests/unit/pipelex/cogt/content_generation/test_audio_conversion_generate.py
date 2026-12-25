@@ -261,46 +261,35 @@ class TestAudioConversionGenerate:
             replacing_bytes
         ).hexdigest()
 
-    async def test_a_kept_conversion_naming_no_source_is_not_this_recording_s(self, mocker: MockerFixture):
-        """An object beside the source naming the target but no source's SHA-256 cannot be told to be this recording's conversion."""
+    @pytest.mark.parametrize(
+        "beside_metadata",
+        [
+            pytest.param({AUDIO_METADATA_TARGET: "ogg-1ch-16000hz-16k", AUDIO_METADATA_DURATION_SECONDS: "7.5"}, id="names-no-source"),
+            pytest.param({AUDIO_METADATA_TARGET: "mp3-1ch-16000hz-32k", AUDIO_METADATA_SOURCE_SHA256: SOURCE_SHA256}, id="another-target"),
+        ],
+    )
+    async def test_an_object_beside_the_recording_not_its_conversion_moves_the_conversion_under_the_run_scope(
+        self, mocker: MockerFixture, beside_metadata: dict[str, str]
+    ):
+        """An object naming no source's SHA-256 cannot be told to be this recording's conversion, and one made from it into
+        another target is not the one asked for.
+        """
         converter = _StubConverter()
         storage = _wire(mocker=mocker, converter=converter)
         await storage.store(data=SOURCE_BYTES, key=SOURCE_KEY)
-        await storage.store_if_absent(
-            data=CONVERTED_BYTES, key=BESIDE_KEY, metadata={AUDIO_METADATA_TARGET: "ogg-1ch-16000hz-16k", AUDIO_METADATA_DURATION_SECONDS: "7.5"}
-        )
+        await storage.store_if_absent(data=b"something else", key=BESIDE_KEY, metadata=beside_metadata)
 
         readable_audio = await _convert(assignment=_assignment(), storage=storage)
 
         assert converter.conversions == [("m4a", "ogg-1ch-16000hz-16k")]
         assert (readable_audio.origin, readable_audio.audio.url) == (AudioOrigin.MADE, f"pipelex-storage://{SCOPED_KEY}")
 
-    async def test_another_object_beside_the_recording_moves_the_conversion_under_the_run_scope(self, mocker: MockerFixture):
-        converter = _StubConverter()
-        storage = _wire(mocker=mocker, converter=converter)
-        await storage.store(data=SOURCE_BYTES, key=SOURCE_KEY)
-        # Made from this very recording, but into another target
-        await storage.store_if_absent(
-            data=b"something else",
-            key=BESIDE_KEY,
-            metadata={AUDIO_METADATA_TARGET: "mp3-1ch-16000hz-32k", AUDIO_METADATA_SOURCE_SHA256: SOURCE_SHA256},
-        )
-
-        readable_audio = await _convert(assignment=_assignment(), storage=storage)
-
-        scoped_key = f"{STORAGE_SCOPE}/{hashlib.sha256(SOURCE_BYTES).hexdigest()}--m4a--ogg-1ch-16000hz-16k.ogg"
-        assert readable_audio.audio.url == f"pipelex-storage://{scoped_key}"
-        assert readable_audio.origin == AudioOrigin.MADE
-
     async def test_a_recording_outside_storage_is_converted_under_the_run_scope(self, mocker: MockerFixture):
-        converter = _StubConverter()
-        storage = _wire(mocker=mocker, converter=converter)
-        data_url = f"data:audio/mp4;base64,{base64.b64encode(SOURCE_BYTES).decode()}"
+        storage = _wire(mocker=mocker, converter=_StubConverter())
 
-        readable_audio = await _convert(assignment=_assignment(audio=AudioContent(url=data_url, mime_type="audio/mp4")), storage=storage)
+        readable_audio = await _convert(assignment=_assignment(audio=AudioContent(url=DATA_URL, mime_type="audio/mp4")), storage=storage)
 
-        scoped_key = f"{STORAGE_SCOPE}/{hashlib.sha256(SOURCE_BYTES).hexdigest()}--m4a--ogg-1ch-16000hz-16k.ogg"
-        assert readable_audio.audio.url == f"pipelex-storage://{scoped_key}"
+        assert readable_audio.audio.url == f"pipelex-storage://{SCOPED_KEY}"
 
     async def test_the_run_s_own_key_holding_another_object_is_a_fault_of_the_storage(self, mocker: MockerFixture):
         storage = _wire(mocker=mocker, converter=_StubConverter())

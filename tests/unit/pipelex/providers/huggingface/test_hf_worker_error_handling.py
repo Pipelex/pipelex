@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import httpx
+import httpx2
 import pytest
 from huggingface_hub.errors import HfHubHTTPError, InferenceTimeoutError
 
-from pipelex.cogt.exceptions import ImgGenGenerationError, InferenceErrorCategory, find_inference_error_category_in_chain
+from pipelex.cogt.exceptions import ImgGenGenerationError, ImgGenModelNotFoundError, InferenceErrorCategory, find_inference_error_category_in_chain
 from pipelex.cogt.inference.error_classification import UserActionKind
 from pipelex.errors.problem import PipelexProblem, ProblemDiagnostics, ProblemView
 from pipelex.providers.huggingface.huggingface_img_gen_worker import HuggingFaceImgGenWorker
@@ -20,9 +20,9 @@ if TYPE_CHECKING:
 
 def _make_hf_http_error(status_code: int | None, message: str) -> HfHubHTTPError:
     """Create a minimal HfHubHTTPError for testing with optional status code."""
-    response = httpx.Response(
+    response = httpx2.Response(
         status_code=status_code or 500,
-        request=httpx.Request("POST", "https://router.huggingface.co/test"),
+        request=httpx2.Request("POST", "https://router.huggingface.co/test"),
     )
     exc = HfHubHTTPError(message, response=response)
     if status_code is None:
@@ -103,6 +103,31 @@ class TestHuggingFaceWorkerErrorHandling:
         assert exc_info.value.user_action is not None
         assert exc_info.value.user_action.kind is expected_user_action_kind
         assert exc_info.value.__cause__ is sdk_exc
+        assert exc_info.value.provider_metadata is not None
+        assert exc_info.value.provider_metadata.provider == "huggingface"
+        assert exc_info.value.provider_metadata.status_code == status_code
+
+    async def test_not_found_404_raises_img_gen_model_not_found_error(self, mocker: MockerFixture) -> None:
+        """A 404 specializes to ImgGenModelNotFoundError (CONFIGURATION, CHANGE_MODEL)."""
+        worker = _make_hf_img_gen_worker(mocker)
+        sdk_exc = _make_hf_http_error(404, "model not found")
+        worker.hf_async_client.text_to_image.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+
+        mocker.patch(
+            "pipelex.providers.huggingface.huggingface_img_gen_worker.ImgGenArgsFactory.make_args_for_model",
+            new_callable=mocker.AsyncMock,
+            return_value={"prompt": "test", "model": "test-model-id"},
+        )
+
+        with pytest.raises(ImgGenModelNotFoundError) as exc_info:
+            await worker._generate_single_image(img_gen_job=_make_img_gen_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
+        assert exc_info.value.user_action is not None
+        assert exc_info.value.user_action.kind is UserActionKind.CHANGE_MODEL
+        assert exc_info.value.model_handle == "sdxl-base"
+        assert exc_info.value.provider_metadata is not None
+        assert exc_info.value.provider_metadata.status_code == 404
 
     @pytest.mark.parametrize(
         ("_topic", "expected_category", "expected_user_action_kind"),
@@ -133,6 +158,8 @@ class TestHuggingFaceWorkerErrorHandling:
         assert exc_info.value.user_action is not None
         assert exc_info.value.user_action.kind is expected_user_action_kind
         assert exc_info.value.__cause__ is sdk_exc
+        assert exc_info.value.provider_metadata is not None
+        assert exc_info.value.provider_metadata.sdk_exception_type == "InferenceTimeoutError"
 
     @pytest.mark.builds_problems_without_required_params(
         reason="calls the worker below its public method, whose enrichment names the model and the provider"

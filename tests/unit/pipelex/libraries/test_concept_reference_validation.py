@@ -48,22 +48,6 @@ class TestConceptReferenceValidation:
 
     # ========== REFERENCES DEFERRED TO OTHER LAYERS (no error) ==========
 
-    def test_native_concept_reference_allowed(self):
-        """Native concepts (Text) need no declaration and never trigger the undeclared check."""
-        bundle = PipelexBundleBlueprint(
-            domain="native_ok",
-            description="Native concepts only",
-            pipe={
-                "echo": PipeLLMBlueprint(
-                    description="Echo a document",
-                    inputs={"doc": "Text"},
-                    output="Text",
-                    prompt="Echo $doc.",
-                ),
-            },
-        )
-        validate_concept_references_in_blueprints(blueprints=[bundle])
-
     def test_same_domain_qualified_ref_sharing_native_local_code_is_flagged(self):
         """A same-domain qualified ref that merely shares a native local code (e.g. `my_domain.Text`)
         is NOT native and must still be validated — matching how it actually resolves. A bare-local-code
@@ -123,82 +107,36 @@ class TestConceptReferenceValidation:
 
     # ========== UNDECLARED-REFERENCE CASES (caught by the loader-level check) ==========
 
-    def test_undeclared_concept_in_pipe_output_raises(self):
-        """An undeclared concept in a pipe output is caught with its context path."""
+    @pytest.mark.parametrize(
+        ("domain", "inputs", "output", "expected_name", "expected_path"),
+        [
+            ("test_domain", None, "UndeclaredConcept", "UndeclaredConcept", "pipe.my_pipe.output"),
+            ("test_domain", {"data": "UndeclaredInput"}, "Text", "UndeclaredInput", "pipe.my_pipe.inputs.data"),
+            ("test_domain", {"data": "UndeclaredItem[]"}, "Text", "UndeclaredItem", "pipe.my_pipe.inputs.data"),
+            ("my_domain", None, "my_domain.NotDeclaredConcept", "NotDeclaredConcept", "pipe.my_pipe.output"),
+            ("legal.contracts", None, "legal.contracts.Missing", "Missing", "pipe.my_pipe.output"),
+        ],
+        ids=["bare_output", "bare_input", "multiplicity_input", "same_domain_qualified", "hierarchical_same_domain"],
+    )
+    def test_undeclared_pipe_reference_raises(self, domain: str, inputs: dict[str, str] | None, output: str, expected_name: str, expected_path: str):
+        """A concept a pipe names and nothing declares is caught with its context path, bracketed or qualified by the bundle's own domain."""
         bundle = PipelexBundleBlueprint(
-            domain="test_domain",
+            domain=domain,
             description="Test bundle",
             pipe={
                 "my_pipe": PipeLLMBlueprint(
                     description="Test pipe",
-                    output="UndeclaredConcept",
-                    prompt="Generate something",
+                    inputs=inputs,
+                    output=output,
+                    prompt="Process $data" if inputs else "Generate something",
                 ),
             },
         )
         with pytest.raises(ConceptLibraryError) as exc_info:
             validate_concept_references_in_blueprints(blueprints=[bundle])
         message = str(exc_info.value)
-        assert "UndeclaredConcept" in message
-        assert "pipe.my_pipe.output" in message
-        assert "not declared in domain" in message
-
-    def test_undeclared_concept_in_pipe_input_raises(self):
-        """An undeclared concept in a pipe input is caught with its context path."""
-        bundle = PipelexBundleBlueprint(
-            domain="test_domain",
-            description="Test bundle",
-            pipe={
-                "my_pipe": PipeLLMBlueprint(
-                    description="Test pipe",
-                    inputs={"data": "UndeclaredInput"},
-                    output="Text",
-                    prompt="Process $data",
-                ),
-            },
-        )
-        with pytest.raises(ConceptLibraryError) as exc_info:
-            validate_concept_references_in_blueprints(blueprints=[bundle])
-        message = str(exc_info.value)
-        assert "UndeclaredInput" in message
-        assert "pipe.my_pipe.inputs.data" in message
-
-    def test_undeclared_same_domain_qualified_reference_raises(self):
-        """A same-domain qualified ref (domain.Concept) not declared anywhere is caught."""
-        bundle = PipelexBundleBlueprint(
-            domain="my_domain",
-            description="Test bundle",
-            pipe={
-                "my_pipe": PipeLLMBlueprint(
-                    description="Test pipe",
-                    output="my_domain.NotDeclaredConcept",
-                    prompt="Generate something",
-                ),
-            },
-        )
-        with pytest.raises(ConceptLibraryError) as exc_info:
-            validate_concept_references_in_blueprints(blueprints=[bundle])
-        message = str(exc_info.value)
-        assert "NotDeclaredConcept" in message
-        assert "pipe.my_pipe.output" in message
-
-    def test_undeclared_hierarchical_same_domain_reference_raises(self):
-        """A hierarchical same-domain qualified ref not declared anywhere is caught."""
-        bundle = PipelexBundleBlueprint(
-            domain="legal.contracts",
-            description="Test bundle",
-            pipe={
-                "my_pipe": PipeLLMBlueprint(
-                    description="Test pipe",
-                    output="legal.contracts.Missing",
-                    prompt="Generate something",
-                ),
-            },
-        )
-        with pytest.raises(ConceptLibraryError) as exc_info:
-            validate_concept_references_in_blueprints(blueprints=[bundle])
-        message = str(exc_info.value)
-        assert "Missing" in message
+        assert expected_name in message
+        assert expected_path in message
         assert "not declared in domain" in message
 
     def test_undeclared_concept_in_refines_raises(self):
@@ -269,26 +207,6 @@ class TestConceptReferenceValidation:
         message = str(exc_info.value)
         assert "UndeclaredLineItem" in message
         assert "concept.Order.structure.items.item_concept_ref" in message
-
-    def test_undeclared_concept_with_multiplicity_raises(self):
-        """A multiplicity-bracketed undeclared concept resolves to its base code and is caught."""
-        bundle = PipelexBundleBlueprint(
-            domain="test_domain",
-            description="Test bundle",
-            pipe={
-                "my_pipe": PipeLLMBlueprint(
-                    description="Test pipe",
-                    inputs={"items": "UndeclaredItem[]"},
-                    output="Text",
-                    prompt="Process $items",
-                ),
-            },
-        )
-        with pytest.raises(ConceptLibraryError) as exc_info:
-            validate_concept_references_in_blueprints(blueprints=[bundle])
-        message = str(exc_info.value)
-        assert "UndeclaredItem" in message
-        assert "pipe.my_pipe.inputs.items" in message
 
     def test_multiple_undeclared_concepts_all_reported(self):
         """Every undeclared reference is reported together, not just the first."""

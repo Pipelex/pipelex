@@ -199,3 +199,23 @@ class TestInitCmd:
         assert count_dry == 1
         assert not (target_dir / "pipelex.toml").exists()
         assert not (target_dir / "inference").exists()
+
+    def test_do_init_config_skips_customize_when_no_files_copied(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """With every file already in place, nothing is copied and the backends are not customized."""
+        kit_configs_dir = tmp_path / "kit" / "configs"
+        kit_configs_dir.mkdir(parents=True)
+        (kit_configs_dir / "pipelex.toml").write_text("[tool.pipelex]\nversion = '1.0'")
+        target_dir = tmp_path / ".pipelex"
+        target_dir.mkdir()
+        (target_dir / "pipelex.toml").write_text("[tool.pipelex]\nversion = '0.9'")
+
+        mocker.patch("pipelex.cli.commands.init.config_files.get_kit_configs_dir", return_value=kit_configs_dir)
+        mock_config_manager = mocker.MagicMock()
+        mock_config_manager.pipelex_config_dir = target_dir
+        mocker.patch("pipelex.cli.commands.init.config_files.config_manager", mock_config_manager)
+        mock_customize = mocker.patch("pipelex.cli.commands.init.backends.customize_backends_config")
+
+        assert init_config(reset=False) == 0
+
+        assert (target_dir / "pipelex.toml").read_text() == "[tool.pipelex]\nversion = '0.9'"
+        mock_customize.assert_not_called()

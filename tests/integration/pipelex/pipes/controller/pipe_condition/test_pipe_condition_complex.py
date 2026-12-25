@@ -6,7 +6,6 @@ from typing import Literal
 
 import pytest
 
-from pipelex import pretty_print
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.pipes.inputs.exceptions import PipeRunInputsError
@@ -29,257 +28,6 @@ from tests.integration.pipelex.pipes.controller.pipe_condition.pipe_condition_co
 @pytest.mark.llm
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeConditionComplex:
-    async def test_technical_urgent_routing(
-        self, job_metadata: JobMetadata, pipe_run_mode: PipeRunMode, load_test_library: Callable[[list[Path]], None]
-    ):
-        """Test technical document with urgent priority routing."""
-        load_test_library([Path("tests/integration/pipelex/pipes/controller/pipe_condition")])
-        # Create complex input data
-        doc_request = DocumentRequest(document_type="technical", priority="urgent", language="english", complexity="high")
-        user_profile = UserProfile(user_level="expert", department="technical")
-
-        # Create stuffs for working memory
-        doc_stuff = StuffFactory.make_stuff(
-            concept=ConceptFactory.make(
-                concept_code="DocumentRequest",
-                domain_code="test_pipe_condition_complex",
-                description="test_pipe_condition_complex.DocumentRequest",
-                structure_class_name="DocumentRequest",
-            ),
-            content=doc_request,
-            name="doc_request",
-        )
-        user_stuff = StuffFactory.make_stuff(
-            concept=ConceptFactory.make(
-                concept_code="UserProfile",
-                domain_code="test_pipe_condition_complex",
-                description="test_pipe_condition_complex.UserProfile",
-                structure_class_name="UserProfile",
-            ),
-            content=user_profile,
-            name="user_profile",
-        )
-
-        working_memory = WorkingMemoryFactory.make_from_multiple_stuffs([doc_stuff, user_stuff])
-
-        pipe_output = await get_pipe_router().run(
-            pipe_job=PipeJobFactory.make_pipe_job(
-                pipe=get_required_entry_pipe(pipe_code="complex_document_processor"),
-                pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=pipe_run_mode),
-                working_memory=working_memory,
-                job_metadata=job_metadata,
-            ),
-        )
-
-        pretty_print(pipe_output, title="Technical Urgent Processing")
-
-        assert pipe_output is not None
-        assert pipe_output.working_memory is not None
-        assert pipe_output.main_stuff is not None
-
-        final_result = pipe_output.main_stuff
-        assert isinstance(final_result.content, TextContent)
-        if pipe_run_mode.is_live:
-            assert "URGENT_TECHNICAL_PROCESSED" in final_result.content.require_text()
-
-    async def test_business_finance_routing(
-        self, job_metadata: JobMetadata, pipe_run_mode: PipeRunMode, load_test_library: Callable[[list[Path]], None]
-    ):
-        """Test business document for finance department routing."""
-        load_test_library([Path("tests/integration/pipelex/pipes/controller/pipe_condition")])
-        doc_request = DocumentRequest(document_type="business", priority="normal", language="english", complexity="medium")
-        user_profile = UserProfile(user_level="intermediate", department="finance")
-
-        doc_stuff = StuffFactory.make_stuff(
-            concept=ConceptFactory.make(
-                concept_code="DocumentRequest",
-                domain_code="test_pipe_condition_complex",
-                description="test_pipe_condition_complex.DocumentRequest",
-                structure_class_name="DocumentRequest",
-            ),
-            content=doc_request,
-            name="doc_request",
-        )
-        user_stuff = StuffFactory.make_stuff(
-            concept=ConceptFactory.make(
-                concept_code="UserProfile",
-                domain_code="test_pipe_condition_complex",
-                description="test_pipe_condition_complex.UserProfile",
-                structure_class_name="UserProfile",
-            ),
-            content=user_profile,
-            name="user_profile",
-        )
-
-        working_memory = WorkingMemoryFactory.make_from_multiple_stuffs([doc_stuff, user_stuff])
-
-        pipe_output = await get_pipe_router().run(
-            pipe_job=PipeJobFactory.make_pipe_job(
-                pipe=get_required_entry_pipe(pipe_code="complex_document_processor"),
-                pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=pipe_run_mode),
-                working_memory=working_memory,
-                job_metadata=job_metadata,
-            ),
-        )
-
-        pretty_print(pipe_output, title="Business Finance Processing")
-
-        assert pipe_output is not None
-        if pipe_run_mode.is_live:
-            final_result = pipe_output.main_stuff
-            assert isinstance(final_result.content, TextContent)
-            assert "FINANCE_BUSINESS_PROCESSED" in final_result.content.require_text()
-
-    async def test_legal_complex_routing(
-        self, job_metadata: JobMetadata, pipe_run_mode: PipeRunMode, load_test_library: Callable[[list[Path]], None]
-    ):
-        """Test complex legal document routing."""
-        load_test_library([Path("tests/integration/pipelex/pipes/controller/pipe_condition")])
-        doc_request = DocumentRequest(document_type="legal", priority="normal", language="spanish", complexity="high")
-        user_profile = UserProfile(user_level="expert", department="legal")
-
-        doc_stuff = StuffFactory.make_stuff(
-            concept=ConceptFactory.make(
-                concept_code="DocumentRequest",
-                domain_code="test_pipe_condition_complex",
-                description="test_pipe_condition_complex.DocumentRequest",
-                structure_class_name="DocumentRequest",
-            ),
-            content=doc_request,
-            name="doc_request",
-        )
-        user_stuff = StuffFactory.make_stuff(
-            concept=ConceptFactory.make(
-                concept_code="UserProfile",
-                domain_code="test_pipe_condition_complex",
-                description="test_pipe_condition_complex.UserProfile",
-                structure_class_name="UserProfile",
-            ),
-            content=user_profile,
-            name="user_profile",
-        )
-
-        working_memory = WorkingMemoryFactory.make_from_multiple_stuffs([doc_stuff, user_stuff])
-
-        pipe_output = await get_pipe_router().run(
-            pipe_job=PipeJobFactory.make_pipe_job(
-                pipe=get_required_entry_pipe(pipe_code="complex_document_processor"),
-                pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=pipe_run_mode),
-                working_memory=working_memory,
-                job_metadata=job_metadata,
-            ),
-        )
-
-        pretty_print(pipe_output, title="Legal Complex Processing")
-
-        assert pipe_output is not None
-        if pipe_run_mode.is_live:
-            final_result = pipe_output.main_stuff
-            assert isinstance(final_result.content, TextContent)
-            assert "COMPLEX_LEGAL_PROCESSED" in final_result.content.require_text()
-
-    async def test_technical_expert_high_complexity_routing(
-        self, job_metadata: JobMetadata, pipe_run_mode: PipeRunMode, load_test_library: Callable[[list[Path]], None]
-    ):
-        """Test technical document with expert user and high complexity."""
-        load_test_library([Path("tests/integration/pipelex/pipes/controller/pipe_condition")])
-        doc_request = DocumentRequest(
-            document_type="technical",
-            priority="normal",  # Not urgent, so should check user level + complexity
-            language="english",
-            complexity="high",
-        )
-        user_profile = UserProfile(
-            user_level="expert",  # Expert + high complexity should route to expert_tech
-            department="technical",
-        )
-
-        doc_stuff = StuffFactory.make_stuff(
-            concept=ConceptFactory.make(
-                concept_code="DocumentRequest",
-                domain_code="test_pipe_condition_complex",
-                description="test_pipe_condition_complex.DocumentRequest",
-                structure_class_name="DocumentRequest",
-            ),
-            content=doc_request,
-            name="doc_request",
-        )
-        user_stuff = StuffFactory.make_stuff(
-            concept=ConceptFactory.make(
-                concept_code="UserProfile",
-                domain_code="test_pipe_condition_complex",
-                description="test_pipe_condition_complex.UserProfile",
-                structure_class_name="UserProfile",
-            ),
-            content=user_profile,
-            name="user_profile",
-        )
-
-        working_memory = WorkingMemoryFactory.make_from_multiple_stuffs([doc_stuff, user_stuff])
-
-        pipe_output = await get_pipe_router().run(
-            pipe_job=PipeJobFactory.make_pipe_job(
-                pipe=get_required_entry_pipe(pipe_code="complex_document_processor"),
-                pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=pipe_run_mode),
-                working_memory=working_memory,
-                job_metadata=job_metadata,
-            ),
-        )
-
-        pretty_print(pipe_output, title="Technical Expert High Complexity Processing")
-
-        assert pipe_output is not None
-        if pipe_run_mode.is_live:
-            final_result = pipe_output.main_stuff
-            assert isinstance(final_result.content, TextContent)
-            assert "EXPERT_TECHNICAL_PROCESSED" in final_result.content.require_text()
-
-    # DRY RUN TESTS
-    async def test_complex_pipeline_dry_run_success(
-        self, pipe_run_mode: PipeRunMode, job_metadata: JobMetadata, load_test_library: Callable[[list[Path]], None]
-    ):
-        """Test complex pipeline dry run with valid inputs - should succeed."""
-        load_test_library([Path("tests/integration/pipelex/pipes/controller/pipe_condition")])
-        doc_request = DocumentRequest(document_type="business", priority="urgent", language="english", complexity="low")
-        user_profile = UserProfile(user_level="beginner", department="marketing")
-
-        doc_stuff = StuffFactory.make_stuff(
-            concept=ConceptFactory.make(
-                concept_code="DocumentRequest",
-                domain_code="test_pipe_condition_complex",
-                description="test_pipe_condition_complex.DocumentRequest",
-                structure_class_name="DocumentRequest",
-            ),
-            content=doc_request,
-            name="doc_request",
-        )
-        user_stuff = StuffFactory.make_stuff(
-            concept=ConceptFactory.make(
-                concept_code="UserProfile",
-                domain_code="test_pipe_condition_complex",
-                description="test_pipe_condition_complex.UserProfile",
-                structure_class_name="UserProfile",
-            ),
-            content=user_profile,
-            name="user_profile",
-        )
-
-        working_memory = WorkingMemoryFactory.make_from_multiple_stuffs([doc_stuff, user_stuff])
-
-        pipe_output = await get_pipe_router().run(
-            pipe_job=PipeJobFactory.make_pipe_job(
-                pipe=get_required_entry_pipe(pipe_code="complex_document_processor"),
-                pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=pipe_run_mode),
-                working_memory=working_memory,
-                job_metadata=job_metadata,
-            ),
-        )
-
-        pretty_print(pipe_output, title="Complex Pipeline Dry Run")
-
-        assert pipe_output is not None
-        assert pipe_output.working_memory is not None
-
     async def test_complex_pipeline_dry_run_missing_inputs(
         self, pipe_run_mode: PipeRunMode, job_metadata: JobMetadata, load_test_library: Callable[[list[Path]], None]
     ):
@@ -324,6 +72,7 @@ class TestPipeConditionComplex:
         ("doc_type", "priority", "user_level", "department", "complexity", "language", "expected_output_contains"),
         [
             ("technical", "urgent", "beginner", "technical", "low", "english", "URGENT_TECHNICAL_PROCESSED"),
+            ("technical", "urgent", "expert", "technical", "high", "english", "URGENT_TECHNICAL_PROCESSED"),
             ("technical", "normal", "expert", "technical", "high", "english", "EXPERT_TECHNICAL_PROCESSED"),
             ("technical", "normal", "beginner", "technical", "low", "english", "STANDARD_TECHNICAL_PROCESSED"),
             ("business", "urgent", "intermediate", "finance", "medium", "english", "URGENT_BUSINESS_PROCESSED"),
@@ -331,6 +80,7 @@ class TestPipeConditionComplex:
             ("business", "normal", "beginner", "marketing", "low", "spanish", "MARKETING_BUSINESS_PROCESSED"),
             ("business", "normal", "expert", "operations", "high", "english", "GENERAL_BUSINESS_PROCESSED"),
             ("legal", "normal", "expert", "legal", "high", "english", "COMPLEX_LEGAL_PROCESSED"),
+            ("legal", "normal", "expert", "legal", "high", "spanish", "COMPLEX_LEGAL_PROCESSED"),
             ("legal", "normal", "intermediate", "legal", "medium", "french", "INTERNATIONAL_LEGAL_PROCESSED"),
             ("legal", "low", "beginner", "legal", "low", "english", "STANDARD_LEGAL_PROCESSED"),
         ],
@@ -393,6 +143,8 @@ class TestPipeConditionComplex:
         )
 
         assert pipe_output is not None
+        assert pipe_output.working_memory is not None
         assert pipe_output.main_stuff is not None
+        assert isinstance(pipe_output.main_stuff.content, TextContent)
         if pipe_run_mode.is_live:
             assert expected_output_contains in pipe_output.main_stuff_as_str

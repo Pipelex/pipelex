@@ -81,21 +81,18 @@ class TestInputSlotRejection:
         with pytest.raises(ValidationError, match=r"[Ee]xtra"):
             make_blueprint({"doc": {"concept": "Text", "placeholder": "Type here"}})
 
-    def test_non_table_hints_are_rejected(self):
+    @pytest.mark.parametrize(
+        "slot",
+        [
+            pytest.param({"concept": "Text", "hints": "prose"}, id="non_table_hints"),
+            pytest.param({"concept": "Text", "hints": {"intent": 3}}, id="non_string_hint_value"),
+            pytest.param({"concept": "Text", "hints": {"intent": {"word": "prose"}}}, id="nested_hint_table"),
+            pytest.param({"concept": "not a concept ref !!", "hints": {"intent": "prose"}}, id="concept_breaks_the_slot_grammar"),
+        ],
+    )
+    def test_malformed_slot_table_is_rejected(self, slot: dict[str, object]):
         with pytest.raises(ValidationError):
-            make_blueprint({"doc": {"concept": "Text", "hints": "prose"}})
-
-    def test_non_string_hint_value_is_rejected(self):
-        with pytest.raises(ValidationError):
-            make_blueprint({"doc": {"concept": "Text", "hints": {"intent": 3}}})
-
-    def test_nested_hint_table_is_rejected(self):
-        with pytest.raises(ValidationError):
-            make_blueprint({"doc": {"concept": "Text", "hints": {"intent": {"word": "prose"}}}})
-
-    def test_table_arm_concept_passes_the_slot_grammar(self):
-        with pytest.raises(ValidationError):
-            make_blueprint({"doc": {"concept": "not a concept ref !!", "hints": {"intent": "prose"}}})
+            make_blueprint({"doc": slot})
 
 
 class TestInputsConceptSpecsProjection:

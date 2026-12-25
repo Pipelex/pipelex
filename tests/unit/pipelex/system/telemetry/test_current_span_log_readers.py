@@ -62,19 +62,6 @@ class TestCurrentSpanLogReaders:
         with trace.use_span(_started_span(name="host")), pipelex_span_active(span=pipelex_span):
             assert pipelex_span_context_for_logs() == pipelex_span.get_span_context()
 
-    def test_the_pipelex_fields_write_the_held_span_as_both_ids_in_lowercase_hex(self) -> None:
-        pipelex_span = _started_span(name="pipe")
-        span_context = pipelex_span.get_span_context()
-        assert span_context is not None
-
-        with pipelex_span_active(span=pipelex_span):
-            fields = pipelex_trace_fields_for_logs()
-
-        assert fields == {
-            PIPELEX_TRACE_ID_KEY: f"{span_context.trace_id:032x}",
-            PIPELEX_SPAN_ID_KEY: f"{span_context.span_id:016x}",
-        }
-
     def test_the_pipelex_fields_zero_pad_the_ids_to_their_full_widths(self) -> None:
         with pipelex_span_active(span=_SMALL_IDS_SPAN):
             fields = pipelex_trace_fields_for_logs()

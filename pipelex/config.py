@@ -6,6 +6,7 @@ from pipelex.runtime_hub import get_optional_config, get_optional_integration_mo
 from pipelex.system.configuration.configs import PipelexConfig
 from pipelex.system.environment import get_optional_env
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
+from pipelex.tools.markdown.markdown_conversion_config import MARKDOWN_CONVERSION_FALLBACK, MarkdownConversionConfig
 from pipelex.tools.pdf.pdf_reading_config import PdfReadingConfig
 from pipelex.tools.tabular.table_reading_config import TableReadingConfig
 
@@ -97,6 +98,25 @@ def fetch_max_bytes() -> int:
     return optional_config.runtime.network.max_fetch_bytes
 
 
+FETCH_TIMEOUT_SECONDS_FALLBACK = 300.0
+"""The longest one whole fetch takes when no config is loaded: the default ``pipelex/pipelex.toml`` ships, which a test pins.
+
+A safety floor, as :data:`FETCH_MAX_BYTES_FALLBACK` is.
+"""
+
+
+def fetch_timeout_seconds() -> float:
+    """The longest fetching a URL's bytes may take from its start to the last byte, redirects included (non-raising).
+
+    The config's ``runtime.network.fetch_timeout_seconds``, falling back to :data:`FETCH_TIMEOUT_SECONDS_FALLBACK` when
+    no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return FETCH_TIMEOUT_SECONDS_FALLBACK
+    return optional_config.runtime.network.fetch_timeout_seconds
+
+
 RUN_URL_TEXT_BYTES_FALLBACK = 500_000_000
 """The text one run loads from URLs when no config is loaded: the default ``pipelex/pipelex.toml`` ships, which a test pins.
 
@@ -138,6 +158,12 @@ def prompt_media_max_bytes() -> int:
 NAME_RESOLUTION_THREADS_FALLBACK = 32
 """The resolver pool's size when no config is loaded: the default ``pipelex/pipelex.toml`` ships, which a test pins."""
 
+NAME_RESOLUTION_THREADS_PER_RUN_FALLBACK = 8
+"""The most of the resolver's threads one run holds when no config is loaded: the shipped default, which a test pins."""
+
+CALLBACK_NAME_RESOLUTION_THREADS_FALLBACK = 8
+"""The threads kept for the names of the deployment's own webhooks when no config is loaded: the shipped default, which a test pins."""
+
 NAME_RESOLUTION_TIMEOUT_SECONDS_FALLBACK = 10.0
 """The longest one name resolution takes when no config is loaded: the shipped default, which a test pins."""
 
@@ -152,6 +178,30 @@ def name_resolution_threads() -> int:
     if not isinstance(optional_config, PipelexConfig):
         return NAME_RESOLUTION_THREADS_FALLBACK
     return optional_config.runtime.network.name_resolution_threads
+
+
+def name_resolution_threads_per_run() -> int:
+    """The most threads of the resolver's pool one run holds at a time (non-raising).
+
+    The config's ``runtime.network.name_resolution_threads_per_run``, falling back to :data:`NAME_RESOLUTION_THREADS_PER_RUN_FALLBACK`
+    when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return NAME_RESOLUTION_THREADS_PER_RUN_FALLBACK
+    return optional_config.runtime.network.name_resolution_threads_per_run
+
+
+def callback_name_resolution_threads() -> int:
+    """How many threads resolve the names of the deployment's own webhooks, apart from the runs' names (non-raising).
+
+    The config's ``runtime.network.callback_name_resolution_threads``, falling back to :data:`CALLBACK_NAME_RESOLUTION_THREADS_FALLBACK`
+    when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return CALLBACK_NAME_RESOLUTION_THREADS_FALLBACK
+    return optional_config.runtime.network.callback_name_resolution_threads
 
 
 def name_resolution_timeout_seconds() -> float:
@@ -235,6 +285,18 @@ def doc_gen_limits() -> DocGenLimitsConfig:
     if not isinstance(optional_config, PipelexConfig):
         return DOC_GEN_LIMITS_FALLBACK
     return optional_config.runtime.doc_gen_limits
+
+
+def markdown_conversion_limits_from_config() -> MarkdownConversionConfig:
+    """The limits converting Markdown to HTML outside a template render is held to in this process (non-raising).
+
+    The resolver `RuntimeBoot` installs in `pipelex.tools.markdown.markdown_conversion_config`, read at each conversion so a
+    config set later applies; :data:`MARKDOWN_CONVERSION_FALLBACK` when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return MARKDOWN_CONVERSION_FALLBACK
+    return optional_config.runtime.markdown_conversion
 
 
 def crate_class_cache_max_classes() -> int:

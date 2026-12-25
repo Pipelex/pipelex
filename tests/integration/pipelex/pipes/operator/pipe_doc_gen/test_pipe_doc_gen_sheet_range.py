@@ -8,7 +8,6 @@ propagate, refuses the run as the caller's workbook's, naming the cell.
 
 import base64
 import io
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -22,7 +21,6 @@ from pipelex.cogt.doc_gen.table_fill import TableFill
 from pipelex.cogt.doc_gen.template_check import TemplateCheckRequest, TemplateFinding
 from pipelex.errors.problem import ProblemView
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, set_current_library
 from pipelex.pipe_operators.doc_gen.exceptions import PipeDocGenTemplateInputUnfitError
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
@@ -31,6 +29,8 @@ from pipelex.tools.tabular.exceptions import TableRangeUnclearError
 from tests.helpers.office_files import XLSX_MIME_TYPE
 from tests.helpers.xlsx_workbooks import sheet_workbook, workbook_bytes
 from tests.integration.pipelex.pipes.operator.pipe_doc_gen.doc_gen_helpers import StubEngines, only_problem_item, refusal_messages
+
+pytestmark = pytest.mark.usefixtures("restore_current_library")
 
 _CONCEPTS = """
 domain = "doc_gen_sheet_range"
@@ -83,20 +83,6 @@ def _inputs(*, workbook_bytes: bytes) -> dict[str, Any]:
         "lines": {"concept": "doc_gen_sheet_range.ExpenseLine", "content": [{"merchant": "Cafe Nord", "row": 2, "category": "meals"}]},
         "notes": {"concept": "doc_gen_sheet_range.ExpenseNote", "content": [{"text": "Checked"}]},
     }
-
-
-@pytest.fixture(autouse=True)
-def restore_the_outer_library() -> Iterator[None]:
-    """Tear down the library a validation left current, and restore the one the test started in."""
-    outer_library_id = get_current_library_id_or_none()
-    yield
-    leaked_library_id = get_current_library_id_or_none()
-    if leaked_library_id is not None and leaked_library_id != outer_library_id:
-        get_library_manager().teardown(library_id=leaked_library_id)
-    if outer_library_id is not None:
-        set_current_library(library_id=outer_library_id)
-    else:
-        clear_current_library()
 
 
 @pytest.mark.asyncio(loop_scope="class")

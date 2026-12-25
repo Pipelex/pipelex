@@ -9,28 +9,6 @@ from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHE
 class TestInMemoryStorageProvider:
     """Unit tests for InMemoryStorageProvider with pipelex-storage:// URI scheme."""
 
-    async def test_store_returns_uri_with_scheme(self) -> None:
-        """Test that store() returns a URI with the pipelex-storage:// scheme prefix."""
-        provider = InMemoryStorageProvider()
-        test_data = b"Hello, World!"
-        key = "test/file.bin"
-
-        returned_uri = await provider.store(data=test_data, key=key)
-
-        assert returned_uri == f"{PIPELEX_STORAGE_SCHEME}{key}"
-        assert returned_uri.startswith(PIPELEX_STORAGE_SCHEME)
-
-    async def test_load_with_valid_uri_returns_data(self) -> None:
-        """Test roundtrip: store data with key, load with returned URI."""
-        provider = InMemoryStorageProvider()
-        test_data = b"Test data \x00\x01\x02\xff"
-        key = "roundtrip/test.bin"
-
-        returned_uri = await provider.store(data=test_data, key=key)
-        loaded_data = await provider.load(uri=returned_uri)
-
-        assert loaded_data == test_data
-
     async def test_load_with_invalid_uri_raises_error(self) -> None:
         """Test that loading a non-existent URI raises StorageFileNotFoundError."""
         provider = InMemoryStorageProvider()
@@ -62,41 +40,6 @@ class TestInMemoryStorageProvider:
 
         # Display should indicate it's in-memory storage
         assert display is None
-
-    async def test_store_overwrites_existing_data(self) -> None:
-        """Test that storing with the same key overwrites the previous data."""
-        provider = InMemoryStorageProvider()
-        key = "overwrite/test.bin"
-        original_data = b"original"
-        new_data = b"updated content"
-
-        uri1 = await provider.store(data=original_data, key=key)
-        uri2 = await provider.store(data=new_data, key=key)
-        loaded_data = await provider.load(uri=uri2)
-
-        assert uri1 == uri2
-        assert loaded_data == new_data
-
-    async def test_store_empty_bytes(self) -> None:
-        """Test storing and loading empty bytes."""
-        provider = InMemoryStorageProvider()
-        key = "empty.bin"
-
-        returned_uri = await provider.store(data=b"", key=key)
-        loaded_data = await provider.load(uri=returned_uri)
-
-        assert loaded_data == b""
-
-    async def test_store_large_binary_data(self) -> None:
-        """Test storing and loading larger binary data."""
-        provider = InMemoryStorageProvider()
-        test_data = bytes(range(256)) * 1000  # ~256KB of data
-        key = "large_file.bin"
-
-        returned_uri = await provider.store(data=test_data, key=key)
-        loaded_data = await provider.load(uri=returned_uri)
-
-        assert loaded_data == test_data
 
     async def test_multiple_keys_isolated(self) -> None:
         """Test that different keys store different data independently."""

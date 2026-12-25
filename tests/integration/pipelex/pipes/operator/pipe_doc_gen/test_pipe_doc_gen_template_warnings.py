@@ -1,4 +1,3 @@
-from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -10,13 +9,7 @@ from pipelex.base_exceptions import ValidationErrorCategory, ValidationErrorItem
 from pipelex.cli.agent_cli.commands.validate._validate_core import validate_bundle_core, validate_pipe_core
 from pipelex.cli.commands.validate._validate_core import _validate_pipe_or_bundle  # pyright: ignore[reportPrivateUsage]
 from pipelex.cogt.doc_gen.template_check import TemplateFinding, TemplateFindingSeverity
-from pipelex.interpreter_hub import (
-    clear_current_library,
-    get_current_library,
-    get_current_library_id_or_none,
-    get_library_manager,
-    set_current_library,
-)
+from pipelex.interpreter_hub import get_current_library
 from pipelex.pipe_run.dry_run_in_process import dry_run_pipe_in_process
 from pipelex.pipeline.validate_bundle import validate_bundle, validate_bundles_from_directory
 from pipelex.pipeline.validate_bundle_translation import HOST_LIBRARY_FILE_PLACEHOLDER
@@ -28,6 +21,8 @@ from tests.integration.pipelex.pipes.operator.pipe_doc_gen.doc_gen_helpers impor
 
 if TYPE_CHECKING:
     from pytest_mock import MockType
+
+pytestmark = pytest.mark.usefixtures("restore_current_library")
 
 _DOCX_TEMPLATE_STEP = 'format = "docx"\ntemplate_file = "invoice.docx"'
 _TEMPLATE_CHECK_LOG_LINE = "The template check of a PipeDocGen found a warning in its template file"
@@ -52,24 +47,6 @@ _NOTES_LOG_FIELDS = {
 }
 
 _CALLER_MTHDS = PipeDocGenCases.CALLER_BUNDLE_MTHDS
-
-
-@pytest.fixture(autouse=True)
-def restore_the_outer_library() -> Iterator[None]:
-    """Tear down whatever library a channel left current, and restore the one the test started in.
-
-    `validate_bundle` leaves its validation library open on success, and the bare CLI leaves the library it loaded
-    current for the command that owns `Pipelex` teardown. Called directly, both leak into the next test.
-    """
-    outer_library_id = get_current_library_id_or_none()
-    yield
-    leaked_library_id = get_current_library_id_or_none()
-    if leaked_library_id is not None and leaked_library_id != outer_library_id:
-        get_library_manager().teardown(library_id=leaked_library_id)
-    if outer_library_id is not None:
-        set_current_library(library_id=outer_library_id)
-    else:
-        clear_current_library()
 
 
 def _write_templated_bundle(*, directory: Path, stub_engines: StubEngines) -> Path:

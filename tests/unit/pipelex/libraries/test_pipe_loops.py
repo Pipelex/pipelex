@@ -4,7 +4,7 @@ import pytest
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.libraries.exceptions import LibraryLoadingError
-from pipelex.libraries.pipe_loops import check_pipe_loops_have_exits, find_loop_without_exit
+from pipelex.libraries.pipe_loops import PipeLoop, check_pipe_loops_have_exits, find_loop_of_each_pipe, find_loop_without_exit
 
 if TYPE_CHECKING:
     from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -36,6 +36,16 @@ def _loop_codes(*pipes: _CallingPipe) -> list[str] | None:
         resolve_pipe=lambda ref: cast("PipeAbstract | None", pipes_by_code.get(ref)),
     )
     return None if loop is None else [pipe.code for pipe in loop]
+
+
+def _loop_of_each(*pipes: _CallingPipe) -> dict[str, PipeLoop | None]:
+    """The loop of each pipe reached from the first one, by code."""
+    pipes_by_code = {pipe.code: pipe for pipe in pipes}
+    loops_by_key = find_loop_of_each_pipe(
+        pipe=cast("PipeAbstract", pipes[0]),
+        resolve_pipe=lambda ref: cast("PipeAbstract | None", pipes_by_code.get(ref)),
+    )
+    return {key.removeprefix("loops."): loop for key, loop in loops_by_key.items()}
 
 
 class TestPipeLoops:
@@ -137,3 +147,30 @@ class TestPipeLoops:
             )
         assert exc_info.value.own_error_code == CoreCode.METHOD_CYCLE
         assert "a -> b -> c -> a" in str(exc_info.value)
+
+    def test_a_pipe_reached_without_a_loop_is_on_none(self) -> None:
+        assert _loop_of_each(_CallingPipe("main", calls=["step", "missing"]), _CallingPipe("step"), _CallingPipe("unreached")) == {
+            "main": None,
+            "step": None,
+        }
+
+    def test_loops_sharing_a_pipe_are_one(self) -> None:
+        """`first` and `second` each loop through `main`, so either reaches the other; `step` is called from the loop but never calls back."""
+        loops = _loop_of_each(
+            _CallingPipe("main", calls=["first", "second", "step"]),
+            _CallingPipe("first", outcomes=["main", "step"]),
+            _CallingPipe("second", outcomes=["main", "continue"]),
+            _CallingPipe("step"),
+        )
+        assert loops["step"] is None
+        assert loops["main"] == {"loops.main": ("loops.first", "loops.second"), "loops.first": ("loops.main",), "loops.second": ("loops.main",)}
+        assert loops["first"] is loops["main"]
+        assert loops["second"] is loops["main"]
+
+    def test_a_pipe_calling_itself_is_a_loop_of_its_own(self) -> None:
+        """`outer` and `inner` are on two loops: the outer one calls the inner one, which never calls back."""
+        loops = _loop_of_each(
+            _CallingPipe("outer", outcomes=["outer", "inner"]),
+            _CallingPipe("inner", outcomes=["inner", "continue"]),
+        )
+        assert loops == {"outer": {"loops.outer": ("loops.outer",)}, "inner": {"loops.inner": ("loops.inner",)}}

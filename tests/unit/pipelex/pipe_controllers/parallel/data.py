@@ -1,4 +1,4 @@
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from pipelex.pipe_controllers.parallel.pipe_parallel_blueprint import PipeParallelBlueprint
 from pipelex.pipe_controllers.sub_pipe_blueprint import SubPipeBlueprint
@@ -68,41 +68,4 @@ class PipeParallelInputTestCases:
         VALID_WITHOUT_ADD_EACH_OUTPUT,
         VALID_THREE_PARALLELS,
         VALID_MULTIPLE_INPUTS,
-    ]
-
-    # Error test cases: (test_id, blueprint_dict, expected_error_message_fragment)
-    # Using dicts instead of blueprints to avoid validation errors during import
-    ERROR_NATIVE_NON_COMPOSITE_OUTPUT: ClassVar[tuple[str, dict[str, Any], str]] = (
-        "native_non_composite_output",
-        {
-            "description": "Test case: native_non_composite_output",
-            "inputs": {"data": "native.Text"},
-            "output": "native.Text",
-            "branches": [
-                {"pipe": "process_a", "result": "result_a"},
-                {"pipe": "process_b", "result": "result_b"},
-            ],
-            "add_each_output": True,
-        },
-        "must be 'Composite' or a structured concept",
-    )
-
-    ERROR_MULTIPLICITY_OUTPUT: ClassVar[tuple[str, dict[str, Any], str]] = (
-        "multiplicity_output",
-        {
-            "description": "Test case: multiplicity_output",
-            "inputs": {"data": "native.Text"},
-            "output": "native.Composite[]",
-            "branches": [
-                {"pipe": "process_a", "result": "result_a"},
-                {"pipe": "process_b", "result": "result_b"},
-            ],
-            "add_each_output": True,
-        },
-        "must not declare a multiplicity",
-    )
-
-    ERROR_CASES: ClassVar[list[tuple[str, dict[str, Any], str]]] = [
-        ERROR_NATIVE_NON_COMPOSITE_OUTPUT,
-        ERROR_MULTIPLICITY_OUTPUT,
     ]

@@ -114,12 +114,18 @@ class TestClassEquivalenceShortcuts:
         [
             pytest.param(Person, PersonTwin, True, id="same-fields-same-types"),
             pytest.param(Person, PersonWithTextAge, False, id="same-fields-different-types"),
+            pytest.param(TitledByAlias, Titled, True, id="alias"),
+            pytest.param(TitledByAliasChoices, Titled, True, id="alias-choices-first-single-string-path"),
+            pytest.param(TitledByGenerator, UpperTitled, True, id="alias-generator"),
+            pytest.param(CodeAliasedAsRef, Coded, False, id="same-field-names-different-aliases"),
         ],
     )
-    def test_plain_models_with_the_same_fields_are_decided_by_the_schema(
+    def test_a_pair_the_shortcut_leaves_open_is_decided_by_the_schema(
         self, mocker: MockerFixture, class_1: type[BaseModel], class_2: type[BaseModel], expected: bool
     ):
-        """Same field names: the shortcut steps aside and the full schema comparison gives the verdict."""
+        """The shortcut steps aside and the full schema comparison gives the verdict: for the same field names, and for an alias,
+        which publishes a property under another name than the field's.
+        """
         schema_spy = mocker.spy(class_utils, "json_schema_of")
 
         assert are_classes_equivalent(class_1, class_2=class_2) is expected
@@ -166,24 +172,6 @@ class TestClassEquivalenceShortcuts:
 
         with pytest.raises(expected_error):
             are_classes_equivalent(class_1, class_2=class_2)
-
-    @pytest.mark.parametrize(
-        ("class_1", "class_2", "expected"),
-        [
-            pytest.param(TitledByAlias, Titled, True, id="alias"),
-            pytest.param(TitledByAliasChoices, Titled, True, id="alias-choices-first-single-string-path"),
-            pytest.param(TitledByGenerator, UpperTitled, True, id="alias-generator"),
-            pytest.param(CodeAliasedAsRef, Coded, False, id="same-field-names-different-aliases"),
-        ],
-    )
-    def test_an_aliased_field_falls_through_to_the_schema(
-        self, mocker: MockerFixture, class_1: type[BaseModel], class_2: type[BaseModel], expected: bool
-    ):
-        """An alias publishes a property under another name than the field's, so only the schemas can compare it."""
-        schema_spy = mocker.spy(class_utils, "json_schema_of")
-
-        assert are_classes_equivalent(class_1, class_2=class_2) is expected
-        assert schema_spy.call_count == 2
 
     def test_the_shortcut_agrees_with_the_schema_on_pipelex_content_classes(self, mocker: MockerFixture):
         """Wherever the shortcut answers "certainly different" over pipelex's own content classes, the schema path says not equivalent.

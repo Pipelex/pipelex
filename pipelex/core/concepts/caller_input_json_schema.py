@@ -8,7 +8,8 @@ JSON Schema pydantic generates from that class states the output position, and a
 rendered from it would ask a caller for a probability nobody fills in a form, and would give a
 `YesNo` two properties where every native scalar's content has one key a form wraps its value in.
 
-`CallerInputJsonSchema` is pydantic's own generator with that one row read for the input position:
+`CallerInputJsonSchema` is the generator of every published schema (`PublishedJsonSchema`, which leaves out the fields
+marked `exclude=True`) with that one row read for the input position:
 every model that is a `YesNoContent`, the native's own class or the class of a concept that refines
 `YesNo`, loses its producer-only member, at every depth, a structure's `YesNo` field included,
 since a nested model is rendered through the same hook as its `$defs` entry. Nothing else changes,
@@ -19,20 +20,23 @@ inside the explicit `{concept, content}` envelope, which is the escape hatch for
 producer's measure on; the contract a form is built from simply does not ask for one.
 """
 
-from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
+from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import core_schema
 from typing_extensions import override
 
+from pipelex.core.concepts.published_shape import PublishedJsonSchema
 from pipelex.core.stuffs.yes_no_content import YES_NO_PRODUCER_ONLY_FIELD, YesNoContent
 
 
-class CallerInputJsonSchema(GenerateJsonSchema):
-    """Pydantic's JSON Schema generator, reading `YesNo` at the input position: the verdict alone."""
+class CallerInputJsonSchema(PublishedJsonSchema):
+    """The published JSON Schema generator, reading `YesNo` at the input position: the verdict alone."""
 
     @override
     def model_schema(self, schema: core_schema.ModelSchema) -> JsonSchemaValue:
         json_schema = super().model_schema(schema)
-        if issubclass(schema["cls"], YesNoContent):
+        model_class = schema["cls"]
+        # A class that marks the producer's measure `exclude=True` already states none of it.
+        if issubclass(model_class, YesNoContent) and not model_class.model_fields[YES_NO_PRODUCER_ONLY_FIELD].exclude:
             # Indexing rather than `.pop(key, None)`: a renamed member must fail the render loudly
             # (the contract builder turns a `KeyError` into its structured error), never leave the
             # producer's measure quietly on the caller's side.

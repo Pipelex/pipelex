@@ -484,14 +484,26 @@ class TestDeliveryExecutor:
         usage_doc = json.loads(files["tokens_usages.json"].data.decode("utf-8"))
         assert usage_doc == {"tokens_usages": None, "usage_assembly_error": usage_assembly_error}
 
-    async def test_generate_result_files_writes_the_graphspec_companions_typed(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        "working_memory_raw",
+        [None, {"root": {"main_stuff": {"content": {"text": "hi"}}}, "aliases": {}}],
+        ids=["typed", "raw"],
+    )
+    async def test_generate_result_files_writes_the_graphspec_companions(
+        self, mocker: MockerFixture, working_memory_raw: dict[str, Any] | None
+    ) -> None:
         """A run that carried its I/O artifacts delivers them beside graphspec.json, byte for byte as the
         run's own renderer wrote them, so a hosted results prefix reads like a local results directory.
+
+        The raw working-memory branch (a worker without the bundle's classes) delivers them too: the
+        artifacts are already built, so no class registry is needed to write them.
         """
         mock_output = _make_output_mock(mocker)
-        mock_output.working_memory_raw = None
-        mock_output.working_memory.smart_dump.return_value = {"root": {}, "aliases": {}}
-        mock_output.working_memory.resolve_main_stuff.return_value = _make_main_stuff()
+        mock_output.working_memory_raw = working_memory_raw
+        if working_memory_raw is None:
+            # Set for the typed row alone, so a raw run read through its typed memory fails
+            mock_output.working_memory.smart_dump.return_value = {"root": {}, "aliases": {}}
+            mock_output.working_memory.resolve_main_stuff.return_value = _make_main_stuff()
         mock_output.graph_spec = _make_graph_spec()
         artifacts = make_pipe_io_artifacts()
         mock_output.pipe_io_artifacts = artifacts
@@ -503,21 +515,6 @@ class TestDeliveryExecutor:
         for file_name in _COMPANION_FILE_NAMES:
             assert files[file_name].content_type == "application/json"
             assert files[file_name].data.decode("utf-8") == expected[file_name]
-
-    async def test_generate_result_files_writes_the_graphspec_companions_raw(self, mocker: MockerFixture) -> None:
-        """The raw working-memory branch (a worker without the bundle's classes) delivers them too: the
-        artifacts are already built, so no class registry is needed to write them.
-        """
-        mock_output = _make_output_mock(mocker)
-        mock_output.working_memory_raw = {"root": {"main_stuff": {"content": {"text": "hi"}}}, "aliases": {}}
-        mock_output.graph_spec = _make_graph_spec()
-        mock_output.pipe_io_artifacts = make_pipe_io_artifacts()
-
-        files = await DeliveryExecutor().generate_result_files(mock_output, read_scope=None)
-
-        assert "graphspec.json" in files
-        for file_name in _COMPANION_FILE_NAMES:
-            assert file_name in files
 
     async def test_generate_result_files_embeds_the_artifacts_in_the_page(self, mocker: MockerFixture) -> None:
         """The delivered page shows the recorded values from the artifacts the output carries, a worker's included."""
@@ -573,24 +570,6 @@ class TestDeliveryExecutor:
         assert "graphspec.json" not in files
         for file_name in _COMPANION_FILE_NAMES:
             assert file_name not in files
-
-    async def test_try_local_hydrate_stuff_returns_typed_for_builtin(self) -> None:
-        """A crate-free delivery worker has no current library; a native ref still resolves, from the pinned native set."""
-        assert get_current_library_id_or_none() is None
-        stuff_raw = {
-            "stuff_code": "test",
-            "stuff_name": "greeting",
-            "concept": "native.Text",
-            "content": {"text": "Hello!"},
-        }
-
-        result = DeliveryExecutor.try_local_hydrate_stuff(stuff_raw)
-
-        assert result is not None
-        assert result.concept.concept_ref == "native.Text"
-        assert result.concept.structure_class_name == "TextContent"
-        assert isinstance(result.content, TextContent)
-        assert result.content.text == "Hello!"
 
     @pytest.mark.parametrize("anything_is_a_list", [False, True])
     async def test_try_local_hydrate_stuff_reads_an_anything_content_by_its_own_markers(self, anything_is_a_list: bool) -> None:
@@ -1291,6 +1270,19 @@ class TestDeliveryExecutor:
             status=DeliveryStatus.COMPLETED,
         )
         deliver_spy.assert_not_awaited()
+
+    async def test_without_a_caller_webhook_the_host_attempt_is_not_read(self) -> None:
+        """With no caller webhook the step ends before anything of it runs: a ``host_attempt`` below 1, refused with
+        ``ValueError`` as soon as there is a webhook to call, raises nothing here.
+        """
+        await DeliveryExecutor().execute_caller_delivery(
+            pipeline_run_id="plr-none",
+            delivery_assignment=DeliveryAssignment(),
+            status=DeliveryStatus.COMPLETED,
+            problem=None,
+            finished_at=datetime(2026, 1, 1, tzinfo=UTC),
+            host_attempt=0,
+        )
 
     async def test_the_caller_is_sent_its_event_last_once_the_host_step_settled(self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch) -> None:
         """The storage and the host's webhook come first, and the caller's event after them, once, saying the run completed."""

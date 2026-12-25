@@ -14,7 +14,7 @@ info:
   license:
     name: Elastic License 2.0
     identifier: Elastic-2.0
-  version: 0.146.1
+  version: 0.147.0
 paths:
   /health:
     get:
@@ -319,6 +319,7 @@ paths:
                   - items:
                       type: string
                     type: array
+                    maxItems: 128
                   - type: 'null'
                   title: Mthds Contents
                   description: 'Being retired, and refused by a later release: send the method in `files`. The method''s `.mthds`
@@ -869,6 +870,7 @@ paths:
                   - items:
                       type: string
                     type: array
+                    maxItems: 128
                   - type: 'null'
                   title: Mthds Contents
                   description: 'Being retired, and refused by a later release: send the method in `files`. The method''s `.mthds`
@@ -8580,7 +8582,12 @@ components:
 
         `tokens_usages` carries flat `TokensUsageRecord`s — not the internal usage models with
 
-        their `job_metadata` plumbing and `unit_costs` rate table.'
+        their `job_metadata` plumbing and `unit_costs` rate table.
+
+
+        Its `*_error` fields, the notes on the parts the run could not build, are worded for the
+
+        reader: the operator reads the failure''s own message, a caller a sentence naming the part.'
     PipeParallelBlueprint:
       properties:
         source:
@@ -11586,7 +11593,7 @@ components:
           - items:
               type: string
             type: array
-            maxItems: 16
+            maxItems: 128
             minItems: 1
           - type: 'null'
           title: Mthds Contents

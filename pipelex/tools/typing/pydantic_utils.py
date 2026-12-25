@@ -633,8 +633,10 @@ class FieldVisibility(StrEnum):
 class ValueFormRenderable(Protocol):
     """A model whose fields are not what a reader renders: it gives the dict a rendering reads in their place.
 
-    A `Text`, `Html` or `JSON` content held in storage is the one case: its fields are a reference, while a rendering
-    reads its value, so it answers the dict its inline form holds, the stored value read in place of the reference.
+    A `Text`, `Html` or `JSON` content held in storage is one: its fields are a reference, while a rendering reads its
+    value, so it answers the dict its inline form holds, the stored value read in place of the reference. A `Composite`
+    is the other: its components are not declared fields, so it answers them by name. The dict holds the parts as the
+    model holds them, and the reader renders each in turn, so a part held in several places is still seen as one.
     """
 
     def rendered_value_form(self) -> dict[str, Any]: ...
@@ -676,17 +678,24 @@ def serialize_model(
     into a dictionary, omitting any fields marked with
     'json_schema_extra={ExtraFieldAttribute.IS_HIDDEN: True}'.
 
-    If 'obj' is not a BaseModel, return it as-is (useful for nested lists/dicts).
+    The models held in a list, a tuple or a dict are serialized too, at any depth, a tuple as a list.
+    Any other value that is not a BaseModel is returned as-is.
     """
-    # If it's not a Pydantic model, return it directly
+    if isinstance(obj, (list, tuple)):
+        obj_list = cast("list[Any] | tuple[Any, ...]", obj)
+        return [serialize_model(obj=item, field_visibility=field_visibility, is_stringify_enums=is_stringify_enums) for item in obj_list]
+    if isinstance(obj, dict):
+        obj_dict = cast("dict[str, Any]", obj)
+        return {
+            key: serialize_model(obj=value, field_visibility=field_visibility, is_stringify_enums=is_stringify_enums)
+            for key, value in obj_dict.items()
+        }
     if not isinstance(obj, BaseModel):
-        # Might be a primitive type, list, dict, etc.
-        # We only handle nesting if it's inside BaseModels
         return obj
 
     # A model that renders as another dict than its fields, such as a stored text, answers that dict.
     if isinstance(obj, ValueFormRenderable):
-        return obj.rendered_value_form()
+        return serialize_model(obj=obj.rendered_value_form(), field_visibility=field_visibility, is_stringify_enums=is_stringify_enums)
 
     # Identify which fields should be excluded
     fields_to_exclude: set[str] = set()
@@ -717,37 +726,13 @@ def serialize_model(
 
         value = getattr(obj, field_name)
 
-        # If the value is another BaseModel, recurse
-        if isinstance(value, BaseModel):
+        # If the value is another BaseModel, or a list, a tuple or a dict that may hold some, recurse
+        if isinstance(value, (BaseModel, list, tuple, dict)):
             data[field_name] = serialize_model(
                 obj=value,
                 field_visibility=field_visibility,
                 is_stringify_enums=is_stringify_enums,
             )
-
-        # If it's a list, we recurse for each item
-        elif isinstance(value, list):
-            value_list = cast("list[Any]", value)
-            data[field_name] = [
-                serialize_model(
-                    obj=item,
-                    field_visibility=field_visibility,
-                    is_stringify_enums=is_stringify_enums,
-                )
-                for item in value_list
-            ]
-
-        # If it's a dict, we can similarly recurse for any nested BaseModels inside the dict
-        elif isinstance(value, dict):
-            value_dict = cast("dict[str, Any]", value)
-            data[field_name] = {
-                key: serialize_model(
-                    obj=value,
-                    field_visibility=field_visibility,
-                    is_stringify_enums=is_stringify_enums,
-                )
-                for key, value in value_dict.items()
-            }
 
         elif is_stringify_enums and isinstance(value, StrEnum):
             if hasattr(value, "display_name"):

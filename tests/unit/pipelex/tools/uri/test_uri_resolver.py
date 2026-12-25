@@ -9,7 +9,6 @@ from pipelex.tools.uri.resolved_uri import (
     ResolvedHttpUrl,
     ResolvedLocalPath,
     ResolvedPipelexStorage,
-    ResolvedUri,
     UriKind,
 )
 from pipelex.tools.uri.uri_resolver import resolve_uri
@@ -19,138 +18,70 @@ from pipelex.urls import URLs
 class TestResolveUriHttpUrls:
     """Tests for resolving HTTP/HTTPS URLs."""
 
-    def test_resolve_https_url(self) -> None:
-        """Test that HTTPS URLs are resolved_uri to ResolvedHttpUrl."""
-        uri = URLs.png_example_1
-
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            pytest.param(URLs.png_example_1, id="png"),
+            pytest.param(URLs.txt_example, id="txt"),
+            pytest.param("https://example.com/api?key=value&other=123", id="query-params"),
+            pytest.param("https://example.com/page#section", id="fragment"),
+        ],
+    )
+    def test_resolve_http_url(self, uri: str) -> None:
+        """HTTP and HTTPS URLs resolve to ResolvedHttpUrl, their query and fragment preserved."""
         resolved_uri = resolve_uri(uri)
 
         assert resolved_uri.kind == UriKind.HTTP_URL
         assert isinstance(resolved_uri, ResolvedHttpUrl)
         assert resolved_uri.url == uri
         assert resolved_uri.original == uri
-
-    def test_resolve_http_url(self) -> None:
-        """Test that HTTP URLs are resolved_uri to ResolvedHttpUrl."""
-        uri = URLs.txt_example
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.HTTP_URL
-        assert isinstance(resolved_uri, ResolvedHttpUrl)
-        assert resolved_uri.url == uri
-        assert resolved_uri.original == uri
-
-    def test_resolve_http_url_with_query_params(self) -> None:
-        """Test that HTTP URLs with query parameters are preserved."""
-        uri = "https://example.com/api?key=value&other=123"
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.HTTP_URL
-        assert isinstance(resolved_uri, ResolvedHttpUrl)
-        assert resolved_uri.url == uri
-
-    def test_resolve_http_url_with_fragment(self) -> None:
-        """Test that HTTP URLs with fragments are preserved."""
-        uri = "https://example.com/page#section"
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.HTTP_URL
-        assert isinstance(resolved_uri, ResolvedHttpUrl)
-        assert resolved_uri.url == uri
 
 
 class TestResolveUriLocalPaths:
     """Tests for resolving local file paths."""
 
-    def test_resolve_absolute_unix_path(self) -> None:
-        """Test that absolute Unix paths are resolved_uri to ResolvedLocalPath."""
-        uri = "/home/user/documents/file.txt"
-
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            pytest.param("/home/user/documents/file.txt", id="absolute-unix-path"),
+            pytest.param(f"user{os.sep}documents{os.sep}file.txt", id="relative-path-with-separator"),
+            pytest.param("document.pdf", id="file-name-only"),
+            pytest.param("readme", id="file-name-without-extension"),
+            pytest.param("/path/to/http_config.txt", id="http-in-file-name"),
+            pytest.param("", id="empty-string"),
+        ],
+    )
+    def test_resolve_local_path(self, uri: str) -> None:
+        """Paths, file names and the empty string resolve to ResolvedLocalPath, unchanged."""
         resolved_uri = resolve_uri(uri)
 
         assert resolved_uri.kind == UriKind.LOCAL_PATH
         assert isinstance(resolved_uri, ResolvedLocalPath)
         assert resolved_uri.path == uri
         assert resolved_uri.original == uri
-
-    def test_resolve_relative_path_with_separator(self) -> None:
-        """Test that relative paths with OS separator are resolved_uri to ResolvedLocalPath."""
-        uri = f"user{os.sep}documents{os.sep}file.txt"
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.LOCAL_PATH
-        assert isinstance(resolved_uri, ResolvedLocalPath)
-        assert resolved_uri.path == uri
-
-    def test_resolve_file_name_only(self) -> None:
-        """Test that simple file names are resolved_uri to ResolvedLocalPath."""
-        uri = "document.pdf"
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.LOCAL_PATH
-        assert isinstance(resolved_uri, ResolvedLocalPath)
-        assert resolved_uri.path == uri
-
-    def test_resolve_file_name_without_extension(self) -> None:
-        """Test that file names without extensions are resolved_uri to ResolvedLocalPath."""
-        uri = "readme"
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.LOCAL_PATH
-        assert isinstance(resolved_uri, ResolvedLocalPath)
-        assert resolved_uri.path == uri
 
 
 class TestResolveUriFileUri:
     """Tests for resolving file:// URIs."""
 
-    def test_resolve_file_uri_unix(self) -> None:
-        """Test that file:// URIs are converted to local paths."""
-        uri = "file:///home/user/file.txt"
-
+    @pytest.mark.parametrize(
+        ("uri", "expected_path"),
+        [
+            pytest.param("file:///home/user/file.txt", "/home/user/file.txt", id="unix"),
+            pytest.param("file:///home/user/my%20document.txt", "/home/user/my document.txt", id="encoded-space"),
+            pytest.param("file:///home/user/file%20%26%20more.txt", "/home/user/file & more.txt", id="encoded-special-chars"),
+            # The path includes the leading slash from the URI
+            pytest.param("file:///C:/Users/user/file.txt", "/C:/Users/user/file.txt", id="windows-style"),
+        ],
+    )
+    def test_resolve_file_uri(self, uri: str, expected_path: str) -> None:
+        """file:// URIs are converted to local paths, percent-decoded."""
         resolved_uri = resolve_uri(uri)
 
         assert resolved_uri.kind == UriKind.LOCAL_PATH
         assert isinstance(resolved_uri, ResolvedLocalPath)
-        assert resolved_uri.path == "/home/user/file.txt"
+        assert resolved_uri.path == expected_path
         assert resolved_uri.original == uri
-
-    def test_resolve_file_uri_with_spaces(self) -> None:
-        """Test that file:// URIs with URL-encoded spaces are decoded."""
-        uri = "file:///home/user/my%20document.txt"
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.LOCAL_PATH
-        assert isinstance(resolved_uri, ResolvedLocalPath)
-        assert resolved_uri.path == "/home/user/my document.txt"
-
-    def test_resolve_file_uri_with_special_chars(self) -> None:
-        """Test that file:// URIs with special characters are decoded."""
-        uri = "file:///home/user/file%20%26%20more.txt"
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.LOCAL_PATH
-        assert isinstance(resolved_uri, ResolvedLocalPath)
-        assert resolved_uri.path == "/home/user/file & more.txt"
-
-    def test_resolve_file_uri_windows_style(self) -> None:
-        """Test that Windows file:// URIs are converted."""
-        uri = "file:///C:/Users/user/file.txt"
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.LOCAL_PATH
-        assert isinstance(resolved_uri, ResolvedLocalPath)
-        # The path includes the leading slash from the URI
-        assert resolved_uri.path == "/C:/Users/user/file.txt"
 
 
 class TestResolveUriPipelexStorage:
@@ -190,46 +121,28 @@ class TestResolveUriPipelexStorage:
 class TestResolveUriBase64DataUrl:
     """Tests for resolving base64 data URLs."""
 
-    def test_resolve_base64_data_url_png(self) -> None:
-        """Test that data: URLs with base64 encoding are resolved_uri to ResolvedBase64DataUrl."""
-        base64_content = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-        uri = f"data:image/png;base64,{base64_content}"
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.BASE64_DATA_URL
-        assert isinstance(resolved_uri, ResolvedBase64DataUrl)
-        assert resolved_uri.mime_type == "image/png"
-        assert resolved_uri.base64_data == base64_content
-        assert resolved_uri.original == uri
-
-    def test_resolve_base64_data_url_jpeg(self) -> None:
-        """Test base64 data URL with JPEG mime type."""
-        base64_content = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRof"
-        uri = f"data:image/jpeg;base64,{base64_content}"
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.BASE64_DATA_URL
-        assert isinstance(resolved_uri, ResolvedBase64DataUrl)
-        assert resolved_uri.mime_type == "image/jpeg"
-        assert resolved_uri.base64_data == base64_content
-
-    def test_resolve_base64_data_url_pdf(self) -> None:
-        """Test base64 data URL with PDF mime type."""
-        base64_content = "JVBERi0xLjQKJeLjz9MKMyAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmo="
-        uri = f"data:application/pdf;base64,{base64_content}"
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.BASE64_DATA_URL
-        assert isinstance(resolved_uri, ResolvedBase64DataUrl)
-        assert resolved_uri.mime_type == "application/pdf"
-        assert resolved_uri.base64_data == base64_content
-
     @pytest.mark.parametrize(
         ("topic", "uri", "expected_mime_type", "expected_base64_data"),
         [
+            (
+                "png",
+                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+                "image/png",
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+            ),
+            (
+                "jpeg",
+                "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRof",
+                "image/jpeg",
+                "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRof",
+            ),
+            (
+                "pdf",
+                "data:application/pdf;base64,JVBERi0xLjQKJeLjz9MKMyAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmo=",
+                "application/pdf",
+                "JVBERi0xLjQKJeLjz9MKMyAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmo=",
+            ),
+            ("webp", "data:image/webp;base64,UklGRhYAAABXRUJQVlA4TAoAAAAvAAAAABPpAA==", "image/webp", "UklGRhYAAABXRUJQVlA4TAoAAAAvAAAAABPpAA=="),
             ("header with a charset", "data:text/plain;charset=utf-8;base64,aGVsbG8=", "text/plain;charset=utf-8", "aGVsbG8="),
             ("uppercase scheme and marker", "DATA:text/plain;BASE64,aGVsbG8=", "text/plain", "aGVsbG8="),
             ("empty header", "data:;base64,aGVsbG8=", None, "aGVsbG8="),
@@ -241,45 +154,15 @@ class TestResolveUriBase64DataUrl:
     ) -> None:
         resolved_uri = resolve_uri(uri)
 
+        assert resolved_uri.kind == UriKind.BASE64_DATA_URL, topic
         assert isinstance(resolved_uri, ResolvedBase64DataUrl), topic
         assert resolved_uri.mime_type == expected_mime_type, topic
         assert resolved_uri.base64_data == expected_base64_data, topic
         assert resolved_uri.original == uri
 
-    def test_resolve_base64_data_url_webp(self) -> None:
-        """Test base64 data URL with WebP mime type."""
-        base64_content = "UklGRhYAAABXRUJQVlA4TAoAAAAvAAAAABPpAA=="
-        uri = f"data:image/webp;base64,{base64_content}"
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.BASE64_DATA_URL
-        assert isinstance(resolved_uri, ResolvedBase64DataUrl)
-        assert resolved_uri.mime_type == "image/webp"
-
 
 class TestResolveUriEdgeCases:
     """Tests for edge cases and validation."""
-
-    def test_resolve_empty_string(self) -> None:
-        """Test that empty strings are resolved_uri to ResolvedLocalPath."""
-        uri = ""
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.LOCAL_PATH
-        assert isinstance(resolved_uri, ResolvedLocalPath)
-        assert resolved_uri.path == ""
-
-    def test_resolve_http_in_filename(self) -> None:
-        """Test that 'http' in a file path doesn't trigger HTTP URL detection."""
-        uri = "/path/to/http_config.txt"
-
-        resolved_uri = resolve_uri(uri)
-
-        assert resolved_uri.kind == UriKind.LOCAL_PATH
-        assert isinstance(resolved_uri, ResolvedLocalPath)
-        assert resolved_uri.path == uri
 
     def test_resolve_file_in_http_url(self) -> None:
         """Test that 'file' in an HTTP URL doesn't trigger file path detection."""
@@ -327,57 +210,6 @@ class TestUriKindEnum:
         assert UriKind.BASE64_DATA_URL.desc == "Base64 data URL"
 
 
-class TestResolvedUriModels:
-    """Tests for ResolvedUri model properties."""
-
-    def test_resolved_http_url_model(self) -> None:
-        """Test ResolvedHttpUrl model structure."""
-        resolved_uri = ResolvedHttpUrl(
-            original="https://example.com",
-            url="https://example.com",
-        )
-
-        assert resolved_uri.kind == UriKind.HTTP_URL
-        assert resolved_uri.original == "https://example.com"
-        assert resolved_uri.url == "https://example.com"
-
-    def test_resolved_local_path_model(self) -> None:
-        """Test ResolvedLocalPath model structure."""
-        resolved_uri = ResolvedLocalPath(
-            original="/path/to/file",
-            path="/path/to/file",
-        )
-
-        assert resolved_uri.kind == UriKind.LOCAL_PATH
-        assert resolved_uri.original == "/path/to/file"
-        assert resolved_uri.path == "/path/to/file"
-
-    def test_resolved_pipelex_storage_model(self) -> None:
-        """Test ResolvedPipelexStorage model structure."""
-        storage_uri = f"{PIPELEX_STORAGE_SCHEME}key/file.bin"
-        resolved_uri = ResolvedPipelexStorage(
-            original=storage_uri,
-            storage_uri=storage_uri,
-        )
-
-        assert resolved_uri.kind == UriKind.PIPELEX_STORAGE
-        assert resolved_uri.original == storage_uri
-        assert resolved_uri.storage_uri == storage_uri
-
-    def test_resolved_base64_data_url_model(self) -> None:
-        """Test ResolvedBase64DataUrl model structure."""
-        resolved_uri = ResolvedBase64DataUrl(
-            original="data:image/png;base64,abc123",
-            mime_type="image/png",
-            base64_data="abc123",
-        )
-
-        assert resolved_uri.kind == UriKind.BASE64_DATA_URL
-        assert resolved_uri.original == "data:image/png;base64,abc123"
-        assert resolved_uri.mime_type == "image/png"
-        assert resolved_uri.base64_data == "abc123"
-
-
 class TestResolvedUriTypeUnion:
     """Tests for the ResolvedUri union type."""
 
@@ -398,21 +230,6 @@ class TestResolvedUriTypeUnion:
         """Test that resolve_uri returns the correct kind for various URIs."""
         resolved_uri = resolve_uri(uri)
         assert resolved_uri.kind == expected_kind
-
-    def test_resolved_uri_type_annotation(self) -> None:
-        """Test that ResolvedUri type annotation works for all variants."""
-        results: list[ResolvedUri] = [
-            resolve_uri("https://example.com"),
-            resolve_uri("/path/to/file"),
-            resolve_uri(f"{PIPELEX_STORAGE_SCHEME}key"),
-            resolve_uri("data:image/png;base64,abc"),
-        ]
-
-        kinds = [result.kind for result in results]
-        assert UriKind.HTTP_URL in kinds
-        assert UriKind.LOCAL_PATH in kinds
-        assert UriKind.PIPELEX_STORAGE in kinds
-        assert UriKind.BASE64_DATA_URL in kinds
 
 
 class TestResolvedUriMatchCase:

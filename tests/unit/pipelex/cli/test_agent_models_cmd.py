@@ -234,6 +234,20 @@ class TestAgentModelsCmd:
         assert len(parsed["waterfalls"]["img_gen"]) == 0
         assert len(parsed["waterfalls"]["extract"]) == 0
 
+    def test_type_and_backend_combined(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
+        """--type llm --backend openai should combine both filters."""
+        _setup_mocks(mocker)
+
+        agent_models_cmd(model_type=[ModelCategory.LLM], backend="openai", output_format=CliOutputFormat.JSON)
+
+        parsed = json.loads(capsys.readouterr().out)
+        assert "llm" in parsed["presets"]
+        assert "img_gen" not in parsed["presets"]
+        assert "extract" not in parsed["presets"]
+        llm_preset_names = [preset["name"] for preset in parsed["presets"]["llm"]]
+        assert "fast" in llm_preset_names
+        assert "smart" not in llm_preset_names
+
     def test_backend_nonexistent(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
         """--backend nonexistent should produce empty presets/aliases/waterfalls."""
         _setup_mocks(mocker)

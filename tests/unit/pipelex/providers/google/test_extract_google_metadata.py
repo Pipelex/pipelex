@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import httpx
 import httpx2
+import pytest
 from google.genai import errors as genai_errors
 
 from pipelex.cogt.inference.error_classification import extract_google_metadata
@@ -150,12 +151,17 @@ class TestExtractGoogleMetadata:
         assert metadata.request_id == "req_auth_xyz"
         assert metadata.provider_error_code == "UNAUTHENTICATED"
 
-    def test_httpx_read_error_marked_as_network_error(self) -> None:
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            pytest.param(httpx.ReadError("connection reset"), id="read_error"),
+            pytest.param(httpx.RemoteProtocolError("server disconnected"), id="remote_protocol_error"),
+        ],
+    )
+    def test_a_transport_error_is_marked_as_network_error(self, exc: Exception) -> None:
         """httpx.TransportError subclasses like ``ReadError`` should classify as network errors even though
         the class name does not contain ``timeout`` / ``connect`` / ``transport``.
         """
-        exc = httpx.ReadError("connection reset")
-
         metadata = extract_google_metadata(exc)
 
         assert metadata.status_code is None
@@ -169,12 +175,4 @@ class TestExtractGoogleMetadata:
 
         assert metadata.status_code is None
         assert metadata.sdk_exception_type == "TransportError"
-        assert metadata.is_network_error is True
-
-    def test_httpx_remote_protocol_error_marked_as_network_error(self) -> None:
-        exc = httpx.RemoteProtocolError("server disconnected")
-
-        metadata = extract_google_metadata(exc)
-
-        assert metadata.status_code is None
         assert metadata.is_network_error is True

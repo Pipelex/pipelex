@@ -70,7 +70,7 @@ pretty_print_mode = "rich"
 
 - Controls the panels that `pretty_print(...)` renders, such as the "Output of pipe" panel shown after every operator pipe
 - `"rich"`: Rich tables and panels on the console print target. It needs Rich, which the `cli` extra (`pipelex[cli]`) declares, and a boot that selects it without Rich installed stops, naming the extra and the two modes below; as with the `console` sink, the core dependencies install Rich anyway, so that refusal does not fire on an ordinary install
-- `"poor"`: plain text in a drawn frame on stderr, with no Rich panel and no Rich import; a pipe's output prints as its plain rendering
+- `"poor"`: plain text in a drawn frame on stderr, with no Rich panel and no Rich import; a pipe's output prints as its plain rendering, and one that holds a stored text not loaded yet as its JSON, with that text's reference
 - `"silent"`: nothing is printed and no renderable is built, for a host with no console or one that must not spend time rendering on the thread that runs pipes
 - Default: `"rich"`. The agent CLI forces `"silent"`, and a server sets `"poor"` or `"silent"` beside `sink = "json"` in its own configuration, since nothing at boot sets either for it
 - Boot applies the key, replacing any `PrettyPrinter.mode` assigned in code before it, and teardown returns the printer to the mode the process held before that boot

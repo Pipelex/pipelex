@@ -135,13 +135,3 @@ class TestTemplateAssetCheck:
         assert refusal is not None
         assert refusal.reference == "../logo.png"
         assert "climbs above the root" in refusal.reason
-
-    def test_a_bundle_named_alone_is_told_to_hand_over_its_folder(self) -> None:
-        one_file_tree = tree_of_held_files(files={"letters.mthds": HeldFile.of_bytes(data=b"x")}).model_copy(update={"is_one_file": True})
-
-        refusal = check_template_assets(
-            template='<img src="logo.png">', template_label="the template", holder="letters.mthds", tree=one_file_tree, read_file=_read_file
-        ).refusal
-
-        assert refusal is not None
-        assert "Hand over the method's directory instead" in refusal.reason

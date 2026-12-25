@@ -45,7 +45,7 @@ from pipelex.pipe_controllers.absence_taint import (
     scan_taint_triggers,
 )
 from pipelex.pipe_controllers.batch.batch_contract import listed_item_refusal
-from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, is_independent_of_walk
+from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, memo_for_walk
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.sub_pipe import SubPipe
 from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
@@ -79,7 +79,7 @@ class PipeParallel(PipeController):
         library_state = current_library_state()
         memo = self._walk_memo
         if not memo.is_valid_for(owner=self, library_state=library_state):
-            memo = ControllerWalkMemo(owner=self, library_state=library_state)
+            memo = ControllerWalkMemo.make_for(owner=self, library_state=library_state)
             self._walk_memo = memo
         return memo
 
@@ -116,11 +116,11 @@ class PipeParallel(PipeController):
             visited_pipes = set()
         if self.visit_key in visited_pipes:
             return {}
-        memo = self._current_walk_memo()
-        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
-        if is_kept and memo.memory_writes is not None:
+        memo = memo_for_walk(pipe=self, memo=self._current_walk_memo(), visited_pipes=visited_pipes)
+        if memo.memory_writes is not None:
             return dict(memo.memory_writes)
-        branch_taints = self.analyze_branch_taint(visited_pipes=visited_pipes | {self.visit_key}).branch_taints
+        memo.count_steps(nb_steps=len(self.parallel_sub_pipes))
+        branch_taints = self._analyze_branch_taint(visited_pipes={*memo.stopping_keys, self.visit_key}, memo=memo).branch_taints
         branch_writes: dict[str, MemoryWrite] = {}
         for branch in self.parallel_sub_pipes:
             if not branch.output_name:
@@ -130,8 +130,7 @@ class PipeParallel(PipeController):
                 stuff_spec=branch.result_spec(step_pipe=branch_pipe) if branch_pipe is not None else None,
                 absence=branch_taints.get(branch.output_name),
             )
-        if is_kept:
-            memo.memory_writes = branch_writes
+        memo.memory_writes = branch_writes
         return dict(branch_writes)
 
     @override
@@ -145,13 +144,12 @@ class PipeParallel(PipeController):
 
         # Built once per state of the current libraries, so a branch pipe that several controllers reach is walked once
         # rather than once per path leading to it.
-        memo = self._current_walk_memo()
-        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
-        if is_kept and memo.needed_inputs is not None:
+        memo = memo_for_walk(pipe=self, memo=self._current_walk_memo(), visited_pipes=visited_pipes)
+        if memo.needed_inputs is not None:
             return copy_of_needed_inputs(needed_inputs=memo.needed_inputs)
 
         # Add this pipe to visited set for recursive calls
-        visited_pipes_with_current = visited_pipes | {self.visit_key}
+        visited_pipes_with_current = {*memo.stopping_keys, self.visit_key}
 
         needed_inputs = InputStuffSpecsFactory.make_empty()
 
@@ -159,6 +157,7 @@ class PipeParallel(PipeController):
             pipe = get_required_pipe(pipe_code=sub_pipe.pipe_code, referring_pipe_code=self.code)
             # Use the centralized recursion detection
             pipe_needed_inputs = pipe.needed_inputs(visited_pipes=visited_pipes_with_current)
+            memo.count_steps(nb_steps=1 + len(pipe_needed_inputs.root))
             if sub_pipe.batch_params:
                 try:
                     stuff_spec = pipe_needed_inputs.get_required_stuff_spec(variable_name=sub_pipe.batch_params.input_item_stuff_name)
@@ -184,8 +183,7 @@ class PipeParallel(PipeController):
                     needed_inputs.add_stuff_spec(
                         variable_name=input_name, concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, presence=stuff_spec.presence
                     )
-        if is_kept:
-            memo.needed_inputs = copy_of_needed_inputs(needed_inputs=needed_inputs)
+        memo.needed_inputs = copy_of_needed_inputs(needed_inputs=needed_inputs)
         return needed_inputs
 
     @override
@@ -330,7 +328,13 @@ class PipeParallel(PipeController):
                     variable_names=[result_name],
                 ).with_params(input=result_name, site=MethodOptionalUnhandledSite.PARALLEL_BRANCH)
 
-    def analyze_branch_taint(self, *, visited_pipes: set[str] | None = None) -> ParallelTaintAnalysis:
+    @override
+    def walk_for_runs(self) -> None:
+        """A run also reads the absence-taint walk of the branches, which the validation makes only for a structured output."""
+        super().walk_for_runs()
+        self.analyze_branch_taint()
+
+    def analyze_branch_taint(self) -> ParallelTaintAnalysis:
         """Static taint over the branches (D6): which branch results are maybe-absent.
 
         Within the parallel's frame, the maybe-absent slots are exactly its own `?`-declared
@@ -340,10 +344,16 @@ class PipeParallel(PipeController):
         parallel), when its pipe declares an optional output, or when it asks one value of a
         controller that may give none (`asked_single_output_taint`); a plural branch result is
         never maybe-absent (D4: compaction / empty list).
+        """
+        return self._analyze_branch_taint(visited_pipes=None, memo=None)
+
+    def _analyze_branch_taint(self, *, visited_pipes: set[str] | None, memo: ControllerWalkMemo | None) -> ParallelTaintAnalysis:
+        """The taint walk of the branches (`analyze_branch_taint`).
 
         Args:
             visited_pipes: The recursion guard of the walk this one runs inside, `memory_writes`'s, handed to each branch's
                 needed inputs and to the pipe it asks for one value; `None` for a walk of its own.
+            memo: The memo `memory_writes` derives the walk for, which counts what it reads; `None` for a walk of its own.
         """
         input_taints = optional_input_taints(pipe=self)
         branch_taints: dict[str, SlotTaint] = {}
@@ -353,7 +363,7 @@ class PipeParallel(PipeController):
             branch_pipe = get_optional_pipe(pipe_code=sub_pipe.pipe_code)
             if branch_pipe is None:
                 continue
-            trigger_scan = scan_taint_triggers(branch_pipe, slot_taints=input_taints, visited_pipes=visited_pipes)
+            trigger_scan = scan_taint_triggers(branch_pipe, slot_taints=input_taints, visited_pipes=visited_pipes, memo=memo)
             for asserting_name in trigger_scan.asserting_force_names:
                 force_consumptions.append(
                     ForceConsumptionInfo(
@@ -405,6 +415,7 @@ class PipeParallel(PipeController):
                     slot_taints=input_taints,
                     output_slot_name=sub_pipe.output_name,
                     visited_pipes=visited_pipes or {self.visit_key},
+                    memo=memo,
                 )
                 if asked_taint is not None:
                     branch_taints[sub_pipe.output_name] = asked_taint

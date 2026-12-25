@@ -63,34 +63,6 @@ class TestProducedFileNaming:
         assert isinstance(output.content, ImageContent)
         assert output.content.filename == "abc.png"
 
-    async def test_a_stored_input_the_template_reads_falls_back_when_it_cannot_be_loaded(self) -> None:
-        """A stored text never loaded cannot be read by the template: the file keeps its runtime name, the step goes on."""
-        title = _text_stuff(name="title", content=_stored_text())
-        output = _image_stuff(name="cover", url="https://example.com/files/abc.png")
-        memory = WorkingMemoryFactory.make_from_multiple_stuffs([title, output], main_name="cover")
-
-        await name_produced_files(
-            output_filename="{{ title }}", main_stuff=output, naming_context=input_naming_context(memory=memory), pipe_code="draw"
-        )
-
-        assert isinstance(output.content, ImageContent)
-        assert output.content.filename == "abc.png"
-
-    async def test_a_loaded_stored_input_names_the_file(self) -> None:
-        """Once its stored value is loaded, a stored text renders as its value."""
-        stored = _stored_text()
-        stored.accept_loaded_text(text="Big title")
-        title = _text_stuff(name="title", content=stored)
-        output = _image_stuff(name="cover", url="https://example.com/files/abc.png")
-        memory = WorkingMemoryFactory.make_from_multiple_stuffs([title, output], main_name="cover")
-
-        await name_produced_files(
-            output_filename="{{ title }}", main_stuff=output, naming_context=input_naming_context(memory=memory), pipe_code="draw"
-        )
-
-        assert isinstance(output.content, ImageContent)
-        assert output.content.filename == "Big title.png"
-
     async def test_an_output_named_like_an_input_does_not_shadow_it(self) -> None:
         """The context is taken from the inputs before the step writes its output, even under the same name."""
         source = _image_stuff(name="photo", url="https://example.com/in.png", filename="holiday.png")

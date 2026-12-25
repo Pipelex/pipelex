@@ -73,6 +73,14 @@ class TestValidateInputFormView:
         assert response.status_code == 200, response.text
         assert "input_form" in response.json()
 
+    def test_invalid_arm_without_views_has_no_input_form(self):
+        client = _build_client()
+        response = client.post("/v1/validate", json={"mthds_contents": [INVALID_MAIN_PIPE_MTHDS]})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["is_valid"] is False
+        assert "input_form" not in body
+
     def test_invalid_arm_never_carries_input_form_even_when_requested(self):
         # The descriptor derives from a crate that does not exist when load/parse/wiring failed, so
         # it follows `bundle_blueprint` / `pipe_io_contracts` / `graph_spec` into absence here.

@@ -271,11 +271,17 @@ class Library(BaseModel):
         # refused now, naming it, before any pipe is judged against the pipes it calls.
         check_pipe_loops_have_exits(pipes=self.pipe_library.root.values(), resolve_pipe=self.pipe_library.get_optional_pipe)
 
+        validated_controllers: list[PipeController] = []
         for pipe in self._pipes_in_validation_order():
-            # Skip full validation for pipe controllers with unresolved cross-package dependencies
-            if isinstance(pipe, PipeController) and self._has_unresolved_cross_package_deps(pipe):
-                continue
+            if isinstance(pipe, PipeController):
+                # Skip full validation for pipe controllers with unresolved cross-package dependencies
+                if self._has_unresolved_cross_package_deps(pipe):
+                    continue
+                validated_controllers.append(pipe)
             pipe.validate_with_libraries()
+        # Once every pipe is judged, so that a refusal always comes from the pipe at fault.
+        for controller in validated_controllers:
+            controller.walk_for_runs()
 
     def _pipes_in_validation_order(self) -> "list[PipeAbstract]":
         """The pipes in the order they were declared, except that each PipeBatch and PipeCondition comes first, after the pipes

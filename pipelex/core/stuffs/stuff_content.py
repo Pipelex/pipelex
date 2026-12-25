@@ -4,6 +4,8 @@ from kajson import kajson
 from mthds.protocol.stuff import StuffContentAbstract
 from typing_extensions import override
 
+from pipelex.core.stuffs.exceptions import StoredValueNotLoadedError
+from pipelex.tools.markdown.markdown_parser import sharing_markdown_allowance
 from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode, PrettyRenderable, pretty_print, require_rich_for_rendering
 from pipelex.tools.templating.text_format import TextFormat
 from pipelex.tools.typing.pydantic_utils import CustomBaseModel
@@ -144,8 +146,16 @@ class StuffContent(PrettyRenderable, CustomBaseModel, StuffContentAbstract):
             case PrettyPrintMode.SILENT:
                 return
             case PrettyPrintMode.POOR:
-                pretty_print(self.rendered_plain(), title=title)
+                # A step's output prints before anything loads its stored values, which the plain rendering refuses to read:
+                # such an output prints as its JSON, each stored value as its reference, as the pretty view shows it.
+                try:
+                    plain = self.rendered_plain()
+                except StoredValueNotLoadedError:
+                    plain = self.model_dump_json(indent=4, serialize_as_any=True)
+                pretty_print(plain, title=title)
             case PrettyPrintMode.RICH:
-                pretty = self.rendered_pretty()
+                # The texts of one content are formatted as Markdown under one allowance, those past it shown as written.
+                with sharing_markdown_allowance():
+                    pretty = self.rendered_pretty()
                 width = PrettyPrinter.pretty_width()
                 pretty_print(pretty, title=title, width=width)

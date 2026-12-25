@@ -16,7 +16,9 @@ so a plugin's engine can use it without loading ReportLab.
 
 import datetime
 
+from pipelex.cogt.doc_gen.exceptions import MarkdownFormattingBudgetError
 from pipelex.cogt.doc_gen.layout_tree import LayoutScalar
+from pipelex.tools.markdown.exceptions import MarkdownTooLargeError
 from pipelex.tools.markdown.markdown_parser import render_markdown_as_html
 
 
@@ -75,7 +77,15 @@ def markdown_as_html(*, markdown: str) -> str:
     image becomes an `<img>`: an engine that formats Markdown itself keeps only `http`, `https` and `mailto` links and
     prints an image's alt text instead (`formatted_markdown.py`).
 
-    A conversion is charged to the budget of the template render running at the time, so one an engine makes from
-    its own code, outside any template render, is charged to none: the engine bounds what it converts and prints.
+    A conversion is charged to the budget of the template render running at the time. One an engine makes from its own
+    code, outside any template render, spends from the allowance of the print, which every Markdown block of the document
+    shares (`[runtime.doc_gen_limits] max_markdown_characters`), and which counts the HTML as well as the source.
+
+    Raises:
+        RenderBudgetExceededError: inside a template render, the conversion would overdraw the render's budget.
+        MarkdownFormattingBudgetError: outside any render, the conversion would pass the print's allowance.
     """
-    return render_markdown_as_html(markdown)
+    try:
+        return render_markdown_as_html(markdown)
+    except MarkdownTooLargeError as exc:
+        raise MarkdownFormattingBudgetError(exc.message).with_params(limit=exc.limit) from exc

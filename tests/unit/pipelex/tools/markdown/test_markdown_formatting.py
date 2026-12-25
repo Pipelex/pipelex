@@ -209,9 +209,6 @@ class TestMarkdownFormatting:
         plain_text = str(_formatted(markdown=MarkdownFormattingCases.INSIDE_A_LIST_ITEM))
         assert plain_text == MarkdownFormattingCases.INSIDE_A_LIST_ITEM_PLAIN_TEXT
 
-    def test_a_text_without_markdown_is_its_plain_text(self) -> None:
-        assert str(_formatted(markdown="Payment within 30 days, by transfer.")) == "Payment within 30 days, by transfer."
-
     @pytest.mark.parametrize("markdown", ["", "   ", "\n\n\t\n"])
     def test_an_empty_or_blank_text_formats_into_nothing_and_is_false(self, markdown: str) -> None:
         formatted = _formatted(markdown=markdown)

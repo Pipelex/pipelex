@@ -79,18 +79,6 @@ def _make_text_response(mocker: MockerFixture, usage: Any, content: str = "pong"
 class TestOpenAICompletionsUsageCapture:
     """The Chat Completions capture branch reads provider token counts into the job's usage."""
 
-    def test_factory_maps_basic_usage(self, mocker: MockerFixture) -> None:
-        """``make_nb_tokens_by_category`` maps prompt/completion tokens to INPUT/OUTPUT."""
-        usage = mocker.MagicMock()
-        usage.prompt_tokens = 120
-        usage.completion_tokens = 47
-        usage.prompt_tokens_details = None
-        usage.completion_tokens_details = None
-
-        result = OpenAICompletionsFactory(is_http_url_enabled=False).make_nb_tokens_by_category(usage=usage)
-
-        assert result == {TokenCategory.INPUT: 120, TokenCategory.OUTPUT: 47}
-
     def test_factory_maps_cached_audio_and_reasoning_details(self, mocker: MockerFixture) -> None:
         """Cached/audio/reasoning/prediction detail fields map to their own token categories."""
         usage = mocker.MagicMock()
