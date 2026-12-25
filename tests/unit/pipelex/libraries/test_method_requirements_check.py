@@ -10,8 +10,10 @@ from mthds.protocol.problem.registry import CoreCode, ProblemDomain
 from pytest_mock import MockerFixture
 
 from pipelex.base_exceptions import PipelexError, ValidationErrorCategory
+from pipelex.core.method_trees.requirements_file import MAX_REQUIREMENTS_FILE_BYTES
 from pipelex.errors.problem import ProblemView
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
+from pipelex.libraries import method_requirements
 from pipelex.libraries.exceptions import (
     HostLibraryRequirementsError,
     HostLibraryTreeError,
@@ -111,6 +113,22 @@ class TestMethodRequirementsCheck:
 
         with pytest.raises(MethodRequirementsFileError, match="not UTF-8 text"):
             ensure_method_requirements_met(trees=[list_method_tree(tmp_path)], names_host_paths=True)
+
+    def test_a_file_past_the_size_limit_is_refused_before_it_is_read_as_requirements(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        """A file of exactly the limit is read; one byte more is refused unparsed, naming its size and the limit."""
+        parse = mocker.spy(method_requirements, "parse_requirements_text")
+        at_limit = "# note\n".ljust(MAX_REQUIREMENTS_FILE_BYTES, "\n")
+        ensure_method_requirements_met(trees=[list_method_tree(_method(directory=tmp_path / "at", requirements=at_limit))], names_host_paths=True)
+        assert parse.call_count == 1
+
+        past_limit = _method(directory=tmp_path / "past", requirements=f"{at_limit}\n")
+        with pytest.raises(MethodRequirementsFileError) as exc_info:
+            ensure_method_requirements_met(trees=[list_method_tree(past_limit)], names_host_paths=True)
+
+        assert parse.call_count == 1
+        assert f"of {MAX_REQUIREMENTS_FILE_BYTES + 1} bytes, past the {MAX_REQUIREMENTS_FILE_BYTES} bytes the file may hold" in exc_info.value.message
+        assert [item.source for item in exc_info.value.blueprint_validation_errors] == ["requirements.txt"]
+        assert exc_info.value.to_problem(view=ProblemView.CALLER).code == CoreCode.METHOD_PACKAGE_INVALID
 
     def test_comments_alone_need_no_environment(self, mocker: MockerFixture, tmp_path: Path) -> None:
         resolve = mocker.patch(f"{_MODULE}.resolve_pipe_func_package_environment")

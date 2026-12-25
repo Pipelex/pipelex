@@ -110,7 +110,9 @@ _SECRET_VALUE = r"[A-Za-z0-9._\-~+/=%]{8,}"
 # and one holding a double quote is read to its closing quote. The crumbs and flag attributes after the
 # first are taken with it, so the whole header goes and not only its first cookie.
 _COOKIE_VALUE = r"(?:\"[^\"\r\n]*\"|[^\s;,\"\r\n]*)"
-_COOKIE_RUN = rf"[^\s;=,\"\r\n]+={_COOKIE_VALUE}(?:\s*;\s*[^\s;=,\"\r\n]+(?:={_COOKIE_VALUE})?)*"
+# A name is read up to 1,024 characters, well past the longest in use, those of sign-in frameworks that write a token into
+# the name, so that a long text saying "cookie:" many times is read in a time that follows its length.
+_COOKIE_RUN = rf"[^\s;=,\"\r\n]{{1,1024}}+={_COOKIE_VALUE}(?:\s*;\s*[^\s;=,\"\r\n]+(?:={_COOKIE_VALUE})?)*"
 
 # The shipped families, in the order they run. Ported from the hosted plane's own scrubber; a family
 # is written to name the secret's carrier in the same string as the secret, which is what a header

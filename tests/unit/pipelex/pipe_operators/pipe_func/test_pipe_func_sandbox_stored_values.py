@@ -13,6 +13,8 @@ from pytest_mock import MockerFixture
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
+from pipelex.core.stuffs.exceptions import StoredValuesBudgetError
+from pipelex.core.stuffs.stored_value_loader import StoredValuesBudget
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.libraries.concepts_libraries import typed_by_crate_concepts
@@ -136,6 +138,25 @@ class TestPipeFuncSandboxStoredValues:
         with _notes_request(tmp_path=tmp_path, notes_url=notes_url) as request:
             inline_request = asyncio.run(inline_stored_values_for_sandbox(request=request))
             assert asyncio.run(inline_stored_values_for_sandbox(request=inline_request)) is inline_request
+
+    @pytest.mark.parametrize(("bytes_missing", "is_refused"), [(0, False), (1, True)])
+    def test_the_values_are_held_to_the_budget_the_host_gives(
+        self, tmp_path: Path, mocker: MockerFixture, bytes_missing: int, is_refused: bool
+    ) -> None:
+        storage = InMemoryStorageProvider()
+        mocker.patch("pipelex.pipe_operators.func.pipe_func_execution_transport.get_storage_provider", return_value=storage)
+        notes_bytes = NOTES_TEXT.encode("utf-8")
+        notes_url = asyncio.run(storage.store(data=notes_bytes, key=f"{READ_SCOPE}/uploads/{uuid4().hex}/notes.txt", content_type="text/plain"))
+        budget = StoredValuesBudget(max_bytes=len(notes_bytes) - bytes_missing, max_json_values=1)
+        with _notes_request(tmp_path=tmp_path, notes_url=notes_url) as request:
+            if is_refused:
+                with pytest.raises(StoredValuesBudgetError) as exc_info:
+                    asyncio.run(inline_stored_values_for_sandbox(request=request, budget=budget))
+                assert exc_info.value.own_error_code == CoreCode.INPUT_TOO_LARGE
+                assert exc_info.value.input_name == "notes"
+            else:
+                inline_request = asyncio.run(inline_stored_values_for_sandbox(request=request, budget=budget))
+                assert inline_request.working_memory_raw["root"]["notes"]["content"] == {"text": NOTES_TEXT}
 
     @pytest.mark.parametrize(("content_type", "is_refused"), [("text/html", True), ("text/csv", False)])
     def test_a_text_at_an_address_an_enclosing_slot_holds_is_held_to_that_slot(

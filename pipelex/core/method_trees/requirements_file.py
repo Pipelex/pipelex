@@ -6,23 +6,33 @@ comment whose first character other than a space or a tab is `#`, or exactly one
 included. A requirement naming a URL, an option of any kind (a line starting with `-`), a comment after a requirement
 and a line continued with a backslash are refused, naming the line. Only the root's file declares anything.
 
+This runtime, rather than the standard, also limits how long the file and each of its lines may be:
+`MAX_REQUIREMENTS_FILE_BYTES`, which the reader of the file applies before decoding it, and
+`MAX_REQUIREMENTS_LINE_CHARACTERS`, applied here to every line, a comment included, before the line is parsed.
+
 This module is the file's grammar alone, with no notion of where a method runs: checking the requirements against the
 environment a method's PipeFunc steps run in is `pipelex/libraries/method_requirements.py`, and a plugin stating the
 packages of its sandbox receives the requirements as read here (`pipelex/plugins/pipe_func_package_offer_registry.py`).
 """
 
 import re
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 from packaging.requirements import InvalidRequirement, Requirement
 
 REQUIREMENTS_FILE_NAME = "requirements.txt"
 
+MAX_REQUIREMENTS_FILE_BYTES: Final[int] = 64 * 1024
+MAX_REQUIREMENTS_LINE_CHARACTERS: Final[int] = 1_000
+
+# How much of a line past the length limit a refusal quotes.
+_QUOTED_LONG_LINE_CHARACTERS = 80
+
 _UTF8_BOM = "﻿"
 
 # A comment inside a line starts at a `#` that opens the line or follows whitespace, as pip reads one, so the fragment of
-# a URL, such as `#sha256=…`, is not one.
-_INLINE_COMMENT = re.compile(r"(^|\s+)#.*$")
+# a URL, such as `#sha256=…`, is not one. The whitespace before it is left for the caller to strip.
+_INLINE_COMMENT = re.compile(r"(?:^|(?<=\s))#.*$")
 
 
 class RequirementLine(NamedTuple):
@@ -34,7 +44,7 @@ class RequirementLine(NamedTuple):
 
 
 class RefusedRequirementsLine(NamedTuple):
-    """A line of a `requirements.txt` the standard refuses, with why."""
+    """A line of a `requirements.txt` the standard refuses, or longer than this runtime reads, with why; the text of the latter is cut."""
 
     line_number: int
     text: str
@@ -42,7 +52,7 @@ class RefusedRequirementsLine(NamedTuple):
 
 
 class ParsedRequirements(NamedTuple):
-    """What a `requirements.txt` declares: its requirements, and the lines it holds that the standard refuses."""
+    """What a `requirements.txt` declares: its requirements, and the lines it holds that are refused."""
 
     requirements: list[RequirementLine]
     refused_lines: list[RefusedRequirementsLine]
@@ -73,7 +83,8 @@ def _refusal_reason(*, stripped: str) -> tuple[Requirement | None, str | None]:
 def parse_requirements_text(*, text: str) -> ParsedRequirements:
     """Read the lines of a `requirements.txt` as the MTHDS standard does, keeping every refused line rather than the first.
 
-    A leading byte order mark is skipped, and a line may end with a carriage return before its line feed.
+    A leading byte order mark is skipped, and a line may end with a carriage return before its line feed. A line longer
+    than `MAX_REQUIREMENTS_LINE_CHARACTERS` is refused unparsed.
     """
     requirements: list[RequirementLine] = []
     refused_lines: list[RefusedRequirementsLine] = []
@@ -81,6 +92,12 @@ def parse_requirements_text(*, text: str) -> ParsedRequirements:
     for line_index, raw_line in enumerate(text.split("\n")):
         line_number = line_index + 1
         line = raw_line.removesuffix("\r")
+        if len(line) > MAX_REQUIREMENTS_LINE_CHARACTERS:
+            long_line_reason = f"the line is {len(line)} characters long, past the {MAX_REQUIREMENTS_LINE_CHARACTERS} characters a line may hold"
+            refused_lines.append(
+                RefusedRequirementsLine(line_number=line_number, text=f"{line[:_QUOTED_LONG_LINE_CHARACTERS].strip()}…", reason=long_line_reason)
+            )
+            continue
         if not line.strip():
             continue
         if line.lstrip(" \t").startswith("#"):
