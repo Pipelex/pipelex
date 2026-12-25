@@ -1824,7 +1824,7 @@ class LibraryManager(LibraryManagerAbstract):
         # Listed under the package's address: a refusal never names the directory it was installed or fetched into. The
         # run's listing lists it once and keeps its verdict, so the package is hashed and judged once per run.
         listing = tree_listing if tree_listing is not None else MethodTreeListing()
-        package_tree = listing.package_tree(root=resolved_dep.package_root, package_address=package_address)
+        package_tree = listing.package_tree(root=resolved_dep.package_root, package_address=package_address, is_fetched=fetched_copy is not None)
         if refuses_python and any(tree_path.endswith(PYTHON_SUFFIX) for tree_path in package_tree.tree_paths):
             # Refused as a request shipping Python is, before any bundle of the package is parsed or any of its
             # functions bound, which would import its modules into this process.

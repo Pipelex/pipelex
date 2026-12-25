@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **`max_match_steps` in `[interpreter.method_tree_limits]`**: listing a method tree now stops once matching its `.gitignore` files and its manifest's `exclude` patterns takes more than this many steps, 50,000,000 by default. The steps are counted, never timed, so a tree takes the same number on every machine, and 10,000 files under 200 ordinary patterns take some millions. A tree past the limit is refused with `method.package_invalid`, whose `reason` is the new `too_many_match_steps` and whose `limit` gives it. Raise the setting in your project's `.pipelex/pipelex.toml` for a method that needs more.
+- **`PIPELEX_MAX_FETCHED_PACKAGE_MATCH_STEPS`**: a package the API server fetches for a `method_ref`, or that Pipelex fetched because a method calls it by address, is held to 5,000,000 of those steps by default, or to `max_match_steps` when that is lower. On the API server, the packages a fetched package ships under `.mthds/methods/` share as many steps again, in equal parts.
+
+### Changed
+
+- **The API server counts the packages a fetched package ships before it lists any**: a package shipping more than `MAX_METHOD_DEPENDENCIES` is refused with `too_many_dependencies` first, where the refusal of one of its trees could come before.
+- **`mthds` and `pipelex-sdk` versions**: the pins move to the `mthds` release that carries the new matcher of `.gitignore` and `exclude` patterns, which is checked against `git check-ignore`, and to the `pipelex-sdk` release built on it. Everyone downstream inherits those exact versions. Two changes of that `mthds` are breaking for a project importing it directly: `TreeLimitKind` has the new member `MATCH_STEPS`, and an inputs template built with `mthds.protocol.inputs_template` holds one example element for a `Concept[N]` slot rather than N, as the templates of `pipelex` already do.
+
 ## [v0.146.1] - 2026-12-23
 
 ### Changed

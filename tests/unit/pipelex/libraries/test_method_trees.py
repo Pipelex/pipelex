@@ -12,10 +12,12 @@ from pipelex.libraries.exceptions import HostLibraryTreeError, MethodTreeLoadErr
 from pipelex.libraries.method_trees import (
     LIMITS_ADVICE,
     bundle_files_under,
+    fetched_package_tree_limits,
     list_library_bundle_files,
     list_library_dir_trees,
     list_local_method_tree,
     list_package_method_tree,
+    local_tree_limits,
     reporting_host_library_tree_faults,
     submitted_tree_files,
     tree_python_sources,
@@ -108,6 +110,52 @@ class TestMethodTrees:
         assert caller.code == CoreCode.METHOD_PACKAGE_INVALID
         assert caller.params is not None
         assert caller.params.as_wire() == {"reason": MethodPackageReason.TOO_MANY_FILES, "limit": 1}
+
+    @pytest.mark.parametrize("is_past_the_limit", [True, False])
+    def test_the_match_step_setting_of_a_project_bounds_its_listings(
+        self, tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, is_past_the_limit: bool
+    ) -> None:
+        """`max_match_steps` in a project's `.pipelex/pipelex.toml` reaches the lister, whose refusal names its own reason."""
+        method_dir = tmp_path / "method"
+        _touch(directory=method_dir, tree_path="main.mthds")
+        gitignore = "".join(f"draft_{index}.mthds\n" for index in range(20))
+        _touch(directory=method_dir, tree_path=".gitignore", content=gitignore)
+        # Reading the file alone takes one step a byte, so its size is a limit the listing passes.
+        max_match_steps = len(gitignore) if is_past_the_limit else 100 * len(gitignore)
+        settings = f"[interpreter.method_tree_limits]\nmax_match_steps = {max_match_steps}\n"
+        _touch(directory=tmp_path, tree_path=".pipelex/pipelex.toml", content=settings)
+        monkeypatch.chdir(tmp_path)
+        # Nothing booted, so the limits are read from the configuration files, as a CLI listing the tree it runs reads them.
+        mocker.patch("pipelex.hosted.execution.get_optional_config", return_value=None)
+
+        assert local_tree_limits().max_match_steps == max_match_steps
+        if not is_past_the_limit:
+            assert list_local_method_tree(handed_over=method_dir).tree_paths == ["main.mthds"]
+            return
+        with pytest.raises(MethodTreeLoadError) as exc_info:
+            list_local_method_tree(handed_over=method_dir)
+
+        assert exc_info.value.message.endswith(LIMITS_ADVICE)
+        caller = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert caller.code == CoreCode.METHOD_PACKAGE_INVALID
+        assert caller.params is not None
+        assert caller.params.as_wire() == {"reason": MethodPackageReason.TOO_MANY_MATCH_STEPS, "limit": max_match_steps}
+
+    def test_a_large_tree_under_many_patterns_lists_under_the_default_limits(self, tmp_path: Path) -> None:
+        _touch(directory=tmp_path, tree_path=".gitignore", content="".join(f"build_{index}/**/*.draft{index}\n" for index in range(200)))
+        for index in range(1000):
+            _touch(directory=tmp_path, tree_path=f"folder_{index % 20}/method_{index}.mthds")
+
+        assert local_tree_limits().max_match_steps == 50_000_000
+        assert len(list_local_method_tree(handed_over=tmp_path).tree_paths) == 1000
+
+    @pytest.mark.parametrize(("machine_steps", "expected_steps"), [(None, 500), (100, 100), (1000, 500)])
+    def test_a_fetched_package_is_listed_under_the_smaller_step_limit(self, machine_steps: int | None, expected_steps: int) -> None:
+        limits = TreeLimits(max_files=3, max_total_bytes=4, max_file_bytes=5, max_match_steps=machine_steps)
+
+        fetched = fetched_package_tree_limits(limits=limits, max_match_steps=500)
+
+        assert fetched == TreeLimits(max_files=3, max_total_bytes=4, max_file_bytes=5, max_match_steps=expected_steps)
 
     def test_a_library_directory_holding_only_nested_methods_loads_them_all(self, tmp_path: Path) -> None:
         """Its own tree is empty, yet the packages and repositories nested in it load, and those nested in an empty one of them."""

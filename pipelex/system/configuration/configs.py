@@ -124,12 +124,15 @@ class MethodTreeLimitsConfig(ConfigModel):
 
     A limit left unset is not checked. They are this machine's own policy, not the hosted plane's: the lister counts
     files and sums their sizes while it walks, and refuses a tree past one of them before hashing anything, so a
-    directory handed over by mistake is refused in moments rather than read in full.
+    directory handed over by mistake is refused in moments rather than read in full. `max_match_steps` bounds the work
+    of its exclusion patterns, those of its `.gitignore` files and of its manifest's `exclude`, which the other limits
+    do not see. It is counted in steps, never by the clock, so a tree takes the same number on every machine.
     """
 
     max_files: int | None = Field(default=None, ge=1)
     max_total_bytes: int | None = Field(default=None, ge=0)
     max_file_bytes: int | None = Field(default=None, ge=0)
+    max_match_steps: int | None = Field(default=None, ge=1)
 
 
 class MethodLimitsConfig(ConfigModel):

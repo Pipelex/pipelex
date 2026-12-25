@@ -91,6 +91,27 @@ def local_tree_limits() -> TreeLimits:
         max_files=limits_config.max_files,
         max_total_bytes=limits_config.max_total_bytes,
         max_file_bytes=limits_config.max_file_bytes,
+        max_match_steps=limits_config.max_match_steps,
+    )
+
+
+def fetched_package_tree_limits(*, limits: TreeLimits, max_match_steps: int) -> TreeLimits:
+    """The limits a fetched package's tree is listed under: this machine's, with the smaller of the two step limits.
+
+    A fetched package is bounded in files and bytes when it is fetched (`pipelex.methods.fetch_limits`), far below what
+    this machine lists of its own methods, so the work of its exclusion patterns is held to a smaller number too.
+
+    Args:
+        limits: This machine's limits (`local_tree_limits`).
+        max_match_steps: The most steps the listing may spend matching the package's exclusion patterns.
+    """
+    if limits.max_match_steps is not None:
+        max_match_steps = min(max_match_steps, limits.max_match_steps)
+    return TreeLimits(
+        max_files=limits.max_files,
+        max_total_bytes=limits.max_total_bytes,
+        max_file_bytes=limits.max_file_bytes,
+        max_match_steps=max_match_steps,
     )
 
 
