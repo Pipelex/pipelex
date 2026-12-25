@@ -22,6 +22,40 @@ from pipelex.system.pipe_run_mode import PipeRunMode
 class TestPipeValidateBeforeRun:
     """Tests for run_pipe calling validate_before_run."""
 
+    async def test_run_pipe_missing_single_input_raises_error(
+        self,
+        job_metadata: JobMetadata,
+        load_empty_library: Callable[[], None],
+    ):
+        """Test that run_pipe raises PipeRunInputsError when a required input is missing."""
+        load_empty_library()
+
+        blueprint = PipeLLMBlueprint(
+            description="Test pipe with single required input",
+            inputs={"topic": "native.Text"},
+            output="native.Text",
+            prompt="Write about $topic",
+        )
+
+        pipe_llm = PipeFactory[PipeLLM].make_from_blueprint(
+            domain_code="test_domain",
+            pipe_code="test_pipe_missing_input",
+            blueprint=blueprint,
+        )
+
+        working_memory = WorkingMemoryFactory.make_empty()
+        pipe_run_params = PipeRunParamsFactory.make_run_params(pipe_run_mode=PipeRunMode.LIVE)
+
+        with pytest.raises(PipeRunInputsError) as exc_info:
+            await pipe_llm.run_pipe(
+                job_metadata=job_metadata,
+                working_memory=working_memory,
+                pipe_run_params=pipe_run_params,
+            )
+
+        assert exc_info.value.missing_inputs is not None
+        assert "topic" in exc_info.value.missing_inputs
+
     async def test_run_pipe_missing_multiple_inputs_raises_error(
         self,
         job_metadata: JobMetadata,

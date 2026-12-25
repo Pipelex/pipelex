@@ -36,14 +36,17 @@ _MODELS_PAYLOAD: dict[str, Any] = {
     "presets": {
         "llm": [{"name": "smart_llm"}, {"name": "cheap_llm"}],
         "extract": [{"name": "doc_extractor"}],
+        "judgment": [{"name": "strict_verdict"}],
     },
     "aliases": {
         "llm": {"best": "smart_llm"},
         "extract": {"best": "doc_extractor"},
+        "judgment": {"default-judgment": "strict_verdict"},
     },
     "waterfalls": {
         "llm": {"main_chain": ["smart_llm", "cheap_llm"]},
         "extract": {"main_chain": ["doc_extractor"]},
+        "judgment": {},
     },
 }
 
@@ -149,10 +152,19 @@ class TestRunnerProtocolSurfaces:
             ("smart_llm", MthdsModelCategory.LLM),
             ("cheap_llm", MthdsModelCategory.LLM),
             ("doc_extractor", MthdsModelCategory.EXTRACT),
+            ("strict_verdict", MthdsModelCategory.JUDGMENT),
         ]
-        assert deck.model_dump(mode="json")["models"][0] == {"name": "smart_llm", "type": "llm"}
-        assert deck.aliases == {"llm": {"best": "smart_llm"}, "extract": {"best": "doc_extractor"}}
-        assert deck.waterfalls == {"llm": {"main_chain": ["smart_llm", "cheap_llm"]}, "extract": {"main_chain": ["doc_extractor"]}}
+        assert deck.model_dump(mode="json")["models"][-1] == {"name": "strict_verdict", "type": "judgment"}
+        assert deck.aliases == {
+            "llm": {"best": "smart_llm"},
+            "extract": {"best": "doc_extractor"},
+            "judgment": {"default-judgment": "strict_verdict"},
+        }
+        assert deck.waterfalls == {
+            "llm": {"main_chain": ["smart_llm", "cheap_llm"]},
+            "extract": {"main_chain": ["doc_extractor"]},
+            "judgment": {},
+        }
         list_models_mock.assert_called_once_with(categories=None)
 
     @pytest.mark.parametrize("listing_category", list(ModelCategory))

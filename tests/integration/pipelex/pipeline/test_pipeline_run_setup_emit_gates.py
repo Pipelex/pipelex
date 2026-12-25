@@ -143,7 +143,8 @@ class TestTheLocalScopeIsPerRun:
     destroyed the previous one's output, with nothing failing to say so.
     """
 
-    async def test_two_local_runs_get_distinct_scopes(self) -> None:
+    @pytest.mark.parametrize("pipe_run_mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
+    async def test_two_local_runs_get_distinct_scopes(self, pipe_run_mode: PipeRunMode) -> None:
         seen: list[str] = []
         for _ in range(2):
             pipe_job, pipeline_run_id, library_id = await pipeline_run_setup(
@@ -153,7 +154,7 @@ class TestTheLocalScopeIsPerRun:
                 execution_config=_config(generate_graph=False, generate_usage=False),
                 mthds_contents=[_GATE_MTHDS],
                 pipe_code="echo_topic",
-                pipe_run_mode=PipeRunMode.DRY,
+                pipe_run_mode=pipe_run_mode,
             )
             try:
                 scope = pipe_job.job_metadata.run_metadata.storage_scope

@@ -264,3 +264,13 @@ class TestFileInputConversionCheck:
             )
 
         assert exc_info.value.message.endswith("Give a file in a format its model reads, or use a model that reads this format.")
+
+    @pytest.mark.parametrize("can_convert_documents", [True, False])
+    def test_a_conditional_consumer_is_left_to_the_step(self, can_convert_documents: bool):
+        foreseen = _check(
+            consumer=_consumer(asks_for_page_views=True, readable_formats=PDF_ONLY_FORMATS, is_conditional=True),
+            file_input=_file_input(mime_type=DOCX_MIME),
+            can_convert_documents=can_convert_documents,
+        )
+
+        assert foreseen == []

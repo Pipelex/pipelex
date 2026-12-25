@@ -42,6 +42,30 @@ steps = [
 ]
 """
 
+_EXTRANEOUS_INPUT_MTHDS = """
+domain = "inputsfix_extra"
+main_pipe = "make_summary"
+
+[concept]
+Summary = "A summary of a text."
+
+[pipe.write_summary]
+type = "PipeLLM"
+description = "Summarize the text."
+inputs = { text = "Text" }
+output = "Summary"
+prompt = "Summarize $text"
+
+[pipe.make_summary]
+type = "PipeSequence"
+description = "Sequence declaring an input no step needs."
+inputs = { text = "Text", note = "Text" }
+output = "Summary"
+steps = [
+  { pipe = "write_summary", result = "summary" },
+]
+"""
+
 _CONCEPT_MISMATCH_MTHDS = """
 domain = "inputsfix_concept"
 main_pipe = "make_summary"
@@ -273,6 +297,16 @@ class TestControllerInputsEnrichment:
         """A controller missing a needed input carries the full expected mapping."""
         load_empty_library()
         error_data = await _error_data_for([_MISSING_INPUT_MTHDS], error_type=PipeValidationErrorType.MISSING_INPUT_VARIABLE)
+        assert error_data.pipe_code == "make_summary"
+        assert error_data.expected_inputs == {"text": "Text"}
+
+    async def test_extraneous_input_carries_expected_inputs(
+        self,
+        load_empty_library: Callable[[], str],
+    ) -> None:
+        """A controller declaring an unneeded input carries the mapping without it."""
+        load_empty_library()
+        error_data = await _error_data_for([_EXTRANEOUS_INPUT_MTHDS], error_type=PipeValidationErrorType.EXTRANEOUS_INPUT_VARIABLE)
         assert error_data.pipe_code == "make_summary"
         assert error_data.expected_inputs == {"text": "Text"}
 
