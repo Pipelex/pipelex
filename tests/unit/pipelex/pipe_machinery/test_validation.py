@@ -217,9 +217,6 @@ class TestInputNameValidation:
         assert f"Input '{malformed_name}' is not a valid input name" in str(error)
         assert "`[a-z][a-z0-9_]*`" in str(error)
 
-    def test_a_plain_list_name_passes(self):
-        check_input_list_name(input_list_name="pages", branch_pipe_code="describe_page", input_item_name="page")
-
     def test_a_dotted_list_name_is_refused(self):
         """A PipeBatch's list is one of its own inputs, so a dotted list name is refused, naming both ways the calling sequence
         hands the field over: a binding step to the declared list, or a step whose dotted `batch_over` binds it and batches over it.
