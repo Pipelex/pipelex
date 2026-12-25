@@ -417,9 +417,10 @@ class TestBindingTypedFlow:
             step_index: sorted(name for name, slot in slots.items() if slot.binding_step_index is not None)
             for step_index, slots in flow.slots_by_pipe_step.items()
         }
-        assert binding_slot_names_by_pipe_step == {1: ["amount"], 4: ["amount", "labels", "weight"]}
-        assert sorted(flow.slots_by_pipe_step[4]) == ["amount", "labels", "record", "weight"]
-        assert flow.slots_by_pipe_step[4]["record"].producer_step_index == 1
+        assert binding_slot_names_by_pipe_step == {1: ["amount"], 4: ["amount", "weight"]}
+        assert sorted(flow.slots_by_pipe_step[4]) == ["amount", "weight"], "a step's slots are those its pipe reads"
+        assert sorted(flow.final_slots) == ["amount", "labels", "line", "record", "weight"]
+        assert flow.final_slots["record"].producer_step_index == 1
         assert flow.final_slots["record"].stuff_spec is not None
         assert flow.final_slots["record"].stuff_spec.concept.concept_ref == "depot_records.Parcel"
 

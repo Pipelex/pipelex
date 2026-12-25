@@ -674,6 +674,12 @@ max_expected_shape_fields = 1000
 # validation, which walks each pipe it dry-runs, and by a run with file inputs before any input is stored. A method of
 # ordinary size visits far fewer.
 max_file_input_walk_visits = 10000
+# The most steps the walks finding what a method's pipes need may take in all: one for each pipe they look at, and one
+# for each input or stored name they carry from it. What a pipe needs is kept once found, so an ordinary method takes a
+# few hundred steps; only a very long loop, or one whose pipes call each other back in many ways, multiplies them. All
+# the walks of one loaded library share the budget, whichever pipe they start from. A method past it is refused by its
+# validation, before any run. A request cannot change it.
+max_needed_inputs_walk_steps = 200000
 # The most nodes one description of shapes holds, counting a concept or a class at every place it is held: the input and
 # output form descriptors of a method's pipes, each derived once for all of them, and the shape of one input of a
 # PipeDocGen step that its template is checked against. A concept whose fields each hold several fields of the next one

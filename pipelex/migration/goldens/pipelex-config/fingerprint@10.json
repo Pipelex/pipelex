@@ -671,6 +671,15 @@
         "gt": 0
       }
     },
+    "interpreter.method_limits.max_needed_inputs_walk_steps": {
+      "value_type": "int",
+      "required": true,
+      "default": 200000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
     "interpreter.method_limits.max_nested_image_paths": {
       "value_type": "int",
       "required": true,

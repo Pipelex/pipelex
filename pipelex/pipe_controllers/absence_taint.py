@@ -27,8 +27,9 @@ from typing import NamedTuple
 from pydantic.dataclasses import dataclass
 
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
-from pipelex.core.pipes.inputs.input_stuff_specs import NamedStuffSpec
+from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.pipes.variable_multiplicity import PresenceMarker, VariableMultiplicity
+from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo
 from pipelex.pipe_machinery.memory_writes import SlotTaint
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_run.pipe_run_params import output_multiplicity_to_apply
@@ -108,15 +109,28 @@ def optional_input_taints(*, pipe: PipeAbstract) -> dict[str, SlotTaint]:
     boundary, and a list input is never absent (D4).
     """
     return {
-        input_name: SlotTaint(source=f"optional input '{input_name}' of pipe '{pipe.code}'", origin_slot_name=input_name)
+        input_name: _optional_input_taint(pipe=pipe, input_name=input_name)
         for input_name, stuff_spec in pipe.inputs.root.items()
-        if stuff_spec.presence.is_optional and not stuff_spec.is_multiple()
+        if _may_be_absent(stuff_spec=stuff_spec)
     }
+
+
+def _may_be_absent(*, stuff_spec: StuffSpec) -> bool:
+    return stuff_spec.presence.is_optional and not stuff_spec.is_multiple()
+
+
+def _optional_input_taint(*, pipe: PipeAbstract, input_name: str) -> SlotTaint:
+    return SlotTaint(source=f"optional input '{input_name}' of pipe '{pipe.code}'", origin_slot_name=input_name)
 
 
 def absent_input_taints(*, pipe: PipeAbstract, absent_input_name: str | None) -> dict[str, SlotTaint]:
     """The slots a controller's own frame finds absent when its caller does not give one of its optional inputs, none for `None`."""
-    return {input_name: taint for input_name, taint in optional_input_taints(pipe=pipe).items() if input_name == absent_input_name}
+    if absent_input_name is None:
+        return {}
+    stuff_spec = pipe.inputs.root.get(absent_input_name)
+    if stuff_spec is None or not _may_be_absent(stuff_spec=stuff_spec):
+        return {}
+    return {absent_input_name: _optional_input_taint(pipe=pipe, input_name=absent_input_name)}
 
 
 def asked_single_output_taint(
@@ -126,6 +140,7 @@ def asked_single_output_taint(
     slot_taints: dict[str, SlotTaint],
     output_slot_name: str | None,
     visited_pipes: set[str],
+    memo: ControllerWalkMemo | None,
 ) -> SlotTaint | None:
     """Why a step asking one value of a pipe that can give a list may store nothing, though the pipe itself is not skipped.
 
@@ -141,23 +156,28 @@ def asked_single_output_taint(
         slot_taints: The caller's maybe-absent slots as the step runs.
         output_slot_name: The name the step stores its result under, if any.
         visited_pipes: The recursion guard, the caller included.
+        memo: The memo the caller's walk derives something for, which counts what the walk reads; `None` for a walk that
+            is made again each time it is asked for, and counts nothing.
     """
     is_open_to_a_list = called_pipe.output.concept.code in {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING}
     if not called_pipe.output.is_multiple() and not (is_one_value_asked and is_open_to_a_list):
         return None
+    if memo is not None:
+        memo.count_lookups(nb_lookups=len(called_pipe.inputs.root))
     slot_note = f" → slot '{output_slot_name}'" if output_slot_name else ""
     nothing_given = f"pipe '{called_pipe.code}', asked for a single output, then gives none{slot_note}"
-    for input_name, input_taint in optional_input_taints(pipe=called_pipe).items():
+    for input_name, stuff_spec in called_pipe.inputs.root.items():
         caller_taint = slot_taints.get(input_name)
-        if caller_taint is None:
+        if caller_taint is None or not _may_be_absent(stuff_spec=stuff_spec):
             continue
         absence = called_pipe.single_output_absence(absent_input_name=input_name, visited_pipes=visited_pipes)
-        if absence is not None and absence.source == input_taint.source:
+        if absence is not None and absence.source == _optional_input_taint(pipe=called_pipe, input_name=input_name).source:
             # The absence is the caller's, so it is told from where it started there rather than from the called pipe's input.
+            # Both ways may go through the same pipes, whose steps are told once.
             return SlotTaint(
                 source=caller_taint.source,
                 origin_slot_name=caller_taint.origin_slot_name,
-                chain=(*caller_taint.chain, *absence.chain, nothing_given),
+                chain=tuple(dict.fromkeys((*caller_taint.chain, *absence.chain, nothing_given))),
             )
     own_absence = called_pipe.single_output_absence(absent_input_name=None, visited_pipes=visited_pipes)
     if own_absence is None:
@@ -165,7 +185,9 @@ def asked_single_output_taint(
     return SlotTaint(source=own_absence.source, origin_slot_name=own_absence.origin_slot_name, chain=(*own_absence.chain, nothing_given))
 
 
-def scan_taint_triggers(pipe: PipeAbstract, *, slot_taints: dict[str, SlotTaint], visited_pipes: set[str] | None = None) -> TaintTriggerScan:
+def scan_taint_triggers(
+    pipe: PipeAbstract, *, slot_taints: dict[str, SlotTaint], visited_pipes: set[str] | None = None, memo: ControllerWalkMemo | None = None
+) -> TaintTriggerScan:
     """Apply the D3 trichotomy to a pipe's needed inputs against the given taint map.
 
     A tainted slot consumed PLAIN is a lift trigger; consumed `?` (absorb) or `!` (assert),
@@ -174,27 +196,33 @@ def scan_taint_triggers(pipe: PipeAbstract, *, slot_taints: dict[str, SlotTaint]
 
     `visited_pipes` is handed to the pipe's `needed_inputs` when the scan runs inside a walk that
     is itself guarded against recursion, as `memory_writes` is, so a pipe that reaches itself again
-    through its steps stops there.
+    through its steps stops there. `memo` is the memo that walk derives something for, which counts the needed inputs the scan
+    reads and the steps of the absence it carries on; a scan made again each time it is asked for has none, and counts nothing.
     """
     trigger_names: list[str] = []
     trigger_taint: SlotTaint | None = None
     asserting_force_names: list[str] = []
     redundant_force_names: list[str] = []
-    for named_stuff_spec in pipe.needed_inputs(visited_pipes=visited_pipes).named_stuff_specs:
-        incoming_taint = slot_taints.get(named_stuff_spec.variable_name)
-        match effective_consumption_presence(pipe=pipe, named_stuff_spec=named_stuff_spec):
+    needed_inputs = pipe.needed_inputs(visited_pipes=visited_pipes)
+    if memo is not None:
+        memo.count_lookups(nb_lookups=len(needed_inputs.root))
+    for variable_name, needed_stuff_spec in needed_inputs.root.items():
+        incoming_taint = slot_taints.get(variable_name)
+        match effective_consumption_presence(pipe=pipe, variable_name=variable_name, needed_stuff_spec=needed_stuff_spec):
             case PresenceMarker.PLAIN:
                 if incoming_taint is not None:
-                    trigger_names.append(named_stuff_spec.variable_name)
+                    trigger_names.append(variable_name)
                     if trigger_taint is None:
                         trigger_taint = incoming_taint
             case PresenceMarker.FORCE:
                 if incoming_taint is not None:
-                    asserting_force_names.append(named_stuff_spec.variable_name)
+                    asserting_force_names.append(variable_name)
                 else:
-                    redundant_force_names.append(named_stuff_spec.variable_name)
+                    redundant_force_names.append(variable_name)
             case PresenceMarker.OPTIONAL:
                 continue
+    if memo is not None and trigger_taint is not None:
+        memo.count_lookups(nb_lookups=len(trigger_taint.chain))
     return TaintTriggerScan(
         trigger_names=tuple(trigger_names),
         trigger_taint=trigger_taint,
@@ -224,14 +252,14 @@ def is_plural_step_result(
     ).is_multiple_outputs_enabled
 
 
-def effective_consumption_presence(*, pipe: PipeAbstract, named_stuff_spec: NamedStuffSpec) -> PresenceMarker:
+def effective_consumption_presence(*, pipe: PipeAbstract, variable_name: str, needed_stuff_spec: StuffSpec) -> PresenceMarker:
     """The presence marker governing how `pipe` consumes the given needed input.
 
     The pipe's OWN input declaration wins when it exists — that is the boundary contract
     (D5: boundaries explicit); a controller's aggregated needs carry its children's markers,
     which must not override the declared boundary. Mirrors the runtime `_scan_input_presence`.
     """
-    declared_stuff_spec = pipe.inputs.root.get(named_stuff_spec.variable_name)
+    declared_stuff_spec = pipe.inputs.root.get(variable_name)
     if declared_stuff_spec is not None:
         return declared_stuff_spec.presence
-    return named_stuff_spec.presence
+    return needed_stuff_spec.presence

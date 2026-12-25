@@ -22,9 +22,10 @@ own blueprints live in `binding_concept_resolvers`; this module never maps a Pyt
 """
 
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PrivateAttr
+from typing_extensions import override
 
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.variable_multiplicity import VariableMultiplicity, is_multiple_multiplicity
@@ -135,12 +136,15 @@ class WalkableConcept(BaseModel):
     fields: tuple[WalkableField, ...] = ()
     # Why the concept offers nothing to walk, for a VALUE or NO_STRUCTURE shape, written to follow "which".
     shape_reason: str | None = None
+    # The fields by name, so that finding one never goes through the others. A copy of the concept shares it.
+    _fields_by_name: dict[str, WalkableField] = PrivateAttr(default_factory=dict[str, WalkableField])
+
+    @override
+    def model_post_init(self, _context: Any) -> None:
+        self._fields_by_name.update((walkable_field.name, walkable_field) for walkable_field in self.fields)
 
     def get_field(self, *, name: str) -> WalkableField | None:
-        for walkable_field in self.fields:
-            if walkable_field.name == name:
-                return walkable_field
-        return None
+        return self._fields_by_name.get(name)
 
     @property
     def field_names(self) -> list[str]:

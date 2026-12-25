@@ -233,7 +233,8 @@ def _inherited_walkable_concept(*, concept_ref: str, refined: WalkableConcept) -
     """A refining concept as the walk sees it: the structure it inherits, or the leaf or the void it refines."""
     match refined.shape:
         case ConceptShape.STRUCTURE:
-            return WalkableConcept(concept_ref=concept_ref, shape=ConceptShape.STRUCTURE, fields=refined.fields)
+            # The copy shares the fields, so many concepts refining a large one cost no more than their number.
+            return refined.model_copy(update={"concept_ref": concept_ref})
         case ConceptShape.VALUE:
             return WalkableConcept(
                 concept_ref=concept_ref,
@@ -254,16 +255,25 @@ class LibraryConceptWalkResolver(ConceptWalkResolver):
     A concept ref the walk hands it is a key of the library: a host or native concept's ref, or a dependency's
     `alias->domain.Code`. The concepts a dependency's concept names, through its fields or its `refines`, are keyed under
     the same alias, so a walk that starts in a package stays in it.
+
+    `declared_structures` holds, by key, the concepts already read whose fields their bundle declares, with those refining
+    them. A caller making many walks hands the same dictionary to the resolver of each, so the fields of a concept are read
+    once, and must hand another one as soon as the library changes (`LibraryWalks`). A concept whose structure is a Python
+    class is read again each time, since the class registry can change without the library.
     """
 
-    def __init__(self, *, concept_library: ConceptLibraryAbstract):
+    def __init__(self, *, concept_library: ConceptLibraryAbstract, declared_structures: dict[str, WalkableConcept] | None = None):
         self._concept_library = concept_library
+        self._declared_structures = declared_structures if declared_structures is not None else {}
 
     @override
     def resolve_walkable_concept(self, *, concept_ref: str) -> WalkableConcept:
         return self._resolve(concept_ref=concept_ref, visited=frozenset())
 
     def _resolve(self, *, concept_ref: str, visited: frozenset[str]) -> WalkableConcept:
+        known_structure = self._declared_structures.get(concept_ref)
+        if known_structure is not None:
+            return known_structure
         if concept_ref in visited:
             return WalkableConcept(concept_ref=concept_ref, shape=ConceptShape.NO_STRUCTURE, shape_reason="refines itself through a cycle")
         try:
@@ -279,17 +289,22 @@ class LibraryConceptWalkResolver(ConceptWalkResolver):
             return WalkableConcept(concept_ref=concept_ref, shape=ConceptShape.NO_STRUCTURE, shape_reason=_DESCRIBED_ONLY_REASON)
         package_alias = _package_alias_of(concept_key=concept_ref)
         if concept.declared_structure is not None:
-            return WalkableConcept(
+            declared = WalkableConcept(
                 concept_ref=concept_ref,
                 shape=ConceptShape.STRUCTURE,
                 fields=walkable_fields_from_structure(
                     structure=concept.declared_structure, domain_code=concept.domain_code, package_alias=package_alias
                 ),
             )
+            self._declared_structures[concept_ref] = declared
+            return declared
         if concept.refines is not None:
             refined_ref = qualify_concept_ref(concept_ref=concept.refines, domain_code=concept.domain_code, package_alias=package_alias)
             refined = self._resolve(concept_ref=refined_ref, visited=visited | {concept_ref})
-            return _inherited_walkable_concept(concept_ref=concept_ref, refined=refined)
+            inherited = _inherited_walkable_concept(concept_ref=concept_ref, refined=refined)
+            if refined_ref in self._declared_structures:
+                self._declared_structures[concept_ref] = inherited
+            return inherited
         return self._walkable_from_structure_class(concept=concept, concept_key=concept_ref, package_alias=package_alias)
 
     def _walkable_from_structure_class(self, *, concept: Concept, concept_key: str, package_alias: str | None) -> WalkableConcept:

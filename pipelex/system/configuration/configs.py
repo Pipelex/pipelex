@@ -180,6 +180,12 @@ class MethodLimitsConfig(ConfigModel):
     being visited once. A method whose walk would visit more is refused as the method's own: by its validation, whose
     dry run on mock inputs walks as a run with files would, and by a run's setup before any of its inputs is stored.
 
+    `max_needed_inputs_walk_steps` is the most steps the walks finding what a method's pipes need may take in all, one for
+    each pipe they look at and one for each input or stored name they carry from it. All the walks made in one state of the
+    libraries share the count (`pipelex.pipe_controllers.controller_walk_memo`), so a method's validation has one budget
+    however many pipes it holds. A method past it is refused as the method's own when it is validated, and so is a run whose
+    libraries were loaded without a validation. A request cannot change it.
+
     `max_shape_description_nodes` is the most nodes one description of shapes describes, counting a concept or a class at
     every place it is held: the input and output form descriptors of a method's pipes (`pipelex.pipeline.input_form`),
     each derived once for all of them, and the shape of one input of a PipeDocGen step
@@ -212,6 +218,7 @@ class MethodLimitsConfig(ConfigModel):
     max_run_input_pattern_search_seconds: float = Field(gt=0)
     max_expected_shape_fields: int = Field(ge=1)
     max_file_input_walk_visits: int = Field(ge=1)
+    max_needed_inputs_walk_steps: int = Field(ge=1)
     max_shape_description_nodes: int = Field(ge=1)
     max_repeated_values: int = Field(ge=0)
     max_repeated_characters: int = Field(ge=0)
