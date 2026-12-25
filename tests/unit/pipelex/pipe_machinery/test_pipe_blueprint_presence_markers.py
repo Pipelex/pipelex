@@ -36,14 +36,20 @@ class TestPipeBlueprintPresenceMarkers:
 
     # ---- accepted forms ----
 
-    @pytest.mark.parametrize("input_spec", ["Text?", "Text!", "domain.Concept?", "domain.Concept!"])
+    @pytest.mark.parametrize(
+        "input_spec",
+        [
+            "Text?",
+            "Text!",
+            "domain.Concept?",
+            "domain.Concept!",
+            # `[1]` is the single form with its count written out, so it takes a marker like a bare ref.
+            "Text[1]?",
+            "Text[1]!",
+            "domain.Concept[1]?",
+        ],
+    )
     def test_singular_input_markers_accepted(self, input_spec: str):
-        blueprint = _make_blueprint(inputs={"the_var": input_spec})
-        assert blueprint.inputs == {"the_var": input_spec}
-
-    @pytest.mark.parametrize("input_spec", ["Text[1]?", "Text[1]!", "domain.Concept[1]?"])
-    def test_marker_on_count_of_one_input_accepted(self, input_spec: str):
-        """`[1]` is the single form with its count written out, so it takes a marker like a bare ref."""
         blueprint = _make_blueprint(inputs={"the_var": input_spec})
         assert blueprint.inputs == {"the_var": input_spec}
 
@@ -62,16 +68,18 @@ class TestPipeBlueprintPresenceMarkers:
         assert wrapped.error_type == PipeValidationErrorType.OPTIONAL_MARKER_INVALID
         assert wrapped.variable_names == ["the_var"]
 
-    @pytest.mark.parametrize("output_spec", ["Text[]?", "Text[3]?"])
-    def test_optional_marker_on_plural_output_rejected(self, output_spec: str):
-        with pytest.raises(ValidationError) as exc_info:
-            _make_blueprint(output=output_spec)
-        wrapped = _extract_marker_error(exc_info.value)
-        assert wrapped.error_type == PipeValidationErrorType.OPTIONAL_MARKER_INVALID
-
-    @pytest.mark.parametrize("output_spec", ["Text!", "domain.Concept!", "Text[]!"])
-    def test_force_marker_on_output_rejected(self, output_spec: str):
-        """`!` is a use-site assertion: it is meaningless on outputs."""
+    @pytest.mark.parametrize(
+        "output_spec",
+        [
+            "Text[]?",
+            "Text[3]?",
+            # `!` is a use-site assertion: it is meaningless on outputs.
+            "Text!",
+            "domain.Concept!",
+            "Text[]!",
+        ],
+    )
+    def test_invalid_marker_on_output_rejected(self, output_spec: str):
         with pytest.raises(ValidationError) as exc_info:
             _make_blueprint(output=output_spec)
         wrapped = _extract_marker_error(exc_info.value)

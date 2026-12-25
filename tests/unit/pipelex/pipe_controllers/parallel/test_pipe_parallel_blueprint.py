@@ -42,19 +42,23 @@ class TestPipeParallelBlueprint:
         )
         assert blueprint.output == output
 
-    @pytest.mark.parametrize("output", ["Text", "native.Text", "Image", "Number", "Dynamic", "Anything"])
-    def test_native_non_composite_output_rejected(self, output: str):
-        with pytest.raises(ValidationError, match="must be 'Composite' or a structured concept"):
-            PipeParallelBlueprint(
-                description="lorem ipsum",
-                inputs={"data": "Text"},
-                output=output,
-                branches=[SubPipeBlueprint(pipe="process", result="result")],
-            )
-
-    @pytest.mark.parametrize("output", ["Composite[]", "MergedData[]", "MergedData[3]"])
-    def test_multiplicity_output_rejected(self, output: str):
-        with pytest.raises(ValidationError, match="must not declare a multiplicity"):
+    @pytest.mark.parametrize(
+        ("output", "message"),
+        [
+            ("Text", "must be 'Composite' or a structured concept"),
+            ("native.Text", "must be 'Composite' or a structured concept"),
+            ("Image", "must be 'Composite' or a structured concept"),
+            ("Number", "must be 'Composite' or a structured concept"),
+            ("Dynamic", "must be 'Composite' or a structured concept"),
+            ("Anything", "must be 'Composite' or a structured concept"),
+            ("Composite[]", "must not declare a multiplicity"),
+            ("native.Composite[]", "must not declare a multiplicity"),
+            ("MergedData[]", "must not declare a multiplicity"),
+            ("MergedData[3]", "must not declare a multiplicity"),
+        ],
+    )
+    def test_invalid_output_rejected(self, output: str, message: str):
+        with pytest.raises(ValidationError, match=message):
             PipeParallelBlueprint(
                 description="lorem ipsum",
                 inputs={"data": "Text"},

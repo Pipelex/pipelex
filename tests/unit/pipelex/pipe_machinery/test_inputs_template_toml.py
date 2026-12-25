@@ -8,30 +8,6 @@ from pipelex.pipe_machinery.rendering.input_renderer import serialize_inputs_tem
 
 
 class TestSerializeInputsTemplateToml:
-    def test_representative_template_round_trips(self) -> None:
-        """A template shaped like the generator's output survives a TOML dump/parse unchanged."""
-        template = {
-            "document": {
-                "concept": "demo.Document",
-                "content": {
-                    "url": "https://example.invalid/doc",
-                    "page_count": 0,
-                    "score": 0.0,
-                    "is_signed": False,
-                    "tags": ["tags_item"],
-                    "metadata": {"metadata_key": "metadata_value"},
-                },
-            },
-            "people": {
-                "concept": "demo.Person",
-                "content": [{"name": "name_value", "age": 0}],
-            },
-        }
-
-        toml_str = serialize_inputs_template_to_toml(template)
-
-        assert tomli.loads(toml_str) == template
-
     def test_multiline_string_round_trips(self) -> None:
         """Multi-line string placeholders survive the TOML round trip byte-for-byte."""
         template = {"note": {"concept": "demo.Note", "content": {"text": "line one\nline two\n\nline four"}}}

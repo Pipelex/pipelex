@@ -56,18 +56,6 @@ class ContentConversionCases:
         "summary": "Plain text summary",
     }
 
-    # Test case: ListContent to list[TeamMember] field
-    LIST_TO_LIST_CONSTRUCT: ClassVar[dict[str, Any]] = {
-        "team_name": "Engineering Team",
-        "members": {"from": "team_members"},
-    }
-
-    # Test case: ListContent to ListContent field
-    LIST_TO_LIST_CONTENT_CONSTRUCT: ClassVar[dict[str, Any]] = {
-        "team_name": "Engineering Team",
-        "members_list": {"from": "team_members"},
-    }
-
 
 class NativeScalarConversionCases:
     """Test data for native scalar conversion tests (whole-stuff copy into native fields)."""
@@ -187,11 +175,6 @@ class StuffContentSubclassCases:
         "gallery_name": "Nature Gallery",
         "cover_image": {"from": "cover"},
         "featured_image": {"from": "featured"},
-    }
-
-    IMAGE_GALLERY_SINGLE_CONSTRUCT: ClassVar[dict[str, Any]] = {
-        "gallery_name": "Simple Gallery",
-        "cover_image": {"from": "cover"},
     }
 
     # DocumentContent composition
