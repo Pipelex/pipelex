@@ -11,7 +11,6 @@ from pipelex_api.exceptions import ApiBootConfigError
 
 DEFAULT_MAX_REQUEST_BODY_MIB = 100
 DEFAULT_MAX_MTHDS_FILE_KIB = 1024  # 1 MiB per .mthds file
-DEFAULT_MAX_MTHDS_FILES_PER_REQUEST = 16
 DEFAULT_MAX_PIPE_CODE_LEN = 256
 MAX_METHOD_REF_LEN = 512  # `method_ref` selector strings; a fixed schema bound, not env-tunable
 # How deep the arrays and objects of a JSON request body may nest, the body's own envelope included
@@ -80,7 +79,6 @@ MAX_FORMAT_INDENT_CHARS = 16
 # this many a new call is refused with a 503 the caller can send again. Counted per process, as the threads are.
 DEFAULT_MAX_WAITING_MTHDS_TOOL_CALLS = 64
 MAX_WAITING_MTHDS_TOOL_CALLS = get_positive_int_env(env_var="MAX_WAITING_MTHDS_TOOL_CALLS", default=DEFAULT_MAX_WAITING_MTHDS_TOOL_CALLS)
-MAX_MTHDS_FILES_PER_REQUEST = get_positive_int_env(env_var="MAX_MTHDS_FILES_PER_REQUEST", default=DEFAULT_MAX_MTHDS_FILES_PER_REQUEST)
 MAX_PIPE_CODE_LEN = get_positive_int_env(env_var="MAX_PIPE_CODE_LEN", default=DEFAULT_MAX_PIPE_CODE_LEN)
 
 MAX_CALLBACK_URLS = get_positive_int_env(env_var="MAX_CALLBACK_URLS", default=DEFAULT_MAX_CALLBACK_URLS)
@@ -88,6 +86,9 @@ MAX_CALLBACK_URL_LEN = get_positive_int_env(env_var="MAX_CALLBACK_URL_LEN", defa
 
 MAX_BUNDLE_FILES = get_positive_int_env(env_var="MAX_BUNDLE_FILES", default=DEFAULT_MAX_BUNDLE_FILES)
 MAX_BUNDLE_TOTAL_BYTES = get_positive_int_env(env_var="MAX_BUNDLE_TOTAL_KIB", default=DEFAULT_MAX_BUNDLE_TOTAL_KIB) * 1024
+# The files of an inline `mthds_contents`, on every route that takes one: `/execute`, `/start` and `/validate`. It follows
+# `MAX_BUNDLE_FILES` unless it is set itself, so a method takes as many files sent inline as in an archive.
+MAX_MTHDS_FILES_PER_REQUEST = get_positive_int_env(env_var="MAX_MTHDS_FILES_PER_REQUEST", default=MAX_BUNDLE_FILES)
 
 MAX_RESOURCES_PER_REQUEST = get_positive_int_env(env_var="MAX_RESOURCES_PER_REQUEST", default=DEFAULT_MAX_RESOURCES_PER_REQUEST)
 MAX_RESOURCE_FILE_BYTES = get_positive_int_env(env_var="MAX_RESOURCE_FILE_KIB", default=DEFAULT_MAX_RESOURCE_FILE_KIB) * 1024

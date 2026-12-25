@@ -19,7 +19,7 @@ flag would preserve exactly the disagreement this module exists to remove.
 
 Two entry points, because the channels hold different things in hand:
 
-- :func:`build_advisory_warnings` is pure over precomputed ingredients, for a caller that already
+- :func:`build_advisory_warnings` reads precomputed ingredients, for a caller that already
   built them for other reasons (the protocol path needs `input_form` for the report anyway).
 - :func:`collect_advisory_warnings` gathers the ingredients itself, for a caller that holds only
   the loaded pipes.
@@ -47,7 +47,7 @@ from pipelex.pipeline.dry_run_warnings import build_dry_run_warnings
 from pipelex.pipeline.hint_warnings import build_hint_warnings
 from pipelex.pipeline.input_form import InputForm, build_input_form, qualify_current_library_crate
 from pipelex.pipeline.optionality_warnings import build_optionality_warnings
-from pipelex.pipeline.vacuous_presence_warnings import build_vacuous_presence_warnings
+from pipelex.pipeline.vacuous_presence_warnings import build_vacuous_presence_warnings, concept_requires_an_excluded_field
 
 
 def build_advisory_warnings(
@@ -60,7 +60,7 @@ def build_advisory_warnings(
 ) -> list[ValidationErrorItem]:
     """Every advisory family, concatenated in one fixed order.
 
-    Pure: it derives nothing itself, so a caller that already built these artifacts pays for them
+    It derives none of these artifacts itself, so a caller that already built them pays for them
     once. Each family is internally deterministic, and the family order is fixed here rather than
     per channel — a consumer reading `warnings` sees the same sequence whichever command produced it.
 
@@ -78,7 +78,11 @@ def build_advisory_warnings(
     """
     return [
         *build_optionality_warnings(taint_analyses),
-        *build_vacuous_presence_warnings(input_form=input_form, entry_pipe_refs=entry_pipe_refs),
+        *build_vacuous_presence_warnings(
+            input_form=input_form,
+            entry_pipe_refs=entry_pipe_refs,
+            requires_undescribed_field=concept_requires_an_excluded_field,
+        ),
         *build_hint_warnings(qualified_crate),
         *build_choice_option_warnings(qualified=qualified_crate),
         *build_dry_run_warnings(dry_run_result),

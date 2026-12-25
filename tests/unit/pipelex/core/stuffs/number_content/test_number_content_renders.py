@@ -31,3 +31,24 @@ class TestNumberContentRenders:
         """Each renderer states the number in its own format, for an integer and for a float."""
         content = NumberContent(number=number)
         assert render(content) == expected
+
+    @pytest.mark.asyncio
+    async def test_rendered_markdown_async_int(self):
+        """Verify async rendered_markdown returns the same as sync version for integer."""
+        content = NumberContent(number=NumberContentCases.SAMPLE_INT)
+        result = await content.rendered_markdown_async()
+        assert result == NumberContentCases.EXPECTED_RENDERED_MARKDOWN_INT
+
+    @pytest.mark.asyncio
+    async def test_rendered_html_async_int(self):
+        """Verify async rendered_html returns the same as sync version for integer."""
+        content = NumberContent(number=NumberContentCases.SAMPLE_INT)
+        result = await content.rendered_html_async()
+        assert result == NumberContentCases.EXPECTED_RENDERED_HTML_INT
+
+    @pytest.mark.asyncio
+    async def test_rendered_json_async_int(self):
+        """Verify async rendered_json returns the same as sync version for integer."""
+        content = NumberContent(number=NumberContentCases.SAMPLE_INT)
+        result = await content.rendered_json_async()
+        assert result == NumberContentCases.EXPECTED_RENDERED_JSON_INT

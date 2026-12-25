@@ -22,6 +22,8 @@ Unlike LLM APIs (partly standardized around OpenAI's completions API), the OCR l
 | **docling** | Local SDK | IBM's open-source extraction library with local CPU processing and optional GPU acceleration |
 | **Linkup Fetch** | Cloud API | Web page content extraction — fetches and extracts text from web URLs |
 
+Docling downloads its layout and table models from the Hugging Face Hub the first time it reads a PDF or an image. On a GPU, `transformers` 5.25 and later also download compiled kernels from the Hub for some of the layout model's layers. Set the environment variable `USE_HUB_KERNELS=NO` to keep the standard PyTorch layers.
+
 ## The Default Extractor
 
 A `PipeExtract` step that names no model uses `@default-extract-document`, which tries Mistral OCR, then `pypdfium2-extract-pdf`, and takes the first one an enabled backend serves. Mistral OCR is served by the `mistral` backend with your own `MISTRAL_API_KEY`; without it, a PDF is read locally from its text layer, which needs no key but recovers no text from a scanned page, and the run logs that it fell back. `@default-extract-image` and `@default-premium` try Mistral OCR only, so they need the `mistral` backend. Name a model in the step, or point the aliases elsewhere in `x_custom_extract_deck.toml`, to choose differently.
