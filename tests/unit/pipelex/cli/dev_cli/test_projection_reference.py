@@ -81,19 +81,20 @@ class TestDeliberateDivergencesFromTheEngine:
         template = project_inputs_template(descriptor=_descriptor(dossier), explicit=False)
         assert set(template["dossier"]) == {"title", "cover"}
 
-    def test_a_fixed_count_slot_renders_its_count(self):
-        """`Concept[2]` needs two elements: `InputShaper` rejects a one-element scaffold outright."""
+    @pytest.mark.parametrize("explicit", [False, True])
+    def test_a_fixed_count_slot_renders_one_example_element(self, explicit: bool):
+        """A list renders one element whatever count it declares, so a template's size never follows that number."""
         pair = {
             "kind": "list",
             "name": "pair",
             "concept_ref": "shelf.Bookmark",
             "required": True,
-            "item_count": 2,
+            "item_count": 1000,
             "item": {"kind": "object", "required": True, "fields": [_text(name="label")]},
         }
-        template = project_inputs_template(descriptor=_descriptor(pair), explicit=False)
-        assert len(template["pair"]) == 2
-        assert template["pair"][0] == template["pair"][1] == {"label": "label_value"}
+        template = project_inputs_template(descriptor=_descriptor(pair), explicit=explicit)
+        elements = template["pair"]["content"] if explicit else template["pair"]
+        assert elements == [{"label": "label_value"}]
 
     def test_a_file_node_is_a_leaf_carrying_only_its_url(self):
         """The engine expands the runtime content class and asks for a width and a mime type."""

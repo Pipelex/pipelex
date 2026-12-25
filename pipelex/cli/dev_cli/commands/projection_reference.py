@@ -9,7 +9,7 @@ expected bytes of the shared fixture corpus those two projections are pinned aga
 from the engine's own renderer (`pipelex/pipe_machinery/rendering/input_renderer.py`). The engine
 reflects each input's pydantic class, so its template states what the *runtime* holds; this walks
 the authored facts the descriptor states, so its template states what the *method declares*. The
-two disagree in three places, deliberately, and the corpus records each one:
+two disagree in two places, deliberately, and the corpus records each one:
 
 - **An optional structure field is rendered.** The engine passes `include_optional=False` at the top
   of an input's own class and not through the recursion, so it hides an optional field at depth one
@@ -17,8 +17,11 @@ two disagree in three places, deliberately, and the corpus records each one:
 - **A file-ish node is a leaf.** `native.Image` is `kind = "image"` in the descriptor — a leaf whose
   only fill-in value is a URL — while the engine expands `ImageContent` into its nine runtime
   fields, asking whoever fills the template in for a width and a mime type.
-- **A fixed-count slot renders its count.** `Concept[N]` gets `N` elements; the engine emits one,
-  which `InputShaper._shape_list` then rejects with `MultiplicityCountMismatchError`.
+
+A list renders one example element whatever count it declares, as the engine's own template does: the
+template shows what one element looks like, its size follows the method's text rather than a number
+written in it, and the slot's `# concept: Concept[N]` comment states the count. Whoever fills in a
+`Concept[N]` slot repeats the element, since `InputShaper` takes back exactly `N`.
 
 Two further rules are the descriptor's, not the engine's, because the engine has no equivalent:
 an `enum` takes its first choice (the engine picks at random, which no committed template can
@@ -183,11 +186,6 @@ def _leaf_placeholder(*, node: InputFormItem, name: str) -> Any:
             raise ValueError(msg)
 
 
-def _item_repetitions(*, node: ListItem) -> int:
-    """How many elements a list renders: its declared count, or one example for a variable list."""
-    return node.item_count if node.item_count is not None else 1
-
-
 def project_value(*, node: InputFormItem, name: str) -> Any:
     """The value one descriptor node takes inside a content dict.
 
@@ -211,8 +209,7 @@ def project_value(*, node: InputFormItem, name: str) -> Any:
         case FieldKind.OBJECT:
             return {field.name: project_value(node=field, name=field.name) for field in node.fields}
         case FieldKind.LIST:
-            item_value = project_value(node=node.item, name=f"{name}_item")
-            return [item_value for _ in range(_item_repetitions(node=node))]
+            return [project_value(node=node.item, name=f"{name}_item")]
         case FieldKind.UNKNOWN:
             return {}
 
@@ -224,8 +221,7 @@ def _slot_content(*, node: InputFormItem, name: str) -> Any:
         return {content_key: _leaf_placeholder(node=node, name=content_key)}
     match node.kind:
         case FieldKind.LIST:
-            item_content = _slot_content(node=node.item, name=f"{name}_item")
-            return [item_content for _ in range(_item_repetitions(node=node))]
+            return [_slot_content(node=node.item, name=f"{name}_item")]
         case (
             FieldKind.OBJECT
             | FieldKind.UNKNOWN
@@ -275,8 +271,7 @@ def _compact_slot(*, field: InputFormField) -> Any:
         return {ENVELOPE_CONCEPT_KEY: field.concept_ref, ENVELOPE_CONTENT_KEY: _slot_content(node=field, name=field.name)}
     match field.kind:
         case FieldKind.LIST:
-            item_value = _light_value(node=field.item, name=f"{field.name}_item")
-            return [item_value for _ in range(_item_repetitions(node=field))]
+            return [_light_value(node=field.item, name=f"{field.name}_item")]
         case (
             FieldKind.OBJECT
             | FieldKind.UNKNOWN

@@ -99,10 +99,6 @@ DIVERGENCE_REASONS: dict[str, str] = {
         "engine expands the runtime content class and asks whoever fills the template in for a width, a "
         "mime type and a caption."
     ),
-    "fixed-count-honoured": (
-        "A Concept[N] slot renders N elements. The engine emits one whatever the count, and InputShaper "
-        "then rejects that template with MultiplicityCountMismatchError, so the scaffold does not run."
-    ),
     "text-named-url": (
         "The engine picks a placeholder by field name, so a text field merely named url or ending in _url "
         "renders as a URL. The projection reads the descriptor's kind instead."
@@ -135,7 +131,6 @@ DIVERGENCE_REASONS: dict[str, str] = {
 # rather than its own.
 DIVERGENCE_ITEMS: dict[str, str] = {
     "text-named-url": "L-260830-dc48bf",
-    "fixed-count-honoured": "L-260830-f3de29",
     "optional-field-included": "L-260830-d51440",
 }
 
@@ -151,14 +146,18 @@ DIVERGENCE_ITEMS: dict[str, str] = {
 # that carries nothing else; where a corpus bundle would otherwise mix it with slots that do shape,
 # the bundle isolates it instead of widening the declaration.
 #
-# One gap is declared: `L-260830-191719`, the nested-list descriptor gap (`matrix` in `Widget`),
-# which takes both shapes of both probe pipes that reach it. Its fix deletes its entries and
-# regenerates.
+# Two gaps are declared. `L-260830-191719` is the nested-list descriptor gap (`matrix` in `Widget`),
+# which takes both shapes of both probe pipes that reach it. `L-260830-f3de29` is the fixed-count
+# slot: a template shows one example element, and the shaper takes back exactly the declared count,
+# so the pipe holding one is refused until whoever fills it in repeats the element. A gap's fix
+# deletes its entries and regenerates.
 EXPECTED_UNSHAPEABLE: dict[tuple[str, str], str] = {
     ("input_semantics_probe.probe_markers", COMPACT_SHAPE): "L-260830-191719",
     ("input_semantics_probe.probe_markers", EXPLICIT_SHAPE): "L-260830-191719",
     ("input_semantics_probe.probe_single", COMPACT_SHAPE): "L-260830-191719",
     ("input_semantics_probe.probe_single", EXPLICIT_SHAPE): "L-260830-191719",
+    ("input_semantics_scaffold.scaffold_fixed_batch", COMPACT_SHAPE): "L-260830-f3de29",
+    ("input_semantics_scaffold.scaffold_fixed_batch", EXPLICIT_SHAPE): "L-260830-f3de29",
 }
 
 
@@ -259,12 +258,10 @@ class DivergenceCollector:
     The walk meets *both* sides' keys — a field the projection stopped rendering is a difference as
     much as one it added — so nothing reaches the manifest by being skipped.
 
-    **What the classification rests on, and where it stops.** Each arm reads the two values' shapes,
-    plus the one descriptor fact shape cannot supply: the declared `item_count` of a fixed-count slot
-    (`register_fixed_counts`). That is enough to keep a regression out of the two classes whose arms
-    would otherwise swallow one whole — `file-leaf-not-expanded`, which used to return without ever
-    comparing the URL both sides carry, and `fixed-count-honoured`, which used to fire on any list
-    longer than the engine's one element. It is not enough to tell every *wrong* value at a site that
+    **What the classification rests on, and where it stops.** Each arm reads the two values' shapes.
+    That is enough to keep a regression out of `file-leaf-not-expanded`, whose arm compares the URL
+    both sides carry rather than returning on the expansion alone, and a list whose length differs
+    from the engine's never has a class. It is not enough to tell every *wrong* value at a site that
     already carries a class from the right one: a projection that invents a field still reads as
     `optional-field-included`, and a garbled placeholder at a url-named text field still reads as
     `text-named-url`. Separating those needs each node's kind and presence threaded through the whole
@@ -275,34 +272,9 @@ class DivergenceCollector:
         self.counts: dict[str, int] = {}
         self.examples: dict[str, list[DivergenceExample]] = {}
         self.unclassified: list[str] = []
-        self._fixed_counts: dict[tuple[str, ...], int] = {}
         self._json_slot_paths: set[tuple[str, ...]] = set()
         self._json_list_slot_paths: set[tuple[str, ...]] = set()
         self._envelope_slot_paths: set[tuple[str, ...]] = set()
-
-    def register_fixed_counts(self, *, pipe_ref: str, descriptor: PipeInputFormDescriptor) -> None:
-        """Record where this pipe's descriptor declares a fixed element count, by the path the walk meets.
-
-        The one descriptor fact the classification cannot do without: `fixed-count-honoured` has to
-        separate a `Concept[N]` slot rendering its N elements from a projection rendering the wrong
-        number, and the two are indistinguishable by value shape alone.
-
-        Only a top-level slot can carry a count — `InputFormDeriver.derive_slot` is the sole site
-        that passes `item_count`, and both nested `ListField` constructions leave it `None` — so the
-        map holds one entry per fixed slot, at the exact path its list sits at in each shape. A
-        nested list therefore matches nothing, which is the safe direction: a length mismatch there
-        is unclassified rather than absorbed.
-        """
-        for field in descriptor.fields:
-            if not isinstance(field, ListField) or field.item_count is None:
-                continue
-            # The explicit shape always wraps the slot; the compact shape unwraps unless the slot is
-            # one the shaper cannot rebuild from a bare value, which keeps its envelope.
-            self._fixed_counts[pipe_ref, EXPLICIT_SHAPE, field.name, ENVELOPE_CONTENT_KEY] = field.item_count
-            if keeps_envelope(node=field):
-                self._fixed_counts[pipe_ref, COMPACT_SHAPE, field.name, ENVELOPE_CONTENT_KEY] = field.item_count
-            else:
-                self._fixed_counts[pipe_ref, COMPACT_SHAPE, field.name] = field.item_count
 
     def register_json_unwraps(self, *, pipe_ref: str, descriptor: PipeInputFormDescriptor) -> None:
         """Record where this pipe's compact shape unwraps a `native.JSON` slot, by the path the walk meets.
@@ -439,14 +411,8 @@ class DivergenceCollector:
             engine_items = cast("list[Any]", engine_value)
             projected_items = cast("list[Any]", projected_value)
             if len(engine_items) != len(projected_items):
-                # `fixed-count-honoured` is the slot's *declared* count being met, which the lengths
-                # alone cannot say: without the descriptor, a `[2]` slot rendering four elements and
-                # a variable `[]` slot rendering two both read as "more than the engine's one".
-                declared_count = self._fixed_counts.get(tuple(path))
-                if len(engine_items) == 1 and declared_count is not None and len(projected_items) == declared_count:
-                    self._record(divergence_id="fixed-count-honoured", path=path, engine=engine_items, expected=projected_items)
-                else:
-                    self._unclassify(path=path, engine=engine_items, projected=projected_items)
+                # Both sides render one example element for any list, whatever count it declares.
+                self._unclassify(path=path, engine=engine_items, projected=projected_items)
             for index in range(min(len(engine_items), len(projected_items))):
                 self.compare(engine_value=engine_items[index], projected_value=projected_items[index], path=[*path, str(index)])
             return
@@ -611,7 +577,6 @@ def _capture_pipe(
     """Write one pipe's four projected renderings, the engine's four, and bucket the differences."""
     templates_dir = output_dir / TEMPLATES_DIR_NAME
     engine_dir = output_dir / ENGINE_DIR_NAME
-    collector.register_fixed_counts(pipe_ref=pipe.pipe_ref, descriptor=descriptor)
     collector.register_json_unwraps(pipe_ref=pipe.pipe_ref, descriptor=descriptor)
     collector.register_kept_envelopes(pipe_ref=pipe.pipe_ref, descriptor=descriptor)
     for explicit in (False, True):
