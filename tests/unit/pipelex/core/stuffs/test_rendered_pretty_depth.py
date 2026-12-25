@@ -1,4 +1,5 @@
 import re
+from typing import TYPE_CHECKING
 
 from pytest import CaptureFixture
 from rich.pretty import Pretty
@@ -6,6 +7,9 @@ from rich.table import Table
 
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.tools.misc.pretty import MAX_RENDER_DEPTH, pretty_print
+
+if TYPE_CHECKING:
+    from rich.console import RenderableType
 
 
 def remove_ansi_escape_codes(text: str) -> str:
@@ -82,7 +86,7 @@ class TestNestedRendering:
         level1 = DeeplyNestedData(level=1, nested=level2)
 
         widths: list[int] = []
-        rendered = level1.rendered_pretty(depth=0)
+        rendered: RenderableType = level1.rendered_pretty(depth=0)
         while isinstance(rendered, Table):
             assert rendered.width is not None
             widths.append(rendered.width)
