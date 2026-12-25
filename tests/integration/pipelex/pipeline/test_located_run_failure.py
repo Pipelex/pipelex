@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from mthds.protocol.problem.registry import CoreCode, StepKind
+from mthds.protocol.problem.registry import CoreCode, ProblemDomain, StepKind
 from typing_extensions import override
 
 from pipelex.base_exceptions import PipelexError
@@ -105,7 +105,9 @@ class TestLocatedRunFailure:
         assert caller.title == error_code_spec(CoreCode.MODEL_UNKNOWN).title
         assert caller.type == error_code_spec(CoreCode.MODEL_UNKNOWN).type_uri
         assert caller.location is not None
-        assert (caller.location.pipe, caller.location.path) == ("summarize", ["two_steps", "summarize"])
+        assert caller.location.as_wire() == {"pipe": "summarize", "path": ["two_steps", "summarize"]}
+        assert caller.domain == ProblemDomain.METHOD
+        assert caller.next_step.kind == StepKind.CHANGE_MODEL
         assert caller.detail == f"The method names the llm model '{unserved_handle}', which no catalog knows."
         assert caller.diagnostics is None
 
@@ -145,8 +147,15 @@ class TestLocatedRunFailure:
         caller = error.to_problem(view=ProblemView.CALLER)
         assert caller.code == CoreCode.PIPE_OUTPUT_MULTIPLICITY
         assert caller.detail == ("Pipe 'analyze' produced an output of the multiplicity 'list', but its output 'ideas' is declared 'single'.")
+        assert caller.domain == ProblemDomain.METHOD
+        assert error_code_spec(CoreCode.PIPE_OUTPUT_MULTIPLICITY).status == 422
+        assert caller.location is not None
+        assert caller.location.as_wire() == {"pipe": "analyze", "path": ["flow", "analyze"]}
+        assert caller.diagnostics is None
         # A mismatched combine is the caller's to fix: the caller's step is the code's, the branch to change the operator's message.
         assert caller.next_step.kind == StepKind.CHANGE_METHOD
+        assert caller.next_step.detail == "Declare the output 'ideas' as 'list', or make pipe 'analyze' produce 'single'."
+        assert "make branch 'gen_ideas' output a single 'Idea'" in operator.diagnostics.message
         assert "Branch 'gen_ideas'" not in str(caller.to_wire())
 
     async def test_every_branch_whose_multiplicity_differs_is_an_item(self) -> None:

@@ -177,38 +177,37 @@ class TestTracingAssembly:
         assert result.graph_spec is sentinel_graph
         assert result.tokens_usages == [usage_event.tokens_usage]
 
-    def test_read_oserror_sets_error_on_requested_concerns(self, mocker: MockerFixture) -> None:
+    # The DynamoDB backend converts its botocore ClientError / BotoCoreError into EventLogReadError at the store
+    # boundary (covered in tests/unit/pipelex/tracing/test_dynamodb_event_log.py), and a client that cannot even be
+    # built surfaces as EventLogSetupError from make_event_log, so the assembly layer stays boto-agnostic.
+    @pytest.mark.parametrize(
+        ("raise_at", "event_log_error", "assemble_usage"),
+        [
+            pytest.param("read_events", OSError("file vanished"), True, id="read_os_error"),
+            pytest.param("read_events", EventLogReadError("DynamoDB read failed"), True, id="read_error"),
+            pytest.param("make_event_log", EventLogSetupError("DynamoDB client construction failed"), True, id="setup_error"),
+            pytest.param("make_event_log", PipelexConfigError("ndjson section missing"), False, id="config_error"),
+            pytest.param("make_event_log", MissingDependencyError(dependency_name="boto3", extra_name="aws"), True, id="missing_dependency"),
+        ],
+    )
+    def test_an_event_log_failure_sets_an_error_on_each_requested_concern(
+        self, mocker: MockerFixture, raise_at: str, event_log_error: Exception, assemble_usage: bool
+    ) -> None:
+        """An event log that cannot be made or read degrades to an assembly error, never failing the run."""
         self._enable_tracing(mocker)
         event_log = mocker.MagicMock()
-        event_log.read_events = mocker.MagicMock(side_effect=OSError("file vanished"))
-        mocker.patch(f"{_MODULE}.make_event_log", return_value=event_log)
+        make_event_log = mocker.patch(f"{_MODULE}.make_event_log", return_value=event_log)
+        failing_call = event_log.read_events if raise_at == "read_events" else make_event_log
+        failing_call.side_effect = event_log_error
 
-        result = assemble_tracing(pipeline_run_id="plr", assemble_graph=True, assemble_usage=True)
+        result = assemble_tracing(pipeline_run_id="plr", assemble_graph=True, assemble_usage=assemble_usage)
 
         assert result.graph_spec is None
         assert result.tokens_usages is None
         assert result.graph_assembly_error is not None
-        assert result.usage_assembly_error is not None
-        event_log.close.assert_called_once()
-
-    def test_read_event_log_read_error_is_caught(self, mocker: MockerFixture) -> None:
-        """A store-level read failure surfaces as our domain EventLogReadError and degrades to an assembly
-        error on every requested concern, never failing the run. The DynamoDB backend converts its botocore
-        ClientError / BotoCoreError into EventLogReadError at the store boundary (covered in
-        tests/unit/pipelex/tracing/test_dynamodb_event_log.py), so the assembly layer stays boto-agnostic.
-        """
-        self._enable_tracing(mocker)
-        event_log = mocker.MagicMock()
-        event_log.read_events = mocker.MagicMock(side_effect=EventLogReadError("DynamoDB read failed"))
-        mocker.patch(f"{_MODULE}.make_event_log", return_value=event_log)
-
-        result = assemble_tracing(pipeline_run_id="plr", assemble_graph=True, assemble_usage=True)
-
-        assert result.graph_spec is None
-        assert result.tokens_usages is None
-        assert result.graph_assembly_error is not None
-        assert result.usage_assembly_error is not None
-        event_log.close.assert_called_once()
+        assert (result.usage_assembly_error is not None) is assemble_usage
+        if raise_at == "read_events":
+            event_log.close.assert_called_once()
 
     def test_a_line_it_logs_names_the_run_when_nothing_bound_it(self, mocker: MockerFixture, caplog: pytest.LogCaptureFixture) -> None:
         """The durable-execution activity `act_assemble_tracing` runs this under no binding of the run.
@@ -235,23 +234,6 @@ class TestTracingAssembly:
         assert getattr(record, REQUEST_ID_FIELD) == "req-activity"
         assert get_log_context() is None, "the binding is released when the assembly returns"
 
-    def test_make_event_log_setup_error_is_caught(self, mocker: MockerFixture) -> None:
-        """A construction-time backend failure degrades instead of aborting the run.
-
-        When the DynamoDB client cannot even be built (botocore raising inside the constructor, surfaced as
-        our domain EventLogSetupError from make_event_log), the assembly layer catches the EventLogError base
-        — covering both setup and read failures — and records an assembly error on every requested concern.
-        """
-        self._enable_tracing(mocker)
-        mocker.patch(f"{_MODULE}.make_event_log", side_effect=EventLogSetupError("DynamoDB client construction failed"))
-
-        result = assemble_tracing(pipeline_run_id="plr", assemble_graph=True, assemble_usage=True)
-
-        assert result.graph_spec is None
-        assert result.tokens_usages is None
-        assert result.graph_assembly_error is not None
-        assert result.usage_assembly_error is not None
-
     def test_read_error_only_marks_requested_concern(self, mocker: MockerFixture) -> None:
         """A costs-only read failure sets usage_assembly_error but never graph_assembly_error."""
         self._enable_tracing(mocker)
@@ -263,24 +245,6 @@ class TestTracingAssembly:
 
         assert result.usage_assembly_error is not None
         assert result.graph_assembly_error is None
-
-    def test_read_config_error_is_caught(self, mocker: MockerFixture) -> None:
-        self._enable_tracing(mocker)
-        mocker.patch(f"{_MODULE}.make_event_log", side_effect=PipelexConfigError("ndjson section missing"))
-
-        result = assemble_tracing(pipeline_run_id="plr", assemble_graph=True, assemble_usage=False)
-
-        assert result.graph_spec is None
-        assert result.graph_assembly_error is not None
-
-    def test_read_missing_dependency_is_caught(self, mocker: MockerFixture) -> None:
-        self._enable_tracing(mocker)
-        mocker.patch(f"{_MODULE}.make_event_log", side_effect=MissingDependencyError(dependency_name="boto3", extra_name="aws"))
-
-        result = assemble_tracing(pipeline_run_id="plr", assemble_graph=True, assemble_usage=True)
-
-        assert result.graph_assembly_error is not None
-        assert result.usage_assembly_error is not None
 
     def test_graph_validation_error_still_aggregates_usage(self, mocker: MockerFixture) -> None:
         """A GraphSpec build failure records graph_assembly_error but leaves the usage aggregation intact."""

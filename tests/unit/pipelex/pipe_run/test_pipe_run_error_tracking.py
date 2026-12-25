@@ -212,32 +212,23 @@ class TestPipeRunErrorTracking:
         assert report.code == PipelexErrorCode.STORAGE_UNAVAILABLE
         assert (report.pipeline_run_id, report.request_id, report.pipe_code) == ("plr-tracked", "req-tracked", "two_steps")
 
-    async def test_a_tracer_that_fails_to_close_after_the_pipe_executed_is_reported(self, mocker: MockerFixture) -> None:
-        """The run's trace failing to close after the pipe executed is the run's failure, reported at the run's boundary."""
+    @pytest.mark.parametrize(
+        "close_error",
+        [
+            pytest.param(OSError("the trace file could not be closed"), id="os_error"),
+            pytest.param(RuntimeError("the tracer's state is broken"), id="unexpected_error"),
+        ],
+    )
+    async def test_a_tracer_that_fails_to_close_after_the_pipe_executed_is_reported(self, mocker: MockerFixture, close_error: Exception) -> None:
+        """Whatever closing the run's trace raises after the pipe executed, an `OSError` or not, is the run's failure, reported at its boundary."""
         router, job = _failing_job(mocker=mocker, error=None)
         mocker.patch("pipelex.pipe_run.pipe_run.assemble_tracing_on_output")
-        close_error = OSError("the trace file could not be closed")
-        tracer_manager = mocker.patch("pipelex.pipe_run.pipe_run.GraphTracerManager").get_instance.return_value
-        tracer_manager.close_tracer.side_effect = close_error
-
-        with recording_error_tracker() as recorder, pytest.raises(OSError, match="could not be closed"):
-            await PipeRun(pipe_router=router).run(pipe_job=job)
-
-        (report,) = recorder.reports
-        assert report.exception is close_error
-        assert report.kind == ErrorReportKind.RUN_FAILURE
-        assert report.code == CoreCode.RUNTIME_UNEXPECTED
-
-    async def test_a_tracer_close_s_unexpected_failure_after_the_pipe_executed_is_reported(self, mocker: MockerFixture) -> None:
-        """Not only an `OSError`: whatever closing the trace raises after the pipe executed is the run's failure, and is reported."""
-        router, job = _failing_job(mocker=mocker, error=None)
-        mocker.patch("pipelex.pipe_run.pipe_run.assemble_tracing_on_output")
-        close_error = RuntimeError("the tracer's state is broken")
         _failing_tracer_close(mocker=mocker, error=close_error)
 
-        with recording_error_tracker() as recorder, pytest.raises(RuntimeError, match="state is broken"):
+        with recording_error_tracker() as recorder, pytest.raises(type(close_error)) as raised:
             await PipeRun(pipe_router=router).run(pipe_job=job)
 
+        assert raised.value is close_error
         (report,) = recorder.reports
         assert report.exception is close_error
         assert report.kind == ErrorReportKind.RUN_FAILURE
@@ -291,21 +282,6 @@ class TestPipeRunErrorTracking:
         assert report.exception is delivery_error
         assert report.kind == ErrorReportKind.RUN_FAILURE
 
-    @pytest.mark.parametrize("fails_delivery", [False, True])
-    async def test_a_cancelled_run_whose_tail_fails_stays_cancelled_and_reports_nothing(self, mocker: MockerFixture, fails_delivery: bool) -> None:
-        """A cancelled run whose trace will not close, or whose delivery fails too, still propagates its cancellation, and no tracker hears of it."""
-        router, job = _failing_job(mocker=mocker, error=asyncio.CancelledError())
-        _failing_tracer_close(mocker=mocker, error=OSError("the trace file could not be closed"))
-        delivery_assignment: DeliveryAssignment | None = None
-        if fails_delivery:
-            _failing_delivery(mocker=mocker, error=StorageDeliveryError("the store is down").with_params(scheme="s3"))
-            delivery_assignment = DeliveryAssignment()
-
-        with recording_error_tracker() as recorder, pytest.raises(asyncio.CancelledError):
-            await PipeRun(pipe_router=router).run(pipe_job=job, delivery_assignment=delivery_assignment)
-
-        assert recorder.reports == []
-
     @pytest.mark.parametrize("failing_stage", ["tracer_close", "delivery"])
     async def test_a_failed_pipe_whose_tail_also_raises_reports_once_the_exception_the_caller_receives(
         self, mocker: MockerFixture, failing_stage: str
@@ -330,12 +306,21 @@ class TestPipeRunErrorTracking:
         assert report.exception is tail_error
         assert report.kind == ErrorReportKind.RUN_FAILURE
 
-    @pytest.mark.parametrize("failing_stage", ["tracer_close", "usage_report", "delivery"])
+    @pytest.mark.parametrize(
+        "failing_stage",
+        ["tracer_close_os_error", "tracer_close_os_error_and_storage", "tracer_close", "usage_report", "delivery"],
+    )
     async def test_a_cancelled_run_stays_cancelled_whatever_its_tail_raises(self, mocker: MockerFixture, failing_stage: str) -> None:
         """Whatever a cancelled run's tail raises, expected or not, is logged and never reported, and the cancellation propagates."""
         router, job = _failing_job(mocker=mocker, error=asyncio.CancelledError())
         delivery_assignment: DeliveryAssignment | None = None
         match failing_stage:
+            case "tracer_close_os_error":
+                _failing_tracer_close(mocker=mocker, error=OSError("the trace file could not be closed"))
+            case "tracer_close_os_error_and_storage":
+                _failing_tracer_close(mocker=mocker, error=OSError("the trace file could not be closed"))
+                _failing_delivery(mocker=mocker, error=StorageDeliveryError("the store is down").with_params(scheme="s3"))
+                delivery_assignment = DeliveryAssignment()
             case "tracer_close":
                 _failing_tracer_close(mocker=mocker, error=RuntimeError("the tracer's state is broken"))
             case "usage_report":
