@@ -5,12 +5,13 @@ character-by-character) — and for its wiring into the public functions that ta
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from pipelex.interpreter_hub import resolve_library_dirs
 from pipelex.tools.misc.file_utils import reject_bare_str_or_path
-from pipelex.tools.misc.toml_utils import load_toml_from_path_and_merge_with_overrides
+from pipelex.tools.misc.toml_utils import load_toml_from_base_and_overrides, load_toml_from_path_and_merge_with_overrides
 
 
 class TestRejectBareStrOrPath:
@@ -47,13 +48,15 @@ class TestRejectBareStrOrPath:
         [
             resolve_library_dirs,
             load_toml_from_path_and_merge_with_overrides,
+            load_toml_from_base_and_overrides,
         ],
     )
-    def test_public_sequence_consumers_reject_bare_string(self, func: Callable[[str], object]) -> None:
-        """Each public function taking ``Sequence[str | Path]`` rejects a bare string at its boundary.
+    @pytest.mark.parametrize("bad_value", ["/fake/mylib", Path("/fake/mylib")])
+    def test_public_sequence_consumers_reject_a_bare_path(self, func: Callable[[Any], object], bad_value: str | Path) -> None:
+        """Each public function taking ``Sequence[str | Path]`` rejects a bare ``str`` or ``Path`` at its boundary.
 
-        Pins the guard wiring so a future refactor that drops a call is caught. A bare ``str`` is
-        statically a valid ``Sequence[str | Path]`` (the footgun), so no type-ignore is needed here.
+        Pins the guard wiring so a future refactor that drops a call is caught: the message is the guard's own,
+        since unpacking a bare ``Path`` without the guard raises a ``TypeError`` too.
         """
-        with pytest.raises(TypeError):
-            func("/fake/mylib")
+        with pytest.raises(TypeError, match="must be a sequence of paths"):
+            func(bad_value)

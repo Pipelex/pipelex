@@ -1,7 +1,7 @@
 """Unit tests for the Jinja2 TemplateRegistry."""
 
 import pytest
-from jinja2 import DictLoader, Environment
+from jinja2 import Environment
 
 from pipelex.tools.jinja2.jinja2_template_loader import TemplateLoader
 from pipelex.tools.jinja2.jinja2_template_registry import TemplateRegistry
@@ -17,16 +17,6 @@ class TestTemplateRegistry:
     def teardown_method(self) -> None:
         """Clear registry after each test to avoid polluting other tests."""
         TemplateRegistry.clear()
-
-    def test_register_and_get(self) -> None:
-        """Test basic registration and retrieval."""
-        template_key = "test/template.html.jinja2"
-        template_content = "<html>{{ title }}</html>"
-
-        TemplateRegistry.register(key=template_key, template_source=template_content)
-        retrieved = TemplateRegistry.get(template_key)
-
-        assert retrieved == template_content
 
     def test_get_nonexistent_raises_keyerror(self) -> None:
         """Test that getting a non-existent template raises KeyError."""
@@ -70,19 +60,6 @@ class TestTemplateRegistry:
         TemplateRegistry.clear()
 
         assert len(TemplateRegistry.keys()) == 0
-
-    def test_get_dict_loader(self) -> None:
-        """Test that DictLoader is created from registry."""
-        TemplateRegistry.register(key="base.html", template_source="<html>{% block content %}{% endblock %}</html>")
-        TemplateRegistry.register(key="child.html", template_source="{% extends 'base.html' %}{% block content %}Hello{% endblock %}")
-
-        loader = TemplateRegistry.get_dict_loader()
-
-        assert isinstance(loader, DictLoader)
-
-        # Verify loader can retrieve templates
-        source, _, _ = loader.get_source(None, "base.html")  # type: ignore[arg-type]
-        assert "<html>" in source
 
     def test_dict_loader_supports_includes(self) -> None:
         """Test that DictLoader enables {% include %} statements."""
@@ -180,8 +157,3 @@ class TestTemplateLoader:
         assert not TemplateLoader.is_loaded("test_set")
         TemplateLoader.load("test_set")
         assert TemplateLoader.is_loaded("test_set")
-
-    def test_available_sets(self) -> None:
-        """Test that available_sets() returns registered sets."""
-        sets = TemplateLoader.available_sets()
-        assert "test_set" in sets

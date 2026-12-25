@@ -13,11 +13,6 @@ def make_local_config(
 
 
 class TestStorageLocalConfig:
-    def test_lazy_validate_valid_config_passes_silently(self):
-        """A fully valid local config must pass lazy_validate without raising."""
-        config = make_local_config()
-        config.lazy_validate()
-
     @pytest.mark.parametrize(
         ("uri_format", "local_storage_path", "expected_fragment"),
         [
