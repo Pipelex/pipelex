@@ -19,6 +19,7 @@ import pytest
 
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.methods.exceptions import MethodDependencyFetchError, MethodFetchDisabledError, MethodFetchError
+from pipelex.methods.fetch_limits import TAG_CHECK_TIMEOUT_SECONDS
 from pipelex.methods.fetch_on_miss import (
     AddressesToFetch,
     LoadFetches,
@@ -31,7 +32,7 @@ from pipelex.methods.fetch_on_miss import (
 from pipelex.methods.fetched_references import bound_references
 from pipelex.methods.fetching import FetchedMethodPackage, fetch_method_package
 from pipelex.methods.method_ref import parse_method_ref
-from pipelex.methods.remote_commit import find_remote_commit_sha
+from pipelex.methods.remote_commit import LS_REMOTE_TIMEOUT_SECONDS, find_remote_commit_sha
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -80,8 +81,8 @@ class _Remote:
     def _clone(self, *, ref: MethodRef, dest_dir: Path, refuse_structures: bool = False) -> FetchedMethodPackage:
         return fetch_method_package(ref=ref, dest_dir=dest_dir, clone_url=self.clone_url, refuse_structures=refuse_structures)
 
-    def check(self, *, ref: MethodRef) -> str | None:
-        return find_remote_commit_sha(ref=ref, clone_url=self.clone_url)
+    def check(self, *, ref: MethodRef, timeout_seconds: float = 60) -> str | None:
+        return find_remote_commit_sha(ref=ref, clone_url=self.clone_url, timeout_seconds=timeout_seconds)
 
     def commit(self, content: str, *, tag: str | None = None, manifest: str = MANIFEST) -> str:
         """Commit the package with this content, move `tag` to the commit when one is given, and return the commit's SHA."""
@@ -222,6 +223,16 @@ class TestRuntimeStoreVersions:
         with pytest.raises(MethodDependencyFetchError, match="could not reach the repository"):
             _run(f"{FULL_ADDRESS}@v2.0.0")
 
+    def test_only_the_check_of_a_copy_held_gives_up_early(self, store_root: Path, remote: _Remote) -> None:
+        pinned = f"{FULL_ADDRESS}@v1.0.0"
+        _run(pinned)
+        _make_checks_due(store_root)
+        _run(pinned)
+
+        timeouts = [call.kwargs["timeout_seconds"] for call in remote.check_mock.call_args_list]
+        assert timeouts == [LS_REMOTE_TIMEOUT_SECONDS, TAG_CHECK_TIMEOUT_SECONDS]
+        assert TAG_CHECK_TIMEOUT_SECONDS < LS_REMOTE_TIMEOUT_SECONDS
+
     def test_a_check_that_fails_runs_what_another_load_learnt_meanwhile(self, store_root: Path, remote: _Remote) -> None:
         """While this load's check fails, another load finds that the tag moved: this one runs the new commit too, not the old one."""
         pinned = f"{FULL_ADDRESS}@v1.0.0"
@@ -230,7 +241,7 @@ class TestRuntimeStoreVersions:
         _make_checks_due(store_root)
         found_by_the_other_load: list[str] = []
 
-        def fail_after_another_load(*, ref: MethodRef) -> str:
+        def fail_after_another_load(*, ref: MethodRef, **_kwargs: object) -> str:
             if not found_by_the_other_load:
                 found_by_the_other_load.append(moved_to)
                 found_by_the_other_load.append(_run(pinned))
@@ -242,6 +253,28 @@ class TestRuntimeStoreVersions:
 
         assert _run(pinned) == "# one, again"
         assert found_by_the_other_load == [moved_to, "# one, again"]
+
+    def test_a_check_that_fails_leaves_what_an_earlier_one_learns(self, store_root: Path, remote: _Remote) -> None:
+        """This load asks first, another load's check fails, then this one hears that the tag moved: its answer is the one kept."""
+        pinned = f"{FULL_ADDRESS}@v1.0.0"
+        _run(pinned)
+        remote.commit("# one, again", tag="v1.0.0")
+        _make_checks_due(store_root)
+        ran_by_the_other_load: list[str] = []
+
+        def answer_after_another_check_failed(*, ref: MethodRef, **_kwargs: object) -> str | None:
+            if ran_by_the_other_load:
+                msg = f"Timed out resolving method '{ref.ref_str}' against the remote repository"
+                raise MethodFetchError(msg)
+            ran_by_the_other_load.append("")
+            ran_by_the_other_load.append(_run(pinned))
+            return remote.check(ref=ref)
+
+        remote.check_mock.side_effect = answer_after_another_check_failed
+
+        assert _run(pinned) == "# one, again"
+        assert ran_by_the_other_load == ["", "# one"]
+        assert _run(pinned) == "# one, again"
 
     def test_the_later_of_two_checks_decides_whichever_ends_first(self, store_root: Path, remote: _Remote) -> None:
         """This load asks before the tag is deleted and hears back after another load found it gone: its answer is not recorded."""
@@ -301,7 +334,8 @@ class TestRuntimeStoreVersions:
         pinned = f"{FULL_ADDRESS}@v1.0.0"
         _run(pinned)
         _make_checks_due(store_root)
-        mocker.patch("pipelex.methods.fetch_on_miss.LOAD_FETCH_SECONDS", 0.05)
+        # The load has its whole fetch time left: checking a tag whose copy it holds never waits that long.
+        mocker.patch("pipelex.methods.fetch_on_miss.TAG_CHECK_TIMEOUT_SECONDS", 0.05)
         busy_slots = threading.BoundedSemaphore(1)
         busy_slots.acquire()
         mocker.patch("pipelex.methods.fetch_on_miss._FETCH_SLOTS", busy_slots)

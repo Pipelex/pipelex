@@ -68,7 +68,13 @@ from pipelex.methods.exceptions import (
     MethodRefParseError,
     MethodStructuresRefusedError,
 )
-from pipelex.methods.fetch_limits import FAILED_FETCH_RETRY_SECONDS, LOAD_FETCH_SECONDS, MAX_CONCURRENT_FETCHES, MAX_FETCHES_PER_LOAD
+from pipelex.methods.fetch_limits import (
+    FAILED_FETCH_RETRY_SECONDS,
+    LOAD_FETCH_SECONDS,
+    MAX_CONCURRENT_FETCHES,
+    MAX_FETCHES_PER_LOAD,
+    TAG_CHECK_TIMEOUT_SECONDS,
+)
 from pipelex.methods.fetched_copies import bound_fetched_copies, mark_fetched_copy_used
 from pipelex.methods.fetched_references import (
     HeldCopy,
@@ -77,12 +83,13 @@ from pipelex.methods.fetched_references import (
     find_held_copy,
     forget_reference,
     mark_held_copy_used,
+    put_off_check,
     record_reference,
     reference_key,
 )
 from pipelex.methods.fetching import fetch_method_package
 from pipelex.methods.method_ref import MethodRef, looks_like_method_ref, parse_method_ref
-from pipelex.methods.remote_commit import find_remote_commit_sha, no_such_commit_error
+from pipelex.methods.remote_commit import LS_REMOTE_TIMEOUT_SECONDS, find_remote_commit_sha, no_such_commit_error
 from pipelex.methods.structures_check import describe_structured_content_violations, scan_structured_content_classes
 from pipelex.system.telemetry.otel_constants import OTelLogAttr
 from pipelex.tools.log.error_fields import error_fields
@@ -217,7 +224,8 @@ class LoadFetches:
         """Count one more fetch of the load, the fetch of `ref`, and return the seconds the load has left to fetch.
 
         The check of a tag whose copy the store holds (`is_tag_check`) is counted apart, to the same bound, so that checks
-        never take the place of the fetch of a package the runtime does not hold.
+        never take the place of the fetch of a package the runtime does not hold, and waits `TAG_CHECK_TIMEOUT_SECONDS` at
+        most, since the load can run that copy.
 
         Raises:
             MethodFetchBoundsReachedError: The load already fetched `MAX_FETCHES_PER_LOAD` packages, or spent its
@@ -237,8 +245,8 @@ class LoadFetches:
             raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
         if is_tag_check:
             self._tag_check_count += 1
-        else:
-            self._fetch_count += 1
+            return min(seconds_left, TAG_CHECK_TIMEOUT_SECONDS)
+        self._fetch_count += 1
         return seconds_left
 
 
@@ -300,7 +308,7 @@ def _tag_names_version(*, tag: str, version: str) -> bool:
     return tag in {version, f"v{version}"}
 
 
-def _other_version_error(*, ref: MethodRef, installed: InstalledMethod) -> MethodDependencyFetchError:
+def _other_version_error(*, ref: MethodRef, installed: InstalledMethod, is_fetch_enabled: bool = True) -> MethodDependencyFetchError:
     """The refusal of a pinned reference whose package is installed, but not at its tag.
 
     The copy's path goes to the log alone: the message reaches whoever sent the bundle.
@@ -309,12 +317,14 @@ def _other_version_error(*, ref: MethodRef, installed: InstalledMethod) -> Metho
         "method_ref": ref.ref_str,
         "package_version": installed.manifest.version,
         OTelLogAttr.FILE_PATH: str(installed.path),
-        USER_ACTION_FIELD: "Remove the installed copy to fetch the pinned tag",
+        USER_ACTION_FIELD: "Remove the installed copy to fetch the pinned tag"
+        if is_fetch_enabled
+        else "Install the package at the pinned tag in place of the installed copy",
     }
     version = installed.manifest.version
     if installed.provenance is None:
-        described_copy = f"of version {version}, is not at that tag"
-        other_remedy = f"pin the version {version} in every reference to the package"
+        described_copy = f"of version {version}, records no tag and is of another version than the one that tag names"
+        other_remedy = f"pin the tag of the version {version} in every reference to the package"
     else:
         # Absent when the copy's provenance was never recorded, and None when the copy was fetched with no tag.
         fields["installed_tag"] = installed.provenance.tag
@@ -324,10 +334,15 @@ def _other_version_error(*, ref: MethodRef, installed: InstalledMethod) -> Metho
         else:
             described_copy = f"of version {version}, was fetched at the tag {installed.provenance.tag}"
             other_remedy = f"pin the tag {installed.provenance.tag} in every reference to the package"
+    tag_remedy = (
+        "Remove the installed copy so that the pinned tag is fetched"
+        if is_fetch_enabled
+        else "Fetching is disabled on this runtime, so install the package at the pinned tag in place of that copy"
+    )
     log.warning("A method's installed copy is not the pinned tag, so it was not used", fields=fields)
     msg = (
         f"Method '{ref.ref_str}' pins the tag {ref.tag}, but the copy of the package installed where this runtime runs, {described_copy}, "
-        f"so it is not used. Remove the installed copy so that the pinned tag is fetched, or {other_remedy}."
+        f"so it is not used. {tag_remedy}, or {other_remedy}."
     )
     return MethodDependencyFetchError(msg)
 
@@ -578,8 +593,8 @@ def _load_tag(*, ref: MethodRef, store_root: Path, held: HeldCopy | None) -> Ins
         ref: The reference, which pins a tag.
         store_root: The runtime's own store.
         held: The copy the tag named when it was last checked, when the store still holds it. It answers for the tag when
-            the repository cannot be reached, and until the next check, so an unreachable repository is not asked by
-            every load; a tag known to have moved, or gone, is never answered by it.
+            the repository cannot be reached, or does not answer within `TAG_CHECK_TIMEOUT_SECONDS`, and until the next
+            check, so an unreachable repository is not asked by every load; a tag known to have moved, or gone, is never answered by it.
 
     Raises:
         MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
@@ -590,7 +605,8 @@ def _load_tag(*, ref: MethodRef, store_root: Path, held: HeldCopy | None) -> Ins
     checked_at_ns = time_ns()
     with _remembering_failure(ref=ref):
         try:
-            commit_sha = find_remote_commit_sha(ref=ref)
+            timeout_seconds = LS_REMOTE_TIMEOUT_SECONDS if held is None else min(TAG_CHECK_TIMEOUT_SECONDS, LS_REMOTE_TIMEOUT_SECONDS)
+            commit_sha = find_remote_commit_sha(ref=ref, timeout_seconds=timeout_seconds)
         except MethodFetchError as exc:
             # Read again: another load may have learnt meanwhile that the tag moved.
             held = find_held_copy(store_root=store_root, ref=ref)
@@ -600,8 +616,8 @@ def _load_tag(*, ref: MethodRef, store_root: Path, held: HeldCopy | None) -> Ins
                 "The tag of a method could not be checked, so the copy it last named was used",
                 fields={"method_ref": ref.ref_str, "commit_sha": held.commit_sha, **error_fields(exc=exc)},
             )
-            # Dated now, so that a repository slow to fail is not asked by every load.
-            return record_reference(store_root=store_root, ref=ref, method=held.method, checked_at_ns=time_ns())
+            put_off_check(store_root=store_root, ref=ref)
+            return held.method
         if held is not None and held.commit_sha != commit_sha:
             forget_reference(store_root=store_root, ref=ref, checked_at_ns=checked_at_ns)
         if commit_sha is None:
@@ -721,7 +737,7 @@ def resolve_address_based_method(
                 load_fetches.rely_on(method_dir=held_method.path)
             return held_method
     elif installed.other_version is not None:
-        raise _other_version_error(ref=ref, installed=installed.other_version)
+        raise _other_version_error(ref=ref, installed=installed.other_version, is_fetch_enabled=is_fetch_enabled)
     if not is_fetch_enabled:
         at_that_tag = " at that tag" if installed.other_version is not None else ""
         msg = (

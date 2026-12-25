@@ -107,8 +107,14 @@ class TestResolveAddressBasedMethod:
     @pytest.mark.parametrize(
         ("fetched_tag", "expected"),
         [
-            (None, "of version 0.1.0, is not at that tag, so it is not used. {remove}, or pin the version 0.1.0 in every reference"),
-            ("v0.1.0", "of version 0.1.0, was fetched at the tag v0.1.0, so it is not used. {remove}, or pin the tag v0.1.0 in every reference"),
+            (
+                None,
+                (
+                    "of version 0.1.0, records no tag and is of another version than the one that tag names, so it is not used. {remedy}, "
+                    "or pin the tag of the version 0.1.0 in every reference"
+                ),
+            ),
+            ("v0.1.0", "of version 0.1.0, was fetched at the tag v0.1.0, so it is not used. {remedy}, or pin the tag v0.1.0 in every reference"),
         ],
         ids=["another installer's copy", "fetched at another tag"],
     )
@@ -127,7 +133,12 @@ class TestResolveAddressBasedMethod:
 
         message = str(exc_info.value)
         assert pinned in message
-        assert expected.format(remove="Remove the installed copy so that the pinned tag is fetched") in message
+        remedy = (
+            "Remove the installed copy so that the pinned tag is fetched"
+            if is_fetch_enabled
+            else "Fetching is disabled on this runtime, so install the package at the pinned tag in place of that copy"
+        )
+        assert expected.format(remedy=remedy) in message
         assert str(tmp_path) not in message
         assert (isolated_methods_dirs / "scoring" / "scoring.mthds").is_file()
         fetch_mock.assert_not_called()

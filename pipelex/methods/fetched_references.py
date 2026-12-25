@@ -24,6 +24,7 @@ import threading
 import time
 from operator import itemgetter
 from pathlib import Path
+from time import monotonic
 from typing import NamedTuple
 
 from pipelex import log
@@ -44,6 +45,32 @@ _RECORDS_PER_KEPT_COPY = 4
 _RECORDING_LOCK = threading.Lock()
 
 
+class _UnansweredChecks:
+    """The tags whose repository did not answer a check lately, which this process does not ask again at once.
+
+    It is kept apart from the records, which hold what repositories answered alone: a check that got no answer never takes
+    the place of what another load learnt.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._unanswered_at: dict[Path, float] = {}
+
+    def is_recent(self, *, record_path: Path) -> bool:
+        with self._lock:
+            unanswered_at = self._unanswered_at.get(record_path)
+        return unanswered_at is not None and monotonic() - unanswered_at < TAG_CHECK_SECONDS
+
+    def add(self, *, record_path: Path) -> None:
+        now = monotonic()
+        with self._lock:
+            recent = {path: unanswered_at for path, unanswered_at in self._unanswered_at.items() if now - unanswered_at < TAG_CHECK_SECONDS}
+            self._unanswered_at = {**recent, record_path: now}
+
+
+_UNANSWERED_CHECKS = _UnansweredChecks()
+
+
 class HeldCopy(NamedTuple):
     """The copy the store holds for a reference.
 
@@ -51,7 +78,8 @@ class HeldCopy(NamedTuple):
         method: The copy, its provenance naming the tag of the reference, whichever reference it was fetched for.
         commit_sha: The commit it is a copy of.
         is_current: Whether the copy answers the reference without asking its repository: always for a reference pinning no
-            tag, and for one pinning a tag while the tag was checked within ``TAG_CHECK_SECONDS``.
+            tag, and for one pinning a tag while the tag was checked, or its repository gave this process no answer,
+            within ``TAG_CHECK_SECONDS``.
     """
 
     method: InstalledMethod
@@ -88,8 +116,10 @@ def find_held_copy(*, store_root: Path, ref: MethodRef) -> HeldCopy | None:
     """The copy recorded for a reference, or None when none was, or when the store no longer holds it."""
     record_path = _record_path(store_root=store_root, ref=ref)
     try:
-        copy_name = record_path.read_text(encoding="utf-8")
-        checked_seconds_ago = time.time() - record_path.stat().st_mtime
+        # The name and its date are read from one open file, so another load's record never dates this one's.
+        with record_path.open(encoding="utf-8") as record_file:
+            copy_name = record_file.read()
+            checked_seconds_ago = time.time() - os.fstat(record_file.fileno()).st_mtime
     except OSError:
         return None
     if not copy_name:
@@ -98,7 +128,7 @@ def find_held_copy(*, store_root: Path, ref: MethodRef) -> HeldCopy | None:
     if method is None or method.provenance is None:
         return None
     # A check dated in the future, by a clock set back since, says nothing of how long ago it was made.
-    is_current = ref.tag is None or 0 <= checked_seconds_ago < TAG_CHECK_SECONDS
+    is_current = ref.tag is None or 0 <= checked_seconds_ago < TAG_CHECK_SECONDS or _UNANSWERED_CHECKS.is_recent(record_path=record_path)
     return HeldCopy(method=method, commit_sha=method.provenance.commit_sha, is_current=is_current)
 
 
@@ -113,6 +143,11 @@ def find_copy_at_commit(*, store_root: Path, ref: MethodRef, commit_sha: str) ->
         if method is not None and method.provenance is not None and method.provenance.address.casefold() == ref.address.casefold():
             return method
     return None
+
+
+def put_off_check(*, store_root: Path, ref: MethodRef) -> None:
+    """Remember that the repository of `ref` did not answer, so this process asks it again after ``TAG_CHECK_SECONDS`` only."""
+    _UNANSWERED_CHECKS.add(record_path=_record_path(store_root=store_root, ref=ref))
 
 
 def mark_held_copy_used(*, store_root: Path, ref: MethodRef, method: InstalledMethod) -> None:

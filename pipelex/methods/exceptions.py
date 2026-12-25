@@ -134,6 +134,8 @@ class MethodDependencyFetchError(MethodRefError):
 class MethodFetchBoundsReachedError(MethodDependencyFetchError):
     """A load made as many fetches as one load makes, or spent its time for them, before this package was fetched."""
 
+    error_code = CoreCode.METHOD_DEPENDENCY_MISSING
+
 
 class MethodDependencyNotShippedError(MethodRefError):
     """An address-referenced method the caller did not ship, under a resolution that reads nothing installed and fetches nothing."""

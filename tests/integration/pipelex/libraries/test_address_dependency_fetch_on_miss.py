@@ -116,6 +116,8 @@ TWO_DEPENDENCIES_BUNDLE = CONSUMER_BUNDLE.replace(
 )
 
 
+REPOSITORY_ADDRESS = DEP_ALIAS.rsplit("/", 1)[0]
+
 TWO_VERSIONS_BUNDLE = CONSUMER_BUNDLE.replace(
     f'  {{ pipe = "{DEP_ALIAS}->fom_scoring.fom_compute_score" }},\n',
     f'  {{ pipe = "{DEP_ALIAS}@v1.0.0->fom_scoring.fom_compute_score", result = "first" }},\n'
@@ -194,18 +196,31 @@ class TestAddressDependencyFetchOnMiss:
 
     @pytest.mark.usefixtures("global_methods_dir", "serving_callers")
     @pytest.mark.parametrize(
-        ("structure", "is_loaded"),
+        ("structure", "second_address", "is_loaded"),
         [
-            ("", True),
-            ('structure = {{ score = {{ type = "number", description = "The score at {tag}" }} }}', True),
-            ('structure = {{ {field} = {{ type = "number", description = "The score" }} }}', False),
+            pytest.param("", DEP_ALIAS, True, id="no structure"),
+            pytest.param(
+                'structure = {{ score = {{ type = "number", description = "The score", hints = {{ shown = "{tag}" }} }} }}',
+                DEP_ALIAS,
+                True,
+                id="other hints alone",
+            ),
+            pytest.param(
+                'structure = {{ score = {{ type = "number", description = "Score at {tag}" }} }}', DEP_ALIAS, False, id="another field description"
+            ),
+            pytest.param('structure = {{ {field} = {{ type = "number", description = "The score" }} }}', DEP_ALIAS, False, id="another field"),
+            pytest.param(
+                'structure = {{ {field} = {{ type = "number", description = "The score" }} }}',
+                REPOSITORY_ADDRESS,
+                False,
+                id="another field, the second version called by its repository's address",
+            ),
         ],
-        ids=["no structure", "one structure", "another field in each version"],
     )
     def test_two_tags_of_one_package_load_side_by_side_where_callers_methods_run(
-        self, tmp_path: Path, mocker: MockerFixture, structure: str, is_loaded: bool
+        self, tmp_path: Path, mocker: MockerFixture, structure: str, second_address: str, is_loaded: bool
     ) -> None:
-        """A method calling one package at two tags gets each version under its own reference, unless a concept has other fields in each."""
+        """A method calling one package at two tags gets each version under its own reference, unless they declare a concept differently."""
         mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
         commits = {"v1.0.0": "1" * 40, "v2.0.0": "2" * 40}
 
@@ -216,7 +231,7 @@ class TestAddressDependencyFetchOnMiss:
             bundle = bundle.replace(described, described + structure.format(tag=ref.tag, field=f"score_{ref.tag[1]}"))
             return _make_fetched_version(tmp_path / f"fetched-{ref.tag}", ref=ref, commit_sha=commits[ref.tag], bundle=bundle)
 
-        def find_commit(*, ref: MethodRef) -> str:
+        def find_commit(*, ref: MethodRef, **_kwargs: object) -> str:
             assert ref.tag is not None
             return commits[ref.tag]
 
@@ -226,12 +241,14 @@ class TestAddressDependencyFetchOnMiss:
         library_manager = get_library_manager()
         library_id, library = library_manager.open_library()
         try:
-            blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=TWO_VERSIONS_BUNDLE)
+            second_alias = f"{second_address}@v2.0.0"
+            bundle = TWO_VERSIONS_BUNDLE.replace(f"{DEP_ALIAS}@v2.0.0", second_alias)
+            blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=bundle)
             if not is_loaded:
-                with pytest.raises(LibraryLoadingError, match="with different structures") as exc_info:
+                with pytest.raises(LibraryLoadingError, match="with different fields or descriptions") as exc_info:
                     library_manager.load_from_blueprints(library_id=library_id, blueprints=[blueprint])
                 items = exc_info.value.pipe_concept_validation_errors or []
-                assert [item.missing_pipe_code for item in items] == [f"{DEP_ALIAS}@v2.0.0->fom_scoring.fom_compute_score"]
+                assert [item.missing_pipe_code for item in items] == [f"{second_alias}->fom_scoring.fom_compute_score"]
                 assert "'fom_scoring.FomWeightedScore'" in items[0].message
                 return
             library_manager.load_from_blueprints(library_id=library_id, blueprints=[blueprint])
@@ -240,6 +257,25 @@ class TestAddressDependencyFetchOnMiss:
             for tag in commits:
                 pipe = library.pipe_library.get_required_pipe(pipe_code=f"{DEP_ALIAS}@{tag}->fom_scoring.fom_compute_score")
                 assert f"Score at {tag}" in str(pipe)
+        finally:
+            library_manager.teardown(library_id=library_id)
+
+    @pytest.mark.usefixtures("global_methods_dir")
+    def test_packages_that_cannot_be_fetched_are_refused_in_the_order_the_bundle_calls_them(self, mocker: MockerFixture) -> None:
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=False)
+
+        library_manager = get_library_manager()
+        library_id, _library = library_manager.open_library()
+        try:
+            unpinned_first = TWO_VERSIONS_BUNDLE.replace(f"{DEP_ALIAS}@v1.0.0", DEP_ALIAS)
+            blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=unpinned_first)
+            with pytest.raises(LibraryLoadingError) as exc_info:
+                library_manager.load_from_blueprints(library_id=library_id, blueprints=[blueprint])
+            items = exc_info.value.pipe_concept_validation_errors or []
+            assert [item.missing_pipe_code for item in items] == [
+                f"{DEP_ALIAS}->fom_scoring.fom_compute_score",
+                f"{DEP_ALIAS}@v2.0.0->fom_scoring.fom_compute_score",
+            ]
         finally:
             library_manager.teardown(library_id=library_id)
 
