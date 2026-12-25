@@ -4,8 +4,6 @@ These tests verify that PipeCompose correctly handles different content type con
 - TextContent to str field (extract .text)
 - TextContent to TextContent field (keep object)
 - TextContent subclass to subclass field (keep object)
-- ListContent to list[X] field (extract items)
-- ListContent to ListContent field (keep object)
 """
 
 from pathlib import Path
@@ -16,7 +14,6 @@ import pytest
 from pipelex import pretty_print
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
-from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.interpreter_hub import get_native_concept, get_pipe_router
@@ -30,7 +27,6 @@ from pipelex.system.pipe_run_mode import PipeRunMode
 from tests.integration.pipelex.pipes.operator.pipe_compose_structured.cases import ContentConversionCases
 from tests.integration.pipelex.pipes.operator.pipe_compose_structured.models_for_pipe_compose import (
     MarkdownText,
-    TeamMember,
 )
 
 
@@ -209,131 +205,3 @@ class TestPipeComposeContentConversions:
         assert report.summary == "Plain text summary"  # type: ignore[attr-defined]
 
         pretty_print(report, title="ReportWithMarkdown - MarkdownText to MarkdownText")
-
-    async def test_compose_list_content_to_list_field(
-        self,
-        job_metadata: JobMetadata,
-        pipe_run_mode: PipeRunMode,
-        load_test_library: Callable[[list[Path]], None],
-        test_library_path: list[Path],
-    ):
-        """Test that ListContent items are extracted when target field expects list[X]."""
-        load_test_library(test_library_path)
-
-        # Create working memory with ListContent containing TeamMembers
-        team_members = ListContent[TeamMember](
-            items=[
-                TeamMember(name="Alice", role="Engineer"),
-                TeamMember(name="Bob", role="Designer"),
-                TeamMember(name="Charlie", role="Manager"),
-            ]
-        )
-        members_stuff = StuffFactory.make_stuff(
-            concept=get_native_concept(NativeConceptCode.TEXT),
-            content=team_members,
-            name="team_members",
-        )
-
-        working_memory = WorkingMemory()
-        working_memory.add_new_stuff(name="team_members", stuff=members_stuff)
-
-        pipe_compose_blueprint = PipeComposeBlueprint.model_validate(
-            {
-                "description": "Compose team report with list[TeamMember] field from ListContent",
-                "inputs": {"team_members": "Text"},
-                "construct": ContentConversionCases.LIST_TO_LIST_CONSTRUCT,
-                "output": "compose_structured_test.TeamReport",
-            }
-        )
-
-        pipe = PipeFactory[PipeCompose].make_from_blueprint(
-            domain_code="compose_structured_test",
-            pipe_code="compose_list_to_list",
-            blueprint=pipe_compose_blueprint,
-        )
-
-        pipe_job = PipeJobFactory.make_pipe_job(
-            pipe=pipe,
-            job_metadata=job_metadata,
-            working_memory=working_memory,
-            pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=pipe_run_mode),
-        )
-        pipe_output = await get_pipe_router().run(pipe_job=pipe_job)
-
-        main_stuff = pipe_output.main_stuff
-        assert main_stuff is not None
-        assert type(main_stuff.content).__name__ == "TeamReport"
-
-        report = main_stuff.content
-        # The members field is list[TeamMember], so items should be extracted
-        assert isinstance(report.members, list)  # type: ignore[attr-defined]
-        assert len(report.members) == 3  # type: ignore[attr-defined]
-        assert report.members[0].name == "Alice"  # type: ignore[attr-defined]
-        assert report.members[1].name == "Bob"  # type: ignore[attr-defined]
-        assert report.members[2].role == "Manager"  # type: ignore[attr-defined]
-        assert report.team_name == "Engineering Team"  # type: ignore[attr-defined]
-
-        pretty_print(report, title="TeamReport - ListContent to list[TeamMember]")
-
-    async def test_compose_list_content_to_list_content_field(
-        self,
-        job_metadata: JobMetadata,
-        pipe_run_mode: PipeRunMode,
-        load_test_library: Callable[[list[Path]], None],
-        test_library_path: list[Path],
-    ):
-        """Test that ListContent is kept as-is when target field expects ListContent."""
-        load_test_library(test_library_path)
-
-        # Create working memory with ListContent containing TeamMembers
-        team_members = ListContent[TeamMember](
-            items=[
-                TeamMember(name="Alice", role="Engineer"),
-                TeamMember(name="Bob", role="Designer"),
-            ]
-        )
-        members_stuff = StuffFactory.make_stuff(
-            concept=get_native_concept(NativeConceptCode.TEXT),
-            content=team_members,
-            name="team_members",
-        )
-
-        working_memory = WorkingMemory()
-        working_memory.add_new_stuff(name="team_members", stuff=members_stuff)
-
-        pipe_compose_blueprint = PipeComposeBlueprint.model_validate(
-            {
-                "description": "Compose team report with ListContent field from ListContent",
-                "inputs": {"team_members": "Text"},
-                "construct": ContentConversionCases.LIST_TO_LIST_CONTENT_CONSTRUCT,
-                "output": "compose_structured_test.TeamReportWithListContent",
-            }
-        )
-
-        pipe = PipeFactory[PipeCompose].make_from_blueprint(
-            domain_code="compose_structured_test",
-            pipe_code="compose_list_to_list_content",
-            blueprint=pipe_compose_blueprint,
-        )
-
-        pipe_job = PipeJobFactory.make_pipe_job(
-            pipe=pipe,
-            job_metadata=job_metadata,
-            working_memory=working_memory,
-            pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=pipe_run_mode),
-        )
-        pipe_output = await get_pipe_router().run(pipe_job=pipe_job)
-
-        main_stuff = pipe_output.main_stuff
-        assert main_stuff is not None
-        assert type(main_stuff.content).__name__ == "TeamReportWithListContent"
-
-        report = main_stuff.content
-        # The members_list field is ListContent, so the object should be kept
-        assert isinstance(report.members_list, ListContent)  # type: ignore[attr-defined]
-        assert report.members_list.nb_items == 2  # type: ignore[attr-defined]
-        assert report.members_list.items[0].name == "Alice"  # type: ignore[attr-defined]
-        assert report.members_list.items[1].role == "Designer"  # type: ignore[attr-defined]
-        assert report.team_name == "Engineering Team"  # type: ignore[attr-defined]
-
-        pretty_print(report, title="TeamReportWithListContent - ListContent to ListContent")

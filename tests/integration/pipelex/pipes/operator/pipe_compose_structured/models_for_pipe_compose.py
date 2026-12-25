@@ -109,27 +109,6 @@ class ReportWithMarkdown(StructuredContent):
     summary: str = Field(description="Plain text summary")
 
 
-class TeamMember(StructuredContent):
-    """Team member for list testing."""
-
-    name: str = Field(description="Member name")
-    role: str = Field(description="Member role")
-
-
-class TeamReport(StructuredContent):
-    """Team report with list[TeamMember] field - should receive extracted list items."""
-
-    team_name: str = Field(description="Name of the team")
-    members: list[TeamMember] = Field(description="List of team members")
-
-
-class TeamReportWithListContent(StructuredContent):
-    """Team report with ListContent field - should receive ListContent object as-is."""
-
-    team_name: str = Field(description="Name of the team")
-    members_list: ListContent[TeamMember] = Field(description="Team members as ListContent object")
-
-
 # ============================================================================
 # Models for subclassing and class equivalence testing
 # ============================================================================

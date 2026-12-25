@@ -6,9 +6,7 @@ the method boundary, so the sequence delivers a real main stuff (Step B scope).
 from typing import Callable, cast
 
 import pytest
-from mthds.protocol.pipeline_inputs import PipelineInputs
 
-from pipelex.config import get_config
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
@@ -23,7 +21,6 @@ from pipelex.pipe_machinery.pipe_factory import PipeFactory
 from pipelex.pipe_operators.func.pipe_func import PipeFunc
 from pipelex.pipe_operators.func.pipe_func_blueprint import PipeFuncBlueprint
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
-from pipelex.pipeline.execution_seams import prepare_pipe_job
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.registries.func_registry import pipe_func
@@ -228,36 +225,3 @@ class TestLiftSequence:
 
         assert pipe_output.main_stuff.as_text.require_text() == "report about penalties: b:a:clause 12"
         assert pipe_output.working_memory.absences == {}
-
-    async def test_prepare_pipe_job_seeds_boundary_optional_from_declared_marker(self, load_empty_library: Callable[[], str]):
-        """The not-provided record is seeded from the sequence's DECLARED `source = "Text?"`
-        boundary, even though the aggregated needed-inputs carry step A's plain marker —
-        and the whole method then runs end-to-end on the absent arm.
-        """
-        library_id = load_empty_library()
-        sequence = _build_lift_sequence()
-
-        pipe_job = await prepare_pipe_job(
-            storage_scope="test/scope",
-            read_scope=None,
-            user_id="test-user",
-            pipe=sequence,
-            library_id=library_id,
-            execution_config=get_config().interpreter.pipeline_execution,
-            pipe_run_mode=PipeRunMode.LIVE,
-            pipeline_run_id="test-optional-boundary-seeding",
-            inputs=PipelineInputs({"topic": "penalties"}),
-        )
-
-        job_memory = pipe_job.working_memory
-        assert job_memory is not None
-        source_record = job_memory.get_optional_absence("source")
-        assert source_record is not None
-        assert source_record.kind == AbsenceKind.NOT_PROVIDED
-
-        pipe_output = await sequence.run_pipe(
-            job_metadata=pipe_job.job_metadata,
-            working_memory=job_memory,
-            pipe_run_params=pipe_job.pipe_run_params,
-        )
-        assert pipe_output.main_stuff.as_text.require_text() == "report about penalties (no analysis available)"

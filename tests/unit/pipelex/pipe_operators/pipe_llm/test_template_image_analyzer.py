@@ -116,79 +116,45 @@ class TestTemplateImageAnalyzer:
     # No Images Cases
     # --------------------------------------------------------------------------
 
-    def test_struct_without_filter_no_images(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that struct without | with_images filter does NOT create reference."""
+    @pytest.mark.parametrize(
+        ("template_source", "input_specs"),
+        [
+            # The page has nested images, which only the with_images filter attaches.
+            pytest.param("Describe the page:\n@page", {"page": "Page"}, id="struct_without_filter"),
+            pytest.param("Process this:\n@text", {"text": "Text"}, id="text"),
+            pytest.param("Hello $name, your age is $age", {"name": "Text", "age": "Text"}, id="several_texts"),
+        ],
+    )
+    def test_no_image_reference(self, load_test_library: Callable[[list[Path]], None], template_source: str, input_specs: dict[str, str]) -> None:
+        """A template that reads no Image, nor a structure's images through the filter, yields no image reference."""
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
 
         result = TemplateImageAnalyzer.analyze_template_for_images(
-            template_source="Describe the page:\n@page",
-            input_specs={"page": "Page"},
+            template_source=template_source,
+            input_specs=input_specs,
             domain_code="test_pipes",
         )
 
-        # No image references - page has nested images but no filter
-        assert len(result) == 0
-
-    def test_plain_text_variable_no_images(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that plain Text variable does NOT create image reference."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateImageAnalyzer.analyze_template_for_images(
-            template_source="Process this:\n@text",
-            input_specs={"text": "Text"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 0
-
-    def test_template_without_image_inputs(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test template with no image-related inputs."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateImageAnalyzer.analyze_template_for_images(
-            template_source="Hello $name, your age is $age",
-            input_specs={"name": "Text", "age": "Text"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 0
+        assert result == []
 
     # --------------------------------------------------------------------------
     # Template Syntax Variations
     # --------------------------------------------------------------------------
 
-    def test_dollar_syntax_image(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test $variable syntax for image."""
+    @pytest.mark.parametrize(
+        "template_source",
+        [
+            pytest.param("Look at: $portrait", id="dollar"),
+            pytest.param("Look at:\n@portrait", id="at"),
+            pytest.param("Look at: {{ portrait }}", id="jinja2"),
+        ],
+    )
+    def test_every_syntax_creates_a_direct_reference(self, load_test_library: Callable[[list[Path]], None], template_source: str) -> None:
+        """An Image read with `$`, `@` or bare Jinja2 is a DIRECT reference."""
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
 
         result = TemplateImageAnalyzer.analyze_template_for_images(
-            template_source="Look at: $portrait",
-            input_specs={"portrait": "Image"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 1
-        assert result[0].kind == ImageReferenceKind.DIRECT
-
-    def test_at_syntax_image(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test @variable syntax for image."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateImageAnalyzer.analyze_template_for_images(
-            template_source="Look at:\n@portrait",
-            input_specs={"portrait": "Image"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 1
-        assert result[0].kind == ImageReferenceKind.DIRECT
-
-    def test_jinja2_syntax_image(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test {{ variable }} Jinja2 syntax for image."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateImageAnalyzer.analyze_template_for_images(
-            template_source="Look at: {{ portrait }}",
+            template_source=template_source,
             input_specs={"portrait": "Image"},
             domain_code="test_pipes",
         )
@@ -200,25 +166,25 @@ class TestTemplateImageAnalyzer:
     # Validation Errors
     # --------------------------------------------------------------------------
 
-    def test_with_images_on_non_image_struct_raises(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that | with_images on type without nested images raises error."""
+    @pytest.mark.parametrize(
+        ("template_source", "input_specs"),
+        [
+            pytest.param("{{ text | with_images }}", {"text": "Text"}, id="structure_without_images"),
+            pytest.param("{{ image | with_images }}", {"image": "Image"}, id="image_itself"),
+            # The nested images of a Dynamic are statically unknowable: refused, not guessed.
+            pytest.param("Process: {{ dynamic_in | with_images }}", {"dynamic_in": "Dynamic"}, id="dynamic"),
+        ],
+    )
+    def test_with_images_without_nested_images_raises(
+        self, load_test_library: Callable[[list[Path]], None], template_source: str, input_specs: dict[str, str]
+    ) -> None:
+        """`| with_images` on a variable whose nested images are not known is refused, naming the filter."""
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
 
         with pytest.raises(WithImagesFilterError, match="with_images"):
             TemplateImageAnalyzer.analyze_template_for_images(
-                template_source="{{ text | with_images }}",
-                input_specs={"text": "Text"},
-                domain_code="test_pipes",
-            )
-
-    def test_with_images_on_image_raises(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that | with_images on Image type raises error (no nesting)."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        with pytest.raises(WithImagesFilterError):
-            TemplateImageAnalyzer.analyze_template_for_images(
-                template_source="{{ image | with_images }}",
-                input_specs={"image": "Image"},
+                template_source=template_source,
+                input_specs=input_specs,
                 domain_code="test_pipes",
             )
 
@@ -257,16 +223,3 @@ class TestTemplateImageAnalyzer:
         )
 
         assert result == []
-
-    def test_with_images_on_dynamic_raises(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """`| with_images` on a Dynamic variable is refused: statically unknowable nested images
-        are refused, not guessed.
-        """
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        with pytest.raises(WithImagesFilterError):
-            TemplateImageAnalyzer.analyze_template_for_images(
-                template_source="Process: {{ dynamic_in | with_images }}",
-                input_specs={"dynamic_in": "Dynamic"},
-                domain_code="test_pipes",
-            )

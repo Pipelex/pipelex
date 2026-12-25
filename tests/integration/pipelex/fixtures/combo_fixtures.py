@@ -41,7 +41,7 @@ from tests.integration.pipelex.fixtures.model_selection import (
 )
 
 
-def _setup_routing_for_backend(backend_name: str) -> tuple[MonkeyPatch, Path]:
+def setup_routing_for_backend(backend_name: str) -> tuple[MonkeyPatch, Path]:
     """Set up routing profile override for a specific backend.
 
     This function:
@@ -90,7 +90,7 @@ def _setup_routing_for_backend(backend_name: str) -> tuple[MonkeyPatch, Path]:
     return routing_monkeypatch, routing_override_dir
 
 
-def _cleanup_routing(monkeypatch: MonkeyPatch, temp_dir: Path) -> None:
+def cleanup_routing(monkeypatch: MonkeyPatch, temp_dir: Path) -> None:
     """Clean up routing profile override.
 
     This function:
@@ -121,11 +121,11 @@ def llm_combo(request: pytest.FixtureRequest):
         ModelCombo(handle, backend) for the LLM.
     """
     combo: ModelCombo = request.param
-    monkeypatch, temp_dir = _setup_routing_for_backend(combo.backend)
+    monkeypatch, temp_dir = setup_routing_for_backend(combo.backend)
 
     yield combo
 
-    _cleanup_routing(monkeypatch, temp_dir)
+    cleanup_routing(monkeypatch, temp_dir)
 
 
 @pytest.fixture(scope="module", params=get_img_gen_combos())
@@ -136,11 +136,11 @@ def img_gen_combo(request: pytest.FixtureRequest):
         ModelCombo(handle, backend) for image generation.
     """
     combo: ModelCombo = request.param
-    monkeypatch, temp_dir = _setup_routing_for_backend(combo.backend)
+    monkeypatch, temp_dir = setup_routing_for_backend(combo.backend)
 
     yield combo
 
-    _cleanup_routing(monkeypatch, temp_dir)
+    cleanup_routing(monkeypatch, temp_dir)
 
 
 @pytest.fixture(scope="module", params=get_extract_combos())
@@ -151,11 +151,11 @@ def extract_combo(request: pytest.FixtureRequest):
         ModelCombo(handle, backend) for extraction.
     """
     combo: ModelCombo = request.param
-    monkeypatch, temp_dir = _setup_routing_for_backend(combo.backend)
+    monkeypatch, temp_dir = setup_routing_for_backend(combo.backend)
 
     yield combo
 
-    _cleanup_routing(monkeypatch, temp_dir)
+    cleanup_routing(monkeypatch, temp_dir)
 
 
 @pytest.fixture(scope="module", params=get_search_combos())
@@ -166,11 +166,11 @@ def search_combo(request: pytest.FixtureRequest):
         ModelCombo(handle, backend) for search.
     """
     combo: ModelCombo = request.param
-    monkeypatch, temp_dir = _setup_routing_for_backend(combo.backend)
+    monkeypatch, temp_dir = setup_routing_for_backend(combo.backend)
 
     yield combo
 
-    _cleanup_routing(monkeypatch, temp_dir)
+    cleanup_routing(monkeypatch, temp_dir)
 
 
 @pytest.fixture(scope="module", params=get_judgment_combos())
@@ -181,11 +181,11 @@ def judgment_combo(request: pytest.FixtureRequest):
         ModelCombo(handle, backend) for judgment.
     """
     combo: ModelCombo = request.param
-    monkeypatch, temp_dir = _setup_routing_for_backend(combo.backend)
+    monkeypatch, temp_dir = setup_routing_for_backend(combo.backend)
 
     yield combo
 
-    _cleanup_routing(monkeypatch, temp_dir)
+    cleanup_routing(monkeypatch, temp_dir)
 
 
 @pytest.fixture(scope="module", params=get_transcription_combos())
@@ -196,11 +196,11 @@ def transcription_combo(request: pytest.FixtureRequest):
         ModelCombo(handle, backend) for transcription.
     """
     combo: ModelCombo = request.param
-    monkeypatch, temp_dir = _setup_routing_for_backend(combo.backend)
+    monkeypatch, temp_dir = setup_routing_for_backend(combo.backend)
 
     yield combo
 
-    _cleanup_routing(monkeypatch, temp_dir)
+    cleanup_routing(monkeypatch, temp_dir)
 
 
 @pytest.fixture(scope="module", params=get_speech_gen_combos())
@@ -211,8 +211,8 @@ def speech_gen_combo(request: pytest.FixtureRequest):
         ModelCombo(handle, backend) for speech generation.
     """
     combo: ModelCombo = request.param
-    monkeypatch, temp_dir = _setup_routing_for_backend(combo.backend)
+    monkeypatch, temp_dir = setup_routing_for_backend(combo.backend)
 
     yield combo
 
-    _cleanup_routing(monkeypatch, temp_dir)
+    cleanup_routing(monkeypatch, temp_dir)

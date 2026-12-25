@@ -12,14 +12,10 @@ backends whose rules predate the current taxonomy enums.
 
 from __future__ import annotations
 
-import shutil
-import tempfile
-from pathlib import Path
 from typing import Callable, Iterator
 
 import pytest
 from pydantic import ValidationError
-from pytest import MonkeyPatch
 
 from pipelex.cogt.img_gen.img_gen_job_components import AspectRatio, Background
 from pipelex.cogt.model_backends.model_type import ModelType
@@ -28,11 +24,8 @@ from pipelex.core.pipes.exceptions import PipeValidationError
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
 from pipelex.pipe_operators.img_gen.pipe_img_gen import PipeImgGen
 from pipelex.pipe_operators.img_gen.pipe_img_gen_blueprint import PipeImgGenBlueprint
-from pipelex.pipelex import Pipelex
-from pipelex.runtime_hub import get_console, get_model_deck
-from pipelex.system.configuration.config_loader import config_manager
-from pipelex.system.runtime import IntegrationMode, runtime_manager
-from pipelex.tools.misc.toml_utils import load_toml_with_tomlkit, save_toml_to_path
+from pipelex.runtime_hub import get_model_deck
+from tests.integration.pipelex.fixtures.combo_fixtures import cleanup_routing, setup_routing_for_backend
 
 
 @pytest.fixture(scope="class")
@@ -40,38 +33,11 @@ def pipelex_routed_to_azure_openai() -> Iterator[None]:
     """Reload Pipelex with routing forced to the azure_openai backend so img-gen rules
     come from the azure_openai TOML (current taxonomies) rather than the gateway one.
     """
-    Pipelex.teardown_if_needed()
-
-    routing_profile_name = "all_azure_openai"
-    routing_monkeypatch = MonkeyPatch()
-    routing_profiles_path = Path(config_manager.routing_profiles_file_path)
-    routing_profiles_doc = load_toml_with_tomlkit(str(routing_profiles_path))
-    routing_profiles_doc["active"] = routing_profile_name
-    routing_override_dir = Path(tempfile.mkdtemp(prefix="pipelex-routing-pipe-img-gen-validation-"))
-    routing_override_path = routing_override_dir / routing_profiles_path.name
-    save_toml_to_path(routing_profiles_doc, path=str(routing_override_path))
-
-    # The whole sequence, not the base alone: a personal `routing_profiles_override.toml` on this
-    # machine would otherwise layer over the pinned document and route this test elsewhere.
-    def pinned_routing_profile_paths(_self: object, **_kwargs: object) -> list[Path]:
-        return [routing_override_path]
-
-    routing_monkeypatch.setattr(type(config_manager), "routing_profiles_file_paths", pinned_routing_profile_paths)
-    get_console().print("[cyan]Routing to backend:[/cyan] azure_openai (for blueprint-validation test)")
-
-    try:
-        integration_mode = IntegrationMode.CI if runtime_manager.is_ci_testing else IntegrationMode.PYTEST
-        Pipelex.make(integration_mode=integration_mode)
-    except Exception:
-        routing_monkeypatch.undo()
-        shutil.rmtree(routing_override_dir, ignore_errors=True)
-        raise
+    monkeypatch, temp_dir = setup_routing_for_backend("azure_openai")
 
     yield
 
-    Pipelex.teardown_if_needed()
-    routing_monkeypatch.undo()
-    shutil.rmtree(routing_override_dir, ignore_errors=True)
+    cleanup_routing(monkeypatch, temp_dir)
 
 
 @pytest.mark.usefixtures("pipelex_routed_to_azure_openai")
