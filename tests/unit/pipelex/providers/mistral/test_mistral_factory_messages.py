@@ -141,7 +141,7 @@ class TestMistralFactoryMessages:
             assert len(prompt_documents) == 1
             return [prepared_by_document_id[id(prompt_documents[0])]]
 
-        mocker.patch(
+        prep_documents = mocker.patch(
             "pipelex.providers.mistral.mistral_factory.prep_prompt_documents",
             side_effect=fake_prep_prompt_documents,
         )
@@ -162,6 +162,8 @@ class TestMistralFactoryMessages:
         assert isinstance(chunk_two, DocumentURLChunk)
         assert chunk_one.document_url == "https://example.com/one.pdf"
         assert chunk_two.document_url == "data:application/pdf;base64,UERG"
+        # Each document is prepared once, since preparing one may download and encode it
+        assert prep_documents.await_count == 2
 
     # ---- make_mistral_image_url ----
 
