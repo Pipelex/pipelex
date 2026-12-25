@@ -51,46 +51,36 @@ class TestTemplateContentRendering:
         assert result == "Hello, World!"
         assert "TextContent" not in result
 
-    async def test_template_direct_interpolation_renders_content(self) -> None:
-        """Test that {{ variable }} renders content, not object representation."""
-        stuff = _make_text_stuff("Hello from template!")
-        artefact = StuffArtefact(stuff)
-
-        template = "Message: {{ my_content }}"
-        templating_style = TemplatingStyle(
-            tag_style=TagStyle.NO_TAG,
-            text_format=TextFormat.PLAIN,
-        )
-
-        result: str = await render_jinja2_async(
-            template_category=TemplateCategory.LLM_PROMPT,
-            templating_context={"my_content": artefact},
-            template_source=template,
-            templating_style=templating_style,
-        )
-
-        assert "Hello from template!" in result
-        assert "StuffArtefact" not in result
-
-    async def test_template_format_filter_renders_content(self) -> None:
-        """Test that {{ variable | format }} renders actual content."""
-        stuff = _make_text_stuff("Formatted content here")
-        artefact = StuffArtefact(stuff)
-
-        template = "Formatted: {{ my_content | format }}"
-        templating_style = TemplatingStyle(
-            tag_style=TagStyle.NO_TAG,
-            text_format=TextFormat.PLAIN,
-        )
+    @pytest.mark.parametrize(
+        ("template", "text", "expected_substrings"),
+        [
+            pytest.param("Message: {{ my_content }}", "Hello from template!", ["Hello from template!"], id="direct-interpolation"),
+            pytest.param("Formatted: {{ my_content | format }}", "Formatted content here", ["Formatted content here"], id="format-filter"),
+            pytest.param("Content:\n{{ my_content }}", "Line 1\nLine 2\nLine 3", ["Line 1", "Line 2", "Line 3"], id="multiline"),
+            pytest.param(
+                "{{ my_content }}",
+                "Special chars: <>&\"' and unicode: \u00e9\u00e8\u00e0",
+                ["\u00e9\u00e8\u00e0"],
+                id="special-characters",
+            ),
+            # TextContent.rendered_json returns {"text": "..."}
+            pytest.param("{{ my_content | format('json') }}", "JSON test content", ["JSON test content", "text"], id="format-json"),
+            pytest.param("{{ my_content | format('markdown') }}", "Markdown **bold** content", ["Markdown **bold** content"], id="format-markdown"),
+        ],
+    )
+    async def test_single_artefact_renders_content(self, template: str, text: str, expected_substrings: list[str]) -> None:
+        """A StuffArtefact of a text renders its content, not its object representation, under every interpolation and format."""
+        artefact = StuffArtefact(_make_text_stuff(text))
 
         result: str = await render_jinja2_async(
             template_category=TemplateCategory.LLM_PROMPT,
             templating_context={"my_content": artefact},
             template_source=template,
-            templating_style=templating_style,
+            templating_style=TemplatingStyle(tag_style=TagStyle.NO_TAG, text_format=TextFormat.PLAIN),
         )
 
-        assert "Formatted content here" in result
+        for expected_substring in expected_substrings:
+            assert expected_substring in result
         assert "StuffArtefact" not in result
 
     async def test_template_tag_filter_renders_content(self) -> None:
@@ -161,55 +151,6 @@ class TestTemplateContentRendering:
         assert "```" in result
         assert "StuffArtefact" not in result
 
-    async def test_template_multiline_content(self) -> None:
-        """Test that multiline content renders correctly."""
-        multiline_text = """Line 1
-Line 2
-Line 3"""
-        stuff = _make_text_stuff(multiline_text)
-        artefact = StuffArtefact(stuff)
-
-        template = "Content:\n{{ my_content }}"
-        templating_style = TemplatingStyle(
-            tag_style=TagStyle.NO_TAG,
-            text_format=TextFormat.PLAIN,
-        )
-
-        result: str = await render_jinja2_async(
-            template_category=TemplateCategory.LLM_PROMPT,
-            templating_context={"my_content": artefact},
-            template_source=template,
-            templating_style=templating_style,
-        )
-
-        assert "Line 1" in result
-        assert "Line 2" in result
-        assert "Line 3" in result
-        assert "StuffArtefact" not in result
-
-    async def test_template_special_characters_in_content(self) -> None:
-        """Test that special characters are preserved in template rendering."""
-        special_text = "Special chars: <>&\"' and unicode: \u00e9\u00e8\u00e0"
-        stuff = _make_text_stuff(special_text)
-        artefact = StuffArtefact(stuff)
-
-        template = "{{ my_content }}"
-        templating_style = TemplatingStyle(
-            tag_style=TagStyle.NO_TAG,
-            text_format=TextFormat.PLAIN,
-        )
-
-        result: str = await render_jinja2_async(
-            template_category=TemplateCategory.LLM_PROMPT,
-            templating_context={"my_content": artefact},
-            template_source=template,
-            templating_style=templating_style,
-        )
-
-        # In plain text mode, special characters should be preserved
-        assert "\u00e9\u00e8\u00e0" in result
-        assert "StuffArtefact" not in result
-
     async def test_multiple_artefacts_in_template(self) -> None:
         """Test multiple StuffArtefacts in a single template."""
         stuff1 = _make_text_stuff("First content", name="first")
@@ -232,48 +173,4 @@ Line 3"""
 
         assert "First content" in result
         assert "Second content" in result
-        assert "StuffArtefact" not in result
-
-    async def test_format_json_renders_json(self) -> None:
-        """Test that format('json') renders actual JSON content."""
-        stuff = _make_text_stuff("JSON test content")
-        artefact = StuffArtefact(stuff)
-
-        template = "{{ my_content | format('json') }}"
-        templating_style = TemplatingStyle(
-            tag_style=TagStyle.NO_TAG,
-            text_format=TextFormat.PLAIN,
-        )
-
-        result: str = await render_jinja2_async(
-            template_category=TemplateCategory.LLM_PROMPT,
-            templating_context={"my_content": artefact},
-            template_source=template,
-            templating_style=templating_style,
-        )
-
-        # TextContent.rendered_json returns {"text": "..."}
-        assert "JSON test content" in result
-        assert "text" in result
-        assert "StuffArtefact" not in result
-
-    async def test_format_markdown_renders_markdown(self) -> None:
-        """Test that format('markdown') renders markdown content."""
-        stuff = _make_text_stuff("Markdown **bold** content")
-        artefact = StuffArtefact(stuff)
-
-        template = "{{ my_content | format('markdown') }}"
-        templating_style = TemplatingStyle(
-            tag_style=TagStyle.NO_TAG,
-            text_format=TextFormat.PLAIN,
-        )
-
-        result: str = await render_jinja2_async(
-            template_category=TemplateCategory.LLM_PROMPT,
-            templating_context={"my_content": artefact},
-            template_source=template,
-            templating_style=templating_style,
-        )
-
-        assert "Markdown **bold** content" in result
         assert "StuffArtefact" not in result

@@ -10,54 +10,6 @@ from pipelex.tools.uri.uri_base64 import make_base64_url_from_any_uri
 class TestUriResolverErrorHandling:
     """Tests for error handling in URI resolver functions."""
 
-    async def test_http_404_error_propagates(self, mocker: MockerFixture) -> None:
-        """Test that HTTP 404 errors are propagated through make_base64_url_from_any_uri."""
-        mocker.patch(
-            "pipelex.tools.uri.uri_base64.fetch_file_from_url_httpx",
-            side_effect=httpx.HTTPStatusError(
-                message="404 Not Found",
-                request=httpx.Request("GET", "https://example.com/not-found.png"),
-                response=httpx.Response(404),
-            ),
-        )
-
-        with pytest.raises(httpx.HTTPStatusError) as exc_info:
-            await make_base64_url_from_any_uri("https://example.com/not-found.png")
-
-        assert exc_info.value.response.status_code == 404
-
-    async def test_http_500_error_propagates(self, mocker: MockerFixture) -> None:
-        """Test that HTTP 500 errors are propagated through make_base64_url_from_any_uri."""
-        mocker.patch(
-            "pipelex.tools.uri.uri_base64.fetch_file_from_url_httpx",
-            side_effect=httpx.HTTPStatusError(
-                message="500 Internal Server Error",
-                request=httpx.Request("GET", "https://example.com/error"),
-                response=httpx.Response(500),
-            ),
-        )
-
-        with pytest.raises(httpx.HTTPStatusError) as exc_info:
-            await make_base64_url_from_any_uri("https://example.com/error")
-
-        assert exc_info.value.response.status_code == 500
-
-    async def test_http_403_forbidden_error_propagates(self, mocker: MockerFixture) -> None:
-        """Test that HTTP 403 Forbidden errors are propagated."""
-        mocker.patch(
-            "pipelex.tools.uri.uri_base64.fetch_file_from_url_httpx",
-            side_effect=httpx.HTTPStatusError(
-                message="403 Forbidden",
-                request=httpx.Request("GET", "https://example.com/forbidden.png"),
-                response=httpx.Response(403),
-            ),
-        )
-
-        with pytest.raises(httpx.HTTPStatusError) as exc_info:
-            await make_base64_url_from_any_uri("https://example.com/forbidden.png")
-
-        assert exc_info.value.response.status_code == 403
-
     async def test_connection_error_propagates(self, mocker: MockerFixture) -> None:
         """Test that connection errors are propagated."""
         mocker.patch(
@@ -133,6 +85,7 @@ class TestUriResolverErrorHandling:
             ("bad_request", 400),
             ("unauthorized", 401),
             ("payment_required", 402),
+            ("forbidden", 403),
             ("not_found", 404),
             ("method_not_allowed", 405),
             ("gone", 410),

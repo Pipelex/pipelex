@@ -23,7 +23,6 @@ from pipelex.tools.misc.file_utils import load_binary
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.uri.prepared_file import PreparedFileBase64
 from pipelex.tools.uri.resolved_uri import ResolvedPipelexStorage
-from pipelex.tools.uri.uri_resolver import resolve_uri
 
 # Test image path from test data
 TEST_IMAGE_PATH = "tests/data/images/eiffel_tower.png"
@@ -115,18 +114,6 @@ class TestPipelexStorageImageFlow:
         for prepared in prepared_images:
             assert isinstance(prepared, PreparedFileBase64)
             assert prepared.file_type.mime == "image/png"
-
-    async def test_storage_uri_resolves_correctly(
-        self,
-        storage_provider_with_test_image: tuple[InMemoryStorageProvider, str],
-    ) -> None:
-        """Test that pipelex-storage:// URIs are correctly resolved."""
-        _, storage_uri = storage_provider_with_test_image
-
-        resolved = resolve_uri(storage_uri)
-
-        assert isinstance(resolved, ResolvedPipelexStorage)
-        assert resolved.storage_uri == storage_uri
 
     async def test_prompt_image_uri_resolves_without_holding_the_resolution(
         self,

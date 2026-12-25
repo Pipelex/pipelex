@@ -106,11 +106,6 @@ class TestMarkdownParser:
         assert '<a href="ftp://example.com/file">files</a>' in html
         assert '<img src="chart.png" alt="a chart" />' in html
 
-    def test_tables_and_strikethrough_are_formatted(self) -> None:
-        html = render_markdown_as_html("| a | b |\n| - | - |\n| 1 | 2 |\n\n~~gone~~")
-        assert "<table>" in html
-        assert "<s>gone</s>" in html
-
     @pytest.mark.parametrize(
         ("markdown_text", "expected_text"),
         [

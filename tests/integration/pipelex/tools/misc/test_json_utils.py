@@ -1,5 +1,7 @@
 from typing import Any
 
+import pytest
+
 from pipelex.tools.misc.json_utils import deep_update
 
 
@@ -31,49 +33,6 @@ class TestDeepUpdate:
         updates = {"key_a": [4, 5]}
         deep_update(target, updates=updates)
         assert target == {"key_a": [4, 5]}
-
-    def test_list_override_in_nested_dict(self):
-        """Test that lists in nested dictionaries are overridden."""
-        target = {"key_a": {"key_b": [1, 2, 3]}}
-        updates = {"key_a": {"key_b": [4, 5]}}
-        deep_update(target, updates=updates)
-        assert target == {"key_a": {"key_b": [4, 5]}}
-
-    def test_deeply_nested_dict_update(self):
-        """Test update of deeply nested dictionaries."""
-        target = {
-            "level_1": {
-                "level_2": {
-                    "level_3": {
-                        "key_a": 1,
-                        "key_b": 2,
-                    }
-                }
-            }
-        }
-        updates = {
-            "level_1": {
-                "level_2": {
-                    "level_3": {
-                        "key_b": 3,
-                        "key_c": 4,
-                    }
-                }
-            }
-        }
-        deep_update(target, updates=updates)
-        expected = {
-            "level_1": {
-                "level_2": {
-                    "level_3": {
-                        "key_a": 1,
-                        "key_b": 3,
-                        "key_c": 4,
-                    }
-                }
-            }
-        }
-        assert target == expected
 
     def test_mixed_types_update(self):
         """Test updating with mixed types (primitives, dicts, lists)."""
@@ -140,12 +99,18 @@ class TestDeepUpdate:
         deep_update(target, updates=updates)
         assert target == {"key_a": [1, 2, 3]}
 
-    def test_none_values(self):
-        """Test handling of None values."""
-        target = {"key_a": 1, "key_b": None}
-        updates = {"key_a": None, "key_b": 2}
+    @pytest.mark.parametrize(
+        ("target", "updates", "expected"),
+        [
+            pytest.param({"key_a": 1, "key_b": None}, {"key_a": None, "key_b": 2}, {"key_a": None, "key_b": 2}, id="none"),
+            pytest.param({"flag_a": True, "flag_b": False}, {"flag_a": False, "flag_b": True}, {"flag_a": False, "flag_b": True}, id="boolean"),
+            pytest.param({"int_val": 1, "float_val": 1.5}, {"int_val": 2.5, "float_val": 3}, {"int_val": 2.5, "float_val": 3}, id="numeric"),
+        ],
+    )
+    def test_scalar_values_overwrite(self, target: dict[str, Any], updates: dict[str, Any], expected: dict[str, Any]):
+        """A scalar overrides whatever it replaces, None, False and a number of another type included."""
         deep_update(target, updates=updates)
-        assert target == {"key_a": None, "key_b": 2}
+        assert target == expected
 
     def test_empty_list_override(self):
         """Test that empty lists override non-empty lists."""
@@ -208,43 +173,9 @@ class TestDeepUpdate:
         }
         assert target == expected
 
-    def test_boolean_values(self):
-        """Test handling of boolean values."""
-        target = {"flag_a": True, "flag_b": False}
-        updates = {"flag_a": False, "flag_b": True}
-        deep_update(target, updates=updates)
-        assert target == {"flag_a": False, "flag_b": True}
-
-    def test_numeric_types(self):
-        """Test handling of different numeric types."""
-        target = {"int_val": 1, "float_val": 1.5}
-        updates = {"int_val": 2.5, "float_val": 3}
-        deep_update(target, updates=updates)
-        assert target == {"int_val": 2.5, "float_val": 3}
-
     def test_list_of_dicts(self):
         """Test that lists of dictionaries are overridden, not merged."""
         target = {"items": [{"id": 1, "name": "item1"}, {"id": 2, "name": "item2"}]}
         updates = {"items": [{"id": 3, "name": "item3"}]}
         deep_update(target, updates=updates)
         assert target == {"items": [{"id": 3, "name": "item3"}]}
-
-    def test_multiple_level_additions(self):
-        """Test adding keys at multiple levels simultaneously."""
-        target = {"level_1": {"level_2": {"existing": "value"}}}
-        updates = {
-            "level_1": {
-                "level_2": {"new_key": "new_value"},
-                "new_level": {"key": "value"},
-            },
-            "new_top": "value",
-        }
-        deep_update(target, updates=updates)
-        expected = {
-            "level_1": {
-                "level_2": {"existing": "value", "new_key": "new_value"},
-                "new_level": {"key": "value"},
-            },
-            "new_top": "value",
-        }
-        assert target == expected

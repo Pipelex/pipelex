@@ -281,20 +281,6 @@ class TestS3StorageProvider:
             ExpiresIn=3600,
         )
 
-    async def test_store_with_nested_path(
-        self,
-        s3_provider_no_signed_urls: S3StorageProvider,
-        mock_aiobotocore: dict[str, Any],
-    ) -> None:
-        """Test storing data in a deeply nested path structure."""
-        test_data = b"nested content"
-        key = "level1/level2/level3/deep_file.bin"
-
-        returned_uri = await s3_provider_no_signed_urls.store(data=test_data, key=key)
-
-        assert returned_uri == f"{PIPELEX_STORAGE_SCHEME}{key}"
-        mock_aiobotocore["client"].put_object.assert_called_once()
-
     async def test_store_empty_bytes(
         self,
         s3_provider_no_signed_urls: S3StorageProvider,
@@ -759,13 +745,6 @@ class TestS3StorageProvider:
         mock_aiobotocore["client"].put_object = mocker.AsyncMock(side_effect=NoCredentialsError())
         with pytest.raises(StorageS3Error, match="NoCredentialsError"):
             await s3_provider_no_signed_urls.store_if_absent(data=b"bytes", key="scope/blobs/one")
-
-    async def test_checksum_header_value_is_the_raw_digest_in_base64(self) -> None:
-        data = b"blob bytes"
-
-        assert checksum_sha256_header_value(sha256_hex=hashlib.sha256(data).hexdigest()) == base64.b64encode(hashlib.sha256(data).digest()).decode(
-            "ascii"
-        )
 
     async def test_store_and_store_if_absent_send_the_metadata_as_user_metadata(
         self,

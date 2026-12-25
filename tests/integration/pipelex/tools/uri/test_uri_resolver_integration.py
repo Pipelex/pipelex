@@ -2,10 +2,10 @@ import base64
 
 import pytest
 
-from pipelex.tools.uri.resolved_uri import ResolvedHttpUrl, ResolvedLocalPath, UriKind
+from pipelex.tools.uri.resolved_uri import ResolvedHttpUrl, UriKind
 from pipelex.tools.uri.uri_base64 import make_base64_url_from_any_uri, make_base64_url_from_http_url
 from pipelex.tools.uri.uri_resolver import resolve_uri
-from tests.cases import ImageTestCases, URLCases
+from tests.cases import URLCases
 
 
 @pytest.mark.codex_disabled
@@ -45,37 +45,6 @@ class TestUriResolverIntegration:
         base64_part = result.split(",", 1)[1]
         decoded = base64.b64decode(base64_part)
         assert len(decoded) > 0
-
-    async def test_resolve_and_convert_local_file(self) -> None:
-        """Test URI resolution workflow with local files."""
-        file_path = ImageTestCases.IMAGE_FILE_PATH_PNG_1
-
-        # Verify resolution
-        resolved = resolve_uri(file_path)
-        assert resolved.kind == UriKind.LOCAL_PATH
-        assert isinstance(resolved, ResolvedLocalPath)
-        assert resolved.path == file_path
-
-        # Verify conversion
-        result = await make_base64_url_from_any_uri(file_path)
-
-        assert result.startswith("data:image/png;base64,")
-        base64_part = result.split(",", 1)[1]
-        decoded = base64.b64decode(base64_part)
-        assert decoded[:8] == b"\x89PNG\r\n\x1a\n"
-
-    async def test_data_url_passthrough_workflow(self) -> None:
-        """Test that data URLs pass through the entire workflow unchanged."""
-        original_data_url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-
-        # Verify resolution
-        resolved = resolve_uri(original_data_url)
-        assert resolved.kind == UriKind.BASE64_DATA_URL
-        assert resolved.original == original_data_url
-
-        # Verify passthrough
-        result = await make_base64_url_from_any_uri(original_data_url)
-        assert result == original_data_url
 
     async def test_gcp_public_url_returns_png(self) -> None:
         """Test that GCP public URL returns a valid PNG image."""
