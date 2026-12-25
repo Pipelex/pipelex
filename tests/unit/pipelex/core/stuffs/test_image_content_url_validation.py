@@ -1,6 +1,7 @@
 """Unit tests for URL validation in ImageContent."""
 
 import pytest
+from pytest_mock import MockerFixture
 
 from pipelex.core.stuffs.image_content import ImageContent
 
@@ -12,6 +13,13 @@ class TestImageContentUrlValidation:
         """Construction with any URL succeeds without validation."""
         img = ImageContent(url="https://this-domain-cannot-exist.invalid/image.png")
         assert img.url == "https://this-domain-cannot-exist.invalid/image.png"
+
+    def test_validate_resources_remote_url_is_not_probed(self, mocker: MockerFixture) -> None:
+        """validate_resources() makes no HTTP request for a remote URL: the downstream extractor is the source of truth."""
+        mock_head = mocker.patch("httpx.head")
+        img = ImageContent(url="https://this-domain-cannot-exist.invalid/image.png")
+        img.validate_resources()
+        mock_head.assert_not_called()
 
     def test_validate_resources_nonexistent_local_file(self) -> None:
         """validate_resources() raises ValueError for a non-existent local file."""

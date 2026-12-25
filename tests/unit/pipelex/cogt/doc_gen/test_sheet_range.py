@@ -7,6 +7,7 @@ import pytest
 from openpyxl.styles import Font
 from openpyxl.worksheet.table import Table
 
+from pipelex.cogt.doc_gen import sheet_range as sheet_range_module
 from pipelex.cogt.doc_gen.sheet_range import (
     RegionKind,
     SheetRange,
@@ -716,6 +717,17 @@ class TestTotalsLineAndFooter:
 
         assert time.perf_counter() - started < 0.5
         assert region.totals_row_count == 0
+
+    def test_the_aggregate_pattern_fails_a_long_run_of_spaces_in_linear_time(self) -> None:
+        formula = "=SUM(" + " " * 100_000 + "A1:A2x)"
+
+        started = time.perf_counter()
+        totals = sheet_range_module._aggregates_column(  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+            formula=formula, sheet_title="Expenses", column=1, first_row=1, last_row=2
+        )
+
+        assert time.perf_counter() - started < 0.1
+        assert not totals
 
     def test_spaces_around_a_total_s_range_are_read(self) -> None:
         region = self._find_with_total(totals_formula="= SUM(" + " " * 1_000 + "B2 : B3" + " " * 1_000 + ") ")

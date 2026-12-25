@@ -72,3 +72,9 @@ class TestYesNoContentRenders:
         """The field description is the contract handed to the LLM in the generation schema."""
         schema = YesNoContent.model_json_schema()
         assert schema["properties"]["yes_no"]["description"] == YesNoContentCases.EXPECTED_FIELD_DESCRIPTION
+
+    @pytest.mark.asyncio
+    async def test_rendered_json_async_false(self):
+        content = YesNoContent(yes_no=YesNoContentCases.SAMPLE_FALSE)
+        result = await content.rendered_json_async()
+        assert result == YesNoContentCases.EXPECTED_RENDERED_JSON_FALSE

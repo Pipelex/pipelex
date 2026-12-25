@@ -162,6 +162,29 @@ class Order(StructuredContent):
         assert_same_class(generated_class, expected_source=expected_code)
         assert issubclass(generated_class, StructuredContent)
 
+    def test_concept_ref_without_mapping_uses_forward_reference(self):
+        """Test that concept_ref without mapping uses forward reference."""
+        structure_blueprint = {
+            "item": ConceptStructureBlueprint(
+                description="An item reference",
+                type=ConceptStructureBlueprintFieldType.CONCEPT,
+                concept_ref="unknown_domain.SomeItem",
+                required=True,
+            ),
+        }
+
+        generator = StructureGenerator()
+        generated_class = generator.generate_from_structure_blueprint(class_name="Container", structure_blueprint=structure_blueprint)
+
+        expected_code = '''\
+class Container(StructuredContent):
+    """Generated Container class"""
+
+    item: "unknown_domain__SomeItem" = Field(..., description="An item reference")
+'''
+        assert_same_class(generated_class, expected_source=expected_code)
+        assert issubclass(generated_class, StructuredContent)
+
     def test_mixed_concept_and_primitive_fields_uses_forward_references(self):
         """Test generation with a mix of concept references and primitive fields uses forward references."""
         structure_blueprint = {
