@@ -106,6 +106,7 @@ from pipelex.core.concepts.concept_blueprint import ConceptBlueprint, ConceptStr
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
 from pipelex.core.concepts.native.concept_native import NativeConceptCode, is_file_valued_native
 from pipelex.core.concepts.native.pinned_blueprints import make_pinned_native_value_blueprint
+from pipelex.core.concepts.published_shape import published_fields
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.pipes.variable_multiplicity import fixed_item_count
 from pipelex.core.qualified_ref import QualifiedRef
@@ -763,7 +764,9 @@ class InputFormDeriver:
     def _reflected_class_fields(
         self, *, structure_class: type[BaseModel], seen: frozenset[str], classes_seen: frozenset[type[BaseModel]]
     ) -> list[InputFormField] | None:
-        """One node per field the class declares, every annotation mapped on its own; `None` past the node budget.
+        """One node per field the class publishes, every annotation mapped on its own; `None` past the node budget.
+
+        A field marked `exclude=True` has no node (`published_fields`).
 
         Reflection here is **partial**, deliberately unlike the native consistency probe's
         faithful-or-absent rule (`native_expansion._reflect_structure_class`): an annotation with no
@@ -816,7 +819,7 @@ class InputFormDeriver:
                 ),
                 field_info=field_info,
             )
-            for field_name, field_info in structure_class.model_fields.items()
+            for field_name, field_info in published_fields(model_class=structure_class).items()
         ]
 
     def _reflected_field(

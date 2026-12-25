@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A structure class's fields marked `Field(exclude=True)` stay out of its descriptions**: the input and output forms, the JSON Schemas of `pipe_io_contracts` and of a run graph's concepts, the inputs templates and the output renderings leave such a field out at every depth, with its default, where they listed it. A run still reads the field when a caller sends it, so give it a default when its concept is a method input: a required one cannot be filled in from a form.
+
 ## [v0.146.1] - 2026-12-23
 
 ### Changed
