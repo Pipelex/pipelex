@@ -9,12 +9,16 @@ import pytest
 from pytest import CaptureFixture
 from rich.table import Table
 
+from pipelex.core.stuffs.composite_content import CompositeContent
+from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode, pretty_print
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
+
+    from pipelex.core.stuffs.stuff_content import StuffContent
 
 # The title an operator pipe prints its output under (`pipe_operator.py`): its markup alone is wider than
 # an 80-column terminal, which is the width a headless host reports.
@@ -109,6 +113,22 @@ class TestPrettyPoor:
         output = remove_ansi_escape_codes(capsys.readouterr().err)
         assert "3" in output
         assert "object at 0x" not in output
+
+    @pytest.mark.parametrize("held_in", ["itself", "list", "composite"])
+    def test_a_stored_text_not_loaded_prints_as_its_reference(self, capsys: CaptureFixture[str], held_in: str) -> None:
+        """A step's output prints before its stored values are loaded, and the print never fails the step."""
+        stored_text = TextContent(url="reports/q3.txt", size=18, mime_type="text/plain", preview="The whole")
+        content: StuffContent
+        match held_in:
+            case "list":
+                content = ListContent[TextContent](items=[stored_text])
+            case "composite":
+                content = CompositeContent.model_validate({"report": stored_text})
+            case _:
+                content = stored_text
+        content.pretty_print_content(title="Output")
+        output = remove_ansi_escape_codes(capsys.readouterr().err)
+        assert "The whole" in output
 
     def test_a_rich_renderable_prints_as_its_text(self, capsys: CaptureFixture[str]) -> None:
         table = Table("Pipe")

@@ -178,7 +178,8 @@ class TestCompositeContent:
         stored_report.accept_loaded_text(text="The whole report.")
         composite = CompositeContent.model_validate({"title": TextContent(text="Quarter"), "report": stored_report})
         assert "The whole report." in composite.rendered_markdown()
-        assert "The whole report." in CompositeContent.model_validate({"inner": composite}).rendered_markdown()
+        for nested in (composite, [stored_report], {"q1": stored_report}, {"q1": [stored_report]}):
+            assert "The whole report." in CompositeContent.model_validate({"inner": nested}).rendered_markdown()
         assert "pipelex-storage://runs/value.md" in composite.rendered_json()
         assert "The whole report." not in composite.rendered_json()
 
