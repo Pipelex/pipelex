@@ -23,6 +23,7 @@ direct run. Workflow code never calls it.
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
+from typing import NamedTuple
 
 from pipelex.base_exceptions import PipelexUnexpectedError
 from pipelex.config import fetch_max_bytes, run_url_text_max_bytes
@@ -74,6 +75,53 @@ async def load_text_from_any_uri(
         input_name=input_name,
         tally=get_scoped_run_url_text_tally(),
     )
+
+
+class TextUnderLimit(NamedTuple):
+    """The text a read under the caller's own limit loaded, or `None` for one past it, with its size in bytes: at least that much, past it."""
+
+    text: str | None
+    size: int
+
+
+async def load_text_under_limit(
+    *,
+    uri: str,
+    read_scope: str | None,
+    position: str,
+    max_bytes: int,
+    storage_provider: StorageProviderAbstract | None = None,
+    input_name: str | None = None,
+) -> TextUnderLimit:
+    """Load the UTF-8 text a URL points at, for a caller holding its texts to a limit of its own, which it words itself.
+
+    The read stops at `max_bytes`, or at the read cap when that is lower. It neither shares nor counts against the run's
+    budget of URL text, since the caller holds what it loads to its own.
+
+    Returns:
+        The text with its size, or no text when it is past `max_bytes`.
+
+    Raises:
+        UriReadRefusedError: The URL is a storage key outside the read scope, or a local path, on a scoped run.
+        StorageNotConfiguredError: The URL is a storage URI and no storage provider is given.
+        UriTextTooLargeError: The text is past `[runtime.network] max_fetch_bytes`.
+        RemoteFileTooLargeError: The http(s) URL serves more than that cap.
+        UriTextNotUtf8Error: The bytes are not UTF-8.
+    """
+    authorize_uri_read(uri=uri, read_scope=read_scope, position=position, input_name=input_name)
+    read_cap = fetch_max_bytes()
+    limit = min(max_bytes, read_cap)
+    try:
+        raw_bytes = await load_bytes_from_any_uri(uri, storage_provider=storage_provider, max_bytes=limit, input_name=input_name)
+    except (UriContentTooLargeError, RemoteFileTooLargeError) as exc:
+        known_size = _decoded_size_of(exc=exc)
+        if limit >= read_cap or (known_size is not None and known_size > read_cap):
+            refusal = _read_cap_refusal(exc=exc, position=position, input_name=input_name, max_bytes=read_cap)
+            if refusal is exc:
+                raise
+            raise refusal from exc
+        return TextUnderLimit(text=None, size=max(known_size or 0, limit + 1))
+    return TextUnderLimit(text=_decoded_text(raw_bytes=raw_bytes, position=position, input_name=input_name), size=len(raw_bytes))
 
 
 async def load_texts_from_any_uris(
