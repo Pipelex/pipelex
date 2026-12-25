@@ -18,7 +18,10 @@ declares, which the fetched package's own provenance already carries.
 
 The packages a package ships under its own `.mthds/methods/<name>/`, the layout of the local method cache, are out of
 its tree (a dot directory), and each becomes a dependency tree of its own, keyed by the address its manifest declares,
-as a dependency a request sends in `dependencies` is.
+as a dependency a request sends in `dependencies` is. They are counted before any tree is listed, and refused past
+`MAX_METHOD_DEPENDENCIES`. The work of a listing's exclusion patterns is bounded in steps
+(`PIPELEX_MAX_FETCHED_PACKAGE_MATCH_STEPS`): the package's own tree may take that many, and the packages it ships share
+as many again in equal parts, so what a request makes the runner match never grows with the packages shipped.
 
 Every route taking a `method_ref` — the run routes, `/validate`, and the crate routes `/resolve`, `/codegen` and
 `/pipe-io` — uses :func:`fetched_method_async`: the tree and its dependency trees, read in full, which the routes write out
@@ -57,12 +60,14 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import NamedTuple
 
+from mthds.method_tree.models import TreeLimits
 from mthds.protocol.problem.registry import CoreCode
 from pipelex import log
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.libraries.method_trees import list_package_method_tree
+from pipelex.libraries.method_trees import fetched_package_tree_limits, list_package_method_tree, local_tree_limits
 from pipelex.methods.exceptions import MethodFetchError
 from pipelex.methods.fetch_git import isolated_git_environment
+from pipelex.methods.fetch_limits import MAX_FETCHED_PACKAGE_MATCH_STEPS
 from pipelex.methods.fetching import FetchedMethodPackage, MethodProvenance
 from pipelex.methods.method_ref import parse_method_ref
 from pipelex.methods.package_reason import MethodPackageReason
@@ -76,6 +81,7 @@ from pipelex_api.method_tree_request import (
     RequestTree,
     add_dependency,
     dependency_address_of,
+    ensure_dependency_count_within_limit,
     ensure_method_within_limits,
     ensure_tree_within_limits,
     is_package_dir_name,
@@ -230,13 +236,29 @@ def _stage_package(*, package: FetchedMethodPackage, staging_dir: Path) -> None:
             target.chmod(0o755)
 
 
-def _read_listed_tree(*, root: Path, package_address: str, label: str) -> RequestTree:
-    """List a staged package directory as a method tree and read every file of it into memory.
+def _shipped_package_dirs(*, package_root: Path) -> list[Path]:
+    """The directories of the packages a staged package ships under `.mthds/methods/`, in name order.
+
+    A shipped package is a directory with a name a package's directory can take, as a `bundle_b64` archive's are
+    (`read_archive_method`); anything else under `.mthds/methods/` is no package.
+    """
+    vendored_root = package_root / _VENDORED_METHODS_DIR
+    if not vendored_root.is_dir():
+        return []
+    return [
+        vendored_dir
+        for vendored_dir in sorted(vendored_root.iterdir())
+        if vendored_dir.is_dir() and not vendored_dir.is_symlink() and is_package_dir_name(vendored_dir.name)
+    ]
+
+
+def _read_listed_tree(*, root: Path, package_address: str, label: str, limits: TreeLimits) -> RequestTree:
+    """List a staged package directory as a method tree under `limits` and read every file of it into memory.
 
     Raises:
         MethodTreeLoadError: The standard refused the tree, it passed a limit, or it could not be read.
     """
-    tree = list_package_method_tree(root=root, package_address=package_address)
+    tree = list_package_method_tree(root=root, package_address=package_address, limits=limits)
     contents = {tree_path: tree.file_location(tree_path).read_bytes() for tree_path in tree.tree_paths}
     request_tree = RequestTree.make_from_contents(contents=contents)
     ensure_tree_within_limits(tree=request_tree, label=label)
@@ -259,17 +281,20 @@ def _read_package_method(*, package: FetchedMethodPackage) -> RequestMethod:
         package_root.mkdir()
         _stage_package(package=package, staging_dir=package_root)
         label = f"Method package '{package.full_address}'"
-        tree = _read_listed_tree(root=package_root, package_address=package.full_address, label=label)
+        shipped_dirs = _shipped_package_dirs(package_root=package_root)
+        # Each shipped package is listed on its own, so they are counted before anything is listed.
+        ensure_dependency_count_within_limit(dependency_count=len(shipped_dirs), label=label)
+        machine_limits = local_tree_limits()
+        own_limits = fetched_package_tree_limits(limits=machine_limits, max_match_steps=MAX_FETCHED_PACKAGE_MATCH_STEPS)
+        tree = _read_listed_tree(root=package_root, package_address=package.full_address, label=label, limits=own_limits)
         dependencies: dict[str, RequestTree] = {}
-        vendored_root = package_root / _VENDORED_METHODS_DIR
-        if vendored_root.is_dir():
-            for vendored_dir in sorted(vendored_root.iterdir()):
-                # A shipped package is a directory with a name a package's directory can take, as a `bundle_b64`
-                # archive's are (`read_archive_method`); anything else under `.mthds/methods/` is no package.
-                if not vendored_dir.is_dir() or vendored_dir.is_symlink() or not is_package_dir_name(vendored_dir.name):
-                    continue
+        if shipped_dirs:
+            # The shipped packages share one budget in equal parts, so their number does not multiply the work.
+            shipped_share = max(1, MAX_FETCHED_PACKAGE_MATCH_STEPS // len(shipped_dirs))
+            shipped_limits = fetched_package_tree_limits(limits=machine_limits, max_match_steps=shipped_share)
+            for vendored_dir in shipped_dirs:
                 vendored_label = f"The package '.mthds/methods/{vendored_dir.name}/' of method package '{package.full_address}'"
-                dependency_tree = _read_listed_tree(root=vendored_dir, package_address=vendored_label, label=vendored_label)
+                dependency_tree = _read_listed_tree(root=vendored_dir, package_address=vendored_label, label=vendored_label, limits=shipped_limits)
                 root = f".mthds/methods/{vendored_dir.name}/"
                 address = dependency_address_of(tree=dependency_tree, fallback_name=vendored_dir.name, label=vendored_label, root=root)
                 add_dependency(dependencies=dependencies, address=address, tree=dependency_tree, label=vendored_label, root=root)

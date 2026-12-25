@@ -37,7 +37,8 @@ and judged under a lock of its own: a second ask waits for the first and takes i
 are listed side by side.
 
 Every tree is listed under this machine's limits (`[interpreter.method_tree_limits]`), read once for the whole listing,
-and a directory a host wrote a tree out as returns the tree as written, as every listing of it does
+the tree of a package this runtime fetched under a smaller number of match steps (`pipelex.methods.fetch_limits`). A
+directory a host wrote a tree out as returns the tree as written, as every listing of it does
 (`pipelex.libraries.written_trees`).
 """
 
@@ -54,6 +55,7 @@ from pipelex.libraries.method_trees import (
     HandedOverLocation,
     LibraryTree,
     ensure_tree_files_as_listed,
+    fetched_package_tree_limits,
     list_library_dir_tree,
     list_library_dir_trees,
     list_library_trees,
@@ -66,6 +68,7 @@ from pipelex.libraries.method_trees import (
     lone_file_tree_path,
 )
 from pipelex.libraries.written_trees import WRITTEN_METHOD_TREES
+from pipelex.methods.fetch_limits import MAX_FETCHED_PACKAGE_MATCH_STEPS
 
 TreeIdentity = tuple[str, str, bool]
 
@@ -280,8 +283,11 @@ class MethodTreeListing:
         """
         return list_library_dir_trees(library_dirs=library_dirs, limits=self.limits, trees_of=self._library_trees_of)
 
-    def package_tree(self, *, root: Path, package_address: str) -> MethodTree:
+    def package_tree(self, *, root: Path, package_address: str, is_fetched: bool) -> MethodTree:
         """A dependency package's tree, rooted at the package's own directory, listed once (`list_package_method_tree`).
+
+        `is_fetched` says the package is a copy this runtime fetched, whose listing may spend at most
+        `MAX_FETCHED_PACKAGE_MATCH_STEPS` steps matching its exclusion patterns.
 
         Raises:
             MethodTreeLoadError: The standard refused the tree, it passed a limit, or it could not be read, named by the
@@ -294,7 +300,10 @@ class MethodTreeListing:
                 tree = self._package_trees.get(key)
             if tree is not None:
                 return self._handed_out(tree=tree, listed_now=False)
-            tree = list_package_method_tree(root=root, package_address=package_address, limits=self.limits)
+            limits = self.limits
+            if is_fetched:
+                limits = fetched_package_tree_limits(limits=limits, max_match_steps=MAX_FETCHED_PACKAGE_MATCH_STEPS)
+            tree = list_package_method_tree(root=root, package_address=package_address, limits=limits)
             with self._lock:
                 self._package_trees[key] = tree
             return self._handed_out(tree=tree, listed_now=True)
