@@ -155,19 +155,6 @@ class TestDirectExecutorWorkdir:
         assert not workdir.exists()
 
     @pytest.mark.asyncio
-    async def test_transported_run_restores_sys_path(self, tmp_path: Path, mocker: MockerFixture):
-        """No sys.path entry under the workdir may survive a transported run, even a failing one."""
-        workdir = tmp_path / "transported_workdir"
-        workdir.mkdir()
-        mocker.patch("tempfile.mkdtemp", return_value=str(workdir))
-
-        with _held_call_files(files={"missing_funcs/helpers.py": "x = 1\n"}) as tree_digest, pytest.raises((PipelexError, ValidationError)):
-            await _run_transported(request=_missing_pipe_request(tree_digest=tree_digest))
-
-        stale_entries = [entry for entry in sys.path if Path(entry).is_relative_to(workdir)]
-        assert stale_entries == []
-
-    @pytest.mark.asyncio
     async def test_transported_run_restores_sys_path_under_a_symlinked_temp_dir(self, tmp_path: Path, mocker: MockerFixture):
         """The call's root is resolved, so a temp dir reached through a symlink (`/var` on macOS) leaves no entry behind."""
         real_workdir = tmp_path / "real_workdir"

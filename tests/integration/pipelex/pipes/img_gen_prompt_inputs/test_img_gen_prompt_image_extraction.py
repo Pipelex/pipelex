@@ -25,15 +25,24 @@ from tests.cases import ImageTestCases
 class TestImgGenPromptImageExtraction:
     """Tests for image extraction into input_images list in img_gen prompts."""
 
-    async def test_dotted_path_bare_jinja2_produces_placeholder(
+    @pytest.mark.parametrize(
+        "prompt",
+        [
+            pytest.param("Edit this image: {{ page.page_view }}", id="bare_jinja2"),
+            pytest.param("Edit this image: $page.page_view", id="dollar"),
+            pytest.param("Edit this image:\n@page.page_view", id="at"),
+        ],
+    )
+    async def test_dotted_path_image_produces_placeholder(
         self,
         load_test_library: Callable[[list[Path]], None],
+        prompt: str,
     ) -> None:
-        """Test that bare {{ page.page_view }} syntax produces [Image N] for registered images.
+        """An image field read by its path is attached and produces an [Image N] token, never its URL.
 
-        When a dotted path references a nested image field on a structured content
-        like PageContent, the Jinja2 finalize callback should intercept the
-        ImageContent before str() conversion and replace it with [Image N].
+        The bare form goes through the Jinja2 finalize callback, which intercepts the ImageContent before `str()`;
+        `$page.page_view` becomes `{{ page.page_view|format() }}` and `@page.page_view` becomes
+        `{{ page.page_view|tag("page.page_view") }}`, whose filters detect the registered image.
         """
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
 
@@ -41,7 +50,7 @@ class TestImgGenPromptImageExtraction:
             description="Test dotted path image in img_gen prompt",
             inputs={"page": "Page"},
             output="Image",
-            prompt="Edit this image: {{ page.page_view }}",
+            prompt=prompt,
         )
 
         pipe = PipeFactory[PipeImgGen].make_from_blueprint(
@@ -79,115 +88,4 @@ class TestImgGenPromptImageExtraction:
         assert ImageTestCases.IMAGE_FILE_PATH_PNG_1 not in img_gen_prompt.positive_text, (
             f"URL should not appear in prompt text: {img_gen_prompt.positive_text}"
         )
-        pretty_print(img_gen_prompt.positive_text, title="Dotted path bare Jinja2 in img_gen prompt")
-
-    async def test_dotted_path_dollar_syntax_produces_placeholder(
-        self,
-        load_test_library: Callable[[list[Path]], None],
-    ) -> None:
-        """Test that $page.page_view syntax produces [Image N] for registered images.
-
-        The $ syntax becomes {{ page.page_view|format() }}. The format filter should
-        detect the registered image and return the placeholder instead of calling
-        rendered_plain() which would produce the URL.
-        """
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        blueprint = PipeImgGenBlueprint(
-            description="Test dollar dotted path image in img_gen prompt",
-            inputs={"page": "Page"},
-            output="Image",
-            prompt="Edit this image: $page.page_view",
-        )
-
-        pipe = PipeFactory[PipeImgGen].make_from_blueprint(
-            domain_code="test_pipes",
-            pipe_code="test_dollar_dotted_path_img_gen",
-            blueprint=blueprint,
-        )
-
-        page_content = PageContent(
-            text_and_images=TextAndImagesContent(
-                text=TextContent(text="Some text content"),
-                images=[],
-            ),
-            page_view=ImageContent(url=ImageTestCases.IMAGE_FILE_PATH_PNG_1),
-        )
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(
-            stuff=StuffFactory.make_stuff(
-                concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.PAGE),
-                content=page_content,
-                name="page",
-            ),
-        )
-
-        img_gen_prompt = await pipe.img_gen_prompt_blueprint.make_img_gen_prompt(
-            templating_style=resolve_templating_style(authored=None),
-            context_provider=working_memory,
-        )
-
-        # The nested image should be extracted to input_images
-        assert img_gen_prompt.input_images is not None
-        assert len(img_gen_prompt.input_images) == 1
-
-        # The prompt text should contain [Image 1] placeholder, NOT the raw URL
-        assert "[Image 1]" in img_gen_prompt.positive_text, f"Expected '[Image 1]' in prompt, got: {img_gen_prompt.positive_text}"
-        assert ImageTestCases.IMAGE_FILE_PATH_PNG_1 not in img_gen_prompt.positive_text, (
-            f"URL should not appear in prompt text: {img_gen_prompt.positive_text}"
-        )
-        pretty_print(img_gen_prompt.positive_text, title="Dollar dotted path in img_gen prompt")
-
-    async def test_dotted_path_at_syntax_produces_placeholder(
-        self,
-        load_test_library: Callable[[list[Path]], None],
-    ) -> None:
-        """Test that @page.page_view syntax produces [Image N] for registered images.
-
-        The @ syntax becomes {{ page.page_view|tag("page.page_view") }}. The tag filter
-        already checks the image registry and returns the placeholder.
-        """
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        blueprint = PipeImgGenBlueprint(
-            description="Test at dotted path image in img_gen prompt",
-            inputs={"page": "Page"},
-            output="Image",
-            prompt="Edit this image:\n@page.page_view",
-        )
-
-        pipe = PipeFactory[PipeImgGen].make_from_blueprint(
-            domain_code="test_pipes",
-            pipe_code="test_at_dotted_path_img_gen",
-            blueprint=blueprint,
-        )
-
-        page_content = PageContent(
-            text_and_images=TextAndImagesContent(
-                text=TextContent(text="Some text content"),
-                images=[],
-            ),
-            page_view=ImageContent(url=ImageTestCases.IMAGE_FILE_PATH_PNG_1),
-        )
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(
-            stuff=StuffFactory.make_stuff(
-                concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.PAGE),
-                content=page_content,
-                name="page",
-            ),
-        )
-
-        img_gen_prompt = await pipe.img_gen_prompt_blueprint.make_img_gen_prompt(
-            templating_style=resolve_templating_style(authored=None),
-            context_provider=working_memory,
-        )
-
-        # The nested image should be extracted to input_images
-        assert img_gen_prompt.input_images is not None
-        assert len(img_gen_prompt.input_images) == 1
-
-        # The prompt text should contain [Image 1] placeholder, NOT the raw URL
-        assert "[Image 1]" in img_gen_prompt.positive_text, f"Expected '[Image 1]' in prompt, got: {img_gen_prompt.positive_text}"
-        assert ImageTestCases.IMAGE_FILE_PATH_PNG_1 not in img_gen_prompt.positive_text, (
-            f"URL should not appear in prompt text: {img_gen_prompt.positive_text}"
-        )
-        pretty_print(img_gen_prompt.positive_text, title="At dotted path in img_gen prompt")
+        pretty_print(img_gen_prompt.positive_text, title="Dotted path image in img_gen prompt")
