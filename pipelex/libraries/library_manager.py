@@ -273,6 +273,16 @@ def _holds_only_native_concepts(*, library: Library) -> bool:
     return all(SpecialDomain.is_native(domain_code=concept.domain_code) for concept in library.concept_library.list_concepts())
 
 
+def _structure_shape(*, concept: "Concept") -> tuple[str, str | None, dict[str, dict[str, Any]] | None]:
+    """What a concept's structure class is made of: its name, what it refines, and its declared fields, their descriptions aside."""
+    fields: dict[str, dict[str, Any]] | None = None
+    if concept.declared_structure is not None:
+        fields = {name: field.model_dump(exclude={"description"}) for name, field in concept.declared_structure.items()}
+    # A concept declared with a description alone is built differently once a version of its class is registered.
+    refines = None if concept.is_described_only else concept.refines
+    return concept.structure_class_name, refines, fields
+
+
 def _dependency_entries_first(*, concepts_by_key: "Mapping[str, Concept]") -> list["Concept"]:
     """A library's concepts with its dependencies' aliased entries (`alias->domain.Code`) before its own.
 
@@ -1897,6 +1907,7 @@ class LibraryManager(LibraryManagerAbstract):
         dep_concepts = self._load_concepts_from_blueprints(dep_blueprints)
         # A dependency's meaning facts name its own concepts and nothing else, as its forward references do.
         dep_concepts = resolve_meaning_facts(concepts=dep_concepts, visible_concepts_by_ref={})
+        self._ensure_versions_share_structures(library=library, alias=alias, concepts=dep_concepts)
         child_library.concept_library.add_concepts(concepts=dep_concepts)
         self._run_concept_stage(
             loaded_concepts=dep_concepts, visible_concepts=dep_concepts, concept_sources=crate.source_map, refuses_unresolved_structures=False
@@ -2115,6 +2126,10 @@ class LibraryManager(LibraryManagerAbstract):
         if not first_references:
             return
 
+        # Where one copy of a package answers all its references, one fetched at a tag answers those pinning none too, while
+        # one fetched with no tag answers no pin: the pinned references are resolved first.
+        first_references = dict(sorted(first_references.items(), key=lambda item: split_address_reference(full_address=item[0]).tag is None))
+
         # Derive extra search dirs from bundle source paths, which only a load that may read this host's methods searches.
         extra_search_dirs: list[Path] | None
         match address_dependency_sources:
@@ -2136,9 +2151,9 @@ class LibraryManager(LibraryManagerAbstract):
                     extra_search_dirs=extra_search_dirs,
                     load_fetches=load_fetches,
                 )
-                if len(to_fetch) > MAX_FETCHES_PER_LOAD:
+                if len(to_fetch.missing) > MAX_FETCHES_PER_LOAD:
                     too_many_items: list[PipesAndConceptValidationErrorData] = []
-                    for full_address in to_fetch:
+                    for full_address in to_fetch.missing:
                         reference, blueprint = first_references[full_address]
                         too_many_items.append(
                             PipesAndConceptValidationErrorData(
@@ -2147,7 +2162,7 @@ class LibraryManager(LibraryManagerAbstract):
                                 source=blueprint.source,
                                 pipe_code=reference.referring_pipe_code,
                                 missing_pipe_code=reference.pipe_ref,
-                                message=too_many_fetches_message(full_address=full_address, fetch_count=len(to_fetch)),
+                                message=too_many_fetches_message(full_address=full_address, fetch_count=len(to_fetch.missing)),
                                 field_path=reference.field_path,
                             )
                         )
@@ -2156,7 +2171,7 @@ class LibraryManager(LibraryManagerAbstract):
                         pipe_concept_validation_errors=too_many_items,
                     )
                 # Under `fetching_off_the_load`, the fetches are handed out here, before any, and run off this load's thread.
-                defer_fetches(full_addresses=to_fetch, extra_search_dirs=extra_search_dirs, load_fetches=load_fetches)
+                defer_fetches(full_addresses=[*to_fetch.missing, *to_fetch.to_check], extra_search_dirs=extra_search_dirs, load_fetches=load_fetches)
 
         unresolved_items: list[PipesAndConceptValidationErrorData] = []
         for full_address, (reference, blueprint) in first_references.items():
@@ -2204,6 +2219,36 @@ class LibraryManager(LibraryManagerAbstract):
 
         # Wire concept resolver after all deps are loaded
         library.concept_library.set_concept_resolver(library.resolve_concept)
+
+    @classmethod
+    def _ensure_versions_share_structures(cls, *, library: "Library", alias: str, concepts: "list[Concept]") -> None:
+        """Refuse a second version of a package whose concept has other fields than in the version already loaded.
+
+        The structure classes of a load are registered by domain and concept code, so the pipes of both versions would run
+        with the fields of the version loaded last. A field's description may differ.
+
+        Raises:
+            MethodDependencyFetchError: The two versions declare one concept with different structures.
+        """
+        if not QualifiedRef.is_address_based_alias(alias):
+            return
+        address = split_address_reference(full_address=alias).address.casefold()
+        for loaded_alias, loaded_library in library.dependency_libraries.items():
+            if (
+                not QualifiedRef.is_address_based_alias(loaded_alias)
+                or split_address_reference(full_address=loaded_alias).address.casefold() != address
+            ):
+                continue
+            loaded_concepts = {concept.concept_ref: concept for concept in loaded_library.concept_library.root.values()}
+            for concept in concepts:
+                loaded_concept = loaded_concepts.get(concept.concept_ref)
+                if loaded_concept is not None and _structure_shape(concept=loaded_concept) != _structure_shape(concept=concept):
+                    msg = (
+                        f"Method '{alias}' cannot be used beside '{loaded_alias}': the two versions of the package declare the concept "
+                        f"'{concept.concept_ref}' with different structures, and one method runs with one of them. Pin the same tag in both "
+                        f"references, or call the two versions from two methods."
+                    )
+                    raise MethodDependencyFetchError(msg)
 
     def _load_address_based_dependency(
         self,

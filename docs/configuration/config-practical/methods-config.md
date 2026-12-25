@@ -39,7 +39,7 @@ What fetching on a miss costs is bounded, by environment variables read once whe
 
 | Variable | Default | What it bounds |
 | --- | --- | --- |
-| `PIPELEX_MAX_FETCHES_PER_LOAD` | 32 | The packages one load fetches. A load that would fetch more is refused before it fetches any, with an `unresolved_package_dependency` item for each package it would have fetched. On the API server, each tag of a package counts for one, and so does a tag that is due to be checked with its repository. |
+| `PIPELEX_MAX_FETCHES_PER_LOAD` | 32 | The packages one load fetches. A load that would fetch more is refused before it fetches any, with an `unresolved_package_dependency` item for each package it would have fetched. On the API server, each tag of a package counts for one. The tags one load checks with their repositories are held to the same number, counted apart: past it, the copy each tag last named is used. |
 | `PIPELEX_LOAD_FETCH_SECONDS` | 300 | The time from one load's first fetch past which it starts no other: a package the load reaches after that is refused with its item, while a fetch under way runs to its own time limits. |
 | `PIPELEX_MAX_CONCURRENT_FETCHES` | 2 | The fetches running at once in the process, whichever loads asked for them. A fetch waits for its turn within its load's time. A run or a validation started from asynchronous code, as on the API server, fetches in a pool of threads of its own (except on an event loop that takes no callbacks from other threads, such as a Temporal workflow's, where the load fetches on its own thread): the load stops before its first fetch, giving back its method-load thread, and runs again once its packages are fetched. |
 | `PIPELEX_FAILED_FETCH_RETRY_SECONDS` | 60 | How long a reference whose fetch failed, or whose fetched package was refused or could not be installed, is answered with that failure before it is fetched again. A tag counts as written, so another case of it is another reference. |
@@ -61,7 +61,7 @@ The API server installs it into a store of its own, `pipelex/fetched-methods/` i
 
 - **A reference pinning a `@<tag>`** is resolved to the commit the tag points at, with `git ls-remote`, and loads that commit's copy, which is fetched when the store does not hold it. Two tags of one commit share its copy.
 - **The tag is checked again** by the first load to call it once `PIPELEX_TAG_CHECK_SECONDS` have passed since the last check. A tag that moved then runs its new commit, and one that was deleted is refused.
-- **When the repository cannot be reached**, the copy the tag named at its last check is used, with a warning in the log, and the tag is checked again after the same delay. A tag the store holds no copy for is refused. With fetching disabled, a tag is never checked, and the copy held for it is used.
+- **When the repository cannot be reached**, or the load has no time left to fetch, the copy the tag named at its last check is used, with a warning in the log, and the tag is checked again later. A tag the store holds no copy for is refused. With fetching disabled, a tag is never checked, and the copy held for it is used.
 - **A reference with no tag** keeps the first copy fetched for such references, for as long as the store holds it. A copy fetched for a pinned reference never answers it. Pin a tag to choose the version.
 
 A copy installed in `~/.mthds/methods/` answers first, for a reference with no tag and for one pinning the tag that copy is at.

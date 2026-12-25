@@ -152,6 +152,21 @@ def _make_fetched_dep(tmp_path: Path, *, with_python: bool = False) -> FetchedMe
     )
 
 
+def _make_fetched_version(package_dir: Path, *, ref: MethodRef, commit_sha: str, bundle: str) -> FetchedMethodPackage:
+    """The dependency as a fetch of `ref` gives it, holding `bundle`."""
+    package_dir.mkdir()
+    (package_dir / "METHODS.toml").write_text(DEP_MANIFEST, encoding="utf-8")
+    (package_dir / "scoring.mthds").write_text(bundle, encoding="utf-8")
+    return FetchedMethodPackage(
+        ref=ref,
+        full_address=DEP_ALIAS,
+        commit_sha=commit_sha,
+        clone_dir=package_dir.parent,
+        package_dir=package_dir,
+        manifest=parse_methods_toml(DEP_MANIFEST),
+    )
+
+
 class TestAddressDependencyFetchOnMiss:
     def test_load_fetches_missing_dependency_and_resolution_proceeds(self, global_methods_dir: Path, tmp_path: Path, mocker: MockerFixture) -> None:
         """A missed address dependency is fetched, installed, and loaded — the aliased pipe resolves."""
@@ -178,26 +193,28 @@ class TestAddressDependencyFetchOnMiss:
             library_manager.teardown(library_id=library_id)
 
     @pytest.mark.usefixtures("global_methods_dir", "serving_callers")
-    def test_two_tags_of_one_package_load_side_by_side_where_callers_methods_run(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """A method calling one package at two tags gets each version under its own reference."""
+    @pytest.mark.parametrize(
+        ("structure", "is_loaded"),
+        [
+            ("", True),
+            ('structure = {{ score = {{ type = "number", description = "The score at {tag}" }} }}', True),
+            ('structure = {{ {field} = {{ type = "number", description = "The score" }} }}', False),
+        ],
+        ids=["no structure", "one structure", "another field in each version"],
+    )
+    def test_two_tags_of_one_package_load_side_by_side_where_callers_methods_run(
+        self, tmp_path: Path, mocker: MockerFixture, structure: str, is_loaded: bool
+    ) -> None:
+        """A method calling one package at two tags gets each version under its own reference, unless a concept has other fields in each."""
         mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
         commits = {"v1.0.0": "1" * 40, "v2.0.0": "2" * 40}
 
         def fetch_version(*, ref: MethodRef, **_kwargs: object) -> FetchedMethodPackage:
             assert ref.tag is not None
-            package_dir = tmp_path / f"fetched-{ref.tag}"
-            package_dir.mkdir()
-            manifest = DEP_MANIFEST.replace("0.1.0", ref.tag.removeprefix("v"))
-            (package_dir / "METHODS.toml").write_text(manifest, encoding="utf-8")
-            (package_dir / "scoring.mthds").write_text(DEP_BUNDLE.replace("Compute a weighted score for", f"Score at {ref.tag}"), encoding="utf-8")
-            return FetchedMethodPackage(
-                ref=ref,
-                full_address=DEP_ALIAS,
-                commit_sha=commits[ref.tag],
-                clone_dir=tmp_path,
-                package_dir=package_dir,
-                manifest=parse_methods_toml(manifest),
-            )
+            described = 'description = "A weighted score result"\n'
+            bundle = DEP_BUNDLE.replace("Compute a weighted score for", f"Score at {ref.tag}")
+            bundle = bundle.replace(described, described + structure.format(tag=ref.tag, field=f"score_{ref.tag[1]}"))
+            return _make_fetched_version(tmp_path / f"fetched-{ref.tag}", ref=ref, commit_sha=commits[ref.tag], bundle=bundle)
 
         def find_commit(*, ref: MethodRef) -> str:
             assert ref.tag is not None
@@ -210,12 +227,40 @@ class TestAddressDependencyFetchOnMiss:
         library_id, library = library_manager.open_library()
         try:
             blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=TWO_VERSIONS_BUNDLE)
+            if not is_loaded:
+                with pytest.raises(LibraryLoadingError, match="with different structures") as exc_info:
+                    library_manager.load_from_blueprints(library_id=library_id, blueprints=[blueprint])
+                items = exc_info.value.pipe_concept_validation_errors or []
+                assert [item.missing_pipe_code for item in items] == [f"{DEP_ALIAS}@v2.0.0->fom_scoring.fom_compute_score"]
+                assert "'fom_scoring.FomWeightedScore'" in items[0].message
+                return
             library_manager.load_from_blueprints(library_id=library_id, blueprints=[blueprint])
 
             assert set(library.dependency_libraries) == {f"{DEP_ALIAS}@{tag}" for tag in commits}
             for tag in commits:
                 pipe = library.pipe_library.get_required_pipe(pipe_code=f"{DEP_ALIAS}@{tag}->fom_scoring.fom_compute_score")
                 assert f"Score at {tag}" in str(pipe)
+        finally:
+            library_manager.teardown(library_id=library_id)
+
+    @pytest.mark.usefixtures("global_methods_dir")
+    def test_the_copy_of_a_pinned_reference_answers_an_unpinned_one_before_it(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """A person's store holds one copy of a package: the pinned reference is fetched first, and its copy answers both."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+
+        def fetch_version(*, ref: MethodRef, **_kwargs: object) -> FetchedMethodPackage:
+            return _make_fetched_version(tmp_path / "fetched", ref=ref, commit_sha=COMMIT_SHA, bundle=DEP_BUNDLE)
+
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=fetch_version)
+
+        library_manager = get_library_manager()
+        library_id, library = library_manager.open_library()
+        try:
+            unpinned_first = TWO_VERSIONS_BUNDLE.replace(f"{DEP_ALIAS}@v1.0.0", DEP_ALIAS)
+            blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=unpinned_first)
+            library_manager.load_from_blueprints(library_id=library_id, blueprints=[blueprint])
+            assert set(library.dependency_libraries) == {DEP_ALIAS, f"{DEP_ALIAS}@v2.0.0"}
+            assert fetch_mock.call_count == 1
         finally:
             library_manager.teardown(library_id=library_id)
 

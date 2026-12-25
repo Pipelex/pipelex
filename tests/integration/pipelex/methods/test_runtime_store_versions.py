@@ -19,9 +19,18 @@ import pytest
 
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.methods.exceptions import MethodDependencyFetchError, MethodFetchDisabledError, MethodFetchError
-from pipelex.methods.fetch_on_miss import LoadFetches, addresses_to_fetch, defer_fetches, fetching_off_the_load, resolve_address_based_method
+from pipelex.methods.fetch_on_miss import (
+    AddressesToFetch,
+    LoadFetches,
+    addresses_to_fetch,
+    defer_fetches,
+    fetching_off_the_load,
+    forget_failed_fetches,
+    resolve_address_based_method,
+)
 from pipelex.methods.fetched_references import bound_references
 from pipelex.methods.fetching import FetchedMethodPackage, fetch_method_package
+from pipelex.methods.method_ref import parse_method_ref
 from pipelex.methods.remote_commit import find_remote_commit_sha
 
 if TYPE_CHECKING:
@@ -50,7 +59,7 @@ class _Remote:
         self.repo_dir = repo_dir
         self.is_reachable = True
         self.clone_mock: MockType = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=self._clone)
-        self.check_mock: MockType = mocker.patch("pipelex.methods.fetch_on_miss.find_remote_commit_sha", side_effect=self._check)
+        self.check_mock: MockType = mocker.patch("pipelex.methods.fetch_on_miss.find_remote_commit_sha", side_effect=self.check)
         repo_dir.mkdir()
         self._git("init", "--initial-branch=main")
 
@@ -71,7 +80,7 @@ class _Remote:
     def _clone(self, *, ref: MethodRef, dest_dir: Path, refuse_structures: bool = False) -> FetchedMethodPackage:
         return fetch_method_package(ref=ref, dest_dir=dest_dir, clone_url=self.clone_url, refuse_structures=refuse_structures)
 
-    def _check(self, *, ref: MethodRef) -> str | None:
+    def check(self, *, ref: MethodRef) -> str | None:
         return find_remote_commit_sha(ref=ref, clone_url=self.clone_url)
 
     def commit(self, content: str, *, tag: str | None = None, manifest: str = MANIFEST) -> str:
@@ -234,6 +243,104 @@ class TestRuntimeStoreVersions:
         assert _run(pinned) == "# one, again"
         assert found_by_the_other_load == [moved_to, "# one, again"]
 
+    def test_the_later_of_two_checks_decides_whichever_ends_first(self, store_root: Path, remote: _Remote) -> None:
+        """This load asks before the tag is deleted and hears back after another load found it gone: its answer is not recorded."""
+        pinned = f"{FULL_ADDRESS}@v1.0.0"
+        first_commit = remote.check(ref=parse_method_ref(pinned))
+        _run(pinned)
+        _make_checks_due(store_root)
+        found_by_the_other_load: list[None] = []
+
+        def answer_after_another_load(**_kwargs: object) -> str | None:
+            if found_by_the_other_load:
+                return None
+            found_by_the_other_load.append(None)
+            with pytest.raises(MethodDependencyFetchError, match="does not name a git tag"):
+                _run(pinned)
+            return first_commit
+
+        remote.check_mock.side_effect = answer_after_another_load
+
+        assert _run(pinned) == "# one"
+        forget_failed_fetches()
+        with pytest.raises(MethodDependencyFetchError, match="does not name a git tag"):
+            _run(pinned)
+
+    @pytest.mark.parametrize(
+        ("bound", "limit"),
+        [("MAX_FETCHES_PER_LOAD", 1), ("LOAD_FETCH_SECONDS", 0)],
+        ids=["as many checks as one load makes", "no time left to fetch"],
+    )
+    @pytest.mark.parametrize("is_off_the_load", [False, True], ids=["on the load's thread", "off the load's thread"])
+    @pytest.mark.asyncio
+    async def test_the_bounds_of_a_load_never_refuse_a_copy_held(
+        self, store_root: Path, remote: _Remote, mocker: MockerFixture, bound: str, limit: int, is_off_the_load: bool
+    ) -> None:
+        """Every tag is due to be checked: the load checks what its bounds allow, and runs the copies held for the others."""
+        references = [f"{FULL_ADDRESS}@v1.0.0", f"{FULL_ADDRESS}@v2.0.0"]
+        for reference in references:
+            _run(reference)
+        checks_before = remote.check_mock.call_count
+        _make_checks_due(store_root)
+        mocker.patch(f"pipelex.methods.fetch_on_miss.{bound}", limit)
+
+        def load() -> list[str]:
+            load_fetches = LoadFetches(batch=frozenset(references))
+            to_fetch = addresses_to_fetch(full_addresses=references, load_fetches=load_fetches)
+            assert to_fetch.missing == []
+            defer_fetches(full_addresses=to_fetch.to_check, extra_search_dirs=None, load_fetches=load_fetches)
+            return [
+                (resolve_address_based_method(full_address=reference, load_fetches=load_fetches).path / "scoring.mthds").read_text(encoding="utf-8")
+                for reference in references
+            ]
+
+        assert (await fetching_off_the_load(load=lambda: run_method_load(load)) if is_off_the_load else load()) == ["# one", "# two"]
+        assert remote.check_mock.call_count == checks_before + limit
+
+    def test_a_load_that_gets_no_fetch_slot_runs_the_copy_held(self, store_root: Path, remote: _Remote, mocker: MockerFixture) -> None:
+        pinned = f"{FULL_ADDRESS}@v1.0.0"
+        _run(pinned)
+        _make_checks_due(store_root)
+        mocker.patch("pipelex.methods.fetch_on_miss.LOAD_FETCH_SECONDS", 0.05)
+        busy_slots = threading.BoundedSemaphore(1)
+        busy_slots.acquire()
+        mocker.patch("pipelex.methods.fetch_on_miss._FETCH_SLOTS", busy_slots)
+
+        assert _run(pinned) == "# one"
+        assert remote.check_mock.call_count == 1
+
+    def test_a_tag_checked_while_the_load_waited_is_not_checked_again(self, store_root: Path, remote: _Remote, mocker: MockerFixture) -> None:
+        """A load whose tag is due finds, once it holds its fetch slot, that another load checked it meanwhile."""
+        pinned = f"{FULL_ADDRESS}@v1.0.0"
+        _run(pinned)
+        _make_checks_due(store_root)
+        slots = mocker.patch("pipelex.methods.fetch_on_miss._FETCH_SLOTS")
+
+        def acquire_after_another_check(**_kwargs: object) -> bool:
+            for record_path in (store_root / ".references").iterdir():
+                os.utime(record_path)
+            return True
+
+        slots.acquire.side_effect = acquire_after_another_check
+
+        assert _run(pinned) == "# one"
+        assert remote.check_mock.call_count == 1
+
+    def test_a_copy_removed_during_its_check_is_fetched_again(self, store_root: Path, remote: _Remote) -> None:
+        pinned = f"{FULL_ADDRESS}@v1.0.0"
+        commit_sha = remote.check(ref=parse_method_ref(pinned))
+        _run(pinned)
+        _make_checks_due(store_root)
+
+        def answer_after_the_copy_left(**_kwargs: object) -> str | None:
+            shutil.rmtree(store_root / _copies(store_root)[0])
+            return commit_sha
+
+        remote.check_mock.side_effect = answer_after_the_copy_left
+
+        assert _run(pinned) == "# one"
+        assert remote.clone_mock.call_count == 2
+
     def test_with_fetching_disabled_only_what_is_held_runs(self, store_root: Path, remote: _Remote, mocker: MockerFixture) -> None:
         pinned = f"{FULL_ADDRESS}@v1.0.0"
         _run(pinned)
@@ -341,18 +448,24 @@ class TestRuntimeStoreVersions:
     async def test_a_load_whose_fetches_run_off_its_thread_runs_each_tag(self, store_root: Path, remote: _Remote) -> None:
         """One load calls the package at two tags and unpinned: each is handed out as a fetch of its own, and checked again when due."""
         references = [f"{FULL_ADDRESS}@v1.0.0", f"{FULL_ADDRESS}@v2.0.0", FULL_ADDRESS]
-        attempts: list[list[str]] = []
+        attempts: list[AddressesToFetch] = []
 
         def load() -> list[str]:
             load_fetches = LoadFetches(batch=frozenset(references))
             to_fetch = addresses_to_fetch(full_addresses=references, load_fetches=load_fetches)
             attempts.append(to_fetch)
-            defer_fetches(full_addresses=to_fetch, extra_search_dirs=None, load_fetches=load_fetches)
+            defer_fetches(full_addresses=[*to_fetch.missing, *to_fetch.to_check], extra_search_dirs=None, load_fetches=load_fetches)
             return [_run(reference) for reference in references]
 
         assert await fetching_off_the_load(load=lambda: run_method_load(load)) == ["# one", "# two", "# main"]
         _make_checks_due(store_root)
         assert await fetching_off_the_load(load=lambda: run_method_load(load)) == ["# one", "# two", "# main"]
 
-        assert attempts == [references, [], references[:2], []]
+        nothing = AddressesToFetch(missing=[], to_check=[])
+        assert attempts == [
+            AddressesToFetch(missing=references, to_check=[]),
+            nothing,
+            AddressesToFetch(missing=[], to_check=references[:2]),
+            nothing,
+        ]
         assert remote.clone_mock.call_count == 3

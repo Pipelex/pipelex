@@ -161,7 +161,8 @@ class TestFetchedDependencyLock:
         assert item.error_type == PipeValidationErrorType.UNRESOLVED_PACKAGE_DEPENDENCY
         assert item.missing_pipe_code == pipe_ref
         assert "pins the tag v0.1.0" in item.message
-        assert "Remove the installed copy" in item.message
+        assert "was fetched with no tag" in item.message
+        assert "pin no tag in any reference to the package" in item.message
         assert str(tmp_path) not in item.message
         assert fetch_mock.call_count == 1
 

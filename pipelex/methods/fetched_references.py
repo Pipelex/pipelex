@@ -8,10 +8,12 @@ reference is answered by its own copy and never by one another reference fetched
 - a reference pinning a tag runs the commit the tag pointed at when its repository was last asked, at most
   ``TAG_CHECK_SECONDS`` ago (:attr:`HeldCopy.is_current`); past that, the runtime asks again, and a tag that moved runs its
   new commit;
-- a reference pinning none keeps the first copy an unpinned reference fetched, for as long as the store holds it.
+- a reference pinning none keeps the first copy an unpinned reference fetched, for as long as the store holds it. Of two
+  processes fetching it for the first time at once, the later to finish decides.
 
 A record is a file of ``.references/`` in the store, named by the digest of the reference and holding the name of the
-copy's directory; its modification time says when the tag was last checked. Every process sharing the store reads the same
+copy's directory; its modification time says when the tag was last checked, so of two checks the later one decides,
+whichever ends first. An empty record is a tag known to name no copy of the store. Every process sharing the store reads the same
 records. One that is lost costs a check or a fetch, never another version, so writing one never fails a load.
 """
 
@@ -125,43 +127,69 @@ def mark_held_copy_used(*, store_root: Path, ref: MethodRef, method: InstalledMe
         return
 
 
-def record_reference(*, store_root: Path, ref: MethodRef, method: InstalledMethod) -> InstalledMethod:
-    """Record that `ref` resolved to the copy `method` just now, and return the copy it runs.
+def record_reference(*, store_root: Path, ref: MethodRef, method: InstalledMethod, checked_at_ns: int) -> InstalledMethod:
+    """Record that `ref` resolved to the copy `method`, and return the copy it runs.
 
-    That is `method`, except for a reference pinning no tag for which another load recorded a copy in the meantime: the
-    first copy fetched is kept.
+    That is `method`, except when another load recorded a copy in the meantime: the first copy fetched is kept for a
+    reference pinning no tag, and the copy of the latest check for one pinning a tag.
+
+    Args:
+        store_root: The runtime's own store.
+        ref: The reference.
+        method: The copy it resolved to.
+        checked_at_ns: When its repository was asked, in nanoseconds since the epoch.
     """
     with _RECORDING_LOCK:
-        if ref.tag is None:
-            first = find_held_copy(store_root=store_root, ref=ref)
-            if first is not None:
-                return first.method
-        record_path = _record_path(store_root=store_root, ref=ref)
-        try:
-            record_path.parent.mkdir(exist_ok=True)
-            # Written whole beside its place, then moved into it: a record is never read half-written.
-            descriptor, written_name = tempfile.mkstemp(dir=record_path.parent)
-            written_path = Path(written_name)
-            try:
-                with os.fdopen(descriptor, "w", encoding="utf-8") as record_file:
-                    record_file.write(method.path.name)
-                written_path.replace(record_path)
-            finally:
-                written_path.unlink(missing_ok=True)
-        except OSError as exc:
-            log.warning(
-                "Could not record which fetched copy a method reference runs",
-                fields={"method_ref": ref.ref_str, OTelLogAttr.FILE_PATH: str(record_path), **error_fields(exc=exc)},
-            )
+        if ref.tag is None or _is_checked_since(store_root=store_root, ref=ref, checked_at_ns=checked_at_ns):
+            recorded = find_held_copy(store_root=store_root, ref=ref)
+            if recorded is not None:
+                return recorded.method
+            if ref.tag is not None:
+                # A later check found that the tag names no copy of the store: this load runs what its own check found.
+                return method
+        _write_record(store_root=store_root, ref=ref, copy_name=method.path.name, checked_at_ns=checked_at_ns)
     return method
 
 
-def forget_reference(*, store_root: Path, ref: MethodRef) -> None:
-    """Forget the copy recorded for `ref`, which its tag no longer names. The copy itself stays, for the bound to remove."""
+def forget_reference(*, store_root: Path, ref: MethodRef, checked_at_ns: int) -> None:
+    """Record that the tag of `ref`, asked at `checked_at_ns`, no longer names the copy recorded for it.
+
+    The copy itself stays, for the bound to remove.
+    """
+    with _RECORDING_LOCK:
+        if not _is_checked_since(store_root=store_root, ref=ref, checked_at_ns=checked_at_ns):
+            _write_record(store_root=store_root, ref=ref, copy_name="", checked_at_ns=checked_at_ns)
+
+
+def _is_checked_since(*, store_root: Path, ref: MethodRef, checked_at_ns: int) -> bool:
+    """Whether the record of `ref` is of a check made after `checked_at_ns`."""
     try:
-        _record_path(store_root=store_root, ref=ref).unlink(missing_ok=True)
+        recorded_at_ns = _record_path(store_root=store_root, ref=ref).stat().st_mtime_ns
+    except OSError:
+        return False
+    # A record dated in the future, by a clock set back since, gives way to any check.
+    return checked_at_ns < recorded_at_ns <= time.time_ns()
+
+
+def _write_record(*, store_root: Path, ref: MethodRef, copy_name: str, checked_at_ns: int) -> None:
+    record_path = _record_path(store_root=store_root, ref=ref)
+    try:
+        record_path.parent.mkdir(exist_ok=True)
+        # Written whole beside its place, then moved into it: a record is never read half-written.
+        descriptor, written_name = tempfile.mkstemp(dir=record_path.parent)
+        written_path = Path(written_name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as record_file:
+                record_file.write(copy_name)
+            os.utime(written_path, ns=(checked_at_ns, checked_at_ns))
+            written_path.replace(record_path)
+        finally:
+            written_path.unlink(missing_ok=True)
     except OSError as exc:
-        log.warning("Could not forget which fetched copy a method reference ran", fields={"method_ref": ref.ref_str, **error_fields(exc=exc)})
+        log.warning(
+            "Could not record which fetched copy a method reference runs",
+            fields={"method_ref": ref.ref_str, OTelLogAttr.FILE_PATH: str(record_path), **error_fields(exc=exc)},
+        )
 
 
 def bound_references(*, store_root: Path) -> None:
@@ -172,7 +200,7 @@ def bound_references(*, store_root: Path) -> None:
             try:
                 copy_name = record_path.read_text(encoding="utf-8")
                 recorded_at = record_path.stat().st_mtime
-                # An empty file is a record another load is writing, or left half-written, which then leaves among the oldest.
+                # An empty file is the record of a tag naming no copy, or one another load is writing: it leaves among the oldest.
                 if copy_name and not (store_root / copy_name).is_dir():
                     record_path.unlink(missing_ok=True)
                     continue
