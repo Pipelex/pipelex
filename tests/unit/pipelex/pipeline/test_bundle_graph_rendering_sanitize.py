@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from pipelex.pipeline.bundle_graph_rendering import (
     _sanitize_graph_name,  # pyright: ignore[reportPrivateUsage]
 )
@@ -10,22 +12,15 @@ from pipelex.pipeline.bundle_graph_rendering import (
 class TestSanitizeGraphName:
     """Tests for the _sanitize_graph_name helper that prevents path traversal."""
 
-    def test_plain_filename(self) -> None:
-        """A plain filename should pass through unchanged."""
-        assert _sanitize_graph_name("dry_run.html") == "dry_run.html"
-
-    def test_traversal_stripped(self) -> None:
-        """Directory traversal components should be stripped."""
-        assert _sanitize_graph_name("../../etc/passwd") == "passwd"
-
-    def test_absolute_path_stripped(self) -> None:
-        """Absolute paths should be reduced to just the filename."""
-        assert _sanitize_graph_name("/var/data/evil.html") == "evil.html"
-
-    def test_subdirectory_stripped(self) -> None:
-        """Subdirectory paths should be reduced to just the filename."""
-        assert _sanitize_graph_name("subdir/graph.html") == "graph.html"
-
-    def test_empty_string_returns_default(self) -> None:
-        """An empty string should return the default filename."""
-        assert _sanitize_graph_name("") == "graph.html"
+    @pytest.mark.parametrize(
+        ("graph_name", "expected"),
+        [
+            pytest.param("dry_run.html", "dry_run.html", id="plain"),
+            pytest.param("../../etc/passwd", "passwd", id="traversal"),
+            pytest.param("/var/data/evil.html", "evil.html", id="absolute"),
+            pytest.param("subdir/graph.html", "graph.html", id="subdirectory"),
+            pytest.param("", "graph.html", id="empty_returns_default"),
+        ],
+    )
+    def test_a_name_is_reduced_to_its_filename(self, graph_name: str, expected: str) -> None:
+        assert _sanitize_graph_name(graph_name) == expected

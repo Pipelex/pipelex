@@ -66,20 +66,20 @@ class TestResolveBootOrchestrator:
     deployment config, and refuses a config whose single boot can't service its own override policy.
     """
 
-    def test_direct_default_boots_in_process(self):
-        # The base `direct` mode names no orchestrator: it boots in-process (None).
-        config = ApiConfig(orchestration_mode="direct", allow_request_orchestration_mode_override=False)
-        assert resolve_boot_orchestrator(config) is None
-
-    def test_non_direct_default_boots_under_that_orchestrator(self):
-        config = ApiConfig(orchestration_mode="temporal", allow_request_orchestration_mode_override=False)
-        assert resolve_boot_orchestrator(config) == "temporal"
-
-    def test_non_direct_default_with_override_still_boots_under_that_orchestrator(self):
-        # Coherent: the async hub is claimed at boot, so a per-request `direct` override still runs
-        # in-process while `temporal` requests use the claimed hub.
-        config = ApiConfig(orchestration_mode="temporal", allow_request_orchestration_mode_override=True)
-        assert resolve_boot_orchestrator(config) == "temporal"
+    @pytest.mark.parametrize(
+        ("mode", "is_override_allowed", "expected"),
+        [
+            # The base `direct` mode names no orchestrator: it boots in-process (None)
+            pytest.param("direct", False, None, id="direct_boots_in_process"),
+            pytest.param("temporal", False, "temporal", id="non_direct_boots_under_its_orchestrator"),
+            # Coherent: the async hub is claimed at boot, so a per-request `direct` override still runs
+            # in-process while `temporal` requests use the claimed hub
+            pytest.param("temporal", True, "temporal", id="non_direct_with_override_boots_under_its_orchestrator"),
+        ],
+    )
+    def test_the_boot_orchestrator_follows_the_default_mode(self, mode: str, is_override_allowed: bool, expected: str | None):
+        config = ApiConfig(orchestration_mode=mode, allow_request_orchestration_mode_override=is_override_allowed)
+        assert resolve_boot_orchestrator(config) == expected
 
     def test_direct_default_with_override_is_refused_at_boot(self):
         # Incoherent: a `direct` boot claims no async hub, so a request overriding to a non-direct mode

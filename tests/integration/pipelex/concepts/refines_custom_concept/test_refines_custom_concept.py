@@ -9,28 +9,6 @@ from pipelex.interpreter_hub import get_concept_library, get_library_manager
 class TestRefinesCustomConcept:
     """Integration tests for concepts that refine custom concepts with structures."""
 
-    def test_vip_customer_concept_loads_successfully(self, load_test_library: Callable[[list[Path]], None]):
-        """Test that a concept refining a custom concept loads successfully."""
-        # Load the test library from the current directory
-        test_dir = Path(__file__).parent
-        load_test_library([test_dir])
-
-        library_manager = get_library_manager()
-        library = library_manager.get_current_library()
-
-        # Verify the base concept is loaded
-        customer_concept = library.concept_library.get_required_concept("refines_custom_test.Customer")
-        assert customer_concept is not None
-        assert customer_concept.code == "Customer"
-        assert customer_concept.domain_code == "refines_custom_test"
-
-        # Verify the refined concept is loaded
-        vip_customer_concept = library.concept_library.get_required_concept("refines_custom_test.VIPCustomer")
-        assert vip_customer_concept is not None
-        assert vip_customer_concept.code == "VIPCustomer"
-        assert vip_customer_concept.domain_code == "refines_custom_test"
-        assert vip_customer_concept.refines == "refines_custom_test.Customer"
-
     def test_vip_customer_inherits_structure_from_customer(self, load_test_library: Callable[[list[Path]], None]):
         """Test that VIPCustomer inherits the structure fields from Customer."""
         test_dir = Path(__file__).parent

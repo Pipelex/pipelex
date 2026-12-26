@@ -11,7 +11,9 @@ out of them.
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mthds.protocol.problem.models import ProblemItem
@@ -83,60 +85,38 @@ def _build_client() -> TestClient:
 
 
 class TestValidateRenderedMarkdown:
-    def test_default_request_has_no_rendered_markdown(self):
-        # Off by default: the response is the plain structured verdict, byte-parity with today.
-        client = _build_client()
-        response = client.post("/v1/validate", json={"mthds_contents": [VALID_MTHDS]})
+    @pytest.mark.parametrize(
+        ("mthds_content", "render", "is_valid", "heading"),
+        [
+            # Off by default: the response is the plain structured verdict, byte-parity with today
+            pytest.param(VALID_MTHDS, None, True, None, id="valid_by_default"),
+            pytest.param(INVALID_MAIN_PIPE_MTHDS, None, False, None, id="invalid_by_default"),
+            pytest.param(VALID_MTHDS, ["markdown"], True, "# Validation passed", id="valid_with_markdown"),
+            pytest.param(INVALID_MAIN_PIPE_MTHDS, ["markdown"], False, "# Validation failed", id="invalid_with_markdown"),
+            # Lenient-ignore: an unsupported token yields the 200 verdict with NO rendered field — the one place the
+            # request-shape-422 contract deliberately does not apply
+            pytest.param(VALID_MTHDS, ["bogus"], True, None, id="unknown_token_ignored"),
+            # Per-token resolution: a known token renders, the unknown one is dropped (not poisoning)
+            pytest.param(VALID_MTHDS, ["markdown", "bogus"], True, "# Validation passed", id="known_token_beside_an_unknown_one"),
+        ],
+    )
+    def test_the_markdown_is_rendered_only_when_asked_for(self, mthds_content: str, render: list[str] | None, is_valid: bool, heading: str | None):
+        body: dict[str, Any] = {"mthds_contents": [mthds_content]}
+        if render is not None:
+            body["render"] = render
+        response = _build_client().post("/v1/validate", json=body)
         assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["is_valid"] is True
-        assert "rendered_markdown" not in body
-
-    def test_markdown_requested_valid_arm_carries_rendered_markdown(self):
-        client = _build_client()
-        response = client.post("/v1/validate", json={"mthds_contents": [VALID_MTHDS], "render": ["markdown"]})
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["is_valid"] is True
-        assert body["rendered_markdown"].startswith("# Validation passed")
+        verdict = response.json()
+        assert verdict["is_valid"] is is_valid
+        if heading is None:
+            assert "rendered_markdown" not in verdict
+        else:
+            assert verdict["rendered_markdown"].startswith(heading)
         # The view rides alongside the structured fields, which remain the contract.
-        assert "validated_pipes" in body
-
-    def test_markdown_requested_invalid_arm_carries_rendered_markdown(self):
-        client = _build_client()
-        response = client.post("/v1/validate", json={"mthds_contents": [INVALID_MAIN_PIPE_MTHDS], "render": ["markdown"]})
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["is_valid"] is False
-        assert body["rendered_markdown"].startswith("# Validation failed")
-        # The structured verdict is still present; markdown is the view, not a replacement.
-        assert body["errors"]
-
-    def test_invalid_arm_without_render_has_no_rendered_markdown(self):
-        client = _build_client()
-        response = client.post("/v1/validate", json={"mthds_contents": [INVALID_MAIN_PIPE_MTHDS]})
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["is_valid"] is False
-        assert "rendered_markdown" not in body
-
-    def test_unknown_render_token_is_ignored_not_422(self):
-        # Lenient-ignore: an unsupported token yields the 200 verdict with NO rendered field —
-        # the one place the request-shape-422 contract deliberately does not apply.
-        client = _build_client()
-        response = client.post("/v1/validate", json={"mthds_contents": [VALID_MTHDS], "render": ["bogus"]})
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["is_valid"] is True
-        assert "rendered_markdown" not in body
-
-    def test_mixed_known_and_unknown_tokens_render_the_known_one(self):
-        # Per-token resolution: a known token renders, the unknown one is dropped (not poisoning).
-        client = _build_client()
-        response = client.post("/v1/validate", json={"mthds_contents": [VALID_MTHDS], "render": ["markdown", "bogus"]})
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["rendered_markdown"].startswith("# Validation passed")
+        if is_valid:
+            assert "validated_pipes" in verdict
+        else:
+            assert verdict["errors"]
 
     def test_a_caller_reads_only_the_caller_s_wording_in_both_the_items_and_the_markdown(self, mocker: MockerFixture):
         # The request is the caller's (no authentication marked it the operator's): its `errors` are the caller's view of

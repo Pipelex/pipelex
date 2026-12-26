@@ -9,6 +9,7 @@ a rename must not also reflow the user's spacing, and the byte compare is what p
 
 from typing import Any, cast
 
+import pytest
 import tomlkit
 
 from pipelex.fix_ops.applier import FixOpOutcome, apply_fix_ops
@@ -195,25 +196,20 @@ class TestFixApplierMigrationOps:
         assert outcomes == [FixOpOutcome.APPLIED]
         assert _table_at(text=text, path=["levels"]) == {"httpx": "verbose", "openai": "warning", "urllib3": "info"}
 
-    def test_a_wildcard_key_remap_that_matches_no_value_skips_without_touching_the_document(self) -> None:
-        text, outcomes = _apply(text=_DOC, ops=[RemapValueOp(table_path=["levels"], key="*", mapping={"nope": "other"})])
-        assert outcomes == [FixOpOutcome.SKIPPED]
-        assert text == _DOC
-
-    def test_a_wildcard_key_remap_skips_over_a_value_that_is_not_a_string(self) -> None:
-        """Only string values are remapped, whether the key is named or matched by the wildcard."""
-        text, outcomes = _apply(text=_DOC, ops=[RemapValueOp(table_path=["reporting"], key="*", mapping={"loud": "verbose"})])
-        assert outcomes == [FixOpOutcome.SKIPPED]
-        assert text == _DOC
-
-    def test_a_wildcard_key_remap_over_an_absent_table_skips(self) -> None:
-        text, outcomes = _apply(text=_DOC, ops=[RemapValueOp(table_path=["no_such_section"], key="*", mapping={"loud": "verbose"})])
-        assert outcomes == [FixOpOutcome.SKIPPED]
-        assert text == _DOC
-
-    def test_wildcard_over_an_absent_node_skips(self) -> None:
-        """Nothing matches, so nothing happens — and the document is untouched."""
-        text, outcomes = _apply(text=_DOC, ops=[DeleteKeyOp(table_path=["no_such_section", "*"], key="anything")])
+    @pytest.mark.parametrize(
+        "fix_op",
+        [
+            pytest.param(RemapValueOp(table_path=["levels"], key="*", mapping={"nope": "other"}), id="wildcard_key_remap_matching_no_value"),
+            # Only string values are remapped, whether the key is named or matched by the wildcard
+            pytest.param(RemapValueOp(table_path=["reporting"], key="*", mapping={"loud": "verbose"}), id="wildcard_key_remap_over_non_strings"),
+            pytest.param(
+                RemapValueOp(table_path=["no_such_section"], key="*", mapping={"loud": "verbose"}), id="wildcard_key_remap_over_an_absent_table"
+            ),
+            pytest.param(DeleteKeyOp(table_path=["no_such_section", "*"], key="anything"), id="wildcard_table_over_an_absent_node"),
+        ],
+    )
+    def test_an_op_with_nothing_to_match_skips_without_touching_the_document(self, fix_op: FixOp) -> None:
+        text, outcomes = _apply(text=_DOC, ops=[fix_op])
         assert outcomes == [FixOpOutcome.SKIPPED]
         assert text == _DOC
 
