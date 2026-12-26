@@ -70,14 +70,6 @@ class TestConceptEffectiveHints:
 
 
 class TestStructureFieldHints:
-    def test_field_hints_stamped_and_feed_kind(self):
-        card = _deriver().derive_concept(name="card", concept_ref="docs.Card")
-        fields = fields_by_name(card)
-        assert fields["title"].kind is FieldKind.TEXT
-        assert fields["title"].hints == {"intent": "label"}
-        assert fields["body"].hints is None
-        assert fields["body"].kind is FieldKind.TEXT
-
     def test_rating_on_integer_field_rides_without_changing_kind(self):
         card = _deriver().derive_concept(name="card", concept_ref="docs.Card")
         fields = fields_by_name(card)

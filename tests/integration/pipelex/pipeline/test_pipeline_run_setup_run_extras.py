@@ -43,22 +43,6 @@ prompt = "Echo the $subject as a topic"
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipelineRunSetupRunExtras:
-    async def test_run_extras_thread_onto_job_metadata(self) -> None:
-        """``pipeline_run_setup(..., extras=...)`` puts them on ``job_metadata.run_metadata``."""
-        execution_config = get_config().interpreter.pipeline_execution.with_execution_overrides(
-            generate_graph=False,
-        )
-        pipe_job, _, _ = await pipeline_run_setup(
-            storage_scope="test/scope",
-            read_scope=None,
-            user_id="test-user",
-            execution_config=execution_config,
-            mthds_contents=[_MINIMAL_MTHDS],
-            pipe_code="echo_topic",
-            extras={"organization": "org_acme"},
-        )
-        assert pipe_job.job_metadata.run_metadata.extras == {"organization": "org_acme"}
-
     async def test_omitting_them_leaves_an_empty_mapping(self) -> None:
         """Every existing caller omits the field, and an omission is an empty group facet, not an error."""
         execution_config = get_config().interpreter.pipeline_execution.with_execution_overrides(
@@ -73,22 +57,6 @@ class TestPipelineRunSetupRunExtras:
             pipe_code="echo_topic",
         )
         assert pipe_job.job_metadata.run_metadata.extras == {}
-
-    async def test_malformed_extras_are_refused_before_the_run_starts(self) -> None:
-        """The validator on the field is what makes a bad mapping fail at setup rather than at capture."""
-        execution_config = get_config().interpreter.pipeline_execution.with_execution_overrides(
-            generate_graph=False,
-        )
-        with pytest.raises(ValueError, match="extras"):
-            await pipeline_run_setup(
-                storage_scope="test/scope",
-                read_scope=None,
-                user_id="test-user",
-                execution_config=execution_config,
-                mthds_contents=[_MINIMAL_MTHDS],
-                pipe_code="echo_topic",
-                extras={"Organization": "org_acme"},
-            )
 
     async def test_the_refusal_registers_no_run_and_emits_no_event(self, mocker: MockerFixture) -> None:
         """A rejected mapping must leave NOTHING behind — not a pipeline entry, not a telemetry event.

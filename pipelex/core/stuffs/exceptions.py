@@ -1,10 +1,11 @@
 from typing import Any, ClassVar, Literal, Self
 
 from mthds.protocol.problem.models import ProblemLocation
-from mthds.protocol.problem.registry import CoreCode
+from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
 from typing_extensions import override
 
 from pipelex.base_exceptions import PipelexError
+from pipelex.cogt.inference.error_classification import UserAction, UserActionKind
 from pipelex.errors.error_code_declaration import ABSTRACT_ERROR, ErrorCodeDeclaration, ErrorCodeSet
 from pipelex.errors.problem import make_location
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
@@ -111,6 +112,46 @@ class StoredValueUnreadableError(StuffError):
     @override
     def problem_params(self) -> dict[str, Any]:
         return {"input": self.input_name, "file_type": self.file_type, "reason": self.reason}
+
+    @override
+    def problem_location(self) -> ProblemLocation | None:
+        return make_location(input_name=self.input_name, field=None)
+
+
+StoredValuesBudgetUnit = Literal["bytes", "values"]
+
+
+class StoredValuesBudgetError(StuffError):
+    """The stored values of a call hold more together than the budget its caller gave the loader.
+
+    The caller of `load_stored_values` may bound what it loads in bytes of text and in JSON values
+    (`pipelex.core.stuffs.stored_value_loader.StoredValuesBudget`), as a host does for the memory it hands to a sandbox.
+    It is ``input.too_large``, naming the input holding the value that passed the budget.
+
+    Attributes:
+        unit: Which bound was passed: "bytes" of stored text, or JSON "values".
+        limit: That bound.
+        size: What the values hold together, counted up to the one that passed it: at least this much.
+        input_name: The stuff holding the value that passed it.
+    """
+
+    error_code = CoreCode.INPUT_TOO_LARGE
+    user_action = UserAction(kind=UserActionKind.CHANGE_INPUT, detail="Give the step fewer or smaller texts and JSON values.")
+
+    def __init__(self, message: str, *, unit: StoredValuesBudgetUnit, limit: int, size: int, input_name: str | None):
+        super().__init__(message)
+        self.unit: StoredValuesBudgetUnit = unit
+        self.limit = limit
+        self.size = size
+        self.input_name = input_name
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        params: dict[str, Any] = {"input": self.input_name, "limit": self.limit, "size": self.size}
+        # A count of JSON values is in none of the units the registry lists, so the problem's sentence gives it without one.
+        if self.unit == "bytes":
+            params["unit"] = InputTooLargeUnit.BYTES
+        return params
 
     @override
     def problem_location(self) -> ProblemLocation | None:

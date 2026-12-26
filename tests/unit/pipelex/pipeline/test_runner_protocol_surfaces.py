@@ -36,14 +36,17 @@ _MODELS_PAYLOAD: dict[str, Any] = {
     "presets": {
         "llm": [{"name": "smart_llm"}, {"name": "cheap_llm"}],
         "extract": [{"name": "doc_extractor"}],
+        "judgment": [{"name": "strict_verdict"}],
     },
     "aliases": {
         "llm": {"best": "smart_llm"},
-        "extract": {"ocr": "doc_extractor"},
+        "extract": {"best": "doc_extractor"},
+        "judgment": {"default-judgment": "strict_verdict"},
     },
     "waterfalls": {
         "llm": {"main_chain": ["smart_llm", "cheap_llm"]},
-        "extract": {},
+        "extract": {"main_chain": ["doc_extractor"]},
+        "judgment": {},
     },
 }
 
@@ -145,36 +148,24 @@ class TestRunnerProtocolSurfaces:
         deck = await runner.models()
 
         assert isinstance(deck, PipelexModelDeck)
-        model_entries = {(model_info.name, model_info.type) for model_info in deck.models}
-        assert model_entries == {
+        assert [(model_info.name, model_info.type) for model_info in deck.models] == [
             ("smart_llm", MthdsModelCategory.LLM),
             ("cheap_llm", MthdsModelCategory.LLM),
             ("doc_extractor", MthdsModelCategory.EXTRACT),
-        }
-        assert deck.aliases == {"llm": {"best": "smart_llm"}, "extract": {"ocr": "doc_extractor"}}
-        assert deck.waterfalls == {"llm": {"main_chain": ["smart_llm", "cheap_llm"]}, "extract": {}}
-        list_models_mock.assert_called_once_with(categories=None)
-
-    async def test_models_lists_a_judgment_preset_typed_judgment(self, mocker: MockerFixture) -> None:
-        """A judgment preset is an entry of the flat list typed `judgment`, beside the other categories,
-        and its aliases still travel under the category-keyed routing extension.
-        """
-        payload: dict[str, Any] = {
-            "presets": {"llm": [{"name": "smart_llm"}], "judgment": [{"name": "strict_verdict"}]},
-            "aliases": {"llm": {"best": "smart_llm"}, "judgment": {"default-judgment": "strict_verdict"}},
-            "waterfalls": {"llm": {}, "judgment": {}},
-        }
-        mocker.patch("pipelex.pipeline.runner.list_models", return_value=payload)
-        runner = PipelexMTHDSProtocol()
-
-        deck = await runner.models()
-
-        assert [(model_info.name, model_info.type) for model_info in deck.models] == [
-            ("smart_llm", MthdsModelCategory.LLM),
             ("strict_verdict", MthdsModelCategory.JUDGMENT),
         ]
-        assert deck.model_dump(mode="json")["models"][1] == {"name": "strict_verdict", "type": "judgment"}
-        assert deck.aliases["judgment"] == {"default-judgment": "strict_verdict"}
+        assert deck.model_dump(mode="json")["models"][-1] == {"name": "strict_verdict", "type": "judgment"}
+        assert deck.aliases == {
+            "llm": {"best": "smart_llm"},
+            "extract": {"best": "doc_extractor"},
+            "judgment": {"default-judgment": "strict_verdict"},
+        }
+        assert deck.waterfalls == {
+            "llm": {"main_chain": ["smart_llm", "cheap_llm"]},
+            "extract": {"main_chain": ["doc_extractor"]},
+            "judgment": {},
+        }
+        list_models_mock.assert_called_once_with(categories=None)
 
     @pytest.mark.parametrize("listing_category", list(ModelCategory))
     async def test_models_types_every_listing_category_by_the_protocol_member_of_its_name(

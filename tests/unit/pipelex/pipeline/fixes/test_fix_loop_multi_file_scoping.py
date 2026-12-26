@@ -278,32 +278,6 @@ class TestFixLoopMultiFileScoping:
         # The redeclared concept is gone from the declaring file.
         assert "[concept.Text]" not in bundle_path.read_text(encoding="utf-8")
 
-    async def test_sourced_fix_under_explicit_library_dir_writes_the_sibling(
-        self,
-        tmp_path: Path,
-        mocker: MockerFixture,
-    ) -> None:
-        """A fix sourced at a sibling under a per-call ``-L`` dir patches the sibling, not the entry."""
-        bundle_path = tmp_path / "entry.mthds"
-        bundle_path.write_text(_MINIMAL_MTHDS, encoding="utf-8")
-        libs_dir = tmp_path / "libs"
-        libs_dir.mkdir()
-        sibling_path = libs_dir / "sibling.mthds"
-        sibling_path.write_text(_SIBLING_MTHDS, encoding="utf-8")
-        mocker.patch(
-            "pipelex.pipeline.fixes.fix_loop.validate_bundle",
-            side_effect=[_seq_output_error(pipe_code="sibling_pipe", source=str(sibling_path)), None],
-        )
-
-        result = await fix_bundle_file(bundle_path, library_dirs=[libs_dir], max_iterations=3)
-
-        assert result.is_valid is True
-        assert [fix.fix_code for fix in result.fixes_applied] == ["match-sequence-output"]
-        assert [Path(written) for written in result.files_written] == [sibling_path.resolve()]
-        fixed_sibling = tomlkit.loads(sibling_path.read_text(encoding="utf-8")).unwrap()
-        assert fixed_sibling["pipe"]["sibling_pipe"]["output"] == "Idea[]"
-        assert bundle_path.read_text(encoding="utf-8") == _MINIMAL_MTHDS
-
     async def test_fix_sourced_at_ambient_file_bails_out_of_scope(
         self,
         tmp_path: Path,

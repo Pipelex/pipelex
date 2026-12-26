@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.147.1] - 2026-12-25
+
+### Fixed
+
+- **A method's `requirements.txt` has a size limit**: at most 64 KiB, and at most 1,000 characters on a line, a comment included. A method past either is refused when it loads, before the file is parsed, with the `MethodRequirementsFileError` (`method.package_invalid`) that a refused line gives, naming the limit, and the line when one is too long. The limits are the runtime's, not the MTHDS standard's.
+- **Scrubbing a long log record takes a time that follows its length**: the pattern that removes a `Cookie` or `Set-Cookie` header now reads a cookie's name up to 1,024 characters.
+- **A host can set a budget for the stored values it hands to a sandbox**: `inline_stored_values_for_sandbox` and `load_stored_values` take an optional `budget`, a `StoredValuesBudget` of `max_bytes` and `max_json_values`. The bytes are checked as the values are read and the JSON values before a text is parsed, which then happens off the event loop. Values past the budget raise `StoredValuesBudgetError`, as `input.too_large`. Without a budget nothing changes.
+
 ## [v0.147.0] - 2026-12-25
 
 ### Added

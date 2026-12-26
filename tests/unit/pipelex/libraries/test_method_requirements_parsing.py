@@ -1,6 +1,6 @@
 import pytest
 
-from pipelex.core.method_trees.requirements_file import parse_requirements_text
+from pipelex.core.method_trees.requirements_file import MAX_REQUIREMENTS_LINE_CHARACTERS, parse_requirements_text
 from tests.unit.pipelex.libraries.cases import MethodRequirementsCases
 
 
@@ -45,3 +45,18 @@ class TestMethodRequirementsParsing:
 
         assert [refused_line.line_number for refused_line in parsed.refused_lines] == [1, 3, 4]
         assert [requirement_line.text for requirement_line in parsed.requirements] == ["pandas"]
+
+    def test_a_line_past_the_length_limit_is_refused_with_its_number_and_its_start(self) -> None:
+        """A line of exactly the limit is read; one character more is refused, a comment included, and the other lines are still read."""
+        requirement_at_limit = "pandas>=2".ljust(MAX_REQUIREMENTS_LINE_CHARACTERS)
+        requirement_past_limit = f"openpyxl{'[extra]'.rjust(MAX_REQUIREMENTS_LINE_CHARACTERS)}"
+        comment_past_limit = "#".ljust(MAX_REQUIREMENTS_LINE_CHARACTERS + 1, "-")
+
+        parsed = parse_requirements_text(text=f"{requirement_at_limit}\r\n{requirement_past_limit}\n{comment_past_limit}\nrequests\n")
+
+        assert [requirement_line.text for requirement_line in parsed.requirements] == ["pandas>=2", "requests"]
+        assert [refused_line.line_number for refused_line in parsed.refused_lines] == [2, 3]
+        for refused_line in parsed.refused_lines:
+            assert f"past the {MAX_REQUIREMENTS_LINE_CHARACTERS} characters a line may hold" in refused_line.reason
+            assert len(refused_line.text) < 100
+        assert parsed.refused_lines[0].text == "openpyxl…"

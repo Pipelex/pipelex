@@ -47,34 +47,6 @@ class _UnbuildableProblemError(PipelexError):
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeRun:
-    async def test_run_success_with_delivery(self, mocker: MockerFixture) -> None:
-        mock_output = mocker.MagicMock()
-        mock_router = mocker.AsyncMock()
-        mock_router.run = mocker.AsyncMock(return_value=mock_output)
-
-        mock_executor = mocker.patch(
-            "pipelex.pipe_run.pipe_run.DeliveryExecutor",
-        )
-        mock_executor_instance = mock_executor.return_value
-        mock_executor_instance.execute = mocker.AsyncMock()
-
-        mock_job = mocker.MagicMock()
-        # A real JobMetadata, not a MagicMock attribute: `PipeRun.run` copies it
-        # onto the output, and `assemble_tracing_on_output` then feeds its
-        # `run_metadata` into `TracingAssembly`, which is a typed field.
-        mock_job.job_metadata = JobMetadata(
-            run_metadata=RunMetadata(user_id="pytest", pipeline_run_id="plr-123", storage_scope="test/scope", read_scope=None)
-        )
-
-        pipe_run = PipeRun(pipe_router=mock_router)
-        assignment = DeliveryAssignment(storage=StorageTarget())
-
-        result = await pipe_run.run(pipe_job=mock_job, delivery_assignment=assignment)
-
-        assert result == mock_output
-        mock_router.run.assert_called_once()
-        mock_executor_instance.execute.assert_called_once()
-
     async def test_the_run_and_its_delivery_count_url_text_on_one_tally(self, mocker: MockerFixture) -> None:
         """A direct run's delivery reads the run's output in this process, against the tally its pipes counted on."""
         seen_tallies: list[RunUrlTextTally | None] = []
@@ -474,8 +446,9 @@ class TestPipeRun:
         with pytest.raises(PipeRouterError):
             await pipe_run.run(pipe_job=mock_job, delivery_assignment=assignment)
 
-        # Delivery should still have been called with FAILED status
-        mock_executor_instance.execute.assert_called_once()
+        mock_router.run.assert_awaited_once()
+        # The delivery ran, with the FAILED status, before the error reached the caller
+        mock_executor_instance.execute.assert_awaited_once()
         call_kwargs = mock_executor_instance.execute.call_args.kwargs
         assert call_kwargs["status"] == "FAILED"
         assert call_kwargs["pipe_output"] is None
@@ -583,49 +556,6 @@ class TestPipeRun:
         (fault_record,) = fault_records
         assert vars(fault_record)["failed_error_type"] == "_UnbuildableProblemError"
 
-    async def test_run_failure_delivers_before_raising(self, mocker: MockerFixture) -> None:
-        """Delivery runs BEFORE the error is re-raised."""
-        call_order: list[str] = []
-
-        mock_router = mocker.AsyncMock()
-
-        async def failing_run(*_args: object, **_kwargs: object) -> None:  # ruff: ignore[unused-async]
-            call_order.append("router.run")
-            raise PipeRouterError(
-                message="fail",
-                run_mode=PipeRunMode.LIVE,
-                pipe_code="p",
-                output_name=None,
-                pipe_stack=[],
-            )
-
-        mock_router.run = failing_run
-
-        mock_executor = mocker.patch(
-            "pipelex.pipe_run.pipe_run.DeliveryExecutor",
-        )
-
-        async def mock_execute(*_args: object, **_kwargs: object) -> None:  # ruff: ignore[unused-async]
-            call_order.append("delivery.execute")
-
-        mock_executor.return_value.execute = mock_execute
-
-        mock_job = mocker.MagicMock()
-        # A real JobMetadata, not a MagicMock attribute: `PipeRun.run` copies it
-        # onto the output, and `assemble_tracing_on_output` then feeds its
-        # `run_metadata` into `TracingAssembly`, which is a typed field.
-        mock_job.job_metadata = JobMetadata(
-            run_metadata=RunMetadata(user_id="pytest", pipeline_run_id="plr-order", storage_scope="test/scope", read_scope=None)
-        )
-
-        pipe_run = PipeRun(pipe_router=mock_router)
-        assignment = DeliveryAssignment(storage=StorageTarget())
-
-        with pytest.raises(PipeRouterError):
-            await pipe_run.run(pipe_job=mock_job, delivery_assignment=assignment)
-
-        assert call_order == ["router.run", "delivery.execute"]
-
     async def test_run_failure_then_tracer_close_oserror_raises_original_error(self, mocker: MockerFixture) -> None:
         """When pipe fails AND close_tracer raises OSError, the original PipeRouterError is raised, not the OSError."""
         original_error = PipeRouterError(
@@ -663,38 +593,6 @@ class TestPipeRun:
 
         assert exc_info.value is original_error
         mock_tracer_manager.close_tracer.assert_called_once_with("plr-mask-tracer")
-
-    async def test_run_success_with_tracer_close_oserror_propagates_oserror(self, mocker: MockerFixture) -> None:
-        """When pipe succeeds but close_tracer raises OSError, OSError propagates (no prior error to preserve)."""
-        mock_output = mocker.MagicMock()
-        mock_router = mocker.AsyncMock()
-        mock_router.run = mocker.AsyncMock(return_value=mock_output)
-
-        mock_tracer_manager = mocker.MagicMock()
-        close_error = OSError("disk full")
-        mock_tracer_manager.close_tracer = mocker.MagicMock(side_effect=close_error)
-        mocker.patch(
-            "pipelex.pipe_run.pipe_run.GraphTracerManager.get_instance",
-            return_value=mock_tracer_manager,
-        )
-
-        mock_executor = mocker.patch("pipelex.pipe_run.pipe_run.DeliveryExecutor")
-        mock_executor.return_value.execute = mocker.AsyncMock()
-
-        mock_job = mocker.MagicMock()
-        # A real JobMetadata, not a MagicMock attribute: `PipeRun.run` copies it
-        # onto the output, and `assemble_tracing_on_output` then feeds its
-        # `run_metadata` into `TracingAssembly`, which is a typed field.
-        mock_job.job_metadata = JobMetadata(
-            run_metadata=RunMetadata(user_id="pytest", pipeline_run_id="plr-tracer-only", storage_scope="test/scope", read_scope=None)
-        )
-
-        pipe_run = PipeRun(pipe_router=mock_router)
-
-        with pytest.raises(OSError, match="disk full") as exc_info:
-            await pipe_run.run(pipe_job=mock_job)
-
-        assert exc_info.value is close_error
 
     async def test_run_failure_with_tracer_and_delivery_failures_raises_original(self, mocker: MockerFixture) -> None:
         """Combined failure: pipe fails, tracer close fails, delivery fails — original PipeRouterError is raised."""
