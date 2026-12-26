@@ -155,6 +155,24 @@ def _cross_domain_crate() -> LibraryCrate:
     )
 
 
+def _cross_domain_crate_with_own_copies() -> LibraryCrate:
+    """`_cross_domain_crate`, whose orchestrator domain also declares both pipes its controllers call."""
+    crate = _cross_domain_crate()
+    crate.pipes["orchestrator.present_as_markdown"] = PipeLLMBlueprint(
+        description="The orchestrator's own presenter",
+        inputs={"data": "Text"},
+        output="Text",
+        prompt="Present $data",
+    )
+    crate.pipes["orchestrator.render_html"] = PipeLLMBlueprint(
+        description="The orchestrator's own renderer",
+        inputs={"data": "Text"},
+        output="Text",
+        prompt="Render $data",
+    )
+    return crate
+
+
 def _closed_all_kinds_crate() -> LibraryCrate:
     """Every controller kind calling a pipe in its OWN domain, so the crate is closed.
 
@@ -236,13 +254,6 @@ class TestCrateNormalization:
         assert listed.inputs == {"docs": "native.Text[]"}
         assert listed.output == "scoring.WeightedScore[]"
 
-    def test_sequence_step_pipe_refs_qualified(self):
-        """A sequence step's bare pipe ref is qualified with the domain that declares the callee."""
-        result = normalize_crate(_authored_crate(), mthds_version=MTHDS_TEST_VERSION)
-        pipeline = result.pipes["scoring.pipeline"]
-        assert isinstance(pipeline, PipeSequenceBlueprint)
-        assert pipeline.pipe_steps[0].pipe == "scoring.compute_score"
-
     @pytest.mark.parametrize("crate_factory", [_authored_crate, _closed_all_kinds_crate])
     def test_normalized_crate_is_closed_over_its_pipe_refs(self, crate_factory: Callable[[], LibraryCrate]):
         """Every in-body pipe ref of a normalized crate names a pipe the crate actually holds.
@@ -262,7 +273,14 @@ class TestCrateNormalization:
         }
         assert not dangling
 
-    def test_bare_pipe_refs_qualify_to_their_own_domain_not_a_siblings(self):
+    @pytest.mark.parametrize(
+        "crate_factory",
+        [
+            pytest.param(_cross_domain_crate, id="sibling-only"),
+            pytest.param(_cross_domain_crate_with_own_copies, id="both-declare"),
+        ],
+    )
+    def test_bare_pipe_refs_qualify_to_their_own_domain_not_a_siblings(self, crate_factory: Callable[[], LibraryCrate]):
         """Resolution row `sibling-only`: the ref qualifies to its OWN domain even when only a sibling
         declares the code — every controller kind, since branches and batch refs are the ones a
         hand-written pass forgets.
@@ -272,8 +290,14 @@ class TestCrateNormalization:
         never resolvable under the rule, and dependency validation is where the user is told so. The
         fixture needs two domains to say anything at all — in a single-domain crate, owner-domain
         qualification and the deleted crate-wide search agree on every input.
+
+        Resolution row `both-declare`: the owner's own pipe, with no ambiguity error. Ambiguity was a
+        *consequence* of searching. Nothing is searched for now, so a second domain declaring the same
+        code is simply irrelevant to how the first domain's refs resolve — which is the contextual
+        stability this rule buys: installing or writing an unrelated `present_as_markdown` elsewhere
+        cannot change what an existing pipe means.
         """
-        result = normalize_crate(_cross_domain_crate(), mthds_version=MTHDS_TEST_VERSION)
+        result = normalize_crate(crate_factory(), mthds_version=MTHDS_TEST_VERSION)
         sequence = result.pipes["orchestrator.run_all"]
         assert isinstance(sequence, PipeSequenceBlueprint)
         assert sequence.pipe_steps[0].pipe == "orchestrator.present_as_markdown"
@@ -311,52 +335,6 @@ class TestCrateNormalization:
         assert isinstance(condition, PipeConditionBlueprint)
         assert condition.outcomes == {"stop": SpecialOutcome.FAIL}
         assert condition.default_outcome == SpecialOutcome.CONTINUE
-
-    def test_own_domain_wins_when_two_domains_declare_the_code(self):
-        """Resolution row `both-declare`: the owner's own pipe, with no ambiguity error.
-
-        Ambiguity was a *consequence* of searching. Nothing is searched for now, so a second domain
-        declaring the same code is simply irrelevant to how the first domain's refs resolve — which is
-        the contextual stability this rule buys: installing or writing an unrelated `present_as_markdown`
-        elsewhere cannot change what an existing pipe means.
-        """
-        crate = _cross_domain_crate()
-        crate.pipes["orchestrator.present_as_markdown"] = PipeLLMBlueprint(
-            description="The orchestrator's own presenter",
-            inputs={"data": "Text"},
-            output="Text",
-            prompt="Present $data",
-        )
-        crate.pipes["orchestrator.render_html"] = PipeLLMBlueprint(
-            description="The orchestrator's own renderer",
-            inputs={"data": "Text"},
-            output="Text",
-            prompt="Render $data",
-        )
-        result = normalize_crate(crate, mthds_version=MTHDS_TEST_VERSION)
-
-        # All four kinds, matching the sibling-only row: a cross-domain fall-through would hide in a
-        # branch, an outcome or a batch ref just as readily as in a step, so a row that checks only
-        # steps is a row that only half-holds.
-        sequence = result.pipes["orchestrator.run_all"]
-        assert isinstance(sequence, PipeSequenceBlueprint)
-        assert sequence.pipe_steps[0].pipe == "orchestrator.present_as_markdown"
-
-        parallel = result.pipes["orchestrator.fan_out"]
-        assert isinstance(parallel, PipeParallelBlueprint)
-        assert [branch.pipe for branch in parallel.branches] == ["orchestrator.present_as_markdown", "orchestrator.render_html"]
-
-        condition = result.pipes["orchestrator.route"]
-        assert isinstance(condition, PipeConditionBlueprint)
-        assert condition.outcomes == {"markdown": "orchestrator.present_as_markdown"}
-        assert condition.default_outcome == "orchestrator.render_html"
-
-        batch = result.pipes["orchestrator.batch_all"]
-        assert isinstance(batch, PipeBatchBlueprint)
-        assert batch.branch_pipe_code == "orchestrator.present_as_markdown"
-
-        # And the sibling's own pipes are untouched — qualification is per declaring pipe.
-        assert "presentation.present_as_markdown" in result.pipes
 
     def test_bare_pipe_ref_matching_nothing_is_qualified_not_raised(self):
         """Resolution row `nowhere`: the pass qualifies and moves on; it does not check existence.

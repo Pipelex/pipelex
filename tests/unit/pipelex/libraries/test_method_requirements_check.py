@@ -140,7 +140,7 @@ class TestMethodRequirementsCheck:
 
     def test_locally_each_unmet_requirement_is_named_with_the_command_that_installs_it(self, tmp_path: Path) -> None:
         """This interpreter, read for real: the refusal names the method's root, each line and the uv command."""
-        _method(directory=tmp_path, requirements=f"pydantic>=2\n{_ABSENT_PACKAGE}>=1\npydantic>=999\n")
+        _method(directory=tmp_path, requirements=f"pydantic>=2\n{_ABSENT_PACKAGE}>=1\npydantic>=999\nPyYAML\n")
 
         with pytest.raises(MethodRequirementsNotMetError) as exc_info:
             ensure_method_requirements_met(trees=[list_method_tree(tmp_path)], names_host_paths=True)

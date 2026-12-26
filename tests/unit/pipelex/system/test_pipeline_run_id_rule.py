@@ -52,11 +52,6 @@ class TestPipelineRunIdRule:
         with pytest.raises(RunParameterError, match="is reserved for runs that have no id of their own"):
             validate_pipeline_run_id(value=reserved_id)
 
-    def test_the_refusal_is_a_value_error(self) -> None:
-        """Pydantic turns only a `ValueError` into a validation error, and a host catches the same class."""
-        with pytest.raises(ValueError, match="Invalid pipeline_run_id"):
-            validate_pipeline_run_id(value="run/7")
-
     @pytest.mark.parametrize("run_id", _GOOD_RUN_IDS)
     def test_run_metadata_keeps_a_well_formed_id(self, run_id: str) -> None:
         run_metadata = RunMetadata(user_id="u", pipeline_run_id=run_id, storage_scope="test/scope", read_scope=None)

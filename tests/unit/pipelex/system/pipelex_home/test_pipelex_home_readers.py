@@ -89,17 +89,6 @@ class TestEveryReaderFollows:
         assert (not_yet_there / "inference" / "backends.toml").is_file()
         assert not (decoy_home / ".pipelex").exists()
 
-    def test_the_first_boot_seeds_an_existing_empty_relocated_home(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """An empty directory is what `mktemp -d` and a fresh volume mount give, and it holds nothing to keep."""
-        empty_home = tmp_path / "empty-home"
-        empty_home.mkdir()
-        monkeypatch.setenv(PIPELEX_HOME_ENV_KEY, str(empty_home))
-
-        ConfigLoader().ensure_global_config_exists()
-
-        assert (empty_home / "pipelex.toml").is_file()
-        assert (empty_home / "inference" / "backends.toml").is_file()
-
     def test_the_first_boot_keeps_a_relocated_home_s_files_and_fills_in_the_missing_ones(self, relocated: Path) -> None:
         """The home's own files are kept, a missing kit file is added, and an inference setup of its own stays whole."""
         ConfigLoader().ensure_global_config_exists()

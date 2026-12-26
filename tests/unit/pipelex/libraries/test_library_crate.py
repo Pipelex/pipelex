@@ -83,33 +83,46 @@ class TestLibraryCrate:
         assert isinstance(concept, str)
         assert concept == "A simple concept described as a string"
 
-    def test_concept_collision_cross_file_raises(self):
-        """Two bundles from different files declaring the same concept_ref raise ConceptLibraryError."""
-        with pytest.raises(ConceptLibraryError, match=r"two different bundle files"):
-            LibraryCrateFactory.make_from_blueprints(
-                blueprints=[BlueprintSamples.SCORING_BUNDLE, BlueprintSamples.SCORING_DUPLICATE_CONCEPT_BUNDLE],
-            )
-
-    def test_concept_collision_same_file_raises(self):
-        """Two bundles from the same file declaring the same concept_ref raise ConceptLibraryError."""
-        with pytest.raises(ConceptLibraryError, match=r"declared twice in the same bundle file"):
-            LibraryCrateFactory.make_from_blueprints(
-                blueprints=[BlueprintSamples.SCORING_BUNDLE, BlueprintSamples.SCORING_SAME_FILE_DUPLICATE_CONCEPT_BUNDLE],
-            )
-
-    def test_pipe_collision_cross_file_raises(self):
-        """Two bundles from different files declaring the same pipe_ref raise PipeLibraryError."""
-        with pytest.raises(PipeLibraryError, match=r"two different bundle files"):
-            LibraryCrateFactory.make_from_blueprints(
-                blueprints=[BlueprintSamples.SCORING_BUNDLE, BlueprintSamples.SCORING_DUPLICATE_PIPE_BUNDLE],
-            )
-
-    def test_pipe_collision_same_file_raises(self):
-        """Two bundles from the same file declaring the same pipe_ref raise PipeLibraryError."""
-        with pytest.raises(PipeLibraryError, match=r"declared twice in the same bundle file"):
-            LibraryCrateFactory.make_from_blueprints(
-                blueprints=[BlueprintSamples.SCORING_BUNDLE, BlueprintSamples.SCORING_SAME_FILE_DUPLICATE_PIPE_BUNDLE],
-            )
+    @pytest.mark.parametrize(
+        ("blueprints", "error_class", "message"),
+        [
+            pytest.param(
+                [BlueprintSamples.SCORING_BUNDLE, BlueprintSamples.SCORING_DUPLICATE_CONCEPT_BUNDLE],
+                ConceptLibraryError,
+                r"two different bundle files",
+                id="concept-cross-file",
+            ),
+            pytest.param(
+                [BlueprintSamples.SCORING_BUNDLE, BlueprintSamples.SCORING_SAME_FILE_DUPLICATE_CONCEPT_BUNDLE],
+                ConceptLibraryError,
+                r"declared twice in the same bundle file",
+                id="concept-same-file",
+            ),
+            pytest.param(
+                [BlueprintSamples.SCORING_BUNDLE, BlueprintSamples.SCORING_DUPLICATE_PIPE_BUNDLE],
+                PipeLibraryError,
+                r"two different bundle files",
+                id="pipe-cross-file",
+            ),
+            pytest.param(
+                [BlueprintSamples.SCORING_BUNDLE, BlueprintSamples.SCORING_SAME_FILE_DUPLICATE_PIPE_BUNDLE],
+                PipeLibraryError,
+                r"declared twice in the same bundle file",
+                id="pipe-same-file",
+            ),
+            pytest.param(
+                [BlueprintSamples.NONE_SOURCE_BUNDLE, BlueprintSamples.NONE_SOURCE_DUPLICATE_CONCEPT_BUNDLE],
+                ConceptLibraryError,
+                r"two different bundle files",
+                id="concept-with-no-source",
+            ),
+        ],
+    )
+    def test_two_declarations_of_one_ref_raise_naming_their_files(
+        self, blueprints: list[PipelexBundleBlueprint], error_class: type[Exception], message: str
+    ):
+        with pytest.raises(error_class, match=message):
+            LibraryCrateFactory.make_from_blueprints(blueprints=blueprints)
 
     def test_fingerprint_determinism(self):
         """Same blueprints produce the same fingerprint; different blueprints produce different ones."""
@@ -155,27 +168,15 @@ class TestLibraryCrate:
         assert "nosource.Item" not in crate.source_map
         assert "nosource.process_item" not in crate.source_map
 
-    def test_concept_collision_none_source_raises(self):
-        """Two bundles with source=None declaring the same concept_ref raise ConceptLibraryError."""
-        with pytest.raises(ConceptLibraryError, match=r"two different bundle files"):
-            LibraryCrateFactory.make_from_blueprints(
-                blueprints=[BlueprintSamples.NONE_SOURCE_BUNDLE, BlueprintSamples.NONE_SOURCE_DUPLICATE_CONCEPT_BUNDLE],
-            )
-
-    def test_signature_then_concrete_concrete_wins(self):
-        """A signature followed by a concrete pipe reconciles: the concrete wins."""
-        crate = LibraryCrateFactory.make_from_blueprints(
-            blueprints=[BlueprintSamples.SIG_SIGNATURE_BUNDLE, BlueprintSamples.SIG_CONCRETE_BUNDLE],
-        )
-        winner = crate.pipes["reconcile.summarize"]
-        assert winner.is_signature is False
-        assert crate.source_map["reconcile.summarize"] == "/fake/reconcile_concrete.mthds"
-
-    def test_concrete_then_signature_concrete_wins(self):
-        """A concrete pipe followed by a signature reconciles the same way (order-independent)."""
-        crate = LibraryCrateFactory.make_from_blueprints(
-            blueprints=[BlueprintSamples.SIG_CONCRETE_BUNDLE, BlueprintSamples.SIG_SIGNATURE_BUNDLE],
-        )
+    @pytest.mark.parametrize(
+        "blueprints",
+        [
+            pytest.param([BlueprintSamples.SIG_SIGNATURE_BUNDLE, BlueprintSamples.SIG_CONCRETE_BUNDLE], id="signature-first"),
+            pytest.param([BlueprintSamples.SIG_CONCRETE_BUNDLE, BlueprintSamples.SIG_SIGNATURE_BUNDLE], id="concrete-first"),
+        ],
+    )
+    def test_a_concrete_pipe_wins_over_its_signature_in_either_order(self, blueprints: list[PipelexBundleBlueprint]):
+        crate = LibraryCrateFactory.make_from_blueprints(blueprints=blueprints)
         winner = crate.pipes["reconcile.summarize"]
         assert winner.is_signature is False
         assert crate.source_map["reconcile.summarize"] == "/fake/reconcile_concrete.mthds"
@@ -205,20 +206,6 @@ class TestLibraryCrate:
         assert crate.result_lines == {}
         unworded = LibraryCrateFactory.make_from_blueprints(blueprints=[BlueprintSamples.SIG_SIGNATURE_BUNDLE, BlueprintSamples.SIG_CONCRETE_BUNDLE])
         assert crate.fingerprint == unworded.fingerprint
-
-    def test_signature_plus_signature_mismatched_raises(self):
-        """Two signatures with differing contracts raise a PipeLibraryError."""
-        with pytest.raises(PipeLibraryError, match=r"mismatched contracts"):
-            LibraryCrateFactory.make_from_blueprints(
-                blueprints=[BlueprintSamples.SIG_SIGNATURE_BUNDLE, BlueprintSamples.SIG_SIGNATURE_MISMATCH_BUNDLE],
-            )
-
-    def test_signature_plus_concrete_mismatched_inputs_raises(self):
-        """A signature and a concrete with differing inputs raise a PipeLibraryError."""
-        with pytest.raises(PipeLibraryError, match=r"mismatched contracts"):
-            LibraryCrateFactory.make_from_blueprints(
-                blueprints=[BlueprintSamples.SIG_SIGNATURE_BUNDLE, BlueprintSamples.SIG_CONCRETE_MISMATCH_BUNDLE],
-            )
 
     @pytest.mark.parametrize(
         ("implementation_slot", "expected_formats"),
@@ -278,13 +265,6 @@ class TestLibraryCrate:
             assert not isinstance(slot, str)
             assert slot.file_formats == expected_formats
 
-    def test_signature_with_inputs_plus_concrete_without_inputs_raises(self):
-        """Exact-match: a header with explicit inputs and a concrete that omits them mismatch."""
-        with pytest.raises(PipeLibraryError, match=r"mismatched contracts"):
-            LibraryCrateFactory.make_from_blueprints(
-                blueprints=[BlueprintSamples.SIG_SIGNATURE_BUNDLE, BlueprintSamples.SIG_CONCRETE_NO_INPUTS_BUNDLE],
-            )
-
     @pytest.mark.parametrize(
         "blueprints",
         [
@@ -333,10 +313,16 @@ class TestLibraryCrate:
             [BlueprintSamples.SIG_SIGNATURE_BRIEF_BUNDLE, BlueprintSamples.SIG_CONCRETE_QUALIFIED_SUMMARY_BUNDLE],
             # External-domain `other_domain.Insight` (header) vs same-domain bare `Summary` (concrete) — must not match.
             [BlueprintSamples.SIG_SIGNATURE_EXTERNAL_OUTPUT_BUNDLE, BlueprintSamples.SIG_CONCRETE_QUALIFIED_SUMMARY_BUNDLE],
+            # Two signatures with differing contracts.
+            [BlueprintSamples.SIG_SIGNATURE_BUNDLE, BlueprintSamples.SIG_SIGNATURE_MISMATCH_BUNDLE],
+            # A signature and a concrete with differing inputs.
+            [BlueprintSamples.SIG_SIGNATURE_BUNDLE, BlueprintSamples.SIG_CONCRETE_MISMATCH_BUNDLE],
+            # A header with explicit inputs and a concrete that omits them.
+            [BlueprintSamples.SIG_SIGNATURE_BUNDLE, BlueprintSamples.SIG_CONCRETE_NO_INPUTS_BUNDLE],
         ],
     )
     def test_contracts_still_mismatch_when_genuinely_different(self, blueprints: list[PipelexBundleBlueprint]):
-        """Differing multiplicity (incl. `[]` vs `[N]`), a different concept, or an external-domain ref still raises."""
+        """Differing multiplicity (incl. `[]` vs `[N]`), a different concept, an external-domain ref, or differing inputs still raises."""
         with pytest.raises(PipeLibraryError, match=r"mismatched contracts"):
             LibraryCrateFactory.make_from_blueprints(blueprints=blueprints)
 
