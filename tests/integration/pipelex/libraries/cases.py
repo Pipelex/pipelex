@@ -667,3 +667,158 @@ prompt = "Summarize these texts: $items"
         ("output Concept[N]", _bundle_with_output_count, "more than any runtime allows"),
         ("step nb_output", _bundle_with_step_count, "more than any runtime allows"),
     ]
+
+
+class ConceptCycleCases:
+    """Bundles whose concepts reference one another in a cycle, one per shape of cycle."""
+
+    #: Two concepts naming each other.
+    TWO_CONCEPTS: ClassVar[str] = """
+domain = "testapp"
+description = "Test domain with cyclic dependencies"
+
+[concept.A]
+description = "Concept A references B"
+
+[concept.A.structure]
+b_ref = { type = "concept", concept_ref = "testapp.B", description = "Reference to B" }
+
+[concept.B]
+description = "Concept B references A - creating a cycle"
+
+[concept.B.structure]
+a_ref = { type = "concept", concept_ref = "testapp.A", description = "Reference to A" }
+"""
+
+    #: A concept naming itself.
+    SELF_REFERENCE: ClassVar[str] = """
+domain = "testapp"
+description = "Test domain with self-referencing concept"
+
+[concept.Node]
+description = "A node that references itself"
+
+[concept.Node.structure]
+name = { type = "text", description = "Node name" }
+parent = { type = "concept", concept_ref = "testapp.Node", description = "Parent node" }
+"""
+
+    #: A cycle through three concepts: A -> B -> C -> A.
+    THREE_CONCEPTS: ClassVar[str] = """
+domain = "testapp"
+description = "Test domain with three-concept cycle"
+
+[concept.A]
+description = "Concept A references B"
+
+[concept.A.structure]
+b_ref = { type = "concept", concept_ref = "testapp.B", description = "Reference to B" }
+
+[concept.B]
+description = "Concept B references C"
+
+[concept.B.structure]
+c_ref = { type = "concept", concept_ref = "testapp.C", description = "Reference to C" }
+
+[concept.C]
+description = "Concept C references A - completing the cycle"
+
+[concept.C.structure]
+a_ref = { type = "concept", concept_ref = "testapp.A", description = "Reference to A" }
+"""
+
+    #: A cycle through many concepts: A -> B -> C -> D -> E -> A.
+    LONG_CHAIN: ClassVar[str] = """
+domain = "testapp"
+description = "Test domain with long chain cycle"
+
+[concept.A]
+description = "Concept A"
+[concept.A.structure]
+next = { type = "concept", concept_ref = "testapp.B", description = "Next" }
+
+[concept.B]
+description = "Concept B"
+[concept.B.structure]
+next = { type = "concept", concept_ref = "testapp.C", description = "Next" }
+
+[concept.C]
+description = "Concept C"
+[concept.C.structure]
+next = { type = "concept", concept_ref = "testapp.D", description = "Next" }
+
+[concept.D]
+description = "Concept D"
+[concept.D.structure]
+next = { type = "concept", concept_ref = "testapp.E", description = "Next" }
+
+[concept.E]
+description = "Concept E - cycles back to A"
+[concept.E.structure]
+next = { type = "concept", concept_ref = "testapp.A", description = "Back to A" }
+"""
+
+    #: A cycle one side of which is a list field.
+    THROUGH_LIST_FIELD: ClassVar[str] = """
+domain = "testapp"
+description = "Test domain with cycle through list field"
+
+[concept.Parent]
+description = "A parent with children"
+
+[concept.Parent.structure]
+name = { type = "text", description = "Parent name" }
+children = { type = "list", item_type = "concept", item_concept_ref = "testapp.Child", description = "Children" }
+
+[concept.Child]
+description = "A child that references back to parent"
+
+[concept.Child.structure]
+name = { type = "text", description = "Child name" }
+parent = { type = "concept", concept_ref = "testapp.Parent", description = "Reference back to parent" }
+"""
+
+    #: A cycle away from the start: A -> B -> C -> D, then D -> E -> F -> D.
+    PARTIAL_CYCLE_IN_GRAPH: ClassVar[str] = """
+domain = "testapp"
+description = "Test domain with cycle deeper in the graph"
+
+[concept.A]
+description = "Entry point"
+[concept.A.structure]
+next = { type = "concept", concept_ref = "testapp.B", description = "To B" }
+
+[concept.B]
+description = "Intermediate"
+[concept.B.structure]
+next = { type = "concept", concept_ref = "testapp.C", description = "To C" }
+
+[concept.C]
+description = "Leads to cycle"
+[concept.C.structure]
+next = { type = "concept", concept_ref = "testapp.D", description = "To D" }
+
+[concept.D]
+description = "Start of cycle"
+[concept.D.structure]
+next = { type = "concept", concept_ref = "testapp.E", description = "To E" }
+
+[concept.E]
+description = "Middle of cycle"
+[concept.E.structure]
+next = { type = "concept", concept_ref = "testapp.F", description = "To F" }
+
+[concept.F]
+description = "Completes cycle back to D"
+[concept.F.structure]
+next = { type = "concept", concept_ref = "testapp.D", description = "Back to D" }
+"""
+
+    ALL: ClassVar[list[tuple[str, str]]] = [
+        ("two_concepts", TWO_CONCEPTS),
+        ("self_reference", SELF_REFERENCE),
+        ("three_concepts", THREE_CONCEPTS),
+        ("long_chain", LONG_CHAIN),
+        ("through_list_field", THROUGH_LIST_FIELD),
+        ("partial_cycle_in_graph", PARTIAL_CYCLE_IN_GRAPH),
+    ]

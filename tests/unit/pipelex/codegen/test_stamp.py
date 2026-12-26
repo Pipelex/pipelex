@@ -74,16 +74,18 @@ class TestStamp:
         with pytest.raises(CodegenStampError):
             comment_prefix_for("data.json")
 
-    def test_uncommented_line_inside_the_header_is_rejected(self) -> None:
-        # An executable line hiding between the markers leaves the body — and its hash — untouched,
-        # so only the header gate can catch it.
+    @pytest.mark.parametrize(
+        "injected_header",
+        [
+            # An executable line hiding between the markers leaves the body — and its hash — untouched,
+            # so only the header gate can catch it.
+            pytest.param('raise RuntimeError("edited")\n# options: {}', id="uncommented_line"),
+            pytest.param("\n# options: {}", id="blank_line"),
+        ],
+    )
+    def test_a_non_prefixed_line_inside_the_header_is_rejected(self, injected_header: str) -> None:
         stamped = self._stamp("# a\nclass A:\n    pass\n", comment_prefix="#")
-        injected = stamped.replace("# options: {}", 'raise RuntimeError("edited")\n# options: {}')
-        assert parse_stamped(injected, comment_prefix="#") is None
-
-    def test_blank_line_inside_the_header_is_rejected(self) -> None:
-        stamped = self._stamp("# a\nclass A:\n    pass\n", comment_prefix="#")
-        injected = stamped.replace("# options: {}", "\n# options: {}")
+        injected = stamped.replace("# options: {}", injected_header)
         assert parse_stamped(injected, comment_prefix="#") is None
 
     @pytest.mark.parametrize("line_boundary", ["\u2028", "\u2029", "\u0085"])

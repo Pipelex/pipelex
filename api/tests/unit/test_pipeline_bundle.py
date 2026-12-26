@@ -275,11 +275,32 @@ class TestPipelineBundle:
         assert snapshot["library_dirs_are_callers"] is False
         assert snapshot["mthds_contents"] == [VALID_MTHDS]
 
-    def test_python_bundle_forbidden_when_not_hosted(self, mocker: MockerFixture):
+    @pytest.mark.parametrize("shape", ["files", "files_without_inputs", "bundle_b64", "mthds_contents"])
+    @pytest.mark.parametrize("path", ["/v1/execute", "/v1/start"])
+    def test_python_is_forbidden_when_not_hosted_on_every_request_shape(self, mocker: MockerFixture, shape: str, path: str):
+        """A `.py` file is refused with the same 501 whether it arrives in a tree, an archive, or beside inline contents."""
         mocker.patch(f"{_TREE_NS}.is_pipe_func_sandbox_hosted", return_value=False)
         client, snapshot = _build_client(mocker)
         log_spy = mocker.patch("pipelex_api.exception_handlers.log")
-        response = client.post("/v1/execute", json={"files": {"main.mthds": VALID_MTHDS, "funcs/pipe_func.py": _PIPE_FUNC_PY}})
+        files = {"main.mthds": VALID_MTHDS, "funcs/pipe_func.py": _PIPE_FUNC_PY}
+        body: dict[str, Any]
+        match shape:
+            case "files":
+                body = {"files": files, "inputs": {"text": "hi"}}
+            case "files_without_inputs":
+                body = {"files": files}
+            case "bundle_b64":
+                body = {"bundle_b64": _zip_b64(files), "inputs": {"text": "hi"}}
+            case _:
+                body = {
+                    "pipe_code": "echo",
+                    "mthds_contents": [VALID_MTHDS],
+                    "resources": {"funcs/pipe_func.py": base64.b64encode(_PIPE_FUNC_PY.encode()).decode("ascii")},
+                    "inputs": {"text": "hi"},
+                }
+
+        response = client.post(path, json=body)
+
         problem = assert_problem(response, status=501, code="pipelex.deployment.custom_code_requires_sandbox")
         assert problem["params"] == {"origin": "bundle"}
         assert snapshot == {}, "the runner was reached"
@@ -288,32 +309,6 @@ class TestPipelineBundle:
         fields = log_spy.warning.call_args.kwargs["fields"]
         assert fields["error.code"] == "pipelex.deployment.custom_code_requires_sandbox"
         assert ERROR_FRAMES_FIELD not in fields
-
-    @pytest.mark.parametrize("shape", ["files", "bundle_b64", "mthds_contents"])
-    @pytest.mark.parametrize("path", ["/v1/execute", "/v1/start"])
-    def test_python_is_forbidden_when_not_hosted_on_every_request_shape(self, mocker: MockerFixture, shape: str, path: str):
-        """A `.py` file is refused with the same 501 whether it arrives in a tree, an archive, or beside inline contents."""
-        mocker.patch(f"{_TREE_NS}.is_pipe_func_sandbox_hosted", return_value=False)
-        client, snapshot = _build_client(mocker)
-        files = {"main.mthds": VALID_MTHDS, "funcs/pipe_func.py": _PIPE_FUNC_PY}
-        body: dict[str, Any]
-        match shape:
-            case "files":
-                body = {"files": files}
-            case "bundle_b64":
-                body = {"bundle_b64": _zip_b64(files)}
-            case _:
-                body = {
-                    "pipe_code": "echo",
-                    "mthds_contents": [VALID_MTHDS],
-                    "resources": {"funcs/pipe_func.py": base64.b64encode(_PIPE_FUNC_PY.encode()).decode("ascii")},
-                }
-
-        response = client.post(path, json={**body, "inputs": {"text": "hi"}})
-
-        problem = assert_problem(response, status=501, code="pipelex.deployment.custom_code_requires_sandbox")
-        assert problem["params"] == {"origin": "bundle"}
-        assert snapshot == {}, "the runner was reached"
 
     def test_inline_python_declaring_a_structure_class_is_refused_when_hosted(self, mocker: MockerFixture):
         """On a sandbox-hosted deployment the inline path holds a submitted `.py` to the tree's rule: no structure class."""

@@ -31,17 +31,10 @@ def _build_client() -> TestClient:
 
 
 class TestNoAuthForwardedHeaders:
-    def test_header_ignored_by_default(self, mocker: MockerFixture):
-        """No TRUST_FORWARDED_IDENTITY_HEADERS env → X-User-Id is not trusted."""
-        mocker.patch("pipelex_api.security.get_optional_env", return_value=None)
-        client = _build_client()
-        headers: dict[str, str] = {ForwardedIdentityHeader.USER_ID: USER_ID}
-        response = client.get(RoutePath.WHOAMI, headers=headers)
-        assert response.status_code == 200
-        assert response.json() == {"user_id": None}
-
-    def test_header_ignored_when_flag_not_true(self, mocker: MockerFixture):
-        mocker.patch("pipelex_api.security.get_optional_env", return_value="false")
+    @pytest.mark.parametrize("trust_flag", [pytest.param(None, id="unset"), pytest.param("false", id="false")])
+    def test_header_ignored_unless_flag_true(self, mocker: MockerFixture, trust_flag: str | None):
+        """Without TRUST_FORWARDED_IDENTITY_HEADERS set to `true`, X-User-Id is not trusted."""
+        mocker.patch("pipelex_api.security.get_optional_env", return_value=trust_flag)
         client = _build_client()
         headers: dict[str, str] = {ForwardedIdentityHeader.USER_ID: USER_ID}
         response = client.get(RoutePath.WHOAMI, headers=headers)

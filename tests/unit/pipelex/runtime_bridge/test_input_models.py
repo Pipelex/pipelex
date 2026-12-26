@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
@@ -64,26 +66,22 @@ class TestInputOutputModels:
                 }
             )
 
-    def test_output_forbids_extra_fields(self):
-        with pytest.raises(ValidationError):
+    @pytest.mark.parametrize(
+        "extra_field",
+        [
+            pytest.param({"rogue_field": 42}, id="any_extra_field"),
+            # The completed-run DTO has no is_completed flag: a fire-and-forget dispatch returns a PipelexPipeDispatchAck instead
+            pytest.param({"is_completed": True}, id="is_completed"),
+        ],
+    )
+    def test_output_forbids_extra_fields(self, extra_field: dict[str, Any]):
+        with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
             PipelexPipeRunOutput.model_validate(
                 {
                     "output_dict": {},
                     "main_stuff_name": "main",
                     "pipeline_run_id": "run-1",
-                    "rogue_field": 42,
-                }
-            )
-
-    def test_output_rejects_is_completed(self):
-        """The completed-run DTO has no is_completed flag: a fire-and-forget dispatch returns a PipelexPipeDispatchAck instead."""
-        with pytest.raises(ValidationError):
-            PipelexPipeRunOutput.model_validate(
-                {
-                    "output_dict": {},
-                    "main_stuff_name": "main",
-                    "pipeline_run_id": "run-1",
-                    "is_completed": True,
+                    **extra_field,
                 }
             )
 

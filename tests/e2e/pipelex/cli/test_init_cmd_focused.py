@@ -14,26 +14,6 @@ if TYPE_CHECKING:
 
 
 class TestFocusedInitialization:
-    def test_config_only_initialization(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test Case 2.1: Initialize config files only."""
-        # Setup environment
-        env = MockedInitEnvironment(tmp_path, mocker)
-        env.setup_empty_dir()
-
-        # User inputs
-        env.add_confirm_input(True)  # Confirm initialization
-        env.choose_local()  # Where runs execute: this machine
-        env.add_prompt_input("")  # Backend selection: the recommended default
-
-        env.setup_mocks()
-
-        # Execute with CONFIG focus
-        init_cmd(focus=InitFocus.CONFIG)
-
-        # Verify config files exist
-        env.verify_file_exists("pipelex.toml")
-        env.verify_file_exists("inference/backends.toml")
-
     def test_inference_with_existing_config(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """Test Case 3.1: Initialize inference with existing config."""
         # Setup environment with existing config

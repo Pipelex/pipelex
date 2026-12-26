@@ -1,5 +1,6 @@
 """Unit tests for telemetry redaction."""
 
+import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
@@ -16,10 +17,11 @@ class TestIsCapturePipeCodesEnabled:
 
         assert result is False
 
-    def test_returns_property_value_when_true(self, mocker: MockerFixture) -> None:
-        """Test that it returns True when capture_pipe_codes_enabled property is True."""
+    @pytest.mark.parametrize("is_enabled", [True, False])
+    def test_returns_the_property_value(self, mocker: MockerFixture, is_enabled: bool) -> None:
+        """Test that it returns the instance's capture_pipe_codes_enabled property, whichever its value."""
         mock_instance = mocker.MagicMock()
-        mock_instance.capture_pipe_codes_enabled = True
+        mock_instance.capture_pipe_codes_enabled = is_enabled
 
         mocker.patch.object(
             TelemetryManagerAbstract,
@@ -29,19 +31,4 @@ class TestIsCapturePipeCodesEnabled:
 
         result = TelemetryManagerAbstract.is_capture_pipe_codes_enabled()
 
-        assert result is True
-
-    def test_returns_property_value_when_false(self, mocker: MockerFixture) -> None:
-        """Test that it returns False when capture_pipe_codes_enabled property is False."""
-        mock_instance = mocker.MagicMock()
-        mock_instance.capture_pipe_codes_enabled = False
-
-        mocker.patch.object(
-            TelemetryManagerAbstract,
-            "get_instance",
-            return_value=mock_instance,
-        )
-
-        result = TelemetryManagerAbstract.is_capture_pipe_codes_enabled()
-
-        assert result is False
+        assert result is is_enabled

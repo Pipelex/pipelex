@@ -29,6 +29,7 @@ from pipelex.libraries.pipe.exceptions import PipeLibraryError
 from pipelex.pipeline.exceptions import ValidateBundleError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from pytest_mock import MockerFixture
@@ -60,21 +61,27 @@ class TestValidateExitCodes:
     exit 2 before any Pipelex boot; the verdict cases mock the validate core.
     """
 
-    # --- bare CLI: bad args / unresolvable targets exit 2 (no verdict), pre-boot ---
+    # --- both CLIs: bad args / unresolvable targets exit 2 (no verdict), pre-boot ---
 
-    def test_bare_pipe_all_combined_with_code_exits_2(self) -> None:
+    @pytest.mark.parametrize(
+        ("validate_pipe", "pipe_code", "options"),
+        [
+            pytest.param(bare_validate_pipe_cmd, "some_pipe", {"validate_all": True}, id="bare-all-combined-with-code"),
+            pytest.param(bare_validate_pipe_cmd, None, {}, id="bare-without-code-or-all"),
+            pytest.param(bare_validate_pipe_cmd, "my_bundle.mthds", {}, id="bare-code-that-looks-like-a-path"),
+            pytest.param(
+                agent_validate_pipe_cmd,
+                "some_pipe",
+                {"validate_all": True, "output_format": CliOutputFormat.JSON},
+                id="agent-all-combined-with-code",
+            ),
+            pytest.param(agent_validate_pipe_cmd, None, {"output_format": CliOutputFormat.JSON}, id="agent-without-code-or-all"),
+            pytest.param(agent_validate_pipe_cmd, "my_bundle.mthds", {"output_format": CliOutputFormat.JSON}, id="agent-code-that-looks-like-a-path"),
+        ],
+    )
+    def test_pipe_bad_arguments_exit_2(self, validate_pipe: Callable[..., None], pipe_code: str | None, options: dict[str, Any]) -> None:
         with pytest.raises(typer.Exit) as exc_info:
-            bare_validate_pipe_cmd(pipe_code="some_pipe", validate_all=True)
-        assert exc_info.value.exit_code == 2
-
-    def test_bare_pipe_without_code_or_all_exits_2(self) -> None:
-        with pytest.raises(typer.Exit) as exc_info:
-            bare_validate_pipe_cmd(pipe_code=None)
-        assert exc_info.value.exit_code == 2
-
-    def test_bare_pipe_code_that_looks_like_a_path_exits_2(self) -> None:
-        with pytest.raises(typer.Exit) as exc_info:
-            bare_validate_pipe_cmd(pipe_code="my_bundle.mthds")
+            validate_pipe(pipe_code=pipe_code, **options)
         assert exc_info.value.exit_code == 2
 
     def test_bare_pipe_ambiguous_code_is_no_verdict_exit_2(self, mocker: MockerFixture) -> None:
@@ -93,23 +100,6 @@ class TestValidateExitCodes:
         )
         with pytest.raises(typer.Exit) as exc_info:
             bare_validate_pipe_cmd(pipe_code="my_pipe")
-        assert exc_info.value.exit_code == 2
-
-    # --- agent CLI: bad args / unresolvable targets exit 2 (no verdict), pre-boot ---
-
-    def test_agent_pipe_all_combined_with_code_exits_2(self) -> None:
-        with pytest.raises(typer.Exit) as exc_info:
-            agent_validate_pipe_cmd(pipe_code="some_pipe", validate_all=True, output_format=CliOutputFormat.JSON)
-        assert exc_info.value.exit_code == 2
-
-    def test_agent_pipe_without_code_or_all_exits_2(self) -> None:
-        with pytest.raises(typer.Exit) as exc_info:
-            agent_validate_pipe_cmd(pipe_code=None, output_format=CliOutputFormat.JSON)
-        assert exc_info.value.exit_code == 2
-
-    def test_agent_pipe_code_that_looks_like_a_path_exits_2(self) -> None:
-        with pytest.raises(typer.Exit) as exc_info:
-            agent_validate_pipe_cmd(pipe_code="my_bundle.mthds", output_format=CliOutputFormat.JSON)
         assert exc_info.value.exit_code == 2
 
     # --- agent CLI bundle: negative verdict (1), no verdict (2), signature gate, valid (0) ---

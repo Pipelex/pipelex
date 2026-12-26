@@ -98,21 +98,20 @@ class TestCheckKeywordOnlyCmdFix:
         assert "subject_grants.toml:7" in output
         assert "nothing to fix" not in output
 
-    def test_nothing_to_fix_quiet_is_one_line_and_exits_zero(self, mocker: MockerFixture, console_buffer: io.StringIO) -> None:
-        """No violations + quiet: the happy path trims to the single 'nothing to fix' line."""
+    @pytest.mark.parametrize(
+        ("quiet", "present", "absent"),
+        [
+            pytest.param(True, "Keyword-only auto-fix: nothing to fix", "No keyword-only violations.", id="quiet-prints-one-line"),
+            pytest.param(False, "No keyword-only violations.", "nothing to fix", id="verbose-prints-the-success-panel"),
+        ],
+    )
+    def test_nothing_to_fix_exits_zero(self, mocker: MockerFixture, console_buffer: io.StringIO, quiet: bool, present: str, absent: str) -> None:
+        """No violations: quiet mode trims the happy path to a single line, verbose mode shows the success panel instead."""
         mocker.patch.object(cmd_mod, "fix_all_violations", return_value=([], []))
-        check_keyword_only_cmd(fix=True, quiet=True)  # returns normally (exit 0)
+        check_keyword_only_cmd(fix=True, quiet=quiet)  # returns normally (exit 0)
         output = console_buffer.getvalue()
-        assert "Keyword-only auto-fix: nothing to fix" in output
-        assert "No keyword-only violations." not in output  # the verbose panel is not used in quiet mode
-
-    def test_nothing_to_fix_verbose_prints_success_panel(self, mocker: MockerFixture, console_buffer: io.StringIO) -> None:
-        """No violations + verbose: the success panel is shown instead of the one-line message."""
-        mocker.patch.object(cmd_mod, "fix_all_violations", return_value=([], []))
-        check_keyword_only_cmd(fix=True, quiet=False)  # returns normally (exit 0)
-        output = console_buffer.getvalue()
-        assert "No keyword-only violations." in output
-        assert "nothing to fix" not in output
+        assert present in output
+        assert absent not in output
 
     def test_fix_takes_precedence_over_report(self, mocker: MockerFixture, console_buffer: io.StringIO) -> None:
         """With both flags set, the fix path runs and the report path (collect_all_violations) is never reached."""

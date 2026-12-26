@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING
 
 import pytest
@@ -19,12 +18,10 @@ class TestAgentCliFactorySuppression:
 
     @pytest.fixture(autouse=True)
     def _restore_globals(self):
-        """Save and restore PrettyPrinter.mode and the process-global logging disable threshold."""
+        """Save and restore PrettyPrinter.mode; the shared ``restore_logging_cutoff`` restores the logging threshold."""
         original_mode = PrettyPrinter.mode
-        original_disable = logging.root.manager.disable
         yield
         PrettyPrinter.mode = original_mode
-        logging.disable(original_disable)
 
     def test_sets_silent_pretty_print_mode(self, mocker: MockerFixture) -> None:
         """PrettyPrinter.mode should be SILENT after make_pipelex_for_agent_cli succeeds."""

@@ -67,6 +67,7 @@ class TestSemver:
     @pytest.mark.parametrize(
         ("constraint_str", "version_str", "expected"),
         [
+            # Caret constraints allow compatible updates within the same major (or minor for 0.x)
             ("^1.2.3", "1.2.3", True),
             ("^1.2.3", "1.9.9", True),
             ("^1.2.3", "2.0.0", False),
@@ -75,32 +76,12 @@ class TestSemver:
             ("^0.2.3", "0.2.9", True),
             ("^0.2.3", "0.3.0", False),
             ("^0.2.3", "0.2.2", False),
-        ],
-    )
-    def test_version_satisfies_caret(self, constraint_str: str, version_str: str, expected: bool) -> None:
-        """Caret constraints allow compatible updates within the same major (or minor for 0.x)."""
-        constraint = parse_constraint(constraint_str)
-        version = parse_version(version_str)
-        assert version_satisfies(version, constraint=constraint) == expected
-
-    @pytest.mark.parametrize(
-        ("constraint_str", "version_str", "expected"),
-        [
+            # Tilde constraints allow patch-level updates only
             ("~1.2.3", "1.2.3", True),
             ("~1.2.3", "1.2.9", True),
             ("~1.2.3", "1.3.0", False),
             ("~1.2.3", "1.2.2", False),
-        ],
-    )
-    def test_version_satisfies_tilde(self, constraint_str: str, version_str: str, expected: bool) -> None:
-        """Tilde constraints allow patch-level updates only."""
-        constraint = parse_constraint(constraint_str)
-        version = parse_version(version_str)
-        assert version_satisfies(version, constraint=constraint) == expected
-
-    @pytest.mark.parametrize(
-        ("constraint_str", "version_str", "expected"),
-        [
+            # Comparison operators
             (">=1.0.0", "1.0.0", True),
             (">=1.0.0", "0.9.9", False),
             (">1.0.0", "1.0.1", True),
@@ -113,49 +94,26 @@ class TestSemver:
             ("==1.0.0", "1.0.1", False),
             ("!=1.0.0", "1.0.1", True),
             ("!=1.0.0", "1.0.0", False),
-        ],
-    )
-    def test_version_satisfies_comparison_ops(self, constraint_str: str, version_str: str, expected: bool) -> None:
-        """Comparison operators (>=, >, <=, <, ==, !=) work correctly."""
-        constraint = parse_constraint(constraint_str)
-        version = parse_version(version_str)
-        assert version_satisfies(version, constraint=constraint) == expected
-
-    @pytest.mark.parametrize(
-        ("constraint_str", "version_str", "expected"),
-        [
+            # Wildcard constraints match any version (or within a major range)
             ("*", "1.0.0", True),
             ("*", "99.99.99", True),
             ("==1.*", "1.0.0", True),
             ("==1.*", "1.9.9", True),
             ("==1.*", "2.0.0", False),
-        ],
-    )
-    def test_version_satisfies_wildcard(self, constraint_str: str, version_str: str, expected: bool) -> None:
-        """Wildcard constraints match any version (or within a major range)."""
-        constraint = parse_constraint(constraint_str)
-        version = parse_version(version_str)
-        assert version_satisfies(version, constraint=constraint) == expected
-
-    @pytest.mark.parametrize(
-        ("constraint_str", "version_str", "expected"),
-        [
+            # Compound constraints (AND of multiple sub-constraints)
             (">=1.0.0,<2.0.0", "1.5.0", True),
             (">=1.0.0,<2.0.0", "0.9.0", False),
             (">=1.0.0,<2.0.0", "2.0.0", False),
+            # A bare version string (no operator) means exact match
+            ("1.0.0", "1.0.0", True),
+            ("1.0.0", "1.0.1", False),
         ],
     )
-    def test_version_satisfies_compound(self, constraint_str: str, version_str: str, expected: bool) -> None:
-        """Compound constraints (AND of multiple sub-constraints) work correctly."""
+    def test_version_satisfies(self, constraint_str: str, version_str: str, expected: bool) -> None:
+        """Each family of constraint accepts the versions it should and no other."""
         constraint = parse_constraint(constraint_str)
         version = parse_version(version_str)
-        assert version_satisfies(version, constraint=constraint) == expected
-
-    def test_version_satisfies_exact_no_operator(self) -> None:
-        """A bare version string (no operator) means exact match."""
-        constraint = parse_constraint("1.0.0")
-        assert version_satisfies(parse_version("1.0.0"), constraint=constraint) is True
-        assert version_satisfies(parse_version("1.0.1"), constraint=constraint) is False
+        assert version_satisfies(version, constraint=constraint) is expected
 
     @pytest.mark.parametrize(
         ("tag", "expected_major", "expected_minor", "expected_patch"),

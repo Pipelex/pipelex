@@ -13,7 +13,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-import pytest
 from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import INVALID_SPAN_ID, INVALID_TRACE_ID
@@ -27,8 +26,7 @@ from pipelex.tools.log.otlp_log_sink import OtlpLogSink
 from pipelex.tools.misc.toml_utils import load_toml_from_path
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
+    import pytest
     from opentelemetry._logs import LogRecord
 
 PIPELEX_TRACE_KEYS: tuple[str, ...] = (PIPELEX_TRACE_ID_KEY, PIPELEX_SPAN_ID_KEY)
@@ -53,19 +51,6 @@ def _attributes(record: LogRecord) -> dict[str, object]:
 
 
 class TestOtlpSinkTraceContext:
-    @pytest.fixture
-    def otlp_log(self, caplog: pytest.LogCaptureFixture) -> Iterator[tuple[Log, InMemoryLogRecordExporter]]:
-        """A fresh ``Log`` with the otlp sink installed on an in-memory exporter, torn down so the root logger is left as found."""
-        caplog.set_level(logging.INFO, logger=__name__)
-        exporter = InMemoryLogRecordExporter()
-        fresh = Log()
-        fresh.configure(log_config=_package_log_config())
-        fresh.install_sink(OtlpLogSink(processor=SimpleLogRecordProcessor(exporter)))
-        try:
-            yield fresh, exporter
-        finally:
-            fresh.reset()
-
     def test_a_record_outside_a_run_under_a_host_span_is_filed_under_it_with_no_pipelex_attributes(
         self, otlp_log: tuple[Log, InMemoryLogRecordExporter]
     ) -> None:
