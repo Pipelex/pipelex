@@ -1,9 +1,0 @@
-{
-  "class": "TypeSafeError",
-  "module": "typesafe_sdk._core.errors",
-  "mro": [
-    "Exception",
-    "BaseException"
-  ],
-  "str": "Score question \"q\" has no criteria; at least one score is required."
-}
