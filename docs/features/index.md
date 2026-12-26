@@ -25,7 +25,7 @@ This section covers all Pipelex capabilities, organized by area.
 
 -   **[Pipe Operators](pipe-operators.md)**
 
-    The workers that do the actual processing: PipeLLM, PipeStructure, PipeExtract, PipeImgGen, PipeSearch, PipeJudge, PipeCompose, PipeDocGen, and PipeFunc.
+    The workers that do the actual processing: PipeLLM, PipeStructure, PipeExtract, PipeImgGen, PipeSearch, PipeJudge, PipeTranscribe, PipeSpeechGen, PipeCompose, PipeDocGen, and PipeFunc.
 
 -   **[Pipeline Orchestration](pipeline-orchestration.md)**
 
@@ -45,7 +45,7 @@ This section covers all Pipelex capabilities, organized by area.
 
 -   **[Document Extraction](document-extraction.md)**
 
-    Multi-provider OCR with Mistral OCR, Azure Document Intelligence, docling, and Deepseek-OCR. PDF processing, page rendering, layout analysis, and table recognition.
+    Multi-provider document extraction with Mistral OCR, docling, pypdfium2, and Linkup Fetch for web pages. PDF processing, page rendering, layout analysis, and table recognition.
 
 -   **[Image Generation](image-generation.md)**
 
@@ -109,7 +109,7 @@ This section covers all Pipelex capabilities, organized by area.
 
 -   **[Cost Tracking & Reporting](cost-tracking.md)**
 
-    Automatic token cost tracking per operation with console logging and CSV report export.
+    Automatic cost tracking of every inference call, with a cost table at the end of the run and CSV report export.
 
 </div>
 

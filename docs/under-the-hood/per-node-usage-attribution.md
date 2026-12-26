@@ -144,7 +144,7 @@ So usage is deliberately assembler-only. That gap is *asserted* rather than norm
 | File | Purpose |
 |------|---------|
 | `pipelex/graph/graphspec.py` | `NodeUsageSpec`, `GraphUsageSpec` and the four invariants |
-| `pipelex/tracing/usage_attribution.py` | `UsageAccumulator`, `roll_up`, `attribute_usage` |
+| `pipelex/tracing/usage_attribution.py` | `roll_up`, `attribute_usage`, `make_node_usage_spec` |
 | `pipelex/tracing/graphspec_assembler.py` | Folds `UsageReportEvent`, attributes in pass 2, returns the nodes that never started |
 | `pipelex/tracing/unattributed_usage_report.py` | Reports a graph whose nodes never started to the error trackers |
 | `pipelex/pipe_run/tracing_assembly.py` | Fires that report when its caller asks, never for a dry run's graph |

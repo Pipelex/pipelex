@@ -20,6 +20,9 @@ Pre-built universal concepts available in every Pipelex project:
 - **Markdown** — A text written in Markdown, which refines Text and is formatted when shown
 - **Image** — Image data (base64, URL, or file path)
 - **Document** — A document container (PDF, image, or other file)
+- **Audio** — An audio recording, such as a meeting, a call or generated speech
+- **Transcript** — The text of a recording, in segments
+- **TranscriptSegment** — A stretch of a transcript, with its optional speaker and times
 - **Html** — HTML content
 - **TextAndImages** — Combined text and image content in a single structure
 - **Number** — Numeric value
