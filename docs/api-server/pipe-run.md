@@ -815,14 +815,18 @@ If you pass `Document` content as a list (`[{"url": "…"}, {"url": "…"}]`), P
 For Python clients, you can also pass `DictStuff` instances instead of plain dicts. `DictStuff` is a Pydantic model with the same structure as the explicit format.
 
 ```python
-from pipelex.client import PipelexClient
-from pipelex.core.stuffs.stuff import DictStuff
+from pathlib import Path
 
-client = PipelexClient(api_token="YOUR_API_KEY")
+from pipelex.core.stuffs.stuff import DictStuff
+from pipelex_sdk.client import PipelexAPIClient
+
+client = PipelexAPIClient(api_key="YOUR_API_KEY")
+method_folder = Path("my_method")
 
 # Using DictStuff instance with dict content
-response = await client.execute_pipeline(
+response = await client.start_and_wait(
     pipe_code="process_invoice",
+    tree=method_folder,
     inputs={
         "invoice": DictStuff(
             concept="accounting.Invoice",
@@ -836,8 +840,9 @@ response = await client.execute_pipeline(
 )
 
 # Using DictStuff instance with list of dicts content
-response = await client.execute_pipeline(
+response = await client.start_and_wait(
     pipe_code="process_invoices",
+    tree=method_folder,
     inputs={
         "invoices": DictStuff(
             concept="accounting.Invoice",
@@ -850,8 +855,9 @@ response = await client.execute_pipeline(
 )
 
 # Using DictStuff instance with list of strings (for Text concept)
-response = await client.execute_pipeline(
+response = await client.start_and_wait(
     pipe_code="analyze_texts",
+    tree=method_folder,
     inputs={
         "documents": DictStuff(
             concept="Text",
