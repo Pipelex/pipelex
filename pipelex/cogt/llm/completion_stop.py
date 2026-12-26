@@ -5,7 +5,8 @@ output limit, or refused, or stopped by a safety filter, comes back as a 200 car
 had written, empty or partial, and a stop value saying why it ended. Every LLM worker therefore passes its
 response's stop value through `classify_stop_reason` before it returns any text, and raises on an outcome that
 is not normal (see `LLMWorkerAbstract._check_completion_stop`), so a text the model could not finish fails its
-pipe instead of passing for a result.
+pipe instead of passing for a result. Each worker reads its provider's answer in one method, which gives the text
+path and the structured one the same `AnswerStop`: the outcome, and the provider's value an error names.
 
 The classifier knows every vocabulary a worker can receive, each checked against the provider SDK's own type,
 and reads them as one: a gateway in non-strict mode passes each provider's own value through the OpenAI
@@ -15,6 +16,8 @@ adds later cannot fail every call. A missing value is taken as normal without a 
 OpenAI-compatible servers send none. Two signals say on their own that the text is unusable, whatever reason comes
 with them: a Responses API answer whose status is `incomplete` is never normal, an unknown or missing reason being
 taken as a truncation, and a Gemini answer with no candidate whose prompt feedback names a block reason is a refusal.
+OpenAI also states a model's refusal beside a normal stop, in the message's `refusal` field or, in the Responses API, in
+a `refusal` content part: its workers read that as a refusal named `REFUSAL_STOP_REASON`, before the stop value.
 
 The Google image worker reads its answer's finish reason with `classify_image_finish_reason`, from Gemini's
 vocabulary alone, the image values included, so a safety filter that refused the image, or an output token limit
@@ -24,15 +27,16 @@ read it.
 Structured generation goes through the structuring library, instructor, which reads one stop itself: it raises its
 `IncompleteOutputException` for a structured answer cut at its output limit, carrying that answer, and
 `read_incomplete_output` reads the answer's stop value and output tokens, so that the worker raises the same
-truncation a text cut at its limit raises. It takes any other stop for an answer that fails the schema, and re-asks. The
-Anthropic worker therefore keeps each structured answer's stop value (see `InstructorAttempts`), re-asks only after a
-normal one, and raises a refusal, or an answer that filled the context window, as it does for a text.
+truncation a text cut at its limit raises. It takes any other stop for an answer that fails the schema, and re-asks, and it
+hands back a stopped answer that happens to satisfy the schema. Every worker generating objects through it therefore
+keeps each structured answer's stop (see `InstructorAttempts`), re-asks only after a normal one, and raises any other as it
+does for a text (see `LLMWorkerAbstract._check_structured_stop`).
 """
 
 from collections.abc import Mapping
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Any, NamedTuple, TypeVar
+from typing import Any, NamedTuple, TypeVar, cast
 
 from mthds.protocol.problem.registry import CoreCode
 
@@ -62,6 +66,20 @@ class CompletionStopOutcome(StrEnum):
     ACCOUNT_BLOCKED = "account_blocked"
 
     @property
+    def is_normal(self) -> bool:
+        """Whether the model finished its output, so that asking again can mend one that fails its schema."""
+        match self:
+            case CompletionStopOutcome.NORMAL:
+                return True
+            case (
+                CompletionStopOutcome.TRUNCATED
+                | CompletionStopOutcome.CONTEXT_WINDOW_EXCEEDED
+                | CompletionStopOutcome.REFUSED
+                | CompletionStopOutcome.ACCOUNT_BLOCKED
+            ):
+                return False
+
+    @property
     def is_refused(self) -> bool:
         """Whether the model refused, or a content filter stopped the output."""
         match self:
@@ -88,6 +106,14 @@ class CompletionStopOutcome(StrEnum):
                 | CompletionStopOutcome.ACCOUNT_BLOCKED
             ):
                 return False
+
+
+class AnswerStop(NamedTuple):
+    """How one answer stopped, and the provider's value that says so, as an error names it."""
+
+    outcome: CompletionStopOutcome
+    # Empty when the answer carries none
+    stop_reason: str
 
 
 _NORMAL = CompletionStopOutcome.NORMAL
@@ -227,6 +253,10 @@ STOP_REASON_VOCABULARIES: tuple[Mapping[str, CompletionStopOutcome], ...] = (
 # The status a Responses API answer has when it stopped before the model finished.
 OPENAI_RESPONSES_INCOMPLETE_STATUS = "incomplete"
 
+# What an error names for a refusal OpenAI states in a field of its own rather than as a stop value. The field's text is
+# the model's answer, the run's data, so it is never read into an error or a log.
+REFUSAL_STOP_REASON = "refusal"
+
 
 def merge_stop_vocabularies(*, vocabularies: tuple[Mapping[str, CompletionStopOutcome], ...]) -> Mapping[str, CompletionStopOutcome]:
     """Merge stop vocabularies into one table keyed by the case-folded value.
@@ -269,6 +299,27 @@ def classify_stop_reason(*, stop_reason: str | None, model_handle: str) -> Compl
         _log_unknown_stop(model_handle=model_handle, stop_value=stop_reason)
         return _NORMAL
     return outcome
+
+
+def read_answer_stop(*, stop_reason: object, model_handle: str) -> AnswerStop:
+    """Read the stop of an answer whose provider says it in one stop value, from any vocabulary the classifier knows.
+
+    Args:
+        stop_reason: The answer's stop value as its SDK hands it over, None when it carries none. The SDKs do not
+            validate what they parse, so anything but a string is taken as none.
+        model_handle: The model's deck handle, named by the warning about an unknown value.
+
+    Returns:
+        How the answer stopped, normally for a missing or unknown value.
+    """
+    stop_value = stop_reason if isinstance(stop_reason, str) else None
+    return AnswerStop(outcome=classify_stop_reason(stop_reason=stop_value, model_handle=model_handle), stop_reason=stop_value or "")
+
+
+def read_first_choice(*, response: Any) -> Any:
+    """The first choice of an OpenAI-shaped completion, Mistral's included, or None when it holds none."""
+    choices: Any = getattr(response, "choices", None)
+    return cast("list[Any]", choices)[0] if isinstance(choices, list) and choices else None
 
 
 def classify_responses_stop(*, status: str | None, incomplete_reason: str | None, model_handle: str) -> CompletionStopOutcome:
@@ -375,9 +426,7 @@ def read_incomplete_output(*, last_completion: Any) -> IncompleteOutput:
         source=last_completion, attribute="finish_reason"
     )
     if stop_reason is None:
-        choices: Any = getattr(last_completion, "choices", None)
-        if isinstance(choices, list) and choices:
-            stop_reason = _read_stop_value(source=choices[0], attribute="finish_reason")
+        stop_reason = _read_stop_value(source=read_first_choice(response=last_completion), attribute="finish_reason")
     usage: Any = getattr(last_completion, "usage", None)
     output_tokens: int | None = None
     for usage_attribute in ("output_tokens", "completion_tokens"):

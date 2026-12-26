@@ -56,6 +56,10 @@ def _literal_values(annotation: object) -> set[str]:
 
 
 class TestCompletionStop:
+    def test_only_a_normal_stop_is_normal(self) -> None:
+        """Every other outcome ends a structured generation without asking again."""
+        assert {outcome for outcome in CompletionStopOutcome if outcome.is_normal} == {CompletionStopOutcome.NORMAL}
+
     @pytest.mark.parametrize(("_topic", "stop_reason", "expected_outcome"), CompletionStopCases.STOP_REASON_CASES)
     def test_each_vocabulary_is_classified(self, _topic: str, stop_reason: str, expected_outcome: CompletionStopOutcome) -> None:
         assert classify_stop_reason(stop_reason=stop_reason, model_handle="test-model") == expected_outcome

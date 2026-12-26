@@ -8,6 +8,7 @@ from pipelex.cogt.exceptions import InferenceErrorCategory, LLMCapabilityError, 
 from pipelex.cogt.inference.error_classification import UserAction, UserActionKind, extract_bedrock_metadata
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify_inference_error
 from pipelex.cogt.inference.error_render import render_inference_error
+from pipelex.cogt.llm.completion_stop import read_answer_stop
 from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.llm.llm_job_components import LLMJobParams
 from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
@@ -91,7 +92,8 @@ class BedrockLLMWorker(LLMWorkerAbstract):
         if (llm_tokens_usage := llm_job.job_report.llm_tokens_usage) and chat_result.nb_tokens_by_category:
             llm_tokens_usage.nb_tokens_by_category = chat_result.nb_tokens_by_category
 
-        self._check_completion_stop(llm_job=llm_job, stop_reason=chat_result.stop_reason, max_tokens=max_tokens)
+        stop = read_answer_stop(stop_reason=chat_result.stop_reason, model_handle=self.inference_model.name)
+        self._check_completion_stop(llm_job=llm_job, stop=stop, max_tokens=max_tokens)
         if not chat_result.text:
             msg = f"Bedrock returned no text with model: {self.inference_model.desc}"
             raise LLMCompletionError(

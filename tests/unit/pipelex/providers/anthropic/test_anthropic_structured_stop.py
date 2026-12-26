@@ -139,6 +139,22 @@ class TestAnthropicStructuredStop:
         assert llm_job.job_report.llm_tokens_usage is not None
         assert llm_job.job_report.llm_tokens_usage.nb_tokens_by_category[TokenCategory.OUTPUT] == 1007
 
+    @pytest.mark.parametrize("stop_reason", ["model_context_window_exceeded", "max_tokens"])
+    async def test_a_cut_re_ask_that_reports_no_usage_names_no_token_count(self, mocker: MockerFixture, stop_reason: str) -> None:
+        """The tokens of the answers before it, which the job's report sums, are not those of the answer that was cut."""
+        invalid = make_message(_tool_call()).model_copy(update={"usage": Usage(input_tokens=10, output_tokens=1000)})
+        cut = _stopped_message(stop_reason, _tool_call(text="answer")).model_copy(update={"usage": None})
+        worker, create = make_structured_worker(
+            mocker, structure_method=StructureMethod.INSTRUCTOR_ANTHROPIC_TOOLS, responses=[invalid, cut, tool_call_message()]
+        )
+
+        with pytest.raises(LLMCompletionTruncatedError) as exc_info:
+            await worker._gen_object(llm_job=_structured_job(), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert create.await_count == 2
+        assert exc_info.value.output_tokens is None
+        assert "1000" not in exc_info.value.message
+
     async def test_an_answer_failing_the_schema_is_still_asked_again(self, mocker: MockerFixture) -> None:
         worker, create = make_structured_worker(
             mocker,

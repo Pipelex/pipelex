@@ -13,7 +13,7 @@ from pipelex.cogt.inference.error_classification import (
 )
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify_inference_error
 from pipelex.cogt.inference.error_render import render_inference_error
-from pipelex.cogt.llm.completion_stop import classify_prompt_block_reason
+from pipelex.cogt.llm.completion_stop import AnswerStop, classify_prompt_block_reason, read_answer_stop
 from pipelex.cogt.llm.instructor_attempts import InstructorAttempts
 from pipelex.cogt.llm.instructor_retry import make_instructor_schema_retrying
 from pipelex.cogt.llm.llm_job import LLMJob
@@ -276,17 +276,7 @@ class GoogleLLMWorker(LLMWorkerAbstract):
             llm_job.job_report.llm_tokens_usage.nb_tokens_by_category = GoogleFactory.extract_token_usage(response.usage_metadata)
 
         # Read before the text, so a candidate cut or filtered with no text left is reported for what stopped it
-        stop_signal = GoogleFactory.read_stop_signal(response=response)
-        if stop_signal.finish_reason is not None:
-            self._check_completion_stop(llm_job=llm_job, stop_reason=stop_signal.finish_reason, max_tokens=job_params.max_tokens)
-        elif stop_signal.block_reason is not None:
-            # A blocked prompt gets no candidate at all, its block reason in the prompt feedback: a refusal, named for its reason
-            self._raise_for_completion_stop(
-                llm_job=llm_job,
-                outcome=classify_prompt_block_reason(block_reason=stop_signal.block_reason, model_handle=self.inference_model.name),
-                stop_reason=stop_signal.block_reason,
-                max_tokens=job_params.max_tokens,
-            )
+        self._check_completion_stop(llm_job=llm_job, stop=self._read_answer_stop(response=response), max_tokens=job_params.max_tokens)
 
         # Extract text from response (skips thinking parts)
         return GoogleFactory.extract_text_from_response(response=response, model_desc=self.inference_model.desc)
@@ -314,6 +304,17 @@ class GoogleLLMWorker(LLMWorkerAbstract):
             return GoogleFactory.extract_token_usage(usage_metadata)
         return None
 
+    def _read_answer_stop(self, *, response: genai_types.GenerateContentResponse) -> AnswerStop:
+        """How one answer stopped, a text's or a structured generation's.
+
+        A blocked prompt gets no candidate at all, its block reason in the prompt feedback: a refusal, named for its reason.
+        """
+        stop_signal = GoogleFactory.read_stop_signal(response=response)
+        if stop_signal.block_reason is not None:
+            outcome = classify_prompt_block_reason(block_reason=stop_signal.block_reason, model_handle=self.inference_model.name)
+            return AnswerStop(outcome=outcome, stop_reason=stop_signal.block_reason)
+        return read_answer_stop(stop_reason=stop_signal.finish_reason, model_handle=self.inference_model.name)
+
     @override
     async def _gen_object(
         self,
@@ -333,7 +334,7 @@ class GoogleLLMWorker(LLMWorkerAbstract):
         # Deferred import: avoid pulling heavy SDK at module-load time
         from instructor.core import InstructorRetryException  # ruff: ignore[import-outside-top-level]
 
-        attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens)
+        attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens, read_stop=self._read_answer_stop)
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 messages=[cast("ChatCompletionMessageParam", contents)],
@@ -341,8 +342,11 @@ class GoogleLLMWorker(LLMWorkerAbstract):
                 # instructor's retry is confined to schema re-ask: this validation-only AsyncRetrying
                 # re-asks on a malformed/invalid output but never retries a transport error, which ends the
                 # loop and comes out wrapped, for the except clause below to unwrap — transport retry is the
-                # SDK client floor (Tier 1) alone.
-                max_retries=make_instructor_schema_retrying(max_attempts=llm_job.job_config.schema_reask_max_attempts),
+                # SDK client floor (Tier 1) alone. An answer that was refused or cut is not re-asked: the same request
+                # ends the same way.
+                max_retries=make_instructor_schema_retrying(
+                    max_attempts=llm_job.job_config.schema_reask_max_attempts, may_reask=lambda: attempts.may_reask
+                ),
                 # Counts each request and reads the usage of each answer, so the re-asks' spend is summed whichever way the call ends
                 hooks=attempts.make_hooks(),
                 model=self.inference_model.model_id,
@@ -359,6 +363,8 @@ class GoogleLLMWorker(LLMWorkerAbstract):
                 thinking_config=thinking_config,
             )
         except InstructorRetryException as instructor_exc:
+            # A refused or cut answer reads to instructor as one failing the schema, or breaks its parser: its stop says what it is
+            self._check_structured_stop(llm_job=llm_job, attempts=attempts, max_tokens=job_params.max_tokens)
             # instructor wraps SDK exceptions during retries; recover the underlying
             # one so transient/capacity/auth errors aren't all flattened to UNKNOWN.
             underlying_exc = extract_underlying_sdk_exception(instructor_exc=instructor_exc)
@@ -386,6 +392,9 @@ class GoogleLLMWorker(LLMWorkerAbstract):
         finally:
             # Whichever way the call ended, a generation whose re-asks ran out included, its report holds what its attempts spent
             attempts.record_into(llm_job=llm_job)
+
+        # What the model wrote before it was stopped can satisfy the schema and still be unfinished, as a text can
+        self._check_structured_stop(llm_job=llm_job, attempts=attempts, max_tokens=job_params.max_tokens)
 
         if not isinstance(result_object, schema):
             msg = f"Google Gemini API returned an object that is not of type {schema}: a {type(result_object).__name__}"

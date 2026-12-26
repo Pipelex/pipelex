@@ -25,7 +25,7 @@ from pipelex.cogt.inference.error_classification import (
 )
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify_inference_error
 from pipelex.cogt.inference.error_render import render_inference_error
-from pipelex.cogt.llm.completion_stop import classify_responses_stop
+from pipelex.cogt.llm.completion_stop import REFUSAL_STOP_REASON, AnswerStop, CompletionStopOutcome, classify_responses_stop
 from pipelex.cogt.llm.instructor_attempts import InstructorAttempts
 from pipelex.cogt.llm.instructor_retry import make_instructor_schema_retrying
 from pipelex.cogt.llm.llm_utils import dump_error, dump_kwargs, dump_response_from_structured_gen
@@ -191,15 +191,7 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
         if (llm_tokens_usage := llm_job.job_report.llm_tokens_usage) and response.usage:
             llm_tokens_usage.nb_tokens_by_category = self.openai_responses_factory.make_nb_tokens_by_category(usage=response.usage)
 
-        # An answer cut at its output limit or stopped by a filter has the `incomplete` status, its reason in its details
-        incomplete_reason = response.incomplete_details.reason if response.incomplete_details else None
-        stop_outcome = classify_responses_stop(status=response.status, incomplete_reason=incomplete_reason, model_handle=self.inference_model.name)
-        self._raise_for_completion_stop(
-            llm_job=llm_job,
-            outcome=stop_outcome,
-            stop_reason=incomplete_reason or response.status or "",
-            max_tokens=job_params.max_tokens,
-        )
+        self._check_completion_stop(llm_job=llm_job, stop=self._read_answer_stop(response=response), max_tokens=job_params.max_tokens)
 
         if not response.output_text:
             # The response is the model's answer, the run's data: the message names the model and the status alone.
@@ -221,6 +213,23 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
         if usage := getattr(response, "usage", None):
             return self.openai_responses_factory.make_nb_tokens_by_category(usage=usage)
         return None
+
+    def _read_answer_stop(self, *, response: Any) -> AnswerStop:
+        """How one answer stopped, a text's or a structured generation's.
+
+        The model's own refusal comes as a `refusal` content part of a message, in an answer that completed. It is read
+        first, so that it wins over a cut too: a higher max_tokens does not lift a refusal. An answer cut at its output
+        limit or stopped by a filter has the `incomplete` status, its reason in its details.
+        """
+        output_items: list[Any] = getattr(response, "output", None) or []
+        for output_item in output_items:
+            content_parts: list[Any] = getattr(output_item, "content", None) or []
+            if any(getattr(content_part, "type", None) == "refusal" for content_part in content_parts):
+                return AnswerStop(outcome=CompletionStopOutcome.REFUSED, stop_reason=REFUSAL_STOP_REASON)
+        status = getattr(response, "status", None)
+        incomplete_reason = getattr(getattr(response, "incomplete_details", None), "reason", None)
+        outcome = classify_responses_stop(status=status, incomplete_reason=incomplete_reason, model_handle=self.inference_model.name)
+        return AnswerStop(outcome=outcome, stop_reason=incomplete_reason or status or "")
 
     @override
     async def _gen_object(
@@ -256,7 +265,7 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
         # but mypy takes the attribute's type from the sync base class, where it is the sync Response, whose
         # `max_retries` refuses the AsyncRetrying below; the cast is for mypy alone
         responses_helper = cast("AsyncResponse", self.instructor_for_objects.responses)  # pyright: ignore[reportUnnecessaryCast]
-        attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens)
+        attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens, read_stop=self._read_answer_stop)
         # instructor's RESPONSES_TOOLS mode sends the schema strict, and OpenAI refuses some formats there, such as `uri`:
         # the class handed over writes its schema without them, while its validators still check the value written.
         sent_schema = provider_schema_class(schema=openai_strict_schema_class(schema=schema))
@@ -267,8 +276,11 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
                 # instructor's retry is confined to schema re-ask: this validation-only AsyncRetrying
                 # re-asks on a malformed/invalid output but never retries a transport error, which ends the
                 # loop and comes out wrapped, for the except clause below to unwrap — transport retry is the
-                # SDK client floor (Tier 1) alone.
-                max_retries=make_instructor_schema_retrying(max_attempts=llm_job.job_config.schema_reask_max_attempts),
+                # SDK client floor (Tier 1) alone. An answer that was refused or cut is not re-asked: the same request
+                # ends the same way.
+                max_retries=make_instructor_schema_retrying(
+                    max_attempts=llm_job.job_config.schema_reask_max_attempts, may_reask=lambda: attempts.may_reask
+                ),
                 # Counts each request and reads the usage of each answer, so the re-asks' spend is summed whichever way the call ends
                 hooks=attempts.make_hooks(),
                 model=self.inference_model.model_id,
@@ -280,6 +292,8 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
                 extra_body=extra_body,
             )
         except InstructorRetryException as instructor_exc:
+            # A refused or cut answer reads to instructor as one failing the schema, or breaks its parser: its stop says what it is
+            self._check_structured_stop(llm_job=llm_job, attempts=attempts, max_tokens=job_params.max_tokens)
             # instructor wraps SDK exceptions during retries; recover the underlying
             # one so transient/capacity/auth/not-found errors aren't flattened to UNKNOWN.
             underlying_exc = extract_underlying_sdk_exception(instructor_exc=instructor_exc)
@@ -315,5 +329,8 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
             completion_usage = completion.usage
             if completion_usage:
                 llm_tokens_usage.nb_tokens_by_category = self.openai_responses_factory.make_nb_tokens_by_category(usage=completion_usage)
+
+        # What the model wrote before it was stopped can satisfy the schema and still be unfinished, as a text can
+        self._check_structured_stop(llm_job=llm_job, attempts=attempts, max_tokens=job_params.max_tokens)
 
         return restore_schema_class_name(answer=result_object, schema=schema)

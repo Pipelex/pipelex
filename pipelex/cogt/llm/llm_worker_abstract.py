@@ -25,7 +25,7 @@ from pipelex.cogt.inference.inference_constants import InferenceOutputType
 from pipelex.cogt.inference.inference_span import end_inference_span, record_inference_span_usage, start_inference_span
 from pipelex.cogt.inference.inference_worker_abstract import InferenceWorkerAbstract
 from pipelex.cogt.inference.prompt_file_checks import check_prompt_documents_are_read, check_prompt_images_are_images
-from pipelex.cogt.llm.completion_stop import CompletionStopOutcome, classify_stop_reason, raise_for_completion_stop, read_incomplete_output
+from pipelex.cogt.llm.completion_stop import AnswerStop, raise_for_completion_stop, read_incomplete_output
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.constraints import ListedConstraint, ValuedConstraint
 from pipelex.cogt.usage.token_category import TokenCategory
@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from opentelemetry.trace import Span
     from pydantic import BaseModel
 
+    from pipelex.cogt.llm.instructor_attempts import InstructorAttempts
     from pipelex.cogt.llm.llm_job import LLMJob
     from pipelex.cogt.llm.llm_job_components import LLMJobParams
     from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
@@ -434,66 +435,61 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
         # End OTel span with success status and usage data
         self._end_otel_span_with_completion_object(span=span, llm_job=llm_job, completion_object=result_object)
 
-    def _check_completion_stop(
-        self,
-        *,
-        llm_job: LLMJob,
-        stop_reason: str | None,
-        max_tokens: int | None,
-        output_kind: CompletionOutputKind = CompletionOutputKind.TEXT,
-        last_output_tokens: int | None = None,
-    ) -> None:
-        """Raise when the output's stop value says it was cut or refused, before the worker hands the output back.
+    def _check_completion_stop(self, *, llm_job: LLMJob, stop: AnswerStop, max_tokens: int | None) -> None:
+        """Raise when the text's stop says it was cut or refused, before the worker hands the text back.
 
-        Every worker's text generation calls it with its response's stop value, after it has read the response's
-        token usage into the job, so a truncation names the output tokens used. A missing or unknown value is
-        normal (see `pipelex.cogt.llm.completion_stop`).
+        Every worker's text generation calls it with its response's stop, after it has read the response's token usage
+        into the job, so a truncation names the output tokens used (see `pipelex.cogt.llm.completion_stop`).
 
         Args:
             llm_job: The job whose text it is: its pipe and its token usage are named by the error.
-            stop_reason: The provider's stop value, None when the response carries none.
+            stop: How the response stopped.
             max_tokens: The output limit the request sent, None when it sent none.
-            output_kind: Whether the output is a text or a structured output, as the error names it.
-            last_output_tokens: The output tokens of the answer that stopped, for a generation of several requests, whose
-                job holds their sum. None, for a single request, names the job's.
+
+        Raises:
+            LLMCompletionTruncatedError: When the text was cut before the model finished it.
+            LLMCompletionRefusedError: When the model refused, or a content filter stopped the text.
+            LLMCompletionError: With `provider.credential_refused`, when the provider limited or disabled the account.
+        """
+        tokens_usage = llm_job.job_report.llm_tokens_usage
+        raise_for_completion_stop(
+            outcome=stop.outcome,
+            stop_reason=stop.stop_reason,
+            model_handle=self.inference_model.name,
+            pipe_code=llm_job.job_metadata.pipe_code,
+            max_tokens=max_tokens,
+            output_tokens=tokens_usage.nb_tokens_by_category.get(TokenCategory.OUTPUT) if tokens_usage else None,
+        )
+
+    def _check_structured_stop(self, *, llm_job: LLMJob, attempts: InstructorAttempts, max_tokens: int | None) -> None:
+        """Raise when the last answer of a structured generation was cut or refused.
+
+        A worker calls it twice. When `instructor` gave up on the generation, it comes before any reading of the failure:
+        a refusal, or an answer cut where `instructor` does not look, reads there as an answer that fails the schema, or
+        as one the parser broke on. When the generation succeeded, it comes before the worker hands the output back:
+        what the model wrote before it was stopped can satisfy the schema and still be unfinished, as a text can.
+
+        Args:
+            llm_job: The job whose output it is: its pipe is named by the error.
+            attempts: The generation's attempts, holding the last answer's stop and output tokens. The error names those
+                tokens alone, or none when that answer reported none, since the job holds the sum of every attempt.
+            max_tokens: The output limit the request sent, None when it sent none.
 
         Raises:
             LLMCompletionTruncatedError: When the output was cut before the model finished it.
             LLMCompletionRefusedError: When the model refused, or a content filter stopped the output.
             LLMCompletionError: With `provider.credential_refused`, when the provider limited or disabled the account.
         """
-        outcome = classify_stop_reason(stop_reason=stop_reason, model_handle=self.inference_model.name)
-        self._raise_for_completion_stop(
-            llm_job=llm_job,
-            outcome=outcome,
-            stop_reason=stop_reason or "",
-            max_tokens=max_tokens,
-            output_kind=output_kind,
-            last_output_tokens=last_output_tokens,
-        )
-
-    def _raise_for_completion_stop(
-        self,
-        *,
-        llm_job: LLMJob,
-        outcome: CompletionStopOutcome,
-        stop_reason: str,
-        max_tokens: int | None,
-        output_kind: CompletionOutputKind = CompletionOutputKind.TEXT,
-        last_output_tokens: int | None = None,
-    ) -> None:
-        """Raise the error a classified stop stands for, naming the job's pipe, the model and the output tokens used."""
-        output_tokens = last_output_tokens
-        if output_tokens is None and (tokens_usage := llm_job.job_report.llm_tokens_usage):
-            output_tokens = tokens_usage.nb_tokens_by_category.get(TokenCategory.OUTPUT)
+        if attempts.last_stop is None:
+            return
         raise_for_completion_stop(
-            outcome=outcome,
-            stop_reason=stop_reason,
+            outcome=attempts.last_stop.outcome,
+            stop_reason=attempts.last_stop.stop_reason,
             model_handle=self.inference_model.name,
             pipe_code=llm_job.job_metadata.pipe_code,
             max_tokens=max_tokens,
-            output_tokens=output_tokens,
-            output_kind=output_kind,
+            output_tokens=attempts.last_output_tokens,
+            output_kind=CompletionOutputKind.STRUCTURED,
         )
 
     def _make_structured_generation_failure(self, *, api_name: str, schema: type[BaseModel], instructor_exc: BaseException) -> LLMCompletionError:
