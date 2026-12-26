@@ -29,7 +29,7 @@ This setting is wired into every inference SDK client that exposes a client-side
 
 When a pipe asks an LLM for a structured object, the model sometimes returns JSON that does not match the requested schema. Pipelex re-asks the model on that specific failure, via the `instructor` library.
 
-This is **output shaping, not resilience**. The re-ask happens only on a schema-validation failure — a transport error is *not* re-asked here; it propagates to Tier 1, which is the sole transport-retry layer. The re-ask count is configured separately:
+This is **output shaping, not resilience**. The re-ask happens only on a schema-validation failure — a transport error is *not* re-asked here; it propagates to Tier 1, which is the sole transport-retry layer. An answer the model refused, a content filter stopped, or a token limit cut is not re-asked either, whether or not it matches the schema: the same request would end the same way, so the pipe fails at once with an error that says what stopped it. The re-ask count is configured separately:
 
 ```toml
 [inference.llm]
