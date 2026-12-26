@@ -12,7 +12,8 @@ Two subcommands, both read-only, both run from the repository root:
   the source.
 
 A SCOPE is a page or a directory under ``docs/``; without one, all of ``docs/``.
-Generated pages, and pages that only include another file, are left out.
+Generated pages, and pages that hold nothing but the inclusion of another file, are
+left out.
 
 What ``candidates`` prints is a lead, never a finding: a name can be missing
 because it is an example, belongs to another project, or is built at run time.
@@ -32,9 +33,12 @@ import tomllib
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args, get_origin
 
+from pydantic import BaseModel
 from typer.main import get_command
+
+from pipelex.system.configuration.configs import PipelexConfig
 
 # `docs/errors/pipelex/` and `docs/errors/index.md` are written by `make generate-error-registry`.
 GENERATED = ("docs/errors/",)
@@ -42,7 +46,8 @@ GENERATED = ("docs/errors/",)
 DOCKER_IMAGE = "pipelex/pipelex-api"
 # Not published pages.
 INTERNAL = ("docs/CLAUDE.md",)
-INCLUDE_LINE = re.compile(r'^--8<-- "', re.MULTILINE)
+FRONT_MATTER = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
+INCLUDE_LINE = re.compile(r'^--8<-- ".*$', re.MULTILINE)
 
 FENCE = re.compile(r"^\s*(?P<ticks>`{3,}|~{3,})(?P<info>.*)$")
 INLINE_CODE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
@@ -54,6 +59,9 @@ CONFIG_KEY = re.compile(r"^(?:runtime|inference|interpreter|run|kit|usage_stats)
 PY_IMPORT = re.compile(r"^\s*from (?P<module>pipelex(?:_api)?(?:\.\w+)*) import (?P<names>[^#\n]+)")
 MAKE_CALL = re.compile(r"^make\s+(?P<rest>.+)$")
 WORD = re.compile(r"\w+")
+
+TOML_TABLE = re.compile(r"^\s*\[(?P<table>[\w.\-]+)\]\s*(?:#.*)?$")
+TOML_KEY = re.compile(r"^(?P<key>[\w.\-]+)\s*=")
 
 CONFIG_ROOTS = {"runtime", "inference", "interpreter", "run", "kit", "usage_stats"}
 SHELL_LANGS = {"bash", "sh", "shell", "console"}
@@ -80,6 +88,11 @@ def run_git(*args: str) -> str:
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout  # ruff: ignore[subprocess-without-shell-equals-true]
 
 
+def only_includes(text: str) -> bool:
+    body = FRONT_MATTER.sub("", text)
+    return bool(INCLUDE_LINE.search(body)) and not INCLUDE_LINE.sub("", body).strip()
+
+
 def select_pages(scopes: list[str]) -> list[str]:
     tracked = [path for path in run_git("ls-files", "docs").splitlines() if path.endswith(".md")]
     wanted = [scope.rstrip("/") for scope in scopes] or ["docs"]
@@ -92,7 +105,7 @@ def select_pages(scopes: list[str]) -> list[str]:
             continue
         if not any(path == scope or path.startswith(f"{scope}/") for scope in wanted):
             continue
-        if INCLUDE_LINE.search(Path(path).read_text(encoding="utf-8")):
+        if only_includes(Path(path).read_text(encoding="utf-8")):
             continue
         pages.append(path)
     return pages
@@ -192,6 +205,22 @@ class Source:
             node = node[key]
         return None
 
+    @staticmethod
+    def unknown_setting(keys: list[str]) -> str | None:
+        """Return the part of a TOML example's key that the configuration model does not declare, or None."""
+        model: Any = PipelexConfig
+        for depth, key in enumerate(keys):
+            if key not in model.model_fields:
+                return ".".join(keys[: depth + 1])
+            annotation = model.model_fields[key].annotation
+            candidates = [annotation, *get_args(annotation)]
+            nested = [each for each in candidates if isinstance(each, type) and issubclass(each, BaseModel)]
+            if get_origin(annotation) in {dict, list} or not nested:
+                # A plain value, or a table whose keys the user names: nothing below it can be checked.
+                return None
+            model = nested[0]
+        return None
+
     def missing_import(self, module: str, *, names: str) -> str | None:
         text = self.text_by_module.get(module)
         if text is None:
@@ -209,10 +238,14 @@ class Source:
             return None
         while tokens and re.match(r"^[A-Z_]+=", tokens[0]):
             tokens.pop(0)
-        if not tokens or tokens[0] not in self.commands:
+        if tokens[:2] == ["uv", "run"]:
+            tokens = tokens[2:]
+        # The pages for contributors write `.venv/bin/pipelex-dev`.
+        app = Path(tokens[0]).name if tokens else ""
+        if app not in self.commands:
             return None
-        command = self.commands[tokens[0]]
-        path = [tokens[0]]
+        command = self.commands[app]
+        path = [app]
         options = {"--help"}
         flags: list[str] = []
         descending = True
@@ -298,12 +331,17 @@ def check_fenced_line(line: str, *, lang: str, source: Source) -> tuple[str, str
     if lang in {"python", "py"} and (match := PY_IMPORT.match(line)):
         note = source.missing_import(match.group("module"), names=match.group("names"))
         return ("import", note) if note else None
-    if lang == "toml" and (match := re.match(r"^\[(?P<table>[\w.]+)\]$", text)):
-        keys = match.group("table").split(".")
-        if keys[0] in CONFIG_ROOTS:
-            missing_part = source.missing_config_part(keys)
-            return ("config", f"[{missing_part}] is not a table") if missing_part else None
     return None
+
+
+def check_toml_line(line: str, *, table: list[str], source: Source) -> tuple[str, str] | None:
+    """Check a table header, or a key assigned under ``table``, when the table belongs to the Pipelex configuration."""
+    text = line.strip()
+    key = TOML_KEY.match(text)
+    if not table or table[0] not in CONFIG_ROOTS or not (key or text.startswith("[")):
+        return None
+    unknown = source.unknown_setting([*table, *key.group("key").split(".")] if key else table)
+    return ("config", f"{unknown} is not a setting") if unknown else None
 
 
 def find_leads(page: str, *, source: Source) -> list[Lead]:
@@ -313,18 +351,28 @@ def find_leads(page: str, *, source: Source) -> list[Lead]:
     own_names = {word for block in re.findall(r"^\s*```.*?^\s*```", text, re.MULTILINE | re.DOTALL) for word in WORD.findall(block)}
     fence: str | None = None
     lang = ""
+    table: list[str] = []
     for number, line in enumerate(text.splitlines(), start=1):
         if match := FENCE.match(line):
             ticks, info = match.group("ticks"), match.group("info").strip()
             if fence is None:
                 fence = ticks
                 lang = info.split()[0].strip("{.}").lower() if info else ""
+                table = []
                 continue
             if ticks.startswith(fence) and not info:
                 fence = None
                 continue
         if fence is not None:
-            if problem := check_fenced_line(line, lang=lang, source=source):
+            if lang == "toml":
+                if header := TOML_TABLE.match(line):
+                    table = header.group("table").split(".")
+                elif line.lstrip().startswith("[["):
+                    table = []
+                problem = check_toml_line(line, table=table, source=source)
+            else:
+                problem = check_fenced_line(line, lang=lang, source=source)
+            if problem:
                 leads.append(Lead(page=page, line=number, kind=problem[0], claim=line.strip(), note=problem[1]))
             continue
         for span in INLINE_CODE.findall(line):

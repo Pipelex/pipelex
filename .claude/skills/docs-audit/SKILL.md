@@ -25,7 +25,7 @@ Work from the root of a checkout that is level with `dev`, since an old checkout
 .venv/bin/python .claude/skills/docs-audit/scripts/docs_audit.py inventory [docs/<section> ...]
 ```
 
-It lists each page with its length, how many commits touched `pipelex/` and `api/` since the page last changed (`CHURN`), and the drift contract that watches it. It leaves out the pages under `docs/errors/`, which are generated from `pipelex/errors/registry/pipelex-error-registry.yaml` and held by `make check-error-registry`, and the pages that only include another file, such as the changelogs.
+It lists each page with its length, how many commits touched `pipelex/` and `api/` since the page last changed (`CHURN`), and the drift contract that watches it. It leaves out the pages under `docs/errors/`, which are generated from `pipelex/errors/registry/pipelex-error-registry.yaml` and held by `make check-error-registry`, and the pages that hold nothing but the inclusion of another file, such as the changelogs.
 
 - **The user named pages or a section:** that is the scope.
 - **The user asked for everything:** the site is far too long for one context. Take it a section at a time, report after each section, and carry on to the next unless the user stops you.
@@ -77,7 +77,7 @@ Look in particular for what no script sees:
 - **Plans that landed or were dropped.** "Not yet", "planned", "for now", "will be".
 - **What the page leaves out.** An omission is a finding when the page presents its list as complete, or when the missing thing changes what the reader should do, such as a required field. Otherwise it is a simplification.
 - **Two pages that disagree.** At least one of them is wrong, and the code says which.
-- **Examples, and what a setting does.** Running it settles more than reading. Work in a directory from `mktemp -d` and `cd` into it, since commands write their results where they stand. `pipelex validate bundle <file>`, called by the absolute path of the checkout's `.venv/bin/pipelex`, checks a complete MTHDS bundle with no inference call, and a `.pipelex/pipelex.toml` placed there shows what a setting changes. A fragment is checked against the blueprint. Never start a live run, `pipelex run` without `--dry-run`, to check a page: it spends money.
+- **Examples, and what a setting does.** Running it settles more than reading. Work in a directory from `mktemp -d` and `cd` into it, since commands write their results where they stand, and put `PIPELEX_HOME=<that directory>/home DO_NOT_TRACK=1` in front of each command: without it the command reads and completes your own `~/.pipelex`, whose settings can change the result. `pipelex validate bundle <file>`, called by the absolute path of the checkout's `.venv/bin/pipelex`, checks a complete MTHDS bundle with no inference call, and a `.pipelex/pipelex.toml` placed there shows what a setting changes. A fragment is checked against the blueprint. Never start a live run, `pipelex run` without `--dry-run`, to check a page: it spends money.
 
 ### Splitting a large scope between agents
 
