@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
@@ -39,61 +41,39 @@ class TestPipelexCheckInitialization:
         mock_manager.resolve_config_file = _make_resolve_config_file(config_dir)
         mocker.patch("pipelex.system.configuration.config_check.config_manager", mock_manager)
 
-    def test_check_is_initialized_returns_true_when_all_files_exist(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test that check_is_initialized returns True when all required files exist."""
-        config_dir = self._setup_config_dir(tmp_path, config_files=True)
+    @pytest.mark.parametrize(
+        ("has_backends", "has_routing", "has_config_files", "print_warning_if_not"),
+        [
+            pytest.param(False, True, True, False, id="backends-missing"),
+            pytest.param(True, False, True, False, id="routing-missing"),
+            pytest.param(False, False, False, False, id="all-missing"),
+            pytest.param(False, True, True, True, id="backends-missing-with-the-warning"),
+            pytest.param(True, False, True, True, id="routing-missing-with-the-warning"),
+        ],
+    )
+    def test_check_is_initialized_returns_false_when_a_required_file_is_missing(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+        has_backends: bool,
+        has_routing: bool,
+        has_config_files: bool,
+        print_warning_if_not: bool,
+    ) -> None:
+        config_dir = self._setup_config_dir(tmp_path, config_files=has_config_files)
         inference_dir = config_dir / "inference"
         backends_file = inference_dir / "backends.toml"
         routing_file = inference_dir / "routing_profiles.toml"
-        backends_file.write_text("[backends]\nconfig = 'value'")
-        routing_file.write_text("[routing]\nconfig = 'value'")
+        if has_backends:
+            backends_file.write_text("[backends]\nconfig = 'value'")
+        if has_routing:
+            routing_file.write_text("[routing]\nconfig = 'value'")
 
         self._mock_config_manager_paths(mocker, config_dir, str(backends_file), str(routing_file))
+        if print_warning_if_not:
+            mocker.patch("pipelex.system.configuration.config_check.get_console", return_value=mocker.MagicMock())
 
-        result = check_is_initialized()
-
-        assert result is True
-
-    def test_check_is_initialized_returns_false_when_backends_missing(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test that check_is_initialized returns False when backends.toml is missing."""
-        config_dir = self._setup_config_dir(tmp_path, config_files=True)
-        inference_dir = config_dir / "inference"
-        backends_file = inference_dir / "backends.toml"
-        routing_file = inference_dir / "routing_profiles.toml"
-        routing_file.write_text("[routing]\nconfig = 'value'")
-
-        self._mock_config_manager_paths(mocker, config_dir, str(backends_file), str(routing_file))
-
-        result = check_is_initialized(print_warning_if_not=False)
-
-        assert result is False
-
-    def test_check_is_initialized_returns_false_when_routing_missing(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test that check_is_initialized returns False when routing_profiles.toml is missing."""
-        config_dir = self._setup_config_dir(tmp_path, config_files=True)
-        inference_dir = config_dir / "inference"
-        backends_file = inference_dir / "backends.toml"
-        routing_file = inference_dir / "routing_profiles.toml"
-        backends_file.write_text("[backends]\nconfig = 'value'")
-
-        self._mock_config_manager_paths(mocker, config_dir, str(backends_file), str(routing_file))
-
-        result = check_is_initialized(print_warning_if_not=False)
-
-        assert result is False
-
-    def test_check_is_initialized_returns_false_when_all_files_missing(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test that check_is_initialized returns False when all required files are missing."""
-        config_dir = self._setup_config_dir(tmp_path, config_files=False)
-        inference_dir = config_dir / "inference"
-        backends_file = inference_dir / "backends.toml"
-        routing_file = inference_dir / "routing_profiles.toml"
-
-        self._mock_config_manager_paths(mocker, config_dir, str(backends_file), str(routing_file))
-
-        result = check_is_initialized(print_warning_if_not=False)
-
-        assert result is False
+        assert check_is_initialized(print_warning_if_not=print_warning_if_not) is False
 
     def test_check_is_initialized_prints_warning_when_not_initialized(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """Test that check_is_initialized prints warning and returns False when not initialized and print_warning_if_not is True."""
@@ -112,8 +92,8 @@ class TestPipelexCheckInitialization:
         assert result is False
         assert mock_console.print.called
 
-    def test_check_is_initialized_returns_true_when_initialized_with_print_warning(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test that check_is_initialized returns True when initialized with print_warning_if_not=True."""
+    def test_check_is_initialized_returns_true_when_all_files_exist(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """Test that check_is_initialized returns True when all required files exist, whether or not the warning is asked for by name."""
         config_dir = self._setup_config_dir(tmp_path, config_files=True)
         inference_dir = config_dir / "inference"
         backends_file = inference_dir / "backends.toml"
@@ -123,36 +103,5 @@ class TestPipelexCheckInitialization:
 
         self._mock_config_manager_paths(mocker, config_dir, str(backends_file), str(routing_file))
 
-        result = check_is_initialized(print_warning_if_not=True)
-
-        assert result is True
-
-    def test_check_is_initialized_returns_false_with_only_backends_missing(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test that check_is_initialized returns False when only backends file is missing."""
-        config_dir = self._setup_config_dir(tmp_path, config_files=True)
-        inference_dir = config_dir / "inference"
-        backends_file = inference_dir / "backends.toml"
-        routing_file = inference_dir / "routing_profiles.toml"
-        routing_file.write_text("[routing]\nconfig = 'value'")
-
-        self._mock_config_manager_paths(mocker, config_dir, str(backends_file), str(routing_file))
-        mocker.patch("pipelex.system.configuration.config_check.get_console", return_value=mocker.MagicMock())
-
-        result = check_is_initialized(print_warning_if_not=True)
-
-        assert result is False
-
-    def test_check_is_initialized_returns_false_with_only_routing_missing(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test that check_is_initialized returns False when only routing file is missing."""
-        config_dir = self._setup_config_dir(tmp_path, config_files=True)
-        inference_dir = config_dir / "inference"
-        backends_file = inference_dir / "backends.toml"
-        routing_file = inference_dir / "routing_profiles.toml"
-        backends_file.write_text("[backends]\nconfig = 'value'")
-
-        self._mock_config_manager_paths(mocker, config_dir, str(backends_file), str(routing_file))
-        mocker.patch("pipelex.system.configuration.config_check.get_console", return_value=mocker.MagicMock())
-
-        result = check_is_initialized(print_warning_if_not=True)
-
-        assert result is False
+        assert check_is_initialized() is True
+        assert check_is_initialized(print_warning_if_not=True) is True

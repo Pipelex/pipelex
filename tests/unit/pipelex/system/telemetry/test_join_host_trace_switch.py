@@ -135,28 +135,17 @@ class TestJoinHostTraceSwitch:
                 join_host_trace=True,
             )
 
-    def test_the_switch_with_a_span_destination_reaches_the_manager(self, mocker: MockerFixture) -> None:
-        telemetry_manager_class = mocker.patch("pipelex.system.telemetry.telemetry_manager.TelemetryManager")
-        telemetry_config = _config(join_host_trace=True, otlp=[_SENTRY_LIKE_OTLP])
-
-        TelemetryFactory.make_telemetry_manager(
-            secrets_provider=EnvSecretsProvider(),
-            integration_mode=IntegrationMode.FASTAPI,
-            telemetry_config=telemetry_config,
-        )
-
-        telemetry_manager_class.assert_called_once_with(telemetry_config=telemetry_config, join_host_trace=True)
-
     @pytest.mark.parametrize(
         "telemetry_config",
         [
             _config(join_host_trace=True, mode=PostHogMode.OFF, otlp=[_SENTRY_LIKE_OTLP]),
             _config(join_host_trace=True, mode=PostHogMode.OFF, langfuse_enabled=True),
             _config(join_host_trace=True, tracing_enabled=False, otlp=[_SENTRY_LIKE_OTLP]),
+            _config(join_host_trace=True, otlp=[_SENTRY_LIKE_OTLP]),
         ],
     )
-    def test_the_switch_boots_with_a_span_destination_and_no_posthog_tracing(self, mocker: MockerFixture, telemetry_config: TelemetryConfig) -> None:
-        """An `[[otlp]]` exporter or Langfuse is a destination of its own: the PostHog stream may be off or not tracing."""
+    def test_the_switch_with_a_span_destination_reaches_the_manager(self, mocker: MockerFixture, telemetry_config: TelemetryConfig) -> None:
+        """An `[[otlp]]` exporter or Langfuse is a destination of its own: the PostHog stream may be on, off or not tracing."""
         telemetry_manager_class = mocker.patch("pipelex.system.telemetry.telemetry_manager.TelemetryManager")
 
         TelemetryFactory.make_telemetry_manager(

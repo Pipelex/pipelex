@@ -38,28 +38,18 @@ class TestDomainLibrary:
             [Domain(code="meta", description="Meta domain", system_prompt="You are a meta assistant."), Domain(code="meta")],
             # Sibling first (no metadata): the root must still win — order-independent.
             [Domain(code="meta"), Domain(code="meta", description="Meta domain", system_prompt="You are a meta assistant.")],
+            # Both declare the same values.
+            [
+                Domain(code="meta", description="Meta domain", system_prompt="You are a meta assistant."),
+                Domain(code="meta", description="Meta domain", system_prompt="You are a meta assistant."),
+            ],
         ],
     )
-    def test_membership_sibling_defers_to_root(self, domains: list[Domain], caplog: pytest.LogCaptureFixture):
-        """A membership-only sibling Domain (no description/system_prompt) defers to the root's header, silently, in either order."""
+    def test_domains_that_do_not_disagree_merge_silently(self, domains: list[Domain], caplog: pytest.LogCaptureFixture):
+        """A sibling Domain declaring nothing defers to the root's header in either order, and one declaring the same values changes nothing."""
         library = DomainLibrary.make_empty()
         with caplog.at_level(logging.WARNING):
             library.add_domains(domains=domains)
-        merged = library.get_required_domain("meta")
-        assert merged.description == "Meta domain"
-        assert merged.system_prompt == "You are a meta assistant."
-        assert not [record for record in caplog.records if record.getMessage() == DOMAIN_FIELD_CONFLICT_MESSAGE]
-
-    def test_same_values_no_warning(self, caplog: pytest.LogCaptureFixture):
-        """Two Domains declaring the same non-empty description/system_prompt merge without warning."""
-        library = DomainLibrary.make_empty()
-        with caplog.at_level(logging.WARNING):
-            library.add_domains(
-                domains=[
-                    Domain(code="meta", description="Meta domain", system_prompt="You are a meta assistant."),
-                    Domain(code="meta", description="Meta domain", system_prompt="You are a meta assistant."),
-                ]
-            )
         merged = library.get_required_domain("meta")
         assert merged.description == "Meta domain"
         assert merged.system_prompt == "You are a meta assistant."

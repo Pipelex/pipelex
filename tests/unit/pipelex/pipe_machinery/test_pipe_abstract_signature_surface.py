@@ -1,5 +1,7 @@
 from typing import cast
 
+import pytest
+
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 
 # Resolve the property descriptors directly via __dict__ so mypy doesn't lose the
@@ -27,20 +29,12 @@ def _is_signature_of(stub: _StubPipe) -> bool:
 
 
 class TestPipeAbstractSignatureSurface:
-    def test_is_signature_false_for_operator(self) -> None:
-        stub = _StubPipe(pipe_category="PipeOperator")
-        assert _is_signature_of(stub) is False
-
-    def test_is_signature_false_for_controller(self) -> None:
-        stub = _StubPipe(pipe_category="PipeController")
-        assert _is_signature_of(stub) is False
-
-    def test_is_signature_false_ignores_pipe_category(self) -> None:
-        # Identity is class-based now: the base descriptor returns False regardless of `pipe_category` —
-        # even the legacy "PipeSignature" string no longer flips it. `PipeSignature` overrides to True
-        # (covered by the signature integration tests, which need a real `StuffSpec`/`Concept`).
-        stub = _StubPipe(pipe_category="PipeSignature")
-        assert _is_signature_of(stub) is False
+    # Identity is class-based now: the base descriptor returns False regardless of `pipe_category` —
+    # even the legacy "PipeSignature" string no longer flips it. `PipeSignature` overrides to True
+    # (covered by the signature integration tests, which need a real `StuffSpec`/`Concept`).
+    @pytest.mark.parametrize("pipe_category", ["PipeOperator", "PipeController", "PipeSignature"])
+    def test_is_signature_is_false_whatever_the_pipe_category(self, pipe_category: str) -> None:
+        assert _is_signature_of(_StubPipe(pipe_category=pipe_category)) is False
 
     def test_pipe_dependencies_default_returns_empty_set(self) -> None:
         stub = _StubPipe(pipe_category="PipeOperator")
