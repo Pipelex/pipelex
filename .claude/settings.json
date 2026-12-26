@@ -48,8 +48,6 @@
       "Bash(make check-rules)",
       "Bash(make generate-mthds-schema)",
       "Bash(make gms)",
-      "Bash(make generate-error-pages)",
-      "Bash(make gep)",
       "Bash(make generate-error-identity)",
       "Bash(make gei)"
     ]
