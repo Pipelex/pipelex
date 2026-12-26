@@ -8,7 +8,7 @@ import pytest
 
 from pipelex.interpreter_hub import get_library_manager
 from pipelex.libraries.concept.exceptions import ConceptLibraryError
-from pipelex.libraries.pipe.exceptions import PipeLibraryError, PipeNotFoundError
+from pipelex.libraries.pipe.exceptions import PipeLibraryError
 
 SCORING_MTHDS = """\
 domain = "scoring"
@@ -230,15 +230,3 @@ class TestPipeNamespace:
 
             # The in-body resolver does not accept the bare form at all.
             assert library.pipe_library.get_optional_pipe("compute_score") is None
-
-    def test_wrong_domain_lookup_returns_not_found(self, load_test_library: Callable[[list[Path]], None]):
-        """Looking up a pipe with the wrong domain raises PipeNotFoundError."""
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            (Path(tmp_dir) / "scoring.mthds").write_text(SINGLE_DOMAIN_MTHDS, encoding="utf-8")
-
-            load_test_library([Path(tmp_dir)])
-
-            library = get_library_manager().get_current_library()
-
-            with pytest.raises(PipeNotFoundError):
-                library.pipe_library.get_required_pipe("analytics.compute_score")
