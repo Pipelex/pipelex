@@ -18,7 +18,10 @@ from typing import Any
 import pytest
 from typing_extensions import override
 
-from pipelex.core.stuffs.stuff_viewer import render_stuff_content_viewer
+from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.core.stuffs.image_content import ImageContent
+from pipelex.core.stuffs.stuff_viewer import render_stuff_viewer
+from tests.unit.pipelex.core.stuffs.data import StuffViewerCases
 
 DOUBLE_QUOTE_IMAGE_URL = 'https://example.com/a"b.png'
 SINGLE_QUOTE_IMAGE_URL = "https://example.com/it's.png"
@@ -136,6 +139,15 @@ def _elements_of(node: dict[str, Any]) -> list[tuple[str, dict[str, str | None],
     return found
 
 
+async def _render_media_page(*, content_type: str, url: str) -> str:
+    """The viewer page of an image, or of a PDF document, at the url."""
+    if content_type.startswith("image/"):
+        stuff = StuffViewerCases.make_image_stuff().model_copy(update={"content": ImageContent(url=url, mime_type=content_type)})
+    else:
+        stuff = StuffViewerCases.make_pdf_stuff().model_copy(update={"content": DocumentContent(url=url, mime_type=content_type)})
+    return await render_stuff_viewer(stuff)
+
+
 def _node_or_skip() -> str:
     node = shutil.which("node")
     if node is None:
@@ -192,12 +204,7 @@ class TestStuffViewerMediaRendering:
         media_attrs: dict[str, str],
     ) -> None:
         """The url is the whole `src` of the one media element, and no attribute appears beside the expected ones."""
-        page = await render_stuff_content_viewer(
-            stuff_data={"url": url},
-            stuff_data_text=url,
-            stuff_data_html="",
-            content_type=content_type,
-        )
+        page = await _render_media_page(content_type=content_type, url=url)
 
         container = _run_page_script(
             page=page,
@@ -214,7 +221,7 @@ class TestStuffViewerMediaRendering:
 
     async def test_escape_html_escapes_both_quotes(self, tmp_path: Path) -> None:
         """`escapeHtml` escapes the five characters that matter in HTML text and in a quoted attribute."""
-        page = await render_stuff_content_viewer(stuff_data="text", stuff_data_text="text", stuff_data_html="")
+        page = await render_stuff_viewer(StuffViewerCases.make_text_stuff())
 
         escaped = _run_page_script(
             page=page,
@@ -226,12 +233,7 @@ class TestStuffViewerMediaRendering:
 
     async def test_media_src_is_never_written_into_markup(self) -> None:
         """The page sets a media url as a property, never by writing it into a `src` attribute of markup."""
-        page = await render_stuff_content_viewer(
-            stuff_data={"url": DOUBLE_QUOTE_IMAGE_URL},
-            stuff_data_text=DOUBLE_QUOTE_IMAGE_URL,
-            stuff_data_html="",
-            content_type="image/png",
-        )
+        page = await _render_media_page(content_type="image/png", url=DOUBLE_QUOTE_IMAGE_URL)
 
         script = _page_script(page)
         assert 'src="${' not in script

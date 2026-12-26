@@ -3,11 +3,10 @@ import time
 from pathlib import Path
 
 import pytest
-from pytest_mock import MockerFixture
 from rich.console import Group
 from rich.text import Text
 
-from pipelex.tools.misc.diff import diff_dirs, diff_files, has_diff_dirs, make_diff_dirs_pretty
+from pipelex.tools.misc.diff import has_diff_dirs, make_diff_dirs_pretty
 
 
 class TestDiff:
@@ -97,35 +96,6 @@ class TestDiff:
             assert isinstance(result, Text)
             assert "No differences found" in result.plain
 
-    def test_diff_files_basic(self):
-        """Test basic file diff functionality."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            file1 = Path(temp_dir) / "file1.txt"
-            file2 = Path(temp_dir) / "file2.txt"
-
-            file1.write_text("line1\nline2\nline3\n")
-            file2.write_text("line1\nmodified\nline3\n")
-
-            diff = diff_files(file1, file2)
-
-            assert "---" in diff
-            assert "+++" in diff
-            assert "-line2" in diff
-            assert "+modified" in diff
-
-    def test_diff_files_identical(self):
-        """Test diff of identical files."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            file1 = Path(temp_dir) / "file1.txt"
-            file2 = Path(temp_dir) / "file2.txt"
-
-            file1.write_text("same content\n")
-            file2.write_text("same content\n")
-
-            diff = diff_files(file1, file2)
-
-            assert diff == ""
-
     def test_make_diff_dirs_pretty_no_differences(self):
         """Test that identical directories return Text with no differences message."""
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -210,43 +180,6 @@ class TestDiff:
 
             assert isinstance(result, Group)
 
-    def test_diff_dirs_calls_pretty_print(self, mocker: MockerFixture):
-        """Test that diff_dirs calls PrettyPrinter.pretty_print."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            dir1 = Path(temp_dir) / "dir1"
-            dir2 = Path(temp_dir) / "dir2"
-            dir1.mkdir()
-            dir2.mkdir()
-
-            (dir1 / "file.txt").write_text("content")
-            (dir2 / "file.txt").write_text("content")
-
-            mock_pretty_print = mocker.patch("pipelex.tools.misc.diff.PrettyPrinter.pretty_print")
-
-            diff_dirs(dir1, dir2)
-
-            mock_pretty_print.assert_called_once()
-            call_kwargs = mock_pretty_print.call_args.kwargs
-            assert "content" in call_kwargs
-            assert "title" in call_kwargs
-            assert str(dir1) in call_kwargs["title"]
-            assert str(dir2) in call_kwargs["title"]
-
-    def test_diff_dirs_handles_string_paths(self, mocker: MockerFixture):
-        """Test that diff_dirs accepts string paths."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            dir1 = Path(temp_dir) / "dir1"
-            dir2 = Path(temp_dir) / "dir2"
-            dir1.mkdir()
-            dir2.mkdir()
-
-            mock_pretty_print = mocker.patch("pipelex.tools.misc.diff.PrettyPrinter.pretty_print")
-
-            # Pass as strings
-            diff_dirs(str(dir1), str(dir2))
-
-            mock_pretty_print.assert_called_once()
-
     def test_has_diff_dirs_accepts_string_paths(self):
         """Test that has_diff_dirs accepts string paths."""
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -262,21 +195,6 @@ class TestDiff:
             result = has_diff_dirs(dir1=str(dir1), dir2=str(dir2))
 
             assert result is False
-
-    def test_diff_files_accepts_string_paths(self):
-        """Test that diff_files accepts string paths."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            file1 = Path(temp_dir) / "file1.txt"
-            file2 = Path(temp_dir) / "file2.txt"
-
-            file1.write_text("content1\n")
-            file2.write_text("content2\n")
-
-            # Pass as strings
-            diff = diff_files(str(file1), str(file2))
-
-            assert "-content1" in diff
-            assert "+content2" in diff
 
     def test_make_diff_dirs_pretty_shows_update_direction(self):
         """Test that diff output shows which file is newer based on modification time."""

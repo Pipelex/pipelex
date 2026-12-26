@@ -42,42 +42,6 @@ class ClassRegistryUtils:
         get_class_registry().register_classes(classes=classes_to_register)
 
     @classmethod
-    def register_classes_in_folder(
-        cls,
-        folder_path: Path,
-        *,
-        base_class: type[Any] | None = None,
-        is_recursive: bool = True,
-        is_include_imported: bool = False,
-        force_exclude_dirs: list[Path] | None = None,
-    ) -> None:
-        """Registers all classes in Python files within folders that are subclasses of base_class.
-        If base_class is None, registers all classes.
-
-        Args:
-            folder_path: Path to folder containing Python files
-            base_class: Optional base class to filter registerable classes
-            is_recursive: Whether to search recursively in subdirectories
-            is_include_imported: Whether to include classes imported from other modules
-            force_exclude_dirs: List of absolute directory paths to exclude from scanning
-
-        """
-        python_files = find_files_in_dir(
-            dir_path=folder_path,
-            pattern="*.py",
-            is_recursive=is_recursive,
-            excluded_dirs=list(get_config().interpreter.scan.excluded_dirs)
-            + [str(force_exclude_dir) for force_exclude_dir in (force_exclude_dirs or [])],
-        )
-
-        for python_file in python_files:
-            cls.register_classes_in_file(
-                file_path=python_file,
-                base_class=base_class,
-                is_include_imported=is_include_imported,
-            )
-
-    @classmethod
     def import_modules_in_folder(
         cls,
         folder_path: Path,

@@ -35,18 +35,6 @@ class TestLibraryIsolation:
         library = LibraryFactory.make_empty()
         assert library.dependency_libraries == {}
 
-    def test_register_and_get_dependency_library(self):
-        """get_dependency_library() retrieves a registered child library."""
-        library = LibraryFactory.make_empty()
-        child = _make_child_library()
-        library.dependency_libraries["scoring_dep"] = child
-        assert library.get_dependency_library("scoring_dep") is child
-
-    def test_get_dependency_library_returns_none_for_missing(self):
-        """get_dependency_library() returns None for unknown alias."""
-        library = LibraryFactory.make_empty()
-        assert library.get_dependency_library("unknown") is None
-
     def test_concept_isolation_no_native_key_in_main(self):
         """Concepts in child library are NOT in main concept_library with native keys."""
         library = LibraryFactory.make_empty()

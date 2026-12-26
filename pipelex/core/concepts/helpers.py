@@ -1,53 +1,9 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
 from pipelex.core.concepts.exceptions import ConceptStringError
 from pipelex.core.concepts.validation import is_concept_ref_or_code_valid
 from pipelex.core.qualified_ref import QualifiedRef
-
-if TYPE_CHECKING:
-    from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
-
-
-def get_structure_class_name_from_blueprint(
-    blueprint_or_string_description: ConceptBlueprint | str,
-    *,
-    concept_ref_or_code: str,
-) -> str:
-    """Get the structure class name from a blueprint.
-
-    The logic is:
-    - If blueprint is a string (description only), class name is the concept_code
-    - If blueprint.structure is a string, class name is that string (structure class reference)
-    - If blueprint.structure is a dict or None, class name is the concept_code
-
-    Args:
-        blueprint_or_string_description: The concept blueprint or string description
-        concept_ref_or_code: The concept reference (domain.ConceptCode) or concept code (ConceptCode)
-
-    Returns:
-        The structure class name to use
-
-    Raises:
-        ConceptStringError: If concept_ref_or_code is not a valid concept reference or code
-    """
-    if not is_concept_ref_or_code_valid(concept_ref_or_code):
-        msg = f"Invalid concept_ref_or_code: '{concept_ref_or_code}'"
-        raise ConceptStringError(msg)
-
-    # Extract concept_code from concept_ref_or_code
-    ref = QualifiedRef.parse_stripping_cross_package(concept_ref_or_code)
-    concept_code = ref.local_code
-
-    if isinstance(blueprint_or_string_description, str):
-        return concept_code
-
-    if isinstance(blueprint_or_string_description.structure, str):
-        return blueprint_or_string_description.structure
-
-    return concept_code
 
 
 def strip_markers_from_concept_ref_or_code(concept_ref_or_code: str) -> str:

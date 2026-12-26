@@ -129,18 +129,11 @@ class TestTemplateLoader:
         assert TemplateRegistry.is_registered("test/template.html.jinja2")
 
     def test_load_is_idempotent(self) -> None:
-        """Test that calling load() multiple times is safe."""
+        """Test that a set already loaded is not read again: a second load() leaves the registry as it is."""
         TemplateLoader.load("test_set")
-        initial_content = TemplateRegistry.get("test/template.html.jinja2")
+        TemplateRegistry.register(key="test/template.html.jinja2", template_source="registered since")
         TemplateLoader.load("test_set")
-        assert TemplateRegistry.get("test/template.html.jinja2") == initial_content
-
-    def test_reload(self) -> None:
-        """Test that reload() forces a fresh load."""
-        TemplateLoader.load("test_set")
-        initial_content = TemplateRegistry.get("test/template.html.jinja2")
-        TemplateLoader.reload("test_set")
-        assert TemplateRegistry.get("test/template.html.jinja2") == initial_content
+        assert TemplateRegistry.get("test/template.html.jinja2") == "registered since"
 
     def test_load_all(self) -> None:
         """Test that load_all() loads all registered template sets."""
@@ -151,9 +144,3 @@ class TestTemplateLoader:
         """Test that loading unknown template set raises ValueError."""
         with pytest.raises(ValueError, match="Unknown template set 'nonexistent'"):
             TemplateLoader.load("nonexistent")
-
-    def test_is_loaded(self) -> None:
-        """Test that is_loaded() tracks loaded state."""
-        assert not TemplateLoader.is_loaded("test_set")
-        TemplateLoader.load("test_set")
-        assert TemplateLoader.is_loaded("test_set")

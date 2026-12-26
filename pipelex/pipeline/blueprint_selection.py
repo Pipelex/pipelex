@@ -32,7 +32,7 @@ def select_primary_blueprint(blueprints: Sequence[PipelexBundleBlueprint]) -> Pr
 
     The single selection rule shared by every surface that needs a batch's main pipe (the
     canonical report's ``bundle_blueprint``, the graph arm's target for contents, the Temporal
-    activity, library acquisition, dry-run and inputs derivation) — one rule, one
+    activity, library acquisition, dry-run) — one rule, one
     implementation. ``main_pipe_ref`` is the domain-qualified ref of the primary blueprint's
     ``main_pipe``, or ``None`` when no blueprint in the batch declares one.
 

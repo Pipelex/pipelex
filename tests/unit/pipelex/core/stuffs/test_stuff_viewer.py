@@ -4,7 +4,6 @@ import pytest
 
 from pipelex.core.stuffs.stuff_viewer import (
     _get_html_tab_label,  # pyright: ignore[reportPrivateUsage]
-    render_stuff_content_viewer,
     render_stuff_viewer,
 )
 from tests.unit.pipelex.core.stuffs.data import StuffViewerCases
@@ -26,105 +25,6 @@ class TestGetHtmlTabLabel:
 
 @pytest.mark.usefixtures("stuff_templates")
 @pytest.mark.asyncio(loop_scope="class")
-class TestRenderStuffContentViewer:
-    """Tests for render_stuff_content_viewer function."""
-
-    async def test_renders_basic_content(self) -> None:
-        """Test rendering with all parameters provided."""
-        html = await render_stuff_content_viewer(
-            stuff_data={"key": "value"},
-            stuff_data_text="key: value",
-            stuff_data_html="<p>value</p>",
-            content_type="text/html",
-            title="Test Title",
-            subtitle="Test Subtitle",
-        )
-
-        assert "<!DOCTYPE html>" in html
-        assert "Test Title" in html
-        assert "Test Subtitle" in html
-
-    async def test_uses_default_title(self) -> None:
-        """Test that default title is used when not provided."""
-        html = await render_stuff_content_viewer(
-            stuff_data="test",
-            stuff_data_text="test",
-            stuff_data_html="<p>test</p>",
-        )
-
-        assert "Stuff Content" in html
-
-    async def test_renders_with_none_subtitle(self) -> None:
-        """Test rendering when subtitle is None."""
-        html = await render_stuff_content_viewer(
-            stuff_data="test",
-            stuff_data_text="test",
-            stuff_data_html="<p>test</p>",
-            subtitle=None,
-        )
-
-        assert "<!DOCTYPE html>" in html
-
-    async def test_custom_title_and_subtitle(self) -> None:
-        """Test rendering with custom title and subtitle."""
-        html = await render_stuff_content_viewer(
-            stuff_data="test",
-            stuff_data_text="test",
-            stuff_data_html="<p>test</p>",
-            title="Custom Title",
-            subtitle="Custom Subtitle",
-        )
-
-        assert "Custom Title" in html
-        assert "Custom Subtitle" in html
-
-    @pytest.mark.parametrize(
-        ("content_type", "stuff_data_html", "expected_label"),
-        [
-            pytest.param("application/pdf", "<p>test</p>", ">PDF<", id="pdf"),
-            pytest.param("image/png", "<img src='test.png'>", ">Image<", id="image"),
-            pytest.param(None, "<p>test</p>", ">HTML<", id="none-is-html"),
-        ],
-    )
-    async def test_tab_label_for_content_type(self, content_type: str | None, stuff_data_html: str, expected_label: str) -> None:
-        """The content type chooses the tab label: PDF, Image, or HTML when there is none."""
-        html = await render_stuff_content_viewer(
-            stuff_data="test",
-            stuff_data_text="test",
-            stuff_data_html=stuff_data_html,
-            content_type=content_type,
-        )
-
-        assert expected_label in html
-
-    async def test_embeds_json_escaped_data(self) -> None:
-        """Test that special characters in data are properly JSON-escaped."""
-        html = await render_stuff_content_viewer(
-            stuff_data='Text with "quotes" and <tags>',
-            stuff_data_text='Text with "quotes" and <tags>',
-            stuff_data_html="<p>test</p>",
-        )
-
-        # The data should be JSON-encoded, escaping quotes and special chars
-        assert '\\"quotes\\"' in html or "quotes" in html
-
-    async def test_html_structure_is_valid(self) -> None:
-        """Test that generated HTML has valid structure."""
-        html = await render_stuff_content_viewer(
-            stuff_data="test",
-            stuff_data_text="test",
-            stuff_data_html="<p>test</p>",
-        )
-
-        assert html.startswith("<!DOCTYPE html>")
-        assert "<html" in html
-        assert "<head>" in html
-        assert "<body>" in html
-        assert "</html>" in html
-
-
-@pytest.mark.usefixtures("stuff_templates")
-@pytest.mark.asyncio(loop_scope="class")
 class TestRenderStuffViewer:
     """Tests for render_stuff_viewer function."""
 
@@ -136,6 +36,7 @@ class TestRenderStuffViewer:
 
         assert "<!DOCTYPE html>" in html
         assert "Hello, World!" in html
+        assert ">HTML<" in html
 
     async def test_renders_html_content(self) -> None:
         """Test rendering HtmlContent."""
