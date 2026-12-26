@@ -3,6 +3,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+from kajson.class_registry import ClassRegistry
 from pydantic import BaseModel
 from pytest_mock import MockerFixture
 
@@ -43,6 +45,26 @@ class TestClassRegistryUtilsUnit:
 
         # Verify classes were registered with the global registry
         mock_registry.register_classes.assert_called_once_with(classes=[str, int])
+
+    @pytest.mark.parametrize(
+        ("base_class", "expected_names"),
+        [(BaseModel, {"ScannedModel"}), (None, {"ScannedModel", "ScannedPlain"})],
+    )
+    def test_the_classes_of_a_real_file_are_registered(
+        self, mocker: MockerFixture, tmp_path: Path, base_class: type[BaseModel] | None, expected_names: set[str]
+    ):
+        """The classes a file defines reach the registry, narrowed to the base class when one is given."""
+        file_path = tmp_path / "scanned_module.py"
+        file_path.write_text(
+            "from pydantic import BaseModel\n\n\nclass ScannedModel(BaseModel):\n    pass\n\n\nclass ScannedPlain:\n    pass\n",
+            encoding="utf-8",
+        )
+        registry = ClassRegistry()
+        mocker.patch("pipelex.system.registries.class_registry_utils.get_class_registry", return_value=registry)
+
+        ClassRegistryUtils.register_classes_in_file(file_path=file_path, base_class=base_class, is_include_imported=False)
+
+        assert set(registry.get_classes_dict()) == expected_names
 
 
 class _ScanBase(BaseModel):

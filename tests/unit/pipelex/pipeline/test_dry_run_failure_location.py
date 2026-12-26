@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from mthds.protocol.problem.registry import CoreCode
 from polyfactory.exceptions import FactoryException
@@ -229,3 +231,25 @@ class TestDryRunFailureLocation:
 
         (located_failure,) = exc_info.value.failures
         assert (located_failure.pipe_code, located_failure.domain_code) == ("run_workshop", "board")
+
+    @pytest.mark.builds_problems_without_required_params(
+        reason="raises a failure of a test class with a message alone, to check the source it is given"
+    )
+    @pytest.mark.asyncio
+    async def test_a_source_the_library_manager_gives_as_a_path_is_kept_as_text(self, mocker: MockerFixture) -> None:
+        """Injected managers written against the previous protocol may still return ``Path``."""
+        mocker.patch("pipelex.pipeline.bundle_validator.get_telemetry_manager")
+        mocker.patch("pipelex.pipeline.bundle_validator.get_config").return_value.inference.dry_run.allowed_to_fail_pipes = ["board.analyze_topic"]
+        self._patch_prepare_pipe_job(mocker)
+        mocker.patch("pipelex.pipeline.bundle_validator.get_library_manager").return_value.get_pipe_source.return_value = Path("board.mthds")
+        pipe_run = mocker.MagicMock()
+        pipe_run.run = mocker.AsyncMock(side_effect=_MethodFaultError("the combine failed"))
+        mocker.patch("pipelex.pipeline.bundle_validator.PipeRun", return_value=pipe_run)
+        pipe = self._make_pipe(mocker, pipe_ref="board.analyze_topic")
+        pipe.is_signature = False
+
+        results = await BundleValidator().validate_pipes([pipe], library_id="lib-1")
+
+        failure = results["board.analyze_topic"].failure
+        assert failure is not None
+        assert failure.source == "board.mthds"

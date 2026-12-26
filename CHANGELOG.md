@@ -12,7 +12,6 @@
 
 - **Python functions nothing called (Breaking)**: no command, endpoint or part of the runtime reached them, and none was documented. They are `diff_files` and `diff_dirs` (`pipelex.tools.misc.diff`), `insert_before` (`pipelex.tools.misc.dict_utils`), `can_inject_text` and `normalize_to_ascii` (`pipelex.tools.misc.string_utils`), `select_minimum_version`, `select_minimum_version_for_multiple_constraints` and `parse_version_tag` (`pipelex.tools.misc.semver`), `clear_template_cache`, `TemplateLoader.reload` and `TemplateLoader.is_loaded` (`pipelex.tools.jinja2.jinja2_template_loader`), `get_structure_class_name_from_blueprint` (`pipelex.core.concepts.helpers`), `render_stuff_content_viewer` (`pipelex.core.stuffs.stuff_viewer`), `Library.get_dependency_library` and `ClassRegistryUtils.register_classes_in_folder`. Code of yours that imports one carries its own copy.
 - **The `mthds_contents` argument of `build_inputs_for_pipe` (Breaking)**: the function in `pipelex.pipeline.inputs_template` takes a bundle by its `bundle_path`, as `pipelex-agent inputs` gives it.
-- **A library manager returning a `Path` from `get_pipe_source` (Breaking)**: a manager of your own passed to `Pipelex` returns the source as a `str` or `None`, as `LibraryManagerAbstract` declares. A `Path` is no longer converted to text when a validation error names the file of a pipe.
 
 ## [v0.147.0] - 2026-12-25
 
