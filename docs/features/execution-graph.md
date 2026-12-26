@@ -9,7 +9,7 @@ Full transparency into pipeline execution with interactive visualizations.
 
 ## Overview
 
-Every pipeline execution can be visualized as an interactive graph, giving developers full transparency into what happened, in what order, and with what data at each step. By default, `pipelex run` writes the graph outputs (graph spec JSON, Mermaid chart, interactive HTML) to the run's output directory. Pass `--no-graph` to skip them for one run, or set `is_generate_graph = false` under `[interpreter.pipeline_execution]` to turn them off by default. To render a saved graph spec and open it in your browser, use `pipelex graph render <graph.json> --open`.
+Every pipeline execution can be visualized as an interactive graph, giving developers full transparency into what happened, in what order, and with what data at each step. By default, a `pipelex run` on your own machine writes the graph outputs (graph spec JSON, Mermaid chart, interactive HTML) to the run's output directory. Pass `--no-graph` to skip them for one run, or set `is_generate_graph = false` under `[interpreter.pipeline_execution]` to turn them off by default. A [run on the hosted API](../tools/cli/run.md#running-on-the-hosted-api) saves the graph spec alone, with the files describing its data, when the API returns one, and draws no chart or page; `--no-graph` skips it there too. To render a saved graph spec and open it in your browser, use `pipelex graph render <graph.json> --open`.
 
 ## Interactive HTML Visualization
 
@@ -34,7 +34,7 @@ Click a data node in the Mermaid viewer, `mermaidflow.html`, to view the actual 
 
 ## CLI Flags
 
-Each flag overrides the configuration for one run:
+Each flag overrides the configuration for one run. The two data flags apply to runs on your own machine only, and a hosted run refuses them:
 
 - `--graph` / `--no-graph` — Write the execution graph after running a pipeline, or skip it
 - `--graph-full-data` / `--graph-no-data` — Include full data payloads in the graph, or generate a structural graph without data

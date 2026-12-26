@@ -13,7 +13,7 @@ Pipelex automatically tracks token usage and calculates costs for every LLM call
 
 ## Console Reporting
 
-When a `pipelex run` finishes, the console prints one table of the run's token usage and estimated cost, with a row per model and a total. Nothing about cost is printed while the run is in progress, and a dry run, which spends nothing, prints no table. Pass `--no-costs` to turn cost reporting off for a run.
+When a `pipelex run` on your own machine finishes, the console prints one table of the run's token usage and estimated cost, with a row per model and a total. Nothing about cost is printed while the run is in progress, and an ordinary dry run, which spends nothing, prints no table. Pass `--no-costs` to turn cost reporting off for a run. A [run on the hosted API](../tools/cli/run.md#running-on-the-hosted-api) prints no cost table, and refuses `--costs` and `--no-costs`.
 
 ## CSV Export
 
