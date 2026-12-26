@@ -9,12 +9,14 @@ import typer
 
 from pipelex.cli.error_handlers import (
     ErrorContext,
+    handle_model_availability_error,
     handle_model_choice_error,
     handle_validate_bundle_error,
 )
 from pipelex.cogt.model_backends.model_type import ModelType
-from pipelex.core.pipes.exceptions import PipeOperatorModelChoiceError
+from pipelex.core.pipes.exceptions import PipeOperatorModelAvailabilityError, PipeOperatorModelChoiceError
 from pipelex.pipeline.exceptions import ValidateBundleError
+from pipelex.system.pipe_run_mode import PipeRunMode
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -39,6 +41,29 @@ class TestErrorHandlers:
 
         with pytest.raises(typer.Exit) as exc_info:
             handle_model_choice_error(exc, context=ErrorContext.PIPE_RUN)
+
+        assert exc_info.value.exit_code == 1
+        spy.assert_called_once()
+
+    @pytest.mark.builds_problems_without_required_params(
+        reason="builds a model availability failure in the test with no cause, whose code and parameters the failed lookup gives"
+    )
+    def test_handle_model_availability_error_exits_and_reads_the_advice(self, mocker: MockerFixture) -> None:
+        """handle_model_availability_error should read the advice for its tip and exit with code 1."""
+        mocker.patch("pipelex.cli.error_handlers.get_error_console")
+        exc = PipeOperatorModelAvailabilityError(
+            message="model not available",
+            run_mode=PipeRunMode.LIVE,
+            pipe_type="llm_text",
+            pipe_code="my_pipe",
+            pipe_stack=["my_pipe"],
+            model_handle="gpt-4o",
+            fallback_list=["gpt-4o-mini"],
+        )
+        spy = mocker.spy(exc, "advised_action")
+
+        with pytest.raises(typer.Exit) as exc_info:
+            handle_model_availability_error(exc, context=ErrorContext.PIPE_RUN)
 
         assert exc_info.value.exit_code == 1
         spy.assert_called_once()

@@ -165,6 +165,20 @@ class TestReadScopeRoutes:
         pipeline_manager.assert_not_called()
         acquire_library.assert_not_called()
 
+    async def test_the_read_scope_rides_the_run_metadata(self) -> None:
+        execution_config = get_config().interpreter.pipeline_execution.with_execution_overrides(generate_graph=False)
+
+        pipe_job, _, _ = await pipeline_run_setup(
+            storage_scope=STORAGE_SCOPE,
+            read_scope=READ_SCOPE,
+            user_id="test-user",
+            execution_config=execution_config,
+            mthds_contents=[_DESCRIBE_IMAGE_MTHDS],
+            pipe_code="describe_image",
+        )
+
+        assert pipe_job.job_metadata.run_metadata.read_scope == READ_SCOPE
+
     async def test_an_unsafe_read_scope_registers_no_run(self, mocker: MockerFixture) -> None:
         execution_config = get_config().interpreter.pipeline_execution.with_execution_overrides(generate_graph=False)
         pipeline_manager = mocker.spy(pipeline_run_setup_module, "get_pipeline_manager")

@@ -68,3 +68,4 @@ class TestProblemDocument:
         assert "WWW-Authenticate" not in bare.headers
         assert challenged.headers["WWW-Authenticate"] == "Bearer"
         assert _body_of(challenged.body)["code"] == "auth.missing_credential"
+        assert "Retry-After" not in challenged.headers

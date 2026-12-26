@@ -60,6 +60,18 @@ class TestYesNoContentRenders:
         content = YesNoContent(yes_no=YesNoContentCases.SAMPLE_FALSE)
         assert content.rendered_json() == YesNoContentCases.EXPECTED_RENDERED_JSON_FALSE
 
+    @pytest.mark.parametrize(
+        ("yes_no", "expected"),
+        [
+            (YesNoContentCases.SAMPLE_TRUE, YesNoContentCases.EXPECTED_RENDERED_PLAIN_TRUE),
+            (YesNoContentCases.SAMPLE_FALSE, YesNoContentCases.EXPECTED_RENDERED_PLAIN_FALSE),
+        ],
+        ids=["yes", "no"],
+    )
+    def test_rendered_for_prompt_with_no_probability(self, yes_no: bool, expected: str):
+        content = YesNoContent(yes_no=yes_no)
+        assert content.rendered_for_prompt() == expected
+
     def test_short_desc_true(self):
         content = YesNoContent(yes_no=YesNoContentCases.SAMPLE_TRUE)
         assert content.short_desc == YesNoContentCases.EXPECTED_SHORT_DESC_TRUE
@@ -72,6 +84,12 @@ class TestYesNoContentRenders:
         """The field description is the contract handed to the LLM in the generation schema."""
         schema = YesNoContent.model_json_schema()
         assert schema["properties"]["yes_no"]["description"] == YesNoContentCases.EXPECTED_FIELD_DESCRIPTION
+
+    @pytest.mark.asyncio
+    async def test_rendered_plain_async_true(self):
+        content = YesNoContent(yes_no=YesNoContentCases.SAMPLE_TRUE)
+        result = await content.rendered_plain_async()
+        assert result == YesNoContentCases.EXPECTED_RENDERED_PLAIN_TRUE
 
     @pytest.mark.asyncio
     async def test_rendered_json_async_false(self):

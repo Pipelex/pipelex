@@ -108,15 +108,12 @@ class TestStructuredContentRenders:
         result = company.rendered_html()
         assert result == StructuredContentCases.EXPECTED_COMPANY_ONE_EMPLOYEE_HTML
 
-    def test_rendered_html_calls_count_for_company_with_two_employees(self, mocker: MockerFixture):
-        """Verify rendered_html is called for each item in a list of StructuredContent.
+    @pytest.mark.parametrize(("nb_employees", "expected_nb_calls"), [(1, 3), (2, 5)])
+    def test_rendered_html_calls_count_for_company_with_employees(self, mocker: MockerFixture, nb_employees: int, expected_nb_calls: int):
+        """Verify rendered_html is called once for each item in a list of StructuredContent.
 
-        CompanyContent has 2 PersonContent in employees list, each PersonContent has 1 AddressContent.
-        rendered_html should be called:
-        - 1 time for CompanyContent
-        - 2 times for PersonContent (2 employees in list)
-        - 2 times for AddressContent (1 nested in each PersonContent)
-        Total: 5 calls
+        It should be called once for the CompanyContent, once for each PersonContent of its employees list and once for
+        the AddressContent nested in each of them.
         """
         address1 = AddressContent(street="123 Main St", city="Springfield")
         person1 = PersonContent(name="John Doe", age=30, address=address1)
@@ -126,7 +123,7 @@ class TestStructuredContentRenders:
 
         company = CompanyContent(
             company_name="Acme Corp",
-            employees=[person1, person2],
+            employees=[person1, person2][:nb_employees],
         )
 
         call_count = 0
@@ -141,4 +138,4 @@ class TestStructuredContentRenders:
 
         company.rendered_html()
 
-        assert call_count == 5
+        assert call_count == expected_nb_calls

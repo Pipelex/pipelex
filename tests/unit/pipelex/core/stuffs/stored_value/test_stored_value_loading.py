@@ -152,28 +152,30 @@ class TestStoredValueLoading:
         load_spy.assert_not_called()
         assert content.require_text() == "short"
 
-    async def test_a_stored_text_that_is_not_utf8_is_the_caller_s_unreadable_input(self):
+    @pytest.mark.parametrize("input_name", ["pages", None], ids=["an input", "a value of no input"])
+    async def test_a_stored_text_that_is_not_utf8_is_the_caller_s_unreadable_input(self, input_name: str | None):
         """Bytes that are not a text are a URL pointed at the wrong file: `input.file_unreadable`, naming the input."""
         storage = InMemoryStorageProvider()
         storage.root[TEXT_KEY] = b"\xff\xfe\xfa not utf-8"
         content = TextContent.model_validate(StoredValueCases.TEXT_REFERENCE)
 
         with pytest.raises(UriTextNotUtf8Error) as exc_info:
-            await load_stored_value(content, read_scope=READ_SCOPE, position="a value", storage_provider=storage, input_name="pages")
+            await load_stored_value(content, read_scope=READ_SCOPE, position="a value", storage_provider=storage, input_name=input_name)
 
         assert exc_info.value.error_code == CoreCode.INPUT_FILE_UNREADABLE
-        assert exc_info.value.problem_params() == {"input": "pages", "file_type": "text", "reason": "not_utf8"}
+        assert exc_info.value.problem_params() == {"input": input_name, "file_type": "text", "reason": "not_utf8"}
 
-    async def test_a_stored_json_that_is_not_an_object_is_the_caller_s_unreadable_input(self):
+    @pytest.mark.parametrize("input_name", ["report", None], ids=["an input", "a value of no input"])
+    async def test_a_stored_json_that_is_not_an_object_is_the_caller_s_unreadable_input(self, input_name: str | None):
         storage = InMemoryStorageProvider()
         storage.root[JSON_KEY] = b"[1, 2, 3]"
         content = JSONContent.model_validate(StoredValueCases.JSON_REFERENCE)
 
         with pytest.raises(StoredValueUnreadableError) as exc_info:
-            await load_stored_value(content, read_scope=READ_SCOPE, position="a value", storage_provider=storage, input_name="report")
+            await load_stored_value(content, read_scope=READ_SCOPE, position="a value", storage_provider=storage, input_name=input_name)
 
         assert exc_info.value.error_code == CoreCode.INPUT_FILE_UNREADABLE
-        assert exc_info.value.problem_params() == {"input": "report", "file_type": "json", "reason": "not_a_json_object"}
+        assert exc_info.value.problem_params() == {"input": input_name, "file_type": "json", "reason": "not_a_json_object"}
 
     async def test_a_stored_text_past_the_fetch_cap_is_refused_before_it_is_read(self, mocker: MockerFixture):
         """A stored object is sized first, and one past `[runtime.network] max_fetch_bytes` is `input.too_large`, unread."""
