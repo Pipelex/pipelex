@@ -646,10 +646,11 @@ class MaxTokensCeiling(NamedTuple):
 class LLMCompletionTruncatedError(LLMCompletionError):
     """A completion stopped before the model finished it: it hit its output limit, or its context window.
 
-    A worker raises it when its provider's stop signal says the text was cut (see
-    `pipelex.cogt.llm.completion_stop`), instead of handing back the partial or empty text as a result, and when
-    instructor reports a structured output cut at its output limit with its `IncompleteOutputException`; its
-    `output_kind` says which of the two was cut. It is not retryable: the same request stops at the same limit.
+    A worker raises it when its provider's stop signal says the text or the structured output was cut (see
+    `pipelex.cogt.llm.completion_stop`), instead of handing back a partial or empty result, or re-asking for a
+    structured output. It reads that signal from the answer itself, or from the `IncompleteOutputException`
+    instructor raises for some structured outputs cut at their output limit; its `output_kind` says which of the two
+    was cut. It is not retryable: the same request stops at the same limit.
     Its code follows the limit hit: ``model.output_truncated`` at the output limit, the method's token cap, and
     ``model.context_exceeded`` at the context window, which the inputs filled. Which remedy applies depends on the
     limit hit, carried as `truncation_limit`: at the output limit, a higher `max_tokens` on the pipe or a shorter
@@ -771,10 +772,10 @@ class LLMCompletionTruncatedError(LLMCompletionError):
 class LLMCompletionRefusedError(LLMCompletionError):
     """A completion the model declined to write, or that a provider's safety filter stopped.
 
-    A worker raises it when its provider's stop signal says the model refused or a filter cut the output (see
-    `pipelex.cogt.llm.completion_stop`), instead of handing back the partial or empty text as a result, or re-asking
-    for a structured output; its `output_kind` says which of the two was refused. It
-    is ``model.content_refused``, and not retryable: what a model declines or a filter blocks is
+    A worker raises it when its provider's stop signal, or the refusal an OpenAI answer states apart from it, says the
+    model refused or a filter cut the output (see `pipelex.cogt.llm.completion_stop`), instead of handing back a
+    partial or empty result, or re-asking for a structured output; its `output_kind` says whether a text or a
+    structured output was refused. It is ``model.content_refused``, and not retryable: what a model declines or a filter blocks is
     the prompt and the input it was given, so the remedy is to revise them. The message names only the pipe,
     the model's deck handle and the provider's stop value, never the partial text or the provider's body, so
     it is kept verbatim for the caller.
