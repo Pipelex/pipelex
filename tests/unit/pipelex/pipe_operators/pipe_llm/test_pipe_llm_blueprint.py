@@ -18,6 +18,16 @@ class TestPipeLLMBlueprint:
         assert blueprint.nb_inputs == 2
         assert set(blueprint.input_names) == {"input_one", "input_two"}
 
+    def test_validate_inputs_correct_with_input_named_like_a_jinja_global(self):
+        """An input named like a Jinja global shadows it, so reading the name reads the input."""
+        blueprint = PipeLLMBlueprint(
+            description="lorem ipsum",
+            inputs={"range": "native.Text"},
+            output="native.Text",
+            prompt="Summarize the price range: $range",
+        )
+        assert blueprint.input_names == ["range"]
+
     def test_validate_inputs_correct_with_system_prompt_variables(self):
         """Test that system_prompt variables matching inputs are valid."""
         blueprint = PipeLLMBlueprint(
@@ -287,19 +297,25 @@ class TestPipeLLMBlueprint:
     # silently when they don't collide with a declared input.
     # =========================================================================
 
-    def test_inline_css_at_rule_passes_when_keyword_not_declared(self):
-        """`<style>@media (...) { ... }</style>` inside a PipeCompose-like prompt loads
-        cleanly when `media` is not a declared input. The page input still needs
-        a Jinja2 reference for the validator to count it as used, so the prompt also
-        renders `$page` inline.
+    @pytest.mark.parametrize(
+        ("input_name", "prompt"),
+        [
+            pytest.param("page", "<style>@media (max-width: 820px) { color: red; }</style>\nFor $page", id="css_at_rule"),
+            pytest.param("code", "Review this code with @deprecated def foo(): pass\nCode: $code", id="python_decorator"),
+        ],
+    )
+    def test_inline_at_passes_when_its_name_is_not_declared(self, input_name: str, prompt: str):
+        """An inline `@media` or `@deprecated` in a prompt loads cleanly when its name is not a
+        declared input. The declared input still needs a Jinja2 reference for the validator to
+        count it as used, so the prompt also renders it inline.
         """
         blueprint = PipeLLMBlueprint(
             description="lorem ipsum",
-            inputs={"page": "native.Text"},
+            inputs={input_name: "native.Text"},
             output="native.Text",
-            prompt="<style>@media (max-width: 820px) { color: red; }</style>\nFor $page",
+            prompt=prompt,
         )
-        assert blueprint.input_names == ["page"]
+        assert blueprint.input_names == [input_name]
 
     def test_inline_at_raises_when_input_collides_with_at_rule_keyword(self):
         """When a declared input happens to share a name with a CSS at-rule keyword

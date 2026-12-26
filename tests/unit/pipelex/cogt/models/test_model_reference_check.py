@@ -306,6 +306,13 @@ class TestModelReferenceCheck:
         assert verdict.category == ModelCheckCategory.LLM
         assert verdict.matches == [expected_match]
 
+    def test_a_reference_written_with_its_namespace_is_echoed_trimmed(self) -> None:
+        verdict = _check("  alias:best-gpt  ", category=ModelCheckCategory.LLM)
+
+        assert verdict.reference == "alias:best-gpt"
+        assert verdict.kind == ModelReferenceKind.ALIAS
+        assert verdict.name == "best-gpt"
+
     def test_with_model_fallback_off_a_waterfall_resolves_to_its_first_step_alone(self) -> None:
         verdict = _check("~small-llm", category=ModelCheckCategory.LLM, is_model_fallback_enabled=False)
 

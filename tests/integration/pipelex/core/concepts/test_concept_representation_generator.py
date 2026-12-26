@@ -5,6 +5,7 @@ from pydantic import Field
 from pipelex.core.concepts.concept_representation_generator import (
     ConceptRepresentationFormat,
     ConceptRepresentationGenerator,
+    generate_json_representation,
     generate_python_representation,
 )
 from pipelex.core.stuffs.structured_content import StructuredContent
@@ -162,6 +163,12 @@ class TestImportsTrackingIntegration:
 
 class TestConvenienceFunctionsIntegration:
     """Integration tests for convenience functions with complex structures."""
+
+    def test_generate_json_representation_complex(self) -> None:
+        """The items of a nested list are expanded in the JSON example, not named by their class."""
+        result = generate_json_representation("test.Message", structure_class=Message)
+        assert result["concept"] == "test.Message"
+        assert result["content"]["attachments"] == [{"name": "name_value", "url": "https://mock.invalid/url"}]
 
     def test_generate_python_representation_complex(self) -> None:
         """Test generate_python_representation with complex structure."""

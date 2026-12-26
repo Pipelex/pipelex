@@ -105,12 +105,13 @@ class TestErrorHandlersExtended:
             fields=[],
             error_message=None,
             problem=None,
-            tip="a tip",
+            tip="a tip\nand its second line",
             links=[],
         )
         output = console.export_text()
         assert "Error:" not in output
         assert "💡 Tip: a tip" in output
+        assert "and its second line" in output
 
     def _make_deck_preset_error(self, enabled_backends: set[str] | None) -> ModelDeckPresetValidationError:
         return ModelDeckPresetValidationError(
