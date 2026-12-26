@@ -63,40 +63,30 @@ class TestWithImagesFilterValidation:
         with pytest.raises(Jinja2ContextError, match="Expected ImageRegistry"):
             with_images(context, value=[])
 
-    def test_with_images_raises_on_string_input(self, mocker: MockerFixture) -> None:
-        """Test with_images raises error when receiving a plain string.
-
-        This catches the common mistake of chaining filters in wrong order,
-        e.g., {{ pages | tag | with_images }} where tag converts to string first.
-        """
+    @pytest.mark.parametrize(
+        "value",
+        [
+            # The common mistake of chaining filters in the wrong order, {{ pages | tag | with_images }}, where tag converts to a string first.
+            pytest.param("This is a plain string", id="string"),
+            pytest.param(42, id="number"),
+            pytest.param({"key": "value"}, id="dict"),
+        ],
+    )
+    def test_with_images_raises_on_a_value_that_cannot_render_images(self, mocker: MockerFixture, value: Any) -> None:
+        """Test with_images raises error when receiving a value with no way to render its images."""
         registry = ImageRegistry()
         context = self._make_context(mocker, registry=registry)
 
         with pytest.raises(Jinja2ContextError, match="does not implement the ImageRenderable protocol"):
-            with_images(context, value="This is a plain string")
+            with_images(context, value=value)
 
-    def test_with_images_raises_on_number_input(self, mocker: MockerFixture) -> None:
-        """Test with_images raises error when receiving a number."""
+    @pytest.mark.parametrize("value", [pytest.param([], id="empty_list"), pytest.param((), id="empty_tuple")])
+    def test_with_images_accepts_an_empty_sequence(self, mocker: MockerFixture, value: list[Any] | tuple[Any, ...]) -> None:
+        """Test with_images renders an empty list or tuple as an empty string."""
         registry = ImageRegistry()
         context = self._make_context(mocker, registry=registry)
 
-        with pytest.raises(Jinja2ContextError, match="does not implement the ImageRenderable protocol"):
-            with_images(context, value=42)
-
-    def test_with_images_raises_on_dict_input(self, mocker: MockerFixture) -> None:
-        """Test with_images raises error when receiving a plain dict."""
-        registry = ImageRegistry()
-        context = self._make_context(mocker, registry=registry)
-
-        with pytest.raises(Jinja2ContextError, match="does not implement the ImageRenderable protocol"):
-            with_images(context, value={"key": "value"})
-
-    def test_with_images_accepts_empty_list(self, mocker: MockerFixture) -> None:
-        """Test with_images handles empty list gracefully."""
-        registry = ImageRegistry()
-        context = self._make_context(mocker, registry=registry)
-
-        result = with_images(context, value=[])
+        result = with_images(context, value=value)
 
         assert result == ""
         assert len(registry.images) == 0
@@ -104,24 +94,6 @@ class TestWithImagesFilterValidation:
 
 class TestRenderSequenceWithImages:
     """Tests for _render_sequence_with_images helper function."""
-
-    def test_empty_list_returns_empty_string(self) -> None:
-        """Test empty list returns empty string."""
-        registry = ImageRegistry()
-
-        result = _render_sequence_with_images([], registry=registry, text_format=TextFormat.PLAIN)
-
-        assert result == ""
-        assert len(registry.images) == 0
-
-    def test_empty_tuple_returns_empty_string(self) -> None:
-        """Test empty tuple returns empty string."""
-        registry = ImageRegistry()
-
-        result = _render_sequence_with_images((), registry=registry, text_format=TextFormat.PLAIN)
-
-        assert result == ""
-        assert len(registry.images) == 0
 
     def test_non_image_renderable_items_converted_to_string(self) -> None:
         """Test that non-ImageRenderable items are converted to string."""

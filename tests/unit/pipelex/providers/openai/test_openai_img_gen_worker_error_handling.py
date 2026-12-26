@@ -245,6 +245,7 @@ class TestOpenAIImgGenWorkerErrorHandling:
         assert exc_info.value.user_action.kind is UserActionKind.CHECK_CREDENTIALS
         assert exc_info.value.provider_metadata is not None
         assert exc_info.value.provider_metadata.status_code == 401
+        assert exc_info.value.__cause__ is sdk_exc
 
     async def test_permission_denied_is_configuration_check_credentials(self, mocker: MockerFixture) -> None:
         worker = _make_openai_img_gen_worker(mocker)

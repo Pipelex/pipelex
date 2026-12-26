@@ -148,11 +148,12 @@ class TestLocalStorageProvider:
             pytest.param("a_directory", id="a_directory"),
             pytest.param("a_directory/" + "a" * 300 + ".txt", id="a_segment_past_the_filesystem_s_name_limit"),
             pytest.param("a_directory/inner.txt/deeper.txt", id="a_file_read_as_a_directory"),
+            pytest.param("a_directory/never_stored.txt", id="a_name_nothing_was_stored_under"),
         ],
     )
     @pytest.mark.parametrize("read", ["load_with_metadata", "load_head", "load_size", "load_metadata"])
     async def test_a_key_naming_no_regular_file_is_not_found(self, tmp_path: Path, key: str, read: str) -> None:
-        """A directory, a name the filesystem cannot hold, or a path through a file stores nothing: a not-found, never a local failure."""
+        """A directory, a name the filesystem cannot hold, a path through a file or a name never stored is a not-found naming the key."""
         provider = LocalStorageProvider(root_path=tmp_path)
         await provider.store(data=b"inner", key="a_directory/inner.txt")
         uri = f"{PIPELEX_STORAGE_SCHEME}{key}"

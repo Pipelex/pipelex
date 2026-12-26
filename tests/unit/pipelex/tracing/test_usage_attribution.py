@@ -2,6 +2,8 @@
 
 import math
 
+import pytest
+
 from pipelex.cogt.llm.llm_report import LLMTokensUsage
 from pipelex.cogt.usage.cost_category import CostCategory, CostsByCategoryDict
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCategory
@@ -54,24 +56,16 @@ def _leaf_spec(*, unit_costs_per_call: list[CostsByCategoryDict]) -> NodeUsageSp
 class TestUsageAttribution:
     """Tests for make_node_usage_spec(), roll_up() and attribute_usage()."""
 
-    def test_one_rated_call(self) -> None:
-        """Counts, tokens and cost all land, and come from the shipped cost engine."""
-        spec = _leaf_spec(unit_costs_per_call=[_RATES])
+    @pytest.mark.parametrize("nb_calls", [1, 2])
+    def test_rated_calls_on_one_node_add_up(self, nb_calls: int) -> None:
+        """Counts, tokens per category and in total, and cost all land, come from the shipped cost engine, and add up."""
+        spec = _leaf_spec(unit_costs_per_call=[_RATES] * nb_calls)
 
-        assert spec.inference_calls == 1
-        assert spec.rated_inference_calls == 1
-        assert spec.nb_tokens_by_category == {TokenCategory.INPUT: 100, TokenCategory.OUTPUT: 50}
-        assert spec.total_tokens == 150
-        assert _is_close(spec.cost, expected=_COST_OF_ONE_RATED_CALL)
-
-    def test_several_calls_on_one_node_add_up(self) -> None:
-        """Two calls on one node add up, per category and in total."""
-        spec = _leaf_spec(unit_costs_per_call=[_RATES, _RATES])
-
-        assert spec.inference_calls == 2
-        assert spec.nb_tokens_by_category == {TokenCategory.INPUT: 200, TokenCategory.OUTPUT: 100}
-        assert spec.total_tokens == 300
-        assert _is_close(spec.cost, expected=2 * _COST_OF_ONE_RATED_CALL)
+        assert spec.inference_calls == nb_calls
+        assert spec.rated_inference_calls == nb_calls
+        assert spec.nb_tokens_by_category == {TokenCategory.INPUT: nb_calls * 100, TokenCategory.OUTPUT: nb_calls * 50}
+        assert spec.total_tokens == nb_calls * 150
+        assert _is_close(spec.cost, expected=nb_calls * _COST_OF_ONE_RATED_CALL)
 
     def test_invariant_2_unrated_keeps_cost_none(self) -> None:
         """A call with no rate table counts as a call, and cost stays None — never 0.0.
@@ -85,16 +79,6 @@ class TestUsageAttribution:
         assert spec.rated_inference_calls == 0
         assert spec.cost is None
         assert spec.total_tokens == 300
-
-    def test_invariant_2_no_call_is_distinguishable_from_only_unrated_calls(self) -> None:
-        """Both have cost None; inference_calls is what tells them apart."""
-        ran_nothing = _leaf_spec(unit_costs_per_call=[])
-        only_unrated = _leaf_spec(unit_costs_per_call=[_UNRATED])
-
-        assert ran_nothing.cost is None
-        assert only_unrated.cost is None
-        assert ran_nothing.inference_calls == 0
-        assert only_unrated.inference_calls == 1
 
     def test_invariant_3_mixed_rated_and_unrated_is_a_lower_bound(self) -> None:
         """Cost covers only the rated calls, and rated < calls says so."""

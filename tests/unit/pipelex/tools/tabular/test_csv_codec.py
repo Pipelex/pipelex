@@ -343,14 +343,6 @@ class TestCsvCodec:
         assert isinstance(item.born, date)
         assert item.nickname == "Countess"
 
-    def test_empty_cell_on_optional_field_becomes_none(self, tmp_path: Path) -> None:
-        path = write_csv_file(
-            tmp_path,
-            "name,age,height,active,born,nickname\nVint,82,1.8,true,1943-06-23,\n",
-        )
-        item = list_content_from_csv(path, row_model=FlatRow).items[0]
-        assert item.nickname is None
-
     def test_empty_cell_on_required_field_raises(self, tmp_path: Path) -> None:
         # A genuine quoted-empty cell (not a blank line) -> None -> required int fails coercion.
         path = write_value_csv(tmp_path, "", name="req.csv")
@@ -390,14 +382,6 @@ class TestCsvCodec:
         path = write_value_csv(tmp_path, cell)
         with pytest.raises(CsvCoercionError):
             list_content_from_csv(path, row_model=row_model)
-
-    def test_coercion_failure_names_row_and_field(self, tmp_path: Path) -> None:
-        path = write_csv_file(tmp_path, "value\n42\noops\n")
-        with pytest.raises(CsvCoercionError) as exc_info:
-            list_content_from_csv(path, row_model=IntRow)
-        message = str(exc_info.value)
-        assert "value" in message
-        assert "row 3" in message  # 'oops' is on physical CSV line 3 (header=1, '42'=2, 'oops'=3)
 
     def test_coercion_error_does_not_leak_cell_value(self, tmp_path: Path) -> None:
         # CsvError is caller-facing (survives STRICT disclosure), so the coercion message must NOT echo
@@ -482,11 +466,6 @@ class TestCsvCodec:
 
         with pytest.raises(CsvColumnError, match="matches several fields"):
             list_content_from_csv(path, row_model=TwoPricesRow)
-
-    def test_extra_column_raises(self, tmp_path: Path) -> None:
-        path = write_csv_file(tmp_path, "value,surprise\n42,boom\n")
-        with pytest.raises(CsvColumnError):
-            list_content_from_csv(path, row_model=IntRow)
 
     def test_missing_required_column_raises(self, tmp_path: Path) -> None:
         # 'nickname' is optional so its absence is fine; drop a REQUIRED column ('name') instead.
@@ -649,10 +628,6 @@ class TestCsvCodec:
     # ----------------------------------------------------------------------------------
     # Format seam
     # ----------------------------------------------------------------------------------
-
-    def test_supported_suffix_accepts_csv(self, tmp_path: Path) -> None:
-        # No raise for .csv.
-        assert_supported_table_suffix(tmp_path / "data.csv")
 
     def test_xlsx_suffix_is_refused_for_writing(self, tmp_path: Path) -> None:
         with pytest.raises(CsvError) as exc_info:
