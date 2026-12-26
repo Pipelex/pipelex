@@ -435,7 +435,7 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
         # End OTel span with success status and usage data
         self._end_otel_span_with_completion_object(span=span, llm_job=llm_job, completion_object=result_object)
 
-    def _check_completion_stop(self, *, llm_job: LLMJob, stop: AnswerStop, max_tokens: int | None) -> None:
+    def _check_completion_stop(self, *, llm_job: LLMJob, stop: AnswerStop, max_tokens: int | None, output_tokens: int | None = None) -> None:
         """Raise when the text's stop says it was cut or refused, before the worker hands the text back.
 
         Every worker's text generation calls it with its response's stop, after it has read the response's token usage
@@ -445,20 +445,23 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
             llm_job: The job whose text it is: its pipe and its token usage are named by the error.
             stop: How the response stopped.
             max_tokens: The output limit the request sent, None when it sent none.
+            output_tokens: The output tokens the error names, from a worker whose provider counts apart some of those its
+                limit holds. None names the output tokens of the job's usage.
 
         Raises:
             LLMCompletionTruncatedError: When the text was cut before the model finished it.
             LLMCompletionRefusedError: When the model refused, or a content filter stopped the text.
             LLMCompletionError: With `provider.credential_refused`, when the provider limited or disabled the account.
         """
-        tokens_usage = llm_job.job_report.llm_tokens_usage
+        if output_tokens is None and (tokens_usage := llm_job.job_report.llm_tokens_usage):
+            output_tokens = tokens_usage.nb_tokens_by_category.get(TokenCategory.OUTPUT)
         raise_for_completion_stop(
             outcome=stop.outcome,
             stop_reason=stop.stop_reason,
             model_handle=self.inference_model.name,
             pipe_code=llm_job.job_metadata.pipe_code,
             max_tokens=max_tokens,
-            output_tokens=tokens_usage.nb_tokens_by_category.get(TokenCategory.OUTPUT) if tokens_usage else None,
+            output_tokens=output_tokens,
         )
 
     def _check_structured_stop(self, *, llm_job: LLMJob, attempts: InstructorAttempts, max_tokens: int | None) -> None:

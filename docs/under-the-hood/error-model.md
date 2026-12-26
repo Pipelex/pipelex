@@ -409,7 +409,7 @@ Any other abnormal stop reads to `instructor` as an answer that fails the schema
 
 OpenAI states a model's own refusal beside a normal stop: in the message's `refusal` field on Chat Completions, in a `refusal` content part on the Responses API. Those two workers read it before the stop value, for a text and for a structured output, so it wins over a cut, which a higher `max_tokens` would not mend. The error names the stop value `refusal`, and never the refusal's text, which is the model's answer.
 
-A truncation raised after a re-ask names the output tokens of the answer that was cut, `InstructorAttempts.last_output_tokens`, or none when that answer reported none, while the job's usage sums every attempt. `instructor` writes that sum over the own usage of the last OpenAI or Anthropic answer, so the answer is not where the count is read there.
+A truncation raised after a re-ask names the output tokens of the answer that was cut, `InstructorAttempts.last_output_tokens`, or none when that answer reported none, while the job's usage sums every attempt. `instructor` writes that sum over the own usage of the last OpenAI or Anthropic answer, so the answer is not where the count is read there. The count is that of the tokens the output limit held, reasoning included. OpenAI's and Anthropic's output count includes it; Gemini counts its thinking apart, so the Google worker adds the two for the error, on a text and on a structured output (`GoogleFactory.count_output_tokens`), while the job's usage and cost keep them as two categories.
 
 ### Model and Provider Attribution
 

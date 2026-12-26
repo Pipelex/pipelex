@@ -14,6 +14,7 @@
 - **A structured output a filter stopped is no longer returned as a result**: on OpenAI and Gemini models, an output that was filtered, or cut where the entry above says, came back as the pipe's output when what the model had written happened to satisfy the concept's structure. It now fails the pipe with the same errors.
 - **A text an OpenAI model refuses reads as a refusal**: a refusal the model states in the `refusal` field of its message, or in a `refusal` part of a Responses API answer, fails with `LLMCompletionRefusedError` (`model.content_refused`), where it failed as an empty answer, `provider.response_invalid`.
 - **The error of a cut structured output names only the cut answer's tokens**: when an Anthropic answer cut after a re-ask reported no usage, the error gave the output tokens of the answers before it, and it now gives none.
+- **The error of an output a Gemini model did not finish counts its thinking tokens**: the output tokens it names, for a text and for a structured output, are now those the model spent thinking and those it wrote, which its `max_tokens` holds together. It named the written ones alone, so a limit spent on thinking read as barely used. The usage and the cost of a run do not change.
 
 ## [v0.147.1] - 2026-12-25
 

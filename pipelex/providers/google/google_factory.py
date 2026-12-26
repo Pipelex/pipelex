@@ -251,6 +251,21 @@ class GoogleFactory:
         return "\n\n".join(text_parts)
 
     @classmethod
+    def count_output_tokens(cls, *, usage_metadata: genai_types.GenerateContentResponseUsageMetadata | None) -> int | None:
+        """The tokens an answer took from its output limit: those of its thinking, which Gemini counts apart, and those it wrote.
+
+        Args:
+            usage_metadata: The answer's usage, None when it carries none.
+
+        Returns:
+            The sum of the two counts, None when the answer reports neither.
+        """
+        if usage_metadata is None:
+            return None
+        counts = [count for count in (usage_metadata.candidates_token_count, usage_metadata.thoughts_token_count) if count is not None]
+        return sum(counts) if counts else None
+
+    @classmethod
     def extract_token_usage(cls, usage_metadata: genai_types.GenerateContentResponseUsageMetadata | None) -> NbTokensByCategoryDict:
         """Extract token usage from Google's usage metadata."""
         if not usage_metadata:

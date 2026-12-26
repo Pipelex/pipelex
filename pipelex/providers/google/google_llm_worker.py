@@ -276,7 +276,12 @@ class GoogleLLMWorker(LLMWorkerAbstract):
             llm_job.job_report.llm_tokens_usage.nb_tokens_by_category = GoogleFactory.extract_token_usage(response.usage_metadata)
 
         # Read before the text, so a candidate cut or filtered with no text left is reported for what stopped it
-        self._check_completion_stop(llm_job=llm_job, stop=self._read_answer_stop(response=response), max_tokens=job_params.max_tokens)
+        self._check_completion_stop(
+            llm_job=llm_job,
+            stop=self._read_answer_stop(response=response),
+            max_tokens=job_params.max_tokens,
+            output_tokens=self._read_answer_output_tokens(response=response),
+        )
 
         # Extract text from response (skips thinking parts)
         return GoogleFactory.extract_text_from_response(response=response, model_desc=self.inference_model.desc)
@@ -303,6 +308,10 @@ class GoogleLLMWorker(LLMWorkerAbstract):
         if usage_metadata := getattr(response, "usage_metadata", None):
             return GoogleFactory.extract_token_usage(usage_metadata)
         return None
+
+    def _read_answer_output_tokens(self, *, response: Any) -> int | None:
+        """The output tokens an error names for one answer, a text's or a structured generation's, its thinking included."""
+        return GoogleFactory.count_output_tokens(usage_metadata=getattr(response, "usage_metadata", None))
 
     def _read_answer_stop(self, *, response: genai_types.GenerateContentResponse) -> AnswerStop:
         """How one answer stopped, a text's or a structured generation's.
@@ -334,7 +343,11 @@ class GoogleLLMWorker(LLMWorkerAbstract):
         # Deferred import: avoid pulling heavy SDK at module-load time
         from instructor.core import InstructorRetryException  # ruff: ignore[import-outside-top-level]
 
-        attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens, read_stop=self._read_answer_stop)
+        attempts = InstructorAttempts(
+            read_nb_tokens=self._read_answer_nb_tokens,
+            read_stop=self._read_answer_stop,
+            read_output_tokens=self._read_answer_output_tokens,
+        )
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 messages=[cast("ChatCompletionMessageParam", contents)],

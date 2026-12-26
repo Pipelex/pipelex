@@ -11,6 +11,7 @@ from pipelex.providers.google.google_config import GoogleConfig, GoogleThinkingL
 from pipelex.providers.google.google_llm_worker import GoogleLLMWorker
 from tests.helpers.completion_stop import STOP_TEST_PARTIAL_TEXT, STOP_TEST_PIPE_CODE, make_text_llm_job
 from tests.helpers.google_structured_request import GOOGLE_LEVEL_MAP
+from tests.unit.pipelex.providers.google.cases import GeminiOutputTokensCases
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -72,6 +73,19 @@ class TestGoogleLLMWorkerTextStop:
         assert error.max_tokens == 1024
         assert error.output_tokens == 1024
         assert STOP_TEST_PARTIAL_TEXT not in error.message
+
+    @pytest.mark.parametrize(("usage", "expected_output_tokens"), GeminiOutputTokensCases.USAGE_CASES)
+    async def test_a_cut_names_the_thinking_tokens_its_limit_held(
+        self, mocker: MockerFixture, usage: dict[str, int], expected_output_tokens: int | None
+    ) -> None:
+        response = _response(finish_reason=genai_types.FinishReason.MAX_TOKENS, text="")
+        response.usage_metadata = genai_types.GenerateContentResponseUsageMetadata.model_validate(usage)
+        worker = _text_worker(mocker, response=response)
+
+        with pytest.raises(LLMCompletionTruncatedError) as exc_info:
+            await worker._gen_text(llm_job=make_text_llm_job(max_tokens=1000))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert exc_info.value.output_tokens == expected_output_tokens
 
     async def test_a_safety_stop_after_partial_text_raises_the_refusal(self, mocker: MockerFixture) -> None:
         worker = _text_worker(mocker, response=_response(finish_reason=genai_types.FinishReason.SAFETY, text=STOP_TEST_PARTIAL_TEXT))

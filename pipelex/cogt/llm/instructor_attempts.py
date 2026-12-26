@@ -38,6 +38,12 @@ class AnswerTokensReader(Protocol):
     def __call__(self, *, response: Any) -> NbTokensByCategoryDict | None: ...
 
 
+class AnswerOutputTokensReader(Protocol):
+    """Reads the output tokens an error names for one answer; `None` for an answer that reports none."""
+
+    def __call__(self, *, response: Any) -> int | None: ...
+
+
 class AnswerStopReader(Protocol):
     """Reads how one answer of the provider stopped.
 
@@ -55,11 +61,20 @@ class InstructorAttempts:
         read_nb_tokens: Reads the tokens one answer of the provider reports, by category; `None` for an answer that
             reports no usage.
         read_stop: Reads how one answer stopped.
+        read_output_tokens: Reads the output tokens an error names for one answer, for a provider that counts apart some
+            of those its output limit holds. None, for the others, names the output tokens `read_nb_tokens` gives.
     """
 
-    def __init__(self, *, read_nb_tokens: AnswerTokensReader, read_stop: AnswerStopReader) -> None:
+    def __init__(
+        self,
+        *,
+        read_nb_tokens: AnswerTokensReader,
+        read_stop: AnswerStopReader,
+        read_output_tokens: AnswerOutputTokensReader | None = None,
+    ) -> None:
         self._read_nb_tokens = read_nb_tokens
         self._read_stop = read_stop
+        self._read_output_tokens = read_output_tokens
         self.last_stop: AnswerStop | None = None
         self.last_output_tokens: int | None = None
         self.attempt_count = 0
@@ -95,7 +110,10 @@ class InstructorAttempts:
     def _add_response_usage(self, response: Any) -> None:  # kw-only: ignore — instructor hook, invoked positionally with the answer
         """Add the tokens one answer reports to the sum, read now, before `instructor` folds them into a running total."""
         nb_tokens = self._read_nb_tokens(response=response)
-        self.last_output_tokens = nb_tokens.get(TokenCategory.OUTPUT) if nb_tokens else None
+        if self._read_output_tokens is not None:
+            self.last_output_tokens = self._read_output_tokens(response=response)
+        else:
+            self.last_output_tokens = nb_tokens.get(TokenCategory.OUTPUT) if nb_tokens else None
         if not nb_tokens:
             return
         self.has_usage = True

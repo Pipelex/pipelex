@@ -33,6 +33,7 @@ from tests.helpers.structured_transport import (
     make_openai_completions_worker,
     make_openai_responses_worker,
 )
+from tests.unit.pipelex.providers.google.cases import GeminiOutputTokensCases
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -103,7 +104,8 @@ def _responses_answer(*, output: str | None, calls_tool: bool, stop: str, refusa
             "output_tokens": _OUTPUT_TOKENS,
             "total_tokens": 1 + _OUTPUT_TOKENS,
             "input_tokens_details": {"cached_tokens": 0},
-            "output_tokens_details": {"reasoning_tokens": 0},
+            # Counted in `output_tokens` already, so an error that names more than those counts them twice
+            "output_tokens_details": {"reasoning_tokens": 3},
         },
     }
 
@@ -325,6 +327,25 @@ class TestStructuredStop:
 
         assert len(transport.bodies) == 1
         assert exc_info.value.stop_reason == expected_stop_reason
+
+    @pytest.mark.parametrize(("usage", "expected_output_tokens"), GeminiOutputTokensCases.USAGE_CASES)
+    async def test_a_gemini_cut_names_the_thinking_tokens_its_limit_held(
+        self, mocker: MockerFixture, usage: dict[str, int], expected_output_tokens: int | None
+    ) -> None:
+        mode = _GEMINI_MODES["gemini-json"]
+        answer = _gemini_answer(output=_UNFINISHED, calls_tool=False, stop="MAX_TOKENS") | {"usageMetadata": {"promptTokenCount": 1, **usage}}
+        transport = StubTransport(make_answer=lambda _body: answer)
+        llm_job = _structured_job()
+
+        with pytest.raises(LLMCompletionTruncatedError) as exc_info:
+            await _generate(mocker, mode=mode, llm_job=llm_job, transport=transport)
+
+        assert exc_info.value.output_tokens == expected_output_tokens
+        # The usage the job reports, and is priced on, still counts the two apart
+        tokens_usage = llm_job.job_report.llm_tokens_usage
+        assert tokens_usage is not None
+        assert tokens_usage.nb_tokens_by_category.get(TokenCategory.OUTPUT, 0) == usage.get("candidatesTokenCount", 0)
+        assert tokens_usage.nb_tokens_by_category.get(TokenCategory.OUTPUT_REASONING, 0) == usage.get("thoughtsTokenCount", 0)
 
     @pytest.mark.parametrize("mode", _MODES)
     async def test_a_refusal_of_a_re_ask_is_raised_with_the_usage_of_both_attempts(self, mocker: MockerFixture, mode: _Mode) -> None:
