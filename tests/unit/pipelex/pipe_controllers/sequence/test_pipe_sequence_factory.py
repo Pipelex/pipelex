@@ -4,7 +4,6 @@ import pytest
 
 from pipelex.pipe_controllers.sequence.pipe_sequence import PipeSequence
 from pipelex.pipe_controllers.sequence.pipe_sequence_blueprint import PipeSequenceBlueprint
-from pipelex.pipe_controllers.sub_pipe import SubPipe
 from pipelex.pipe_controllers.sub_pipe_blueprint import SubPipeBlueprint
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
 from pipelex.pipe_run.pipe_run_params import BatchParams
@@ -42,11 +41,11 @@ class TestPipeSequenceFactory:
         )
 
         assert pipe_sequence.pipe_ref == "test_domain.test_sequence"
-        assert pipe_sequence.pipe_steps == [
-            SubPipe(
-                pipe_code=step.pipe,
-                output_name=step.result,
-                batch_params=BatchParams.make_batch_params(input_list_name=step.batch_over, input_item_name=step.batch_as)
+        assert [(pipe_step.pipe_code, pipe_step.output_name, pipe_step.batch_params) for pipe_step in pipe_sequence.pipe_steps] == [
+            (
+                step.pipe,
+                step.result,
+                BatchParams.make_batch_params(input_list_name=step.batch_over, input_item_name=step.batch_as)
                 if step.batch_over and step.batch_as
                 else None,
             )
