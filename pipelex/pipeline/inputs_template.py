@@ -12,7 +12,6 @@ from pipelex.libraries.library_manager import tree_root_manifest
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
 from pipelex.pipe_machinery.rendering.input_renderer import build_concept_comments, no_inputs_message, render_inputs
-from pipelex.pipeline.blueprint_selection import select_primary_blueprint
 from pipelex.pipeline.exceptions import MethodEntryError
 from pipelex.pipeline.validate_bundle import validate_bundle
 
@@ -25,19 +24,16 @@ if TYPE_CHECKING:
 async def build_inputs_for_pipe(
     *,
     pipe_code: str | None = None,
-    mthds_contents: list[str] | None = None,
     bundle_path: Path | None = None,
     library_dirs: list[Path] | None = None,
     explicit: bool = False,
 ) -> dict[str, Any]:
     """Generate example input JSON for a pipe.
 
-    Supports loading from either mthds contents, a bundle file path,
-    or from already-loaded libraries.
+    The pipe comes from a bundle file, or from the library directories when no bundle is named.
 
     Args:
         pipe_code: The pipe code to generate inputs for.
-        mthds_contents: List of raw .mthds contents to parse and load.
         bundle_path: Path to the bundle file (.mthds).
         library_dirs: List of library directories to search for pipe definitions.
         explicit: When True, emit the ceremonial envelope form; when False (default), the light shape.
@@ -54,21 +50,10 @@ async def build_inputs_for_pipe(
     """
     # The bundle file whose tree's manifest may offer example inputs: only a bundle named by its path is read in a tree.
     examples_blueprint: PipelexBundleBlueprint | None = None
-    if mthds_contents:
+    if bundle_path:
         # validate_bundle opens a library, loads blueprints, and sets it as current.
         # allow_signatures=True: rendering inputs only needs the pipes loaded, not a fully
         # runnable pipeline — so an in-progress bundle with PipeSignature placeholders is fine here.
-        validate_bundle_result = await validate_bundle(mthds_contents=mthds_contents, library_dirs=library_dirs, allow_signatures=True)
-        blueprints = validate_bundle_result.blueprints
-        if not pipe_code:
-            # Domain-qualified main pipe of the primary blueprint — the one shared selection rule.
-            main_pipe_ref = select_primary_blueprint(blueprints).main_pipe_ref
-            if not main_pipe_ref:
-                msg = "Bundle does not declare a main_pipe. Specify a pipe code."
-                raise MethodEntryError(msg).with_params(candidates=[])
-            pipe_code = main_pipe_ref
-    elif bundle_path:
-        # allow_signatures=True: see the mthds_contents branch — rendering inputs tolerates placeholders.
         validate_bundle_result = await validate_bundle(mthds_file_path=bundle_path, library_dirs=library_dirs, allow_signatures=True)
         bundle_blueprint = validate_bundle_result.blueprints[0]
         examples_blueprint = bundle_blueprint

@@ -1,8 +1,6 @@
 import difflib
 import re
-import unicodedata
 from collections.abc import Iterable
-from typing import Any
 
 
 def has_text(text: str) -> bool:
@@ -56,30 +54,6 @@ def is_none_or_has_text(text: str | None) -> bool:
 
     """
     return text is None or has_text(text)
-
-
-def can_inject_text(value: Any | None) -> bool:
-    """Checks if a value can be safely converted to a string containing alphanumeric characters.
-
-    This function attempts to convert any value to a string and checks if it contains
-    alphanumeric characters. It handles None values and exceptions gracefully, making it
-    safe for type-uncertain inputs.
-
-    Args:
-        value (Any | None): Any value that might be convertible to a string, including None.
-
-    Returns:
-        bool: True if the value can be converted to a string containing alphanumeric characters,
-              False if the value is None, empty, or cannot be safely converted to a string.
-
-    """
-    if not value:
-        return False
-    try:
-        return has_text(f"{value}")
-    except Exception:  # ruff: ignore[blind-except]
-        # f-string formatting invokes arbitrary __str__/__format__ on type-uncertain input; this helper is contractually safe for such input.
-        return False
 
 
 def is_not_none_and_has_text(text: str | None) -> bool:
@@ -306,45 +280,6 @@ def is_field_path(*, path: str) -> bool:
 
 def is_pascal_case(word: str) -> bool:
     return re.match(r"^[A-Z][a-zA-Z0-9]*$", word) is not None
-
-
-def normalize_to_ascii(text: str) -> str:
-    """Normalize Unicode to ASCII, converting lookalikes and removing non-ASCII characters.
-
-    Uses NFKD (Compatibility Decomposition) to convert accented characters and
-    Unicode lookalikes to their ASCII equivalents, then strips remaining non-ASCII
-    characters. This prevents homograph/confusable attacks where visually identical
-    characters from different Unicode blocks (Cyrillic, Greek, etc.) are used.
-
-    Args:
-        text: String that may contain Unicode characters including confusables.
-
-    Returns:
-        ASCII-only string safe for identifiers (letters, numbers, underscores only).
-
-    Examples:
-        >>> normalize_to_ascii("OppositeConcept")  # Example with mixed text
-        'OppositeConcept'
-        >>> normalize_to_ascii("Café")
-        'Cafe'
-        >>> normalize_to_ascii("Naïve")
-        'Naive'
-        >>> normalize_to_ascii("hello_world")
-        'hello_world'
-        >>> normalize_to_ascii("Test123")
-        'Test123'
-
-    Note:
-        Cyrillic/Greek letters that look like Latin but don't decompose to ASCII
-        equivalents will be removed entirely (e.g., Cyrillic C (U+0421) looks like Latin C
-        but is a different base character). This is intentional to prevent security
-        issues from homograph attacks.
-
-    """
-    # NFKD: Compatibility decomposition (e.g., é -> e + combining accent)
-    normalized = unicodedata.normalize("NFKD", text)
-    # Keep only ASCII letters, numbers, and underscores
-    return "".join(c for c in normalized if ord(c) < 128 and (c.isalnum() or c == "_"))
 
 
 def get_root_from_dotted_path(dotted_path: str) -> str:

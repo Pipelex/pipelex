@@ -1,8 +1,8 @@
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownParameterType=false, reportUnknownArgumentType=false
 """Thin typed wrapper around semantic_version for semver constraint evaluation.
 
-Provides parsing, constraint matching, and Minimum Version Selection (MVS) for
-the MTHDS package dependency system.
+Provides version parsing and constraint matching for the MTHDS package
+dependency system.
 
 Note: semantic_version has no type stubs, so Pyright unknown-type checks are
 disabled at file level for this wrapper module.
@@ -77,67 +77,3 @@ def version_satisfies(version: Version, *, constraint: SimpleSpec) -> bool:
     """
     result: bool = constraint.match(version)
     return result
-
-
-def select_minimum_version(
-    available_versions: list[Version],
-    *,
-    constraint: SimpleSpec,
-) -> Version | None:
-    """Select the minimum version that satisfies a constraint (MVS).
-
-    Implements Go-style Minimum Version Selection for a single dependency:
-    sorts versions ascending and returns the first match.
-
-    Args:
-        available_versions: The list of available versions.
-        constraint: The constraint to satisfy.
-
-    Returns:
-        The minimum matching version, or None if no version matches.
-    """
-    for version in sorted(available_versions):
-        if constraint.match(version):
-            return version
-    return None
-
-
-def select_minimum_version_for_multiple_constraints(
-    available_versions: list[Version],
-    *,
-    constraints: list[SimpleSpec],
-) -> Version | None:
-    """Select the minimum version that satisfies ALL constraints simultaneously.
-
-    Used for transitive resolution when multiple packages depend on the same
-    package with different constraints.
-
-    Args:
-        available_versions: The list of available versions.
-        constraints: The list of constraints that must all be satisfied.
-
-    Returns:
-        The minimum version satisfying all constraints, or None if unsatisfiable.
-    """
-    for version in sorted(available_versions):
-        if all(constraint.match(version) for constraint in constraints):
-            return version
-    return None
-
-
-def parse_version_tag(tag: str) -> Version | None:
-    """Parse a git tag into a Version, returning None if not a valid semver tag.
-
-    Handles tags like "v1.2.3" and "1.2.3", and gracefully ignores non-semver
-    tags like "release-20240101" or "latest".
-
-    Args:
-        tag: The git tag string.
-
-    Returns:
-        The parsed Version, or None if the tag is not valid semver.
-    """
-    try:
-        return parse_version(tag)
-    except SemVerError:
-        return None

@@ -75,9 +75,7 @@ def _backfill_pipe_error_source(pipe_error: PipeValidationError) -> None:
         return
     source = get_library_manager().get_pipe_source(f"{pipe_error.domain_code}.{pipe_error.pipe_code}")
     if source is not None:
-        # Compatibility boundary: injected managers written against the previous protocol may
-        # still return ``Path``. Normalize before assigning to the string-only error model.
-        pipe_error.file_path = str(source)
+        pipe_error.file_path = source
 
 
 @contextmanager
@@ -122,11 +120,8 @@ def translate_to_validate_bundle_error() -> Generator[None, None, None]:
             message=f"Pipe factory error: {factory_error}",
             pipe_factory_errors=[factory_error_data],
         ) from factory_error
-    # Cascade order: ``except PipeValidationError`` must precede
-    # ``except ValidationError``. Their sibling-under-``ValueError``
-    # relationship (``PipeValidationError(ValueError)``, not a subclass of
-    # ``pydantic.ValidationError``) is pinned by
-    # ``tests/unit/pipelex/pipeline/test_validate_bundle_helper.py``.
+    # ``PipeValidationError`` and pydantic's ``ValidationError`` are siblings under ``ValueError``,
+    # so each of the two arms below takes its own class only.
     except PipeValidationError as pipe_error:
         _backfill_pipe_error_source(pipe_error)
         pipe_error_data = categorize_pipe_validation_with_libraries_error(pipe_error=pipe_error)

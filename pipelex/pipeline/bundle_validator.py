@@ -910,9 +910,7 @@ class BundleValidator:
                 code=failure_facts.code,
                 pipe_code=failing_pipe.code,
                 domain_code=failing_pipe.domain_code,
-                # Compatibility boundary: injected managers written against the previous protocol may still
-                # return ``Path``. Normalize before assigning to the string-only model.
-                source=str(failing_pipe_source) if failing_pipe_source is not None else None,
+                source=failing_pipe_source,
                 message=f"Pipe '{failing_pipe.code}' failed its dry run: {failure_facts.text}",
                 params=failure_facts.params,
             )

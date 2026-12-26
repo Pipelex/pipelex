@@ -2,7 +2,6 @@ import pytest
 
 from pipelex.tools.misc.string_utils import (
     camel_to_snake_case,
-    can_inject_text,
     count_with_noun,
     find_private_path_segment,
     get_root_from_dotted_path,
@@ -11,7 +10,6 @@ from pipelex.tools.misc.string_utils import (
     is_pascal_case,
     is_snake_case,
     matches_wildcard_pattern,
-    normalize_to_ascii,
     pascal_case_to_kebab,
     pascal_case_to_sentence,
     pascal_case_to_snake_case,
@@ -19,12 +17,6 @@ from pipelex.tools.misc.string_utils import (
     snake_to_capitalize_first_letter,
     snake_to_pascal_case,
 )
-
-
-class BadStr:
-    def __str__(self) -> str:  # pyright: ignore[reportImplicitOverride] pragma: no cover - used only for raising
-        msg = "boom"
-        raise RuntimeError(msg)
 
 
 @pytest.mark.parametrize(
@@ -51,25 +43,11 @@ def test_is_none_or_has_text(value: str | None, expected: bool) -> None:
         ("   ", False),
         ("###", False),
         ("é", True),
+        ("[1]", True),
     ],
 )
 def test_is_not_none_and_has_text(value: str | None, expected: bool) -> None:
     assert is_not_none_and_has_text(value) is expected
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("abc", True),
-        (0, False),
-        ([], False),
-        ([1], True),
-        ("", False),
-        (BadStr(), False),
-    ],
-)
-def test_can_inject_text(value: object, expected: bool) -> None:
-    assert can_inject_text(value) is expected
 
 
 @pytest.mark.parametrize(
@@ -305,53 +283,6 @@ def test_pluralize(count: int, singular: str, plural: str | None, expected: str)
 )
 def test_count_with_noun(count: int, singular: str, plural: str | None, expected: str) -> None:
     assert count_with_noun(count=count, singular=singular, plural=plural) == expected
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        # ASCII strings (should remain unchanged)
-        ("Hello", "Hello"),
-        ("HelloWorld", "HelloWorld"),
-        ("hello_world", "hello_world"),
-        ("Test123", "Test123"),
-        ("my_variable_name", "my_variable_name"),
-        ("", ""),
-        # Accented characters (should be normalized)
-        ("Café", "Cafe"),
-        ("Naïve", "Naive"),
-        ("résumé", "resume"),
-        ("Über", "Uber"),
-        ("crème_brûlée", "creme_brulee"),
-        # Cyrillic lookalikes (should be removed)
-        ("OppositeСoncept", "Oppositeoncept"),  # Cyrillic С (U+0421) removed, leaving Latin letters
-        ("HelloМorld", "Helloorld"),  # Cyrillic М (U+041C) removed
-        ("Concept_Идея", "Concept_"),  # Cyrillic letters removed
-        # Greek lookalikes (should be removed)
-        ("HelloΩorld", "Helloorld"),  # Greek Ω removed
-        # Mixed scenarios
-        ("Hëllo_Wörld123", "Hello_World123"),
-        ("Test_Café_Naïve", "Test_Cafe_Naive"),
-        # Special characters (should be removed, except underscores)
-        ("Hello-World", "HelloWorld"),
-        ("Hello World", "HelloWorld"),
-        ("Hello.World", "HelloWorld"),
-        ("Hello@World", "HelloWorld"),
-        ("Hello$World", "HelloWorld"),
-        ("Hello_World", "Hello_World"),  # Underscores are kept
-        # Numbers
-        ("123Test", "123Test"),
-        # Edge cases
-        ("_", "_"),
-        ("___", "___"),
-        ("123", "123"),
-        ("абвгд", ""),  # All Cyrillic, all removed
-        ("αβγδε", ""),  # All Greek, all removed
-        ("café_résumé_123", "cafe_resume_123"),
-    ],
-)
-def test_normalize_to_ascii(text: str, expected: str) -> None:
-    assert normalize_to_ascii(text) == expected
 
 
 class TestMatchesWildcardPattern:

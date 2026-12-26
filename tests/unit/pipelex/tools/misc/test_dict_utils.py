@@ -2,53 +2,11 @@ from typing import Any
 
 import pytest
 
-from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.system.exceptions import NestedKeyConflictError
-from pipelex.tools.misc.dict_utils import apply_to_strings_in_list, apply_to_strings_recursive, insert_before, substitute_nested_in_context
+from pipelex.tools.misc.dict_utils import apply_to_strings_in_list, apply_to_strings_recursive, substitute_nested_in_context
 
 
 class TestDictUtils:
-    def test_insert_before_basic(self) -> None:
-        """Test basic insert_before functionality."""
-        original = {"a": 1, "c": 3}
-        result = insert_before(original, target_key="c", new_key="b", new_value=2)
-
-        expected_keys = ["a", "b", "c"]
-        assert list(result.keys()) == expected_keys
-        assert result["a"] == 1
-        assert result["b"] == 2
-        assert result["c"] == 3
-        assert original != result  # Should return new dict, not modify original
-
-    def test_insert_before_target_not_found(self) -> None:
-        """Test insert_before when target key doesn't exist."""
-        original = {"a": 1, "b": 2}
-        result = insert_before(original, target_key="z", new_key="c", new_value=3)
-
-        expected_keys = ["a", "b", "c"]
-        assert list(result.keys()) == expected_keys
-        assert result["c"] == 3
-
-    def test_preserve_original_dict(self) -> None:
-        """Test that original dictionary is not modified."""
-        original = {"a": 1, "b": 2, "c": 3}
-        original_copy = original.copy()
-
-        insert_before(original, target_key="b", new_key="x", new_value=999)
-
-        assert original == original_copy
-
-    def test_complex_nested_structure(self) -> None:
-        """Test with complex nested dictionary structure."""
-        original = {"type": "PipeLLM", "description": "Test pipe", "output": NativeConceptCode.TEXT, "system_prompt": "Test prompt"}
-
-        # Insert inputs before output
-        result = insert_before(original, target_key="output", new_key="inputs", new_value="InputText")
-
-        expected_keys = ["type", "description", "inputs", "output", "system_prompt"]
-        assert list(result.keys()) == expected_keys
-        assert result["inputs"] == "InputText"
-
     def test_apply_to_strings_recursive_simple_dict(self) -> None:
         """Test apply_to_strings_recursive with a simple dictionary."""
         data = {"name": "Hello ${USER}", "age": 25, "active": True}

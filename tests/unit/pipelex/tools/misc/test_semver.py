@@ -1,14 +1,11 @@
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
 import pytest
-from semantic_version import SimpleSpec, Version  # type: ignore[import-untyped]
+from semantic_version import Version  # type: ignore[import-untyped]
 
 from pipelex.tools.misc.exceptions import SemVerError
 from pipelex.tools.misc.semver import (
     parse_constraint,
     parse_version,
-    parse_version_tag,
-    select_minimum_version,
-    select_minimum_version_for_multiple_constraints,
     version_satisfies,
 )
 
@@ -38,6 +35,8 @@ class TestSemver:
             "abc",
             "",
             "1.0.0.0",
+            "release-20240101",
+            "latest",
         ],
     )
     def test_parse_version_invalid(self, version_str: str) -> None:
@@ -114,70 +113,3 @@ class TestSemver:
         constraint = parse_constraint(constraint_str)
         version = parse_version(version_str)
         assert version_satisfies(version, constraint=constraint) is expected
-
-    @pytest.mark.parametrize(
-        ("tag", "expected_major", "expected_minor", "expected_patch"),
-        [
-            ("v1.2.3", 1, 2, 3),
-            ("1.0.0", 1, 0, 0),
-        ],
-    )
-    def test_parse_version_tag_valid(self, tag: str, expected_major: int, expected_minor: int, expected_patch: int) -> None:
-        """Valid semver tags (with or without v prefix) parse to Version."""
-        result = parse_version_tag(tag)
-        assert result is not None
-        assert result.major == expected_major
-        assert result.minor == expected_minor
-        assert result.patch == expected_patch
-
-    @pytest.mark.parametrize(
-        "tag",
-        [
-            "release-20240101",
-            "latest",
-        ],
-    )
-    def test_parse_version_tag_invalid(self, tag: str) -> None:
-        """Non-semver tags return None."""
-        assert parse_version_tag(tag) is None
-
-    def test_select_minimum_version(self) -> None:
-        """MVS returns the lowest version satisfying the constraint."""
-        versions = [Version("1.0.0"), Version("1.1.0"), Version("1.2.0"), Version("2.0.0")]
-        constraint = SimpleSpec("^1.0.0")
-        result = select_minimum_version(versions, constraint=constraint)
-        assert result == Version("1.0.0")
-
-    def test_select_minimum_version_skips_non_matching(self) -> None:
-        """MVS skips versions that don't satisfy the constraint."""
-        versions = [Version("0.9.0"), Version("1.0.0"), Version("1.5.0")]
-        constraint = SimpleSpec(">=1.0.0")
-        result = select_minimum_version(versions, constraint=constraint)
-        assert result == Version("1.0.0")
-
-    def test_select_minimum_version_no_match(self) -> None:
-        """MVS returns None when no version matches."""
-        versions = [Version("1.0.0")]
-        constraint = SimpleSpec("^2.0.0")
-        result = select_minimum_version(versions, constraint=constraint)
-        assert result is None
-
-    def test_select_minimum_version_empty_list(self) -> None:
-        """MVS returns None for an empty version list."""
-        constraint = SimpleSpec("^1.0.0")
-        result = select_minimum_version([], constraint=constraint)
-        assert result is None
-
-    def test_select_minimum_version_multiple_constraints(self) -> None:
-        """Multi-constraint MVS returns the lowest version satisfying all constraints."""
-        versions = [Version("1.0.0"), Version("1.2.0"), Version("2.0.0")]
-        constraints = [SimpleSpec(">=1.0.0"), SimpleSpec(">=1.2.0")]
-        result = select_minimum_version_for_multiple_constraints(versions, constraints=constraints)
-        assert result == Version("1.2.0")
-
-    def test_select_minimum_version_multiple_constraints_unsatisfiable(self) -> None:
-        """Multi-constraint MVS returns None when constraints are unsatisfiable together."""
-        versions = [Version("1.0.0"), Version("2.0.0")]
-        constraints = [SimpleSpec(">=1.5.0"), SimpleSpec("<2.0.0")]
-        result = select_minimum_version_for_multiple_constraints(versions, constraints=constraints)
-        assert result is None
