@@ -219,17 +219,27 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
 
         The model's own refusal comes as a `refusal` content part of a message, in an answer that completed. It is read
         first, so that it wins over a cut too: a higher max_tokens does not lift a refusal. An answer cut at its output
-        limit or stopped by a filter has the `incomplete` status, its reason in its details.
+        limit or stopped by a filter has the `incomplete` status, its reason in its details. The SDK does not validate
+        what it parses, so a member of another type than its own is read as missing.
         """
-        output_items: list[Any] = getattr(response, "output", None) or []
-        for output_item in output_items:
-            content_parts: list[Any] = getattr(output_item, "content", None) or []
+        for output_item in self._read_list(source=response, attribute="output"):
+            content_parts = self._read_list(source=output_item, attribute="content")
             if any(getattr(content_part, "type", None) == "refusal" for content_part in content_parts):
                 return AnswerStop(outcome=CompletionStopOutcome.REFUSED, stop_reason=REFUSAL_STOP_REASON)
-        status = getattr(response, "status", None)
-        incomplete_reason = getattr(getattr(response, "incomplete_details", None), "reason", None)
+        status = self._read_string(source=response, attribute="status")
+        incomplete_reason = self._read_string(source=getattr(response, "incomplete_details", None), attribute="reason")
         outcome = classify_responses_stop(status=status, incomplete_reason=incomplete_reason, model_handle=self.inference_model.name)
         return AnswerStop(outcome=outcome, stop_reason=incomplete_reason or status or "")
+
+    @classmethod
+    def _read_list(cls, *, source: Any, attribute: str) -> list[Any]:
+        value: Any = getattr(source, attribute, None)
+        return cast("list[Any]", value) if isinstance(value, list) else []
+
+    @classmethod
+    def _read_string(cls, *, source: Any, attribute: str) -> str | None:
+        value: Any = getattr(source, attribute, None)
+        return value if isinstance(value, str) else None
 
     @override
     async def _gen_object(

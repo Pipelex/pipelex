@@ -246,6 +246,10 @@ _MODES = [
 ]
 
 
+# A Responses API message whose content is no list of parts
+_MALFORMED_MESSAGE = {"type": "message", "id": "msg_test", "role": "assistant", "status": "incomplete", "content": 7}
+
+
 def _structured_job() -> LLMJob:
     """A real job, whose pipe and token usage the errors name, allowed several attempts."""
     llm_job = make_text_llm_job(max_tokens=_MAX_TOKENS)
@@ -296,6 +300,31 @@ class TestStructuredStop:
         if isinstance(error, LLMCompletionTruncatedError):
             assert error.max_tokens == _MAX_TOKENS
             assert error.output_tokens == _OUTPUT_TOKENS
+
+    @pytest.mark.parametrize(
+        ("malformed", "expected_stop_reason"),
+        [
+            ({"incomplete_details": {"reason": ["max_output_tokens"]}}, "incomplete"),
+            (
+                {"output": [*_responses_answer(output=_SATISFYING, calls_tool=True, stop="completed")["output"], _MALFORMED_MESSAGE]},
+                "max_output_tokens",
+            ),
+            ({"output": 7}, "max_output_tokens"),
+        ],
+        ids=["reason is a list", "message content is a number", "output is a number"],
+    )
+    async def test_an_incomplete_answer_the_sdk_leaves_malformed_is_still_a_cut(
+        self, mocker: MockerFixture, malformed: dict[str, Any], expected_stop_reason: str
+    ) -> None:
+        """The SDK hands over what it cannot validate, and instructor swallows what a hook raises, which would lose the stop."""
+        answer = _responses_answer(output=_SATISFYING, calls_tool=True, stop="max_output_tokens") | malformed
+        transport = StubTransport(make_answer=lambda _body: answer)
+
+        with pytest.raises(LLMCompletionTruncatedError) as exc_info:
+            await _generate(mocker, mode=_RESPONSES_MODES["responses-tools"], llm_job=_structured_job(), transport=transport)
+
+        assert len(transport.bodies) == 1
+        assert exc_info.value.stop_reason == expected_stop_reason
 
     @pytest.mark.parametrize("mode", _MODES)
     async def test_a_refusal_of_a_re_ask_is_raised_with_the_usage_of_both_attempts(self, mocker: MockerFixture, mode: _Mode) -> None:
