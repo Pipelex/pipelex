@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from mthds.protocol.problem.registry import CoreCode
+from mthds.protocol.problem.registry import CoreCode, MethodCycleKind
 
 from pipelex.libraries.exceptions import LibraryLoadingError
 from pipelex.libraries.pipe_loops import PipeLoop, check_pipe_loops_have_exits, find_loop_of_each_pipe, find_loop_without_exit
@@ -147,6 +147,7 @@ class TestPipeLoops:
             )
         assert exc_info.value.own_error_code == CoreCode.METHOD_CYCLE
         assert "a -> b -> c -> a" in str(exc_info.value)
+        assert exc_info.value.given_params == {"kind": MethodCycleKind.PIPE, "cycle": ["a", "b", "c", "a"]}
 
     def test_a_pipe_reached_without_a_loop_is_on_none(self) -> None:
         assert _loop_of_each(_CallingPipe("main", calls=["step", "missing"]), _CallingPipe("step"), _CallingPipe("unreached")) == {

@@ -1,6 +1,7 @@
 from collections.abc import Callable
 
 import pytest
+from mthds.protocol.problem.registry import CoreCode, MethodCycleKind
 from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
@@ -469,6 +470,11 @@ class TestCrateNormalization:
             normalize_crate(crate, mthds_version=MTHDS_TEST_VERSION)
 
         assert str(exc_info.value) == "Refinement cycle detected: cycle.A -> cycle.B -> cycle.C -> cycle.A"
+        assert exc_info.value.own_error_code == CoreCode.METHOD_CYCLE
+        assert exc_info.value.given_params == {
+            "kind": MethodCycleKind.REFINES,
+            "cycle": ["cycle.A", "cycle.B", "cycle.C", "cycle.A"],
+        }
 
     def test_non_domain_qualified_key_raises(self):
         """A crate key that is not domain-qualified is a contract violation, surfaced explicitly."""
