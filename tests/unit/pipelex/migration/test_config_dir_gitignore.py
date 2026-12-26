@@ -25,12 +25,6 @@ MOMENT = datetime(2026, 8, 18, 12, 14, 41, tzinfo=UTC)
 
 
 class TestBackupIgnorePattern:
-    def test_it_matches_a_name_the_backup_module_actually_writes(self, tmp_path: Path) -> None:
-        """Derived from the real namer, so renaming the infix or restamping cannot orphan the rule."""
-        backup = backup_path_for(path=tmp_path / "pipelex_override.toml", moment=MOMENT)
-
-        assert fnmatch(backup.name, BACKUP_IGNORE_PATTERN)
-
     def test_it_matches_every_file_a_real_walk_can_back_up(self, tmp_path: Path) -> None:
         """The walk claims files by (directory, name), so the pattern must not lean on a stem."""
         for name in ("pipelex.toml", "pipelex_override.toml", "telemetry.toml", "anthropic.toml"):

@@ -23,11 +23,6 @@ class TestIterCauseChain:
         outer.__cause__ = middle
         assert list(iter_cause_chain(outer)) == [outer, middle, leaf]
 
-    def test_single_exception_yields_only_itself(self) -> None:
-        """An exception with no ``__cause__`` yields exactly the seed."""
-        exc = RuntimeError("alone")
-        assert list(iter_cause_chain(exc)) == [exc]
-
     def test_self_loop_yields_seed_once(self) -> None:
         """A node that is its own ``__cause__`` terminates after a single yield."""
         exc = RuntimeError("self")

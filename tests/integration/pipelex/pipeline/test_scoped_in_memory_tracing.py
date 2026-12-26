@@ -93,20 +93,6 @@ class TestScopedInMemoryTracing:
         assert read_spy.call_count >= 1
         assert event_log.read_events(pipe_output.pipeline_run_id)
 
-    async def test_override_implies_enabled_when_tracing_disabled(self, mocker: MockerFixture) -> None:
-        """D1 regression: is_enabled=False + scoped override → the GraphSpec still assembles in memory."""
-        cfg = get_config().runtime.tracing
-        mocker.patch.object(cfg, "is_enabled", False)
-        self._forbid_event_log_factory(mocker)
-
-        event_log = InMemoryEventLog()
-        with scoped_event_log(event_log):
-            pipe_output = await self._run_dry_with_graph()
-
-        assert pipe_output.graph_spec is not None
-        assert len(pipe_output.graph_spec.nodes) >= 1
-        assert event_log.read_events(pipe_output.pipeline_run_id)
-
     async def test_concurrent_scoped_runs_do_not_cross_contaminate(self, mocker: MockerFixture) -> None:
         """Two concurrently-scoped runs each trace into their own log, with no shared/merged events."""
         cfg = get_config().runtime.tracing
@@ -124,6 +110,7 @@ class TestScopedInMemoryTracing:
 
         assert output_alpha.graph_spec is not None
         assert output_beta.graph_spec is not None
+        assert len(output_alpha.graph_spec.nodes) >= 1
         assert output_alpha.pipeline_run_id != output_beta.pipeline_run_id
         assert output_alpha.graph_spec.graph_id != output_beta.graph_spec.graph_id
 

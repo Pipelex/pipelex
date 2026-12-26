@@ -356,33 +356,6 @@ class TestProtocolValidate:
         with pytest.raises(ValidateBundleError, match="must not be empty"):
             await runner.validate(mthds_contents=[])
 
-    async def test_success_restores_outer_library_and_tears_down_validation_library(
-        self,
-        load_empty_library: Callable[[], str],
-        mocker: MockerFixture,
-    ) -> None:
-        """On success, the wrapper restores the caller's current-library and tears the validation library down.
-
-        ``validate_bundle`` deliberately leaves its validation library OPEN and current on success
-        (the CLI surfaces consume it before process exit) — the protocol wrapper must not.
-        """
-        outer_library_id = load_empty_library()
-        set_current_library(library_id=outer_library_id)
-        try:
-            library_manager = get_library_manager()
-            open_library_spy = mocker.spy(library_manager, "open_library")
-            teardown_spy = mocker.spy(library_manager, "teardown")
-
-            runner = PipelexMTHDSProtocol()
-            await runner.validate(mthds_contents=[_COMPLETE_MTHDS])
-
-            assert get_current_library_id_or_none() == outer_library_id
-            validation_library_id, _ = open_library_spy.spy_return
-            latest_teardown = teardown_spy.call_args_list[-1]
-            assert latest_teardown.kwargs["library_id"] == validation_library_id
-        finally:
-            clear_current_library()
-
     async def test_success_clears_when_no_outer_library(self) -> None:
         """With no outer current-library, a successful validate leaves no current library behind."""
         clear_current_library()

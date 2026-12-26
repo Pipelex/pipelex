@@ -519,12 +519,6 @@ structure = "InputFormPartlyMappablePayload"
 description = "PROBE_desc_concept_FieldLess: class-backed by a class declaring no field"
 structure = "InputFormFieldLessPayload"
 
-[concept.Gadget]
-description = "PROBE_desc_concept_Gadget"
-
-[concept.Gadget.structure]
-name = { type = "text", description = "PROBE_desc_field_gadget_name", required = true }
-
 [concept.EmptyStruct]
 description = "PROBE_desc_concept_EmptyStruct: an authored structure table holding no field"
 
@@ -550,11 +544,10 @@ template = "$empty_in $refining_in"
 
 [pipe.edges]
 type = "PipeLLM"
-description = "Fixed-count-of-one multiplicity and class-backed reflection"
-inputs = { one = "Gadget[1]", constrained = "Constrained", partly_mappable = "PartlyMappable", field_less = "FieldLess" }
+description = "Class-backed reflection"
+inputs = { constrained = "Constrained", partly_mappable = "PartlyMappable", field_less = "FieldLess" }
 output = "Text"
 prompt = \"\"\"
-@one
 @constrained
 @partly_mappable
 @field_less
@@ -631,16 +624,6 @@ class TestKindAssignmentTable:
             assert field.concept_ref.startswith("native.")
             assert field.description, f"{field.name} carries its pinned native description"
 
-    async def test_fixed_count_of_one_is_a_single_node(self, load_empty_library: Callable[[], str]) -> None:
-        """`Concept[1]` is not multiple to the runtime (`is_multiple()` is `count > 1`), so the form asks for one value."""
-        input_form = await self._derive_kind_table(load_empty_library)
-        one = _field_by_name(input_form["input_form_kinds.edges"], "one")
-
-        assert one.kind == FieldKind.OBJECT, "A `[1]` slot is the concept's own node, never a list wrapper"
-        assert one.concept_ref == "input_form_kinds.Gadget"
-        assert one.required is True
-        assert one.gating is True
-
     async def test_a_fixed_count_of_one_is_ruled_the_same_way_by_every_surface(self, load_empty_library: Callable[[], str]) -> None:
         """The descriptor, the wire contract and the memory shaper agree that a `[1]` slot is single.
 
@@ -659,6 +642,9 @@ class TestKindAssignmentTable:
             take_one_pipe = {pipe.pipe_ref: pipe for pipe in result.pipes}["one_slot.take_one"]
 
             assert descriptor_node.kind == FieldKind.OBJECT, "the descriptor asks for one value"
+            assert descriptor_node.concept_ref == "one_slot.Gadget"
+            assert descriptor_node.required is True
+            assert descriptor_node.gating is True
             assert contract_input.multiplicity == IOMultiplicity.SINGLE, "the contract publishes the single arm"
             assert contract_input.item_count is None
 

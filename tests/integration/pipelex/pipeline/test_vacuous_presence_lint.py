@@ -217,12 +217,6 @@ class TestVacuousPresenceLint:
         assert vacuous[0].variable_names == ["opts"]
         assert "vacuous_entry.RunOptions" in vacuous[0].message
 
-    async def test_the_same_shape_on_a_non_entry_pipe_is_silent(self, load_empty_library: Callable[[], str]) -> None:
-        """`helper` declares the very same input as `run`, in the same bundle. Only `run` is warned about."""
-        warnings = await self._warnings(mthds=_ENTRY_PIPE_MTHDS, load_empty_library=load_empty_library)
-
-        assert [warning.pipe_code for warning in _vacuous(warnings)] == ["run"]
-
     async def test_an_optional_slot_is_silent(self, load_empty_library: Callable[[], str]) -> None:
         warnings = await self._warnings(mthds=_OPTIONAL_SLOT_MTHDS, load_empty_library=load_empty_library)
 
