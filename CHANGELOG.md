@@ -7,6 +7,10 @@
 - **Python functions nothing called (Breaking)**: no command, endpoint or part of the runtime reached them, and none was documented. They are `diff_files` and `diff_dirs` (`pipelex.tools.misc.diff`), `insert_before` (`pipelex.tools.misc.dict_utils`), `can_inject_text` and `normalize_to_ascii` (`pipelex.tools.misc.string_utils`), `select_minimum_version`, `select_minimum_version_for_multiple_constraints` and `parse_version_tag` (`pipelex.tools.misc.semver`), `clear_template_cache`, `TemplateLoader.reload` and `TemplateLoader.is_loaded` (`pipelex.tools.jinja2.jinja2_template_loader`), `get_structure_class_name_from_blueprint` (`pipelex.core.concepts.helpers`), `render_stuff_content_viewer` (`pipelex.core.stuffs.stuff_viewer`), `Library.get_dependency_library` and `ClassRegistryUtils.register_classes_in_folder`. Code of yours that imports one carries its own copy.
 - **The `mthds_contents` argument of `build_inputs_for_pipe` (Breaking)**: the function in `pipelex.pipeline.inputs_template` takes a bundle by its `bundle_path`, as `pipelex-agent inputs` gives it.
 
+### Fixed
+
+- **A method refused for a cycle of concepts names the cycle**: when concepts refine each other, or hold each other in their structures, in a loop, the `method.cycle` item of the problem now carries its `kind` (`refines` or `structure`) and its `cycle`, the full refs of the concepts around the loop, and its sentence names them, such as `These declarations form a cycle: zoo.Animal, zoo.Mammal, zoo.Animal.`, where it read `Declarations form a cycle` with no parameters. The message of a refinement cycle also lists the concepts in the order the method declares them, where it listed them backwards.
+
 ## [v0.147.1] - 2026-12-25
 
 ### Fixed
