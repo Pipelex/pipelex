@@ -13,7 +13,7 @@ Pipelex automatically tracks token usage and calculates costs for every LLM call
 
 ## Console Reporting
 
-Real-time cost information displayed in the console during pipeline execution. Each inference call reports its token usage and estimated cost, with a summary total at the end of the run.
+When a `pipelex run` finishes, the console prints one table of the run's token usage and estimated cost, with a row per model and a total. Nothing about cost is printed while the run is in progress, and a dry run, which spends nothing, prints no table. Pass `--no-costs` to turn cost reporting off for a run.
 
 ## CSV Export
 

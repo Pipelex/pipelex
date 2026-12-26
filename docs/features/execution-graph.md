@@ -9,7 +9,7 @@ Full transparency into pipeline execution with interactive visualizations.
 
 ## Overview
 
-Every pipeline execution can be visualized as an interactive graph, giving developers full transparency into what happened, in what order, and with what data at each step. Running with the `--graph` flag writes the graph outputs (graph spec JSON, Mermaid chart, interactive HTML) to the run's output directory. To render a saved graph spec and open it in your browser, use `pipelex graph render <graph.json> --open`.
+Every pipeline execution can be visualized as an interactive graph, giving developers full transparency into what happened, in what order, and with what data at each step. By default, `pipelex run` writes the graph outputs (graph spec JSON, Mermaid chart, interactive HTML) to the run's output directory. Pass `--no-graph` to skip them for one run, or set `is_generate_graph = false` under `[interpreter.pipeline_execution]` to turn them off by default. To render a saved graph spec and open it in your browser, use `pipelex graph render <graph.json> --open`.
 
 ## Interactive HTML Visualization
 
@@ -34,9 +34,10 @@ Click a data node in the Mermaid viewer, `mermaidflow.html`, to view the actual 
 
 ## CLI Flags
 
-- `--graph` — Generate an execution graph after running a pipeline
-- `--graph-full-data` — Include full data payloads in the graph
-- `--graph-no-data` — Generate a structural graph without data
+Each flag overrides the configuration for one run:
+
+- `--graph` / `--no-graph` — Write the execution graph after running a pipeline, or skip it
+- `--graph-full-data` / `--graph-no-data` — Include full data payloads in the graph, or generate a structural graph without data
 
 <!-- path verified: resolves to docs/images/flow-chart-example.png -->
 ![Execution Graph Example](../images/flow-chart-example.png){ width="400" }

@@ -30,8 +30,8 @@ A span or an event produced during a run is attributed to that run's own caller,
 ## Privacy Controls
 
 - **DO_NOT_TRACK** — Universal telemetry disable flag, respected by all integrations
-- **Configurable destinations** — Choose independently what data goes to PostHog, Langfuse or OTLP
-- **Content redaction** — Control whether prompt/completion content is included in spans
+- **Configurable destinations** — Turn PostHog, Langfuse and each OTLP exporter on or off independently
+- **Content redaction, on PostHog only** — Control whether the spans sent to your PostHog include prompt and completion content, pipe codes and output class names. Langfuse and OTLP exporters always receive the full span data, prompts and completions included, so enable them only where that content may go
 - **Mode-based gating** — Enable custom telemetry for CLI usage but disable it during unit tests
 
 For configuration, see [Telemetry Configuration](../configuration/config-practical/telemetry-config.md) and [Telemetry Setup](../setup/telemetry.md).
