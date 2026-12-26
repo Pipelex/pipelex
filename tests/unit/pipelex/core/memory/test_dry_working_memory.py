@@ -88,7 +88,12 @@ class TestDryWorkingMemory:
 
         # Verify structured content
         thoughtful_answer_stuff = dry_memory.get_stuff("thoughtful_answer")
-        assert isinstance(thoughtful_answer_stuff.content, ThoughtfulAnswer)
+        thoughtful_answer_content = thoughtful_answer_stuff.content
+        assert isinstance(thoughtful_answer_content, ThoughtfulAnswer)
+        assert thoughtful_answer_content.the_trap is not None
+        assert thoughtful_answer_content.the_counter is not None
+        assert thoughtful_answer_content.the_lesson is not None
+        assert thoughtful_answer_content.the_answer is not None
         assert thoughtful_answer_stuff.concept.code == "ThoughtfulAnswer"
         assert thoughtful_answer_stuff.concept.domain_code == "test_tricky_questions"
         assert dry_memory.get_optional_stuff("thoughtful_answer") is thoughtful_answer_stuff

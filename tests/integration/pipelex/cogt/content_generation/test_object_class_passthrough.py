@@ -139,7 +139,7 @@ def _patch_search_worker(mocker: MockerFixture, *, search_structured_result: dic
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestObjectClassPassthrough:
-    async def test_live_leaf_hands_the_provider_the_caller_class_itself(self, mocker: MockerFixture) -> None:
+    async def test_live_leaf_preserves_validator_and_schema_hints(self, mocker: MockerFixture) -> None:
         """Identity, not equality: the provider gets the very class object the caller passed, its validator and its hints with it."""
         mock_worker = _patch_worker(mocker, gen_object_result=HintedName(name="PFX_ok"))
 

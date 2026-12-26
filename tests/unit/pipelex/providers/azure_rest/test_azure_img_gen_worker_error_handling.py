@@ -261,20 +261,21 @@ class TestAzureImgGenWorkerSemantic:
     @pytest.mark.parametrize(
         ("exc_class", "has_request", "expected_category"),
         [
+            # Each id is the one `.test_durations` records the case under.
             # Pre-request transport failures — the request never reached Azure, so no billable
             # work was done — stay retryable (TRANSIENT).
-            (httpx.ConnectError, True, InferenceErrorCategory.TRANSIENT),
-            (httpx.ConnectTimeout, True, InferenceErrorCategory.TRANSIENT),
-            (httpx.PoolTimeout, True, InferenceErrorCategory.TRANSIENT),
+            pytest.param(httpx.ConnectError, True, InferenceErrorCategory.TRANSIENT, id="ConnectError-transient"),
+            pytest.param(httpx.ConnectTimeout, True, InferenceErrorCategory.TRANSIENT, id="ConnectTimeout-transient"),
+            pytest.param(httpx.PoolTimeout, True, InferenceErrorCategory.TRANSIENT, id="PoolTimeout-transient"),
             # Mid-/post-request transport failures — the request may have reached Azure and
             # generated (and billed) an image — are ambiguous on this non-idempotent submit, so
             # they are categorized AMBIGUOUS (non-retryable) to keep Temporal from re-submitting.
-            (httpx.ReadTimeout, True, InferenceErrorCategory.AMBIGUOUS),
-            (httpx.ReadTimeout, False, InferenceErrorCategory.AMBIGUOUS),
-            (httpx.WriteTimeout, True, InferenceErrorCategory.AMBIGUOUS),
-            (httpx.ReadError, True, InferenceErrorCategory.AMBIGUOUS),
-            (httpx.WriteError, True, InferenceErrorCategory.AMBIGUOUS),
-            (httpx.RemoteProtocolError, True, InferenceErrorCategory.AMBIGUOUS),
+            pytest.param(httpx.ReadTimeout, True, InferenceErrorCategory.AMBIGUOUS, id="ReadTimeout-ambiguous"),
+            pytest.param(httpx.ReadTimeout, False, InferenceErrorCategory.AMBIGUOUS, id="ReadTimeout-ambiguous-without-request"),
+            pytest.param(httpx.WriteTimeout, True, InferenceErrorCategory.AMBIGUOUS, id="WriteTimeout-ambiguous"),
+            pytest.param(httpx.ReadError, True, InferenceErrorCategory.AMBIGUOUS, id="ReadError-ambiguous"),
+            pytest.param(httpx.WriteError, True, InferenceErrorCategory.AMBIGUOUS, id="WriteError-ambiguous"),
+            pytest.param(httpx.RemoteProtocolError, True, InferenceErrorCategory.AMBIGUOUS, id="RemoteProtocolError-ambiguous"),
         ],
     )
     async def test_transport_failure_categorization(
