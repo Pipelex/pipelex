@@ -16,7 +16,7 @@ Legacy URL paths (e.g. `home/1-features/`) are redirected to current clean paths
 - The `mkdocs-redirects` plugin maps old→new paths (see `redirect_maps` in `mkdocs.yml`)
 - `docs/404.html` contains client-side JS that sends a URL with no version prefix to the same path under `/latest/`, after applying its own rewrite rules for legacy prefixes
 
-A moved page always needs its entry in `redirect_maps`, which publishes a redirect page at the old path under `/latest/`. An unversioned old URL reaches that page through the 404 script, so `docs/404.html` needs a rule only where `redirect_maps` cannot cover the address, such as a whole prefix whose pages are not listed one by one.
+A moved page always needs its entry in `redirect_maps`, which publishes a redirect page at the old path under `/latest/`. An unversioned old URL reaches that page through the 404 script, so `docs/404.html` needs a rule only where `redirect_maps` cannot cover the address, such as a whole prefix whose pages are not listed one by one. The script's rewrites run first, and each matches its prefix anywhere in the path: when an existing rule, or the `retiredErrorPage` test for one-segment pages under `errors/`, matches the old address, the visitor lands on the rewritten path and never reaches the entry for the old one. Check for such a rule when you move a page, and correct it, or add the rewritten path to `redirect_maps` too.
 
 ## The Two 404 Pages (critical — do not conflate)
 
@@ -82,7 +82,7 @@ Mike (`mike deploy X.Y.Z latest`) creates two directories on gh-pages: `X.Y.Z/` 
 - Do NOT delete `docs/overrides/404.html` — it controls the versioned 404 page
 - Do NOT put 404-specific SEO tags in `main.html` — that's `overrides/404.html`'s job
 - Do NOT treat `docs/robots.txt` as the production robots policy — the authoritative one is `ROOT_ROBOTS_TXT` in the Makefile
-- When changing URL paths, add the old path to `redirect_maps` in `mkdocs.yml`; `docs/404.html` needs a rewrite rule only for an address `redirect_maps` cannot cover
+- When changing URL paths, add the old path to `redirect_maps` in `mkdocs.yml`; `docs/404.html` needs a rewrite rule only for an address `redirect_maps` cannot cover, and an existing rule that matches the old path must be corrected, since it runs first
 - Do NOT install a MkDocs plugin by hand in a workflow: the plugins are the `docs` extra of `pyproject.toml`, which CI installs from `uv.lock`
 - Do NOT edit the pages under `docs/errors/`: `make generate-error-registry` writes them from `pipelex/errors/registry/pipelex-error-registry.yaml` (`docs/contribute/error-registry.md`)
 - Do NOT set `site_url` to include `/latest/` — mike will create double paths like `/latest/X.Y.Z/page/`
