@@ -12,19 +12,12 @@ class TestGraphTracerNoOp:
     """Tests for GraphTracerNoOp implementation."""
 
     def test_noop_returns_context(self) -> None:
-        """Test that no-op tracer still returns valid context."""
+        """Test that no-op tracer still returns valid context, and None on teardown."""
         tracer = GraphTracerNoOp()
         context = tracer.setup(graph_id="noop-test", data_inclusion=make_defaulted_data_inclusion_config(), run_mode=PipeRunMode.LIVE)
 
         assert context.graph_id == "noop-test"
-
-    def test_noop_teardown_returns_none(self) -> None:
-        """Test that no-op tracer returns None on teardown."""
-        tracer = GraphTracerNoOp()
-        tracer.setup(graph_id="noop-test", data_inclusion=make_defaulted_data_inclusion_config(), run_mode=PipeRunMode.LIVE)
-        result = tracer.teardown()
-
-        assert result is None
+        assert tracer.teardown() is None
 
     def test_noop_derives_no_path(self) -> None:
         """The no-op tracer records nothing, so it derives nothing that could fail the run, even from a context that

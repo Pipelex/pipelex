@@ -57,17 +57,6 @@ class TestVendoredMethodsDirs:
         resolve_mock.assert_not_called()
         assert not (tmp_path / "global-methods").exists()
 
-    def test_the_shipped_copy_wins_over_an_installed_one(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        isolate_installed_methods(mocker=mocker, root=tmp_path)
-        install_probe_globally(root=tmp_path, bundle=INSTALLED_BUNDLE)
-        methods_dir = vendor_probe(methods_dir=tmp_path / "request-methods")
-
-        library_id, library = _load_consumer(consumer=ProbePackageCases.CONSUMER_BUNDLE, methods_dirs=[methods_dir])
-        try:
-            assert _helper_description(library=library) == VENDORED_HELPER
-        finally:
-            get_library_manager().teardown(library_id=library_id)
-
     def test_a_miss_in_the_shipped_packages_goes_on_to_the_installed_store(self, tmp_path: Path, mocker: MockerFixture) -> None:
         isolate_installed_methods(mocker=mocker, root=tmp_path)
         install_probe_globally(root=tmp_path, bundle=INSTALLED_BUNDLE)

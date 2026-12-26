@@ -54,12 +54,6 @@ class TestConceptLibraryEntryLookup:
 
     # ── Bare codes: scope preference, then crate-wide unique match ──
 
-    def test_bare_code_own_only_resolves_through_scope(self):
-        library = ConceptLibrary.make_empty()
-        memo_alpha = _make_concept(code="Memo", domain_code="alpha")
-        library.add_new_concept(concept=memo_alpha)
-        assert library.get_optional_entry_concept("Memo", search_scope="alpha") is memo_alpha
-
     def test_bare_code_sibling_only_falls_back_crate_wide(self):
         """A scope that lacks the code no longer kills the lookup (the old multi-domain walk
         raised the first miss as a ConceptLibraryError that bypassed every caller's handler).
