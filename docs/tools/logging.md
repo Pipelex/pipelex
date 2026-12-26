@@ -191,14 +191,14 @@ That report names the processor and the type of what it raised, and withholds th
 
 ## Logger names and levels
 
-Every record is emitted on the stdlib logger named after the module that made the call: a line from `pipelex/pipe_operators/pipe_llm.py` goes to `pipelex.pipe_operators.pipe_llm`, a line from your own `myapp.jobs.nightly` module goes to `myapp.jobs.nightly`. The module is read from one frame lookup at a fixed depth, so a log line costs a dictionary and a frame lookup; nothing walks the stack.
+Every record is emitted on the stdlib logger named after the module that made the call: a line from `pipelex/pipe_operators/llm/pipe_llm.py` goes to `pipelex.pipe_operators.llm.pipe_llm`, a line from your own `myapp.jobs.nightly` module goes to `myapp.jobs.nightly`. The module is read from one frame lookup at a fixed depth, so a log line costs a dictionary and a frame lookup; nothing walks the stack.
 
 Because the stdlib logger hierarchy inherits levels, a `package_log_levels` key at any depth works, with `-` standing for `.`:
 
 ```toml
 [runtime.log.package_log_levels]
 pipelex = "INFO"
-pipelex-pipe_operators-pipe_llm = "DEBUG"
+pipelex-pipe_operators-llm-pipe_llm = "DEBUG"
 httpx = "WARNING"
 ```
 

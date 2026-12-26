@@ -23,7 +23,7 @@ class DryRunConfig(ConfigModel):
 - `nb_list_items`: Number of items to generate for list content during dry runs
 - `nb_extract_pages`: Number of pages to simulate for OCR operations during dry runs
 - `image_urls`: List of image URLs to use for dry run testing (must be non-empty)
-- `allowed_to_fail_pipes`: List of pipe names that are allowed to fail during dry runs (optional)
+- `allowed_to_fail_pipes`: List of the pipes that are allowed to fail during dry runs, each named by its namespaced ref, `<domain>.<pipe_code>`; a bare pipe code matches nothing (optional)
 
 ## Example Configuration
 
@@ -33,7 +33,7 @@ text_gen_truncate_length = 100
 nb_list_items = 3
 nb_extract_pages = 2
 image_urls = ["https://pipelex-pytest-assets.s3.eu-west-3.amazonaws.com/ai_lympics.jpg", "https://pipelex-pytest-assets.s3.eu-west-3.amazonaws.com/animal_lympics.jpg"]
-allowed_to_fail_pipes = ["optional_pipe", "experimental_pipe"]
+allowed_to_fail_pipes = ["my_domain.optional_pipe", "my_domain.experimental_pipe"]
 ```
 
 ## Dry Run Behavior
