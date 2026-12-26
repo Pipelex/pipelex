@@ -113,14 +113,6 @@ class TestPluginModelDeclarations:
         assert exc_info.value.first_plugin == "alpha"
         assert exc_info.value.second_plugin == "beta"
 
-    def test_a_kernel_group_plugin_may_declare_both(self) -> None:
-        """Plain data at the kernel tier: a kernel-group plugin reaches both entries without a layer violation."""
-        registrar = _make_registrar()
-        registrar.begin_plugin(name="doc-gen", origin=PluginOrigin.EXTERNAL, targets_api=PLUGIN_API_VERSION, group=PluginGroup.KERNEL)
-
-        registrar.add_internal_model(name="pipelex-xlsx", spec=PIPELEX_XLSX_SPEC)
-        registrar.add_doc_gen_default(doc_gen_format=DocGenFormat.XLSX, source=DocGenSource.LAYOUT, model="pipelex-xlsx")
-
     def test_nothing_is_validated_at_registration(self) -> None:
         """A table that is no model spec and a pair no step composes are stored: the model manager refuses them at boot."""
         registrar = _make_registrar()

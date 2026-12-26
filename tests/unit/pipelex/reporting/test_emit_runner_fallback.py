@@ -192,24 +192,6 @@ class TestEmitRunnerFallback:
             ("wf_item_2", 3, [ExecutionAttempt(execution="wf_run", attempt=1)], "flows.review/step_3/item_2/step_1")
         ]
 
-    def test_fallback_caches_event_log_per_process(
-        self,
-        tmp_path: Path,
-        mocker: MockerFixture,
-    ) -> None:
-        """make_event_log is called only once per process — the second emission reuses the cached log."""
-        _enable_ndjson_tracing(mocker, tmp_path)
-        spy = mocker.spy(activity_event_log, "make_event_log")
-
-        manager = ReportingManager()
-        manager.setup()
-        trace_context = _make_trace_context(graph_id="run_abc", tracer_key="wf_xyz")
-
-        manager.report_inference_job(_make_llm_job("run_abc", trace_context=trace_context))
-        manager.report_inference_job(_make_llm_job("run_abc", trace_context=trace_context))
-
-        assert spy.call_count == 1
-
     def test_concurrent_first_call_yields_single_writer_id(
         self,
         tmp_path: Path,
@@ -262,8 +244,9 @@ class TestEmitRunnerFallback:
 
         manager.report_inference_job(_make_llm_job("run_silent", trace_context=trace_context))
 
-        # No NDJSON files should have been created.
+        # No NDJSON files should have been created, and no event log registered for the run.
         assert list(tmp_path.glob("**/*.ndjson")) == []
+        assert len(manager._event_log_contexts) == 0  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
     def test_no_trace_context_skips_emit(
         self,
@@ -426,6 +409,7 @@ class TestEmitRunnerFallback:
         Documents over-counting risk and prevents silent regression of this contract.
         """
         _enable_ndjson_tracing(mocker, tmp_path)
+        make_event_log_spy = mocker.spy(activity_event_log, "make_event_log")
 
         manager = ReportingManager()
         manager.setup()
@@ -434,6 +418,8 @@ class TestEmitRunnerFallback:
         manager.report_inference_job(_make_llm_job("run_abc", trace_context=trace_context))
         manager.report_inference_job(_make_llm_job("run_abc", trace_context=trace_context))
 
+        # The event log is built once per process: the second emission reuses the cached one.
+        assert make_event_log_spy.call_count == 1
         reader = NdjsonEventLog(traces_dir=str(tmp_path))
         events = [evt for evt in reader.read_events("run_abc") if isinstance(evt, UsageReportEvent)]
         assert len(events) == 2
