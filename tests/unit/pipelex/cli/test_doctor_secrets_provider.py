@@ -24,8 +24,6 @@ from pipelex.tools.secrets.secrets_config import SecretsProviderConfig
 from tests.helpers.doctor_log_sink import NullLogSink, assert_the_fallback_console_sink_is_installed_on_stderr, doctor_log_config
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from pytest_mock import MockerFixture
 
     from pipelex.plugins.log_sink_registry import LogSinkFactoryFn
@@ -90,14 +88,6 @@ def _select_vault_secrets(mocker: MockerFixture) -> None:
 
 
 class TestDoctorSecretsProvider:
-    @pytest.fixture
-    def released_log(self) -> Iterator[None]:
-        log.reset()
-        try:
-            yield
-        finally:
-            log.reset()
-
     @pytest.mark.usefixtures("released_log")
     def test_the_configured_secrets_provider_is_built_first_and_handed_to_the_sink(self, mocker: MockerFixture) -> None:
         log_config = doctor_log_config(sink=LogSinkMethod.JSON)

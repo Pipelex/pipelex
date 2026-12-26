@@ -28,19 +28,16 @@ class TestMakePipelexForAgentCli:
 
     @pytest.fixture(autouse=True)
     def _restore_globals(self):
-        """Restore PrettyPrinter.mode, root log level, and the process-global
-        ``logging.disable`` threshold after tests that call the factory successfully —
-        otherwise the agent CLI cutoff (armed by ``silence_logging_for_agent_cli`` inside
-        the factory) leaks into other tests in the suite.
+        """Restore PrettyPrinter.mode and the root log level after tests that call the factory successfully.
+
+        The shared ``restore_logging_cutoff`` restores the ``logging.disable`` threshold the factory arms.
         """
         original_mode = PrettyPrinter.mode
         root_logger = logging.getLogger()
         original_level: int = root_logger.level
-        original_disable = logging.root.manager.disable
         yield
         PrettyPrinter.mode = original_mode
         root_logger.setLevel(original_level)
-        logging.disable(original_disable)
 
     def test_successful_initialization(self, mocker: MockerFixture) -> None:
         """Should return the Pipelex instance when make() succeeds."""

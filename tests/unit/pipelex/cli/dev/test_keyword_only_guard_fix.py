@@ -5,6 +5,8 @@ from __future__ import annotations
 import textwrap
 from typing import TYPE_CHECKING
 
+import pytest
+
 from pipelex.cli.dev_cli.commands.keyword_only_guard import (
     SubjectGrant,
     Violation,
@@ -47,72 +49,65 @@ def _is_compliant(source: str, *, grants: dict[str, SubjectGrant] | None = None)
 
 
 class TestKeywordOnlyGuardFix:
-    def test_simple_function_gets_bare_star(self) -> None:
-        """The `*` lands as far left as possible, making every parameter keyword-only."""
-        new_source, fixed, unfixable = _fix(
-            """
-            def f(a, b):
-                return a
-            """
-        )
-        assert _names(fixed) == ["f"]
-        assert unfixable == []
-        assert "def f(*, a, b):" in new_source
-        assert _is_compliant(new_source)
-
-    def test_method_star_lands_right_after_self(self) -> None:
-        """`self` stays positional; the `*` lands right after it, making every other param keyword-only."""
-        new_source, fixed, unfixable = _fix(
-            """
-            class C:
-                def m(self, a, b):
+    @pytest.mark.parametrize(
+        ("source", "name", "expected_header"),
+        [
+            pytest.param(
+                """
+                def f(a, b):
                     return a
-            """
-        )
-        assert _names(fixed) == ["C.m"]
+                """,
+                "f",
+                "def f(*, a, b):",
+                id="function",
+            ),
+            pytest.param(
+                """
+                class C:
+                    def m(self, a, b):
+                        return a
+                """,
+                "C.m",
+                "def m(self, *, a, b):",
+                id="right-after-self",
+            ),
+            pytest.param(
+                """
+                class C:
+                    @classmethod
+                    def make(cls, source, target):
+                        return source
+                """,
+                "C.make",
+                "def make(cls, *, source, target):",
+                id="right-after-cls",
+            ),
+            pytest.param(
+                """
+                def truncate(text, max_length=80):
+                    return text
+                """,
+                "truncate",
+                "def truncate(*, text, max_length=80):",
+                id="subject-plus-defaulted-option",
+            ),
+            pytest.param(
+                """
+                def f(a: int, b: str = "x") -> int:
+                    return a
+                """,
+                "f",
+                'def f(*, a: int, b: str = "x") -> int:',
+                id="annotations-and-default-preserved",
+            ),
+        ],
+    )
+    def test_star_is_inserted_as_far_left_as_possible(self, source: str, name: str, expected_header: str) -> None:
+        """Only `self` and `cls` stay positional: the `*` lands right after them, or first, making every other parameter keyword-only."""
+        new_source, fixed, unfixable = _fix(source)
+        assert _names(fixed) == [name]
         assert unfixable == []
-        assert "def m(self, *, a, b):" in new_source
-        assert _is_compliant(new_source)
-
-    def test_classmethod_cls_dropped(self) -> None:
-        """`cls` stays positional; the `*` lands right after it."""
-        new_source, fixed, unfixable = _fix(
-            """
-            class C:
-                @classmethod
-                def make(cls, source, target):
-                    return source
-            """
-        )
-        assert _names(fixed) == ["C.make"]
-        assert unfixable == []
-        assert "def make(cls, *, source, target):" in new_source
-        assert _is_compliant(new_source)
-
-    def test_single_defaulted_option_named(self) -> None:
-        """A lone subject plus an option: the `*` goes to the far left, making both keyword-only."""
-        new_source, fixed, unfixable = _fix(
-            """
-            def truncate(text, max_length=80):
-                return text
-            """
-        )
-        assert _names(fixed) == ["truncate"]
-        assert unfixable == []
-        assert "def truncate(*, text, max_length=80):" in new_source
-        assert _is_compliant(new_source)
-
-    def test_annotations_and_default_preserved(self) -> None:
-        """The `*` is inserted before the first parameter name, leaving annotations/defaults intact."""
-        new_source, fixed, unfixable = _fix(
-            """
-            def f(a: int, b: str = "x") -> int:
-                return a
-            """
-        )
-        assert _names(fixed) == ["f"]
-        assert unfixable == []
-        assert 'def f(*, a: int, b: str = "x") -> int:' in new_source
+        assert expected_header in new_source
         assert _is_compliant(new_source)
 
     def test_multiline_signature_fixed_and_compliant(self) -> None:
@@ -233,27 +228,17 @@ class TestKeywordOnlyGuardFix:
         assert unfixable[0].kind is ViolationKind.GRANT_PARAM_MISMATCH
         assert new_source == source
 
-    def test_varargs_reported_unfixable_and_unchanged(self) -> None:
-        """A `*args` signature cannot take a bare `*` — reported for a manual fix, source untouched."""
-        source = textwrap.dedent(
-            """
-            def f(a, b, *args):
-                return a
-            """
-        )
-        new_source, fixed, unfixable = fix_source(source, module_qname="pipelex.sample.module", relative_path="pipelex/sample/module.py", grants={})
-        assert fixed == []
-        assert _names(unfixable) == ["f"]
-        assert new_source == source
-
-    def test_existing_keyword_only_section_reported_unfixable(self) -> None:
-        """A signature that already has a bare `*` (but a positional `b` before it) needs a manual merge."""
-        source = textwrap.dedent(
-            """
-            def f(a, b, *, c):
-                return a
-            """
-        )
+    @pytest.mark.parametrize(
+        "header",
+        [
+            pytest.param("def f(a, b, *args):", id="varargs"),
+            pytest.param("def f(a, b, *, c):", id="existing-keyword-only-section"),
+            pytest.param("def f(a, b, /, c):", id="multiple-positional-only"),
+        ],
+    )
+    def test_unfixable_shape_is_reported_and_unchanged(self, header: str) -> None:
+        """A signature that cannot take one bare `*` ahead of its parameters needs a manual fix, its source untouched."""
+        source = f"\n{header}\n    return a\n"
         new_source, fixed, unfixable = fix_source(source, module_qname="pipelex.sample.module", relative_path="pipelex/sample/module.py", grants={})
         assert fixed == []
         assert _names(unfixable) == ["f"]
@@ -276,19 +261,6 @@ class TestKeywordOnlyGuardFix:
         assert "def f(a, /, *, b, c):" in new_source
         assert not _is_compliant(new_source)  # the positional-only subject is still ungranted
         assert _is_compliant(new_source, grants=_grant("pipelex/sample/module.py::f", param="a"))
-
-    def test_multiple_positional_only_reported_unfixable(self) -> None:
-        """Two+ positional-only params can't be made keyword-only by a bare `*` (it can't precede `/`) — manual fix."""
-        source = textwrap.dedent(
-            """
-            def f(a, b, /, c):
-                return a
-            """
-        )
-        new_source, fixed, unfixable = fix_source(source, module_qname="pipelex.sample.module", relative_path="pipelex/sample/module.py", grants={})
-        assert fixed == []
-        assert _names(unfixable) == ["f"]
-        assert new_source == source
 
     def test_carveouts_are_never_touched(self) -> None:
         """Dunders, @override, pydantic validators and the escape hatch are not violations, so the fixer leaves them be."""
