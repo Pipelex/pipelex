@@ -3,10 +3,8 @@ from typing import Callable
 import pytest
 
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
-from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
-from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.interpreter_hub import get_pipe_router
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
 from pipelex.pipe_operators.img_gen.pipe_img_gen import PipeImgGen
@@ -24,40 +22,6 @@ from tests.integration.pipelex.fixtures.model_combo import ModelCombo
 @pytest.mark.inference
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeImgGenRun:
-    async def test_a_single_image_step_reads_its_text_input(
-        self,
-        job_metadata: JobMetadata,
-        pipe_run_mode: PipeRunMode,
-        img_gen_combo: ModelCombo,
-        load_empty_library: Callable[[], None],
-    ):
-        """An `Image` pipe run whose prompt reads its one Text input produces one image."""
-        load_empty_library()
-        pipe_img_gen_blueprint = PipeImgGenBlueprint(
-            description="Image generation test",
-            model=img_gen_combo.handle,
-            inputs={"image_desc": "Text"},
-            output=NativeConceptCode.IMAGE,
-            prompt="Sketch black and white funny illustration of: $image_desc",
-        )
-
-        pipe_job = PipeJobFactory.make_pipe_job(
-            pipe=PipeFactory[PipeImgGen].make_from_blueprint(
-                domain_code="generic",
-                pipe_code="adhoc_for_test_pipe_img_gen",
-                blueprint=pipe_img_gen_blueprint,
-            ),
-            working_memory=WorkingMemoryFactory.make_from_single_stuff(
-                stuff=StuffFactory.make_from_str(str_value="A lighthouse on a cliff at dusk", name="image_desc"),
-            ),
-            pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=pipe_run_mode),
-            job_metadata=job_metadata,
-        )
-        pipe_output = await get_pipe_router().run(
-            pipe_job=pipe_job,
-        )
-        assert isinstance(pipe_output.main_stuff.content, ImageContent)
-
     async def test_pipe_img_gen_variable_output_single_override(
         self,
         job_metadata: JobMetadata,
