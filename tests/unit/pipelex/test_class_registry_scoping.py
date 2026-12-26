@@ -37,6 +37,9 @@ class TestHubClassRegistry:
             clear_current_library()
             library_manager.teardown(library_id=library_id)
 
+        # The library's class never reached the global registry, which the hub serves again after the teardown.
+        assert not get_class_registry().has_class(name="ScopedModel")
+
     def test_an_opened_library_gets_its_own_registry_seeded_from_the_global_one(self) -> None:
         """open_library attaches a per-library registry — scoping is structural, never opt-in.
 
@@ -108,22 +111,3 @@ class TestHubClassRegistry:
         dump = library.model_dump()
         assert "_class_registry" not in dump
         assert "class_registry" not in dump
-
-    def test_library_class_registry_gc_with_teardown(self) -> None:
-        """When a library is torn down, its ClassRegistry is released."""
-        library_manager = get_library_manager()
-        library_id, library = library_manager.open_library()
-
-        workflow_registry = ClassRegistry()
-        workflow_registry.register_class(ScopedModel)
-        library.set_class_registry(workflow_registry)
-
-        set_current_library(library_id=library_id)
-        assert get_class_registry().has_class(name="ScopedModel")
-
-        clear_current_library()
-        library_manager.teardown(library_id=library_id)
-
-        # After teardown, hub falls back to global (which doesn't have ScopedModel)
-        global_registry = get_class_registry()
-        assert not global_registry.has_class(name="ScopedModel")

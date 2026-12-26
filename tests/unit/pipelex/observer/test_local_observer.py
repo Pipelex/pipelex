@@ -26,20 +26,12 @@ def _read_jsonl_lines(file_path: Path) -> list[dict[str, Any]]:
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestLocalObserver:
-    async def test_constructor_with_explicit_str_dir_creates_directory(self, tmp_path: Path) -> None:
-        """An explicit storage_dir given as str is created on construction, parents included."""
+    @pytest.mark.parametrize("is_str", [True, False], ids=["str", "Path"])
+    async def test_constructor_with_explicit_dir_creates_directory(self, tmp_path: Path, is_str: bool) -> None:
+        """An explicit storage_dir, given as str or as Path, is created on construction, parents included."""
         storage_dir = tmp_path / "nested" / "obs"
 
-        observer = LocalObserver(storage_dir=str(storage_dir))
-
-        assert observer.storage_dir == storage_dir
-        assert storage_dir.is_dir()
-
-    async def test_constructor_with_explicit_path_dir_creates_directory(self, tmp_path: Path) -> None:
-        """An explicit storage_dir given as Path is created on construction, parents included."""
-        storage_dir = tmp_path / "nested" / "obs"
-
-        observer = LocalObserver(storage_dir=storage_dir)
+        observer = LocalObserver(storage_dir=str(storage_dir) if is_str else storage_dir)
 
         assert observer.storage_dir == storage_dir
         assert storage_dir.is_dir()

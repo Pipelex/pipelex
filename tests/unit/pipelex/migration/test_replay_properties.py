@@ -280,21 +280,6 @@ class TestTheReplayProperties:
         assert not replay.steps
         assert not replay.blocked
 
-    def test_the_older_shape_generator_reaches_documents_the_ledger_acts_on(self) -> None:
-        """The vacuity meta-test for the second generator, and it needs one just as much.
-
-        Idempotence and prefix coherence are trivially true of a file with nothing to migrate. If
-        the injector ever stopped injecting, both properties would stay green over a sampler of
-        documents the ledger never touches.
-        """
-        found = find(
-            _documents_at_an_older_shape(),
-            lambda text: replay_ledger_over_text(ledger=SYNTHETIC_LEDGER, text=text).did_change_document,
-            settings=FIND_SETTINGS,
-        )
-
-        assert replay_ledger_over_text(ledger=SYNTHETIC_LEDGER, text=found).did_change_document
-
     def test_the_older_shape_generator_reaches_documents_where_the_rename_and_the_move_really_apply(self) -> None:
         """`did_change_document` is also true of a conflicting entry whose other operations landed.
 
