@@ -35,37 +35,12 @@ def _make_text_stuff(text: str) -> Stuff:
 class TestStuffArtefactIteration:
     """Tests for StuffArtefact delegation of iterator protocol to content."""
 
-    def test_iter_list_content(self) -> None:
+    @pytest.mark.parametrize("texts", [["Item 1", "Item 2", "Item 3"], ["A", "B"]])
+    def test_iter_list_content(self, texts: list[str]) -> None:
         """Verify that iterating over StuffArtefact delegates to ListContent."""
-        items = [
-            TextContent(text="Item 1"),
-            TextContent(text="Item 2"),
-            TextContent(text="Item 3"),
-        ]
-        stuff = _make_list_stuff(items)
-        artefact = StuffArtefact(stuff)
+        artefact = StuffArtefact(_make_list_stuff([TextContent(text=text) for text in texts]))
 
-        result = list(artefact)
-
-        assert len(result) == 3
-        assert result[0].text == "Item 1"
-        assert result[1].text == "Item 2"
-        assert result[2].text == "Item 3"
-
-    def test_iter_in_for_loop(self) -> None:
-        """Verify that StuffArtefact works in a for loop."""
-        items = [
-            TextContent(text="A"),
-            TextContent(text="B"),
-        ]
-        stuff = _make_list_stuff(items)
-        artefact = StuffArtefact(stuff)
-
-        texts: list[str] = []
-        for item in artefact:
-            texts.append(item.text)
-
-        assert texts == ["A", "B"]
+        assert [item.text for item in artefact] == texts
 
     def test_iter_non_iterable_raises_type_error(self) -> None:
         """Verify that iterating over non-iterable content raises TypeError."""

@@ -2,14 +2,11 @@
 
 import pytest
 
-from pipelex.core.stuffs.stuff_template_set import STUFF_TEMPLATE_SET
 from pipelex.core.stuffs.stuff_viewer import (
     _get_html_tab_label,  # pyright: ignore[reportPrivateUsage]
     render_stuff_content_viewer,
     render_stuff_viewer,
 )
-from pipelex.tools.jinja2.jinja2_template_loader import TemplateLoader
-from pipelex.tools.jinja2.jinja2_template_registry import TemplateRegistry
 from tests.unit.pipelex.core.stuffs.data import StuffViewerCases
 
 
@@ -27,22 +24,10 @@ class TestGetHtmlTabLabel:
         assert result == expected_label
 
 
+@pytest.mark.usefixtures("stuff_templates")
 @pytest.mark.asyncio(loop_scope="class")
 class TestRenderStuffContentViewer:
     """Tests for render_stuff_content_viewer function."""
-
-    @pytest.fixture(autouse=True)
-    def setup_templates(self) -> None:
-        """Ensure stuff templates are loaded before tests."""
-        TemplateRegistry.clear()
-        TemplateLoader.reset()
-        stuff_name, stuff_package, stuff_templates = STUFF_TEMPLATE_SET
-        TemplateLoader.register_set(
-            name=stuff_name,
-            package=stuff_package,
-            templates=stuff_templates,
-        )
-        TemplateLoader.load("stuff")
 
     async def test_renders_basic_content(self) -> None:
         """Test rendering with all parameters provided."""
@@ -138,22 +123,10 @@ class TestRenderStuffContentViewer:
         assert "</html>" in html
 
 
+@pytest.mark.usefixtures("stuff_templates")
 @pytest.mark.asyncio(loop_scope="class")
 class TestRenderStuffViewer:
     """Tests for render_stuff_viewer function."""
-
-    @pytest.fixture(autouse=True)
-    def setup_templates(self) -> None:
-        """Ensure stuff templates are loaded before tests."""
-        TemplateRegistry.clear()
-        TemplateLoader.reset()
-        stuff_name, stuff_package, stuff_templates = STUFF_TEMPLATE_SET
-        TemplateLoader.register_set(
-            name=stuff_name,
-            package=stuff_package,
-            templates=stuff_templates,
-        )
-        TemplateLoader.load("stuff")
 
     async def test_renders_text_content(self) -> None:
         """Test rendering TextContent produces valid HTML."""

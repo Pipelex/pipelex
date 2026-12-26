@@ -51,61 +51,6 @@ class TestDryWorkingMemory:
         # Verify page_view field exists (it's Optional so could be None)
         assert hasattr(page_content, "page_view")
 
-    async def test_make_mock_inputs_with_structured_content(self):
-        log.info("Testing dry run with structured content (ThoughtfulAnswer)")
-
-        # Use ThoughtfulAnswer from tricky questions domain
-        needed_inputs = [
-            TypedNamedStuffSpec(
-                variable_name="thoughtful_answer",
-                concept=ConceptFactory.make(
-                    concept_code="ThoughtfulAnswer",
-                    domain_code="test_tricky_questions",
-                    description="Thoughtful answer",
-                    structure_class_name="ThoughtfulAnswer",
-                ),
-                structure_class=ThoughtfulAnswer,
-            ),
-            TypedNamedStuffSpec(
-                variable_name="question",
-                concept=ConceptFactory.make(concept_code="Question", domain_code="answer", description="Question", structure_class_name="Question"),
-                structure_class=TextContent,
-            ),
-        ]
-
-        dry_memory = WorkingMemoryFactory.make_mock_inputs(needed_inputs=needed_inputs)
-        expected_number_of_elements_in_memory = 2
-
-        assert len(dry_memory.root) == expected_number_of_elements_in_memory
-        assert dry_memory.get_optional_stuff("thoughtful_answer") is not None
-        assert dry_memory.get_optional_stuff("question") is not None
-
-        # Verify concept codes are preserved
-        thoughtful_answer_stuff = dry_memory.get_stuff("thoughtful_answer")
-        assert thoughtful_answer_stuff.concept.code == "ThoughtfulAnswer"
-        assert thoughtful_answer_stuff.concept.domain_code == "test_tricky_questions"
-
-        question_stuff = dry_memory.get_stuff("question")
-        assert question_stuff.concept.code == "Question"
-        assert question_stuff.concept.domain_code == "answer"
-
-        # Verify structured content was created properly
-        thoughtful_answer_content = thoughtful_answer_stuff.content
-        assert isinstance(thoughtful_answer_content, ThoughtfulAnswer)
-        assert hasattr(thoughtful_answer_content, "the_trap")
-        assert hasattr(thoughtful_answer_content, "the_counter")
-        assert hasattr(thoughtful_answer_content, "the_lesson")
-        assert hasattr(thoughtful_answer_content, "the_answer")
-
-        # Verify all fields have mock values
-        assert thoughtful_answer_content.the_trap is not None
-        assert thoughtful_answer_content.the_counter is not None
-        assert thoughtful_answer_content.the_lesson is not None
-        assert thoughtful_answer_content.the_answer is not None
-
-        log.info("Created mock working memory with structured content:")
-        dry_memory.pretty_print_summary()
-
     async def test_make_mock_inputs_mixed_content_types(self):
         log.info("Testing dry run with mixed content types")
 
@@ -146,12 +91,14 @@ class TestDryWorkingMemory:
         assert isinstance(thoughtful_answer_stuff.content, ThoughtfulAnswer)
         assert thoughtful_answer_stuff.concept.code == "ThoughtfulAnswer"
         assert thoughtful_answer_stuff.concept.domain_code == "test_tricky_questions"
+        assert dry_memory.get_optional_stuff("thoughtful_answer") is thoughtful_answer_stuff
 
         # Verify text content
         raw_question_stuff = dry_memory.get_stuff("raw_question")
         assert isinstance(raw_question_stuff.content, TextContent)
         assert raw_question_stuff.concept.code == "Question"
         assert raw_question_stuff.concept.domain_code == "answer"
+        assert dry_memory.get_optional_stuff("raw_question") is raw_question_stuff
 
         analysis_result_stuff = dry_memory.get_stuff("analysis_result")
         assert isinstance(analysis_result_stuff.content, TextContent)

@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 from pipelex.cogt.exceptions import InferenceErrorCategory, LLMCompletionError, LLMModelNotFoundError
 from pipelex.cogt.inference.error_classification import UserActionKind
-from pipelex.providers.bedrock.bedrock_llm_worker import BedrockLLMWorker
+from tests.unit.pipelex.providers.bedrock.conftest import make_bedrock_llm_worker, make_llm_job, patch_simple_message
 
 
 def _make_bedrock_client_error(error_code: str, error_message: str, status_code: int | None = None, request_id: str | None = None) -> ClientError:
@@ -25,35 +25,6 @@ def _make_bedrock_client_error(error_code: str, error_message: str, status_code:
     if metadata:
         response["ResponseMetadata"] = metadata
     return ClientError(error_response=cast("Any", response), operation_name="Converse")
-
-
-def _make_worker(mocker: MockerFixture) -> BedrockLLMWorker:
-    worker = object.__new__(BedrockLLMWorker)
-    mock_model = mocker.MagicMock()
-    mock_model.desc = "test-model-desc"
-    mock_model.model_id = "anthropic.claude-3"
-    mock_model.name = "anthropic.claude-3"
-    mock_model.thinking_mode = None
-    mock_model.max_tokens = 4096
-    worker.inference_model = mock_model
-    worker.default_max_tokens = 4096
-
-    mock_client = mocker.MagicMock()
-    mock_client.chat = mocker.AsyncMock()
-    worker.bedrock_client_for_text = mock_client
-    return worker
-
-
-def _make_llm_job(mocker: MockerFixture) -> Any:
-    job = mocker.MagicMock()
-    job.applied_job_params = None
-    job.job_params.temperature = 0.5
-    job.job_params.max_tokens = None
-    job.job_params.reasoning_effort = None
-    job.job_params.reasoning_budget = None
-    job.job_report.llm_tokens_usage = None
-    job.llm_prompt.system_text = "system"
-    return job
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -85,19 +56,14 @@ class TestBedrockWorkerSemantic:
         expected_category: InferenceErrorCategory,
         expected_kind: UserActionKind,
     ) -> None:
-        worker = _make_worker(mocker)
+        worker = make_bedrock_llm_worker(mocker)
         sdk_exc = _make_bedrock_client_error(error_code, error_message, status_code=status_code, request_id="aws-req-1")
         worker.bedrock_client_for_text.chat.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
 
-        mock_message = mocker.MagicMock()
-        mock_message.to_dict_list = mocker.MagicMock(return_value=[{"role": "user", "content": "test"}])
-        mocker.patch(
-            "pipelex.providers.bedrock.bedrock_llm_worker.BedrockFactory.make_simple_message",
-            return_value=mock_message,
-        )
+        patch_simple_message(mocker)
 
         with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+            await worker._gen_text(llm_job=make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         assert exc_info.value.error_category is expected_category
         assert exc_info.value.user_action is not None
@@ -112,19 +78,14 @@ class TestBedrockWorkerSemantic:
 
     async def test_resource_not_found_raises_llm_model_not_found_error(self, mocker: MockerFixture) -> None:
         """A ResourceNotFoundException specializes to LLMModelNotFoundError (CONFIGURATION, CHANGE_MODEL)."""
-        worker = _make_worker(mocker)
+        worker = make_bedrock_llm_worker(mocker)
         sdk_exc = _make_bedrock_client_error("ResourceNotFoundException", "Model not found", status_code=404, request_id="aws-req-1")
         worker.bedrock_client_for_text.chat.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
 
-        mock_message = mocker.MagicMock()
-        mock_message.to_dict_list = mocker.MagicMock(return_value=[{"role": "user", "content": "test"}])
-        mocker.patch(
-            "pipelex.providers.bedrock.bedrock_llm_worker.BedrockFactory.make_simple_message",
-            return_value=mock_message,
-        )
+        patch_simple_message(mocker)
 
         with pytest.raises(LLMModelNotFoundError) as exc_info:
-            await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+            await worker._gen_text(llm_job=make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
         assert exc_info.value.user_action is not None

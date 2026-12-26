@@ -28,39 +28,28 @@ from pipelex.tools.misc.image_utils import ImageFormat
 class TestImgGenParamSupportIntegration:
     """Verifies ImgGenParamSupport against rules loaded from the real model deck."""
 
+    @pytest.mark.parametrize("model_handle", ["gpt-image-1-mini", "gpt-image-1.5"])
     @pytest.mark.parametrize(
-        "model_handle",
-        ["gpt-image-1-mini", "gpt-image-1.5"],
+        ("aspect_ratio", "is_supported"),
+        [
+            (AspectRatio.LANDSCAPE_4_3, False),
+            (AspectRatio.SQUARE, True),
+        ],
     )
-    def test_legacy_openai_rejects_landscape_4_3(self, model_handle: str) -> None:
+    def test_legacy_openai_aspect_ratios(self, model_handle: str, aspect_ratio: AspectRatio, is_supported: bool) -> None:
         spec = get_model_deck().get_optional_inference_model(model_handle=model_handle, model_type=ModelType.IMG_GEN)
         if spec is None or spec.rules is None:
             pytest.skip(f"Model '{model_handle}' not in current deck")
         check = ImgGenParamSupport.check_aspect_ratio(
             rules=spec.rules,
-            aspect_ratio=AspectRatio.LANDSCAPE_4_3,
+            aspect_ratio=aspect_ratio,
             size=None,
             model_name=spec.name,
         )
-        assert check.is_supported is False
-        assert check.reason is not None
-        assert spec.name in check.reason
-
-    @pytest.mark.parametrize(
-        "model_handle",
-        ["gpt-image-1-mini", "gpt-image-1.5"],
-    )
-    def test_legacy_openai_accepts_square(self, model_handle: str) -> None:
-        spec = get_model_deck().get_optional_inference_model(model_handle=model_handle, model_type=ModelType.IMG_GEN)
-        if spec is None or spec.rules is None:
-            pytest.skip(f"Model '{model_handle}' not in current deck")
-        check = ImgGenParamSupport.check_aspect_ratio(
-            rules=spec.rules,
-            aspect_ratio=AspectRatio.SQUARE,
-            size=None,
-            model_name=spec.name,
-        )
-        assert check.is_supported is True
+        assert check.is_supported is is_supported
+        if not is_supported:
+            assert check.reason is not None
+            assert spec.name in check.reason
 
     def test_gpt_image_2_rejects_transparent_background(self) -> None:
         spec = get_model_deck().get_optional_inference_model(model_handle="gpt-image-2", model_type=ModelType.IMG_GEN)
