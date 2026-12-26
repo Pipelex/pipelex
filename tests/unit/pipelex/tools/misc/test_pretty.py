@@ -22,156 +22,126 @@ def widths() -> tuple[int, int]:
 
 
 class TestPrettyPrint:
-    def test_pretty_print_with_brackets_optional_edge_case(self, widths: tuple[int, int], capsys: CaptureFixture[str]):
+    @pytest.mark.parametrize(
+        ("content", "expected_output"),
+        [
+            pytest.param(
+                "Optional[float]",
+                """\
+
+                    ╭─ title ─────────╮
+                    │                 │
+                    │ Optional[float] │
+                    │                 │
+                    ╰─────────────────╯
+
+                """,
+                id="optional",
+            ),
+            pytest.param(
+                "SomethingBeforeBracketsAnd[SomethingBetweenBrackets]",
+                """\
+
+                    ╭─ title ──────────────────────────────────────────────╮
+                    │                                                      │
+                    │ SomethingBeforeBracketsAnd[SomethingBetweenBrackets] │
+                    │                                                      │
+                    ╰──────────────────────────────────────────────────────╯
+
+                """,
+                id="basic",
+            ),
+            pytest.param(
+                "List[Optional[int]]",
+                """\
+
+                    ╭─ title ─────────────╮
+                    │                     │
+                    │ List[Optional[int]] │
+                    │                     │
+                    ╰─────────────────────╯
+
+                """,
+                id="nested",
+            ),
+            pytest.param(
+                "Union[str, List[int], Dict[str, Any]]",
+                """\
+
+                    ╭─ title ───────────────────────────────╮
+                    │                                       │
+                    │ Union[str, List[int], Dict[str, Any]] │
+                    │                                       │
+                    ╰───────────────────────────────────────╯
+
+                """,
+                id="multiple",
+            ),
+            pytest.param(
+                "@decorator[*args, **kwargs]",
+                """\
+
+                    ╭─ title ─────────────────────╮
+                    │                             │
+                    │ @decorator[*args, **kwargs] │
+                    │                             │
+                    ╰─────────────────────────────╯
+
+                """,
+                id="special_chars",
+            ),
+            pytest.param(
+                "List[]",
+                """\
+
+                    ╭─ title ─╮
+                    │         │
+                    │ List[]  │
+                    │         │
+                    ╰─────────╯
+
+                """,
+                id="empty",
+            ),
+            pytest.param(
+                "Unmatched[bracket",
+                """\
+
+                    ╭─ title ───────────╮
+                    │                   │
+                    │ Unmatched[bracket │
+                    │                   │
+                    ╰───────────────────╯
+
+                """,
+                id="unmatched",
+            ),
+            pytest.param(
+                "🐍Python[版本3.11]",
+                """\
+
+                    ╭─ title ────────────╮
+                    │                    │
+                    │ 🐍Python[版本3.11] │
+                    │                    │
+                    ╰────────────────────╯
+
+                """,
+                id="unicode",
+            ),
+        ],
+    )
+    def test_pretty_print_keeps_brackets_literal(
+        self, content: str, expected_output: str, widths: tuple[int, int], capsys: CaptureFixture[str]
+    ) -> None:
+        """A string renders as literal text, so a bracketed span is never eaten as Rich markup."""
         width, console_width = widths
-        pretty_print(content="Optional[float]", title="title", width=width, console_width=console_width)
-
-        captured = capsys.readouterr()
-        output = remove_ansi_escape_codes(captured.out)
-        expected_output = textwrap.dedent("""\
-
-            ╭─ title ─────────╮
-            │                 │
-            │ Optional[float] │
-            │                 │
-            ╰─────────────────╯
-
-        """)
-
-        assert output == expected_output, f"Output did not match expected:\n{output}"
-
-    def test_pretty_print_with_brackets_basic(self, widths: tuple[int, int], capsys: CaptureFixture[str]):
-        width, console_width = widths
-        pretty_print(content="SomethingBeforeBracketsAnd[SomethingBetweenBrackets]", title="title", width=width, console_width=console_width)
-
-        captured = capsys.readouterr()
-        output = remove_ansi_escape_codes(captured.out)
-
-        expected_output = textwrap.dedent("""\
-
-            ╭─ title ──────────────────────────────────────────────╮
-            │                                                      │
-            │ SomethingBeforeBracketsAnd[SomethingBetweenBrackets] │
-            │                                                      │
-            ╰──────────────────────────────────────────────────────╯
-
-        """)
-
-        assert output == expected_output, f"Output did not match expected:\n{output}"
-
-    def test_pretty_print_with_nested_brackets(self, widths: tuple[int, int], capsys: CaptureFixture[str]):
-        width, console_width = widths
-        pretty_print(content="List[Optional[int]]", title="title", width=width, console_width=console_width)
-
-        captured = capsys.readouterr()
-        output = remove_ansi_escape_codes(captured.out)
-
-        expected_output = textwrap.dedent("""\
-
-            ╭─ title ─────────────╮
-            │                     │
-            │ List[Optional[int]] │
-            │                     │
-            ╰─────────────────────╯
-
-        """)
-
-        assert output == expected_output, f"Output did not match expected:\n{output}"
-
-    def test_pretty_print_with_multiple_brackets(self, widths: tuple[int, int], capsys: CaptureFixture[str]):
-        width, console_width = widths
-        pretty_print(content="Union[str, List[int], Dict[str, Any]]", title="title", width=width, console_width=console_width)
-
-        captured = capsys.readouterr()
-        output = remove_ansi_escape_codes(captured.out)
-
-        expected_output = textwrap.dedent("""\
-
-            ╭─ title ───────────────────────────────╮
-            │                                       │
-            │ Union[str, List[int], Dict[str, Any]] │
-            │                                       │
-            ╰───────────────────────────────────────╯
-
-        """)
-
-        assert output == expected_output, f"Output did not match expected:\n{output}"
-
-    def test_pretty_print_with_special_chars_and_brackets(self, widths: tuple[int, int], capsys: CaptureFixture[str]):
-        width, console_width = widths
-        pretty_print(content="@decorator[*args, **kwargs]", title="title", width=width, console_width=console_width)
-
-        captured = capsys.readouterr()
-        output = remove_ansi_escape_codes(captured.out)
-
-        expected_output = textwrap.dedent("""\
-
-            ╭─ title ─────────────────────╮
-            │                             │
-            │ @decorator[*args, **kwargs] │
-            │                             │
-            ╰─────────────────────────────╯
-
-        """)
-
-        assert output == expected_output, f"Output did not match expected:\n{output}"
-
-    def test_pretty_print_with_empty_brackets(self, widths: tuple[int, int], capsys: CaptureFixture[str]):
-        width, console_width = widths
-        pretty_print(content="List[]", title="title", width=width, console_width=console_width)
-
-        captured = capsys.readouterr()
-        output = remove_ansi_escape_codes(captured.out)
-
-        expected_output = textwrap.dedent("""\
-
-            ╭─ title ─╮
-            │         │
-            │ List[]  │
-            │         │
-            ╰─────────╯
-
-        """)
-
-        assert output == expected_output, f"Output did not match expected:\n{output}"
-
-    def test_pretty_print_with_unmatched_brackets(self, widths: tuple[int, int], capsys: CaptureFixture[str]):
-        width, console_width = widths
-        pretty_print(content="Unmatched[bracket", title="title", width=width, console_width=console_width)
-
-        captured = capsys.readouterr()
-        output = remove_ansi_escape_codes(captured.out)
-
-        expected_output = textwrap.dedent("""\
-
-            ╭─ title ───────────╮
-            │                   │
-            │ Unmatched[bracket │
-            │                   │
-            ╰───────────────────╯
-
-        """)
-
-        assert output == expected_output, f"Output did not match expected:\n{output}"
-
-    def test_pretty_print_with_unicode_and_brackets(self, widths: tuple[int, int], capsys: CaptureFixture[str]):
-        width, console_width = widths
-        pretty_print(content="🐍Python[版本3.11]", title="title", width=width, console_width=console_width)
+        pretty_print(content=content, title="title", width=width, console_width=console_width)
 
         captured = capsys.readouterr()
         output = remove_ansi_escape_codes(captured.out)
 
-        expected_output = textwrap.dedent("""\
-
-            ╭─ title ────────────╮
-            │                    │
-            │ 🐍Python[版本3.11] │
-            │                    │
-            ╰────────────────────╯
-
-        """)
-
-        assert output == expected_output, f"Output did not match expected:\n{output}"
+        assert output == textwrap.dedent(expected_output), f"Output did not match expected:\n{output}"
 
     def test_pretty_print_pydantic_object(self, complex_user: ComplexUser, widths: tuple[int, int], capsys: CaptureFixture[str]):
         """Test that BaseModel objects are rendered with Rich's Pretty formatting.

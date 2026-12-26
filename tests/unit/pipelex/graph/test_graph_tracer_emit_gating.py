@@ -1,4 +1,7 @@
 from datetime import UTC, datetime
+from typing import Any
+
+import pytest
 
 from pipelex.graph.graph_tracer import GraphTracer
 from pipelex.graph.graphspec import NodeKind
@@ -19,23 +22,23 @@ class TestGraphTracerEmitGating:
             started_at=datetime.now(UTC),
         )
 
-    def test_setup_stamps_emit_flags_onto_context(self) -> None:
+    @pytest.mark.parametrize(
+        ("emit_flags", "expected_graph", "expected_usage"),
+        [
+            pytest.param({"emit_graph_events": False, "emit_usage_events": True}, False, True, id="usage_only"),
+            pytest.param({}, True, True, id="both_by_default"),
+        ],
+    )
+    def test_setup_stamps_emit_flags_onto_context(self, emit_flags: dict[str, Any], expected_graph: bool, expected_usage: bool) -> None:
         tracer = GraphTracer()
         context = tracer.setup(
             graph_id="emit-flags",
             data_inclusion=make_defaulted_data_inclusion_config(),
-            emit_graph_events=False,
-            emit_usage_events=True,
             run_mode=PipeRunMode.LIVE,
+            **emit_flags,
         )
-        assert context.emit_graph_events is False
-        assert context.emit_usage_events is True
-
-    def test_setup_defaults_emit_flags_true(self) -> None:
-        tracer = GraphTracer()
-        context = tracer.setup(graph_id="emit-defaults", data_inclusion=make_defaulted_data_inclusion_config(), run_mode=PipeRunMode.LIVE)
-        assert context.emit_graph_events is True
-        assert context.emit_usage_events is True
+        assert context.emit_graph_events is expected_graph
+        assert context.emit_usage_events is expected_usage
 
     def test_teardown_returns_none_when_graph_events_off(self) -> None:
         """Costs-only mode: the tracer still mints node ids, but teardown skips the discarded spec build."""

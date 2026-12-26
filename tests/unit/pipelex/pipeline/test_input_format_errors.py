@@ -30,6 +30,7 @@ class TestPipelineInputFormatErrors:
         error = error_class(NOT_AN_IMAGE_MESSAGE)
         problem = error.to_problem(view=ProblemView.CALLER)
 
+        assert isinstance(error, PipelineInputFormatError)
         assert isinstance(error, PipelineInputContentError)
         assert problem.code == CoreCode.INPUT_FILE_TYPE_UNSUPPORTED
         assert problem.domain == ProblemDomain.INPUT
@@ -38,9 +39,6 @@ class TestPipelineInputFormatErrors:
         advice = error.advised_action()
         assert advice is not None
         assert advice.kind == UserActionKind.CHANGE_INPUT
-
-    def test_not_an_image_is_a_format_error(self):
-        assert issubclass(PipelineInputNotAnImageError, PipelineInputFormatError)
 
     @pytest.mark.parametrize("error_class", [PipelineInputNotAnImageError, PipelineInputFormatUnsupportedError])
     def test_the_caller_reads_the_code_s_sentence_and_the_operator_the_message(self, error_class: type[PipelineInputFormatError]):

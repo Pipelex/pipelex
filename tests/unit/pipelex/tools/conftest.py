@@ -1,4 +1,4 @@
-"""The ``json`` sink's fixtures, shared by the test modules that read back the lines it writes."""
+"""The fixtures of the ``json`` and ``otlp`` sinks, shared by the test modules that read back what each one writes."""
 
 from __future__ import annotations
 
@@ -7,11 +7,13 @@ import logging
 from typing import TYPE_CHECKING
 
 import pytest
+from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 
 from pipelex.system.configuration.config_loader import ConfigLoader
 from pipelex.tools.log.json_log_sink import JsonLogSink
 from pipelex.tools.log.log import Log
 from pipelex.tools.log.log_config import LogConfig
+from pipelex.tools.log.otlp_log_sink import OtlpLogSink
 from pipelex.tools.misc.toml_utils import load_toml_from_path
 
 if TYPE_CHECKING:
@@ -38,5 +40,23 @@ def json_log(request: pytest.FixtureRequest, caplog: pytest.LogCaptureFixture, p
     fresh.install_sink(JsonLogSink(stream=buffer))
     try:
         yield fresh, buffer
+    finally:
+        fresh.reset()
+
+
+@pytest.fixture
+def otlp_log(
+    request: pytest.FixtureRequest, caplog: pytest.LogCaptureFixture, package_log_config: LogConfig
+) -> Iterator[tuple[Log, InMemoryLogRecordExporter]]:
+    """A fresh ``Log`` with the otlp sink installed on an in-memory exporter, torn down so the root logger is left as found."""
+    # The logger of the test's own module is enabled explicitly, as for the json sink above.
+    module_name = str(request.module.__name__)  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
+    caplog.set_level(logging.INFO, logger=module_name)
+    exporter = InMemoryLogRecordExporter()
+    fresh = Log()
+    fresh.configure(log_config=package_log_config)
+    fresh.install_sink(OtlpLogSink(processor=SimpleLogRecordProcessor(exporter)))
+    try:
+        yield fresh, exporter
     finally:
         fresh.reset()
