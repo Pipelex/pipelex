@@ -63,7 +63,10 @@ class TestPipeStructureInSequence:
         )
         pipe_output = await get_pipe_router().run(pipe_job=pipe_job)
 
-        assert isinstance(pipe_output.main_stuff_as(content_type=RestaurantReview), RestaurantReview)
+        review = pipe_output.main_stuff_as(content_type=RestaurantReview)
+        if pipe_run_mode.is_live:
+            assert "Sushi Hana" in review.name
+            assert "San Francisco" in review.city
 
     async def test_sequence_with_pipe_structure(
         self,
