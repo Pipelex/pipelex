@@ -165,13 +165,10 @@ class TestConvenienceFunctionsIntegration:
     """Integration tests for convenience functions with complex structures."""
 
     def test_generate_json_representation_complex(self) -> None:
-        """Test generate_json_representation with complex structure."""
+        """The items of a nested list are expanded in the JSON example, not named by their class."""
         result = generate_json_representation("test.Message", structure_class=Message)
         assert result["concept"] == "test.Message"
-        (attachment,) = result["content"]["attachments"]
-        assert isinstance(attachment, dict), "the items of a nested list are expanded"
-        assert attachment["name"] == "name_value"
-        assert attachment["url"].startswith("https://mock.invalid/")
+        assert result["content"]["attachments"] == [{"name": "name_value", "url": "https://mock.invalid/url"}]
 
     def test_generate_python_representation_complex(self) -> None:
         """Test generate_python_representation with complex structure."""
