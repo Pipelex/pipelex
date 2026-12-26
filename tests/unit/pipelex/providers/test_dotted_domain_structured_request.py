@@ -17,22 +17,13 @@ import json
 import re
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-import httpx
-import httpx2
 import pytest
-from anthropic import AsyncAnthropic
-from google import genai
-from google.genai import types as genai_types
-from instructor import from_anthropic, from_genai, from_mistral, from_openai
-from mistralai.client import Mistral
-from openai import AsyncOpenAI
 from pydantic import BaseModel, create_model
 
 from pipelex.cogt.content_generation.llm_generate import make_object_list_schema
 from pipelex.cogt.exceptions import LLMCompletionError
 from pipelex.cogt.llm.provider_schema_name import MAX_PROVIDER_SCHEMA_NAME_LENGTH, provider_schema_name
 from pipelex.cogt.llm.structured_output import StructureMethod
-from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.structured_content import StructuredContent
@@ -40,14 +31,17 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.interpreter_hub import get_required_concept
 from pipelex.runtime_hub import get_class_registry
-from tests.helpers import (
-    anthropic_structured_request,
-    google_structured_request,
-    mistral_request,
-    openai_completions_request,
-    openai_responses_request,
-)
+from tests.helpers import openai_responses_request
 from tests.helpers.instructor_test_utils import make_llm_job
+from tests.helpers.structured_transport import (
+    HttpClients,
+    StubTransport,
+    make_anthropic_worker,
+    make_google_worker,
+    make_mistral_worker,
+    make_openai_completions_worker,
+    make_openai_responses_worker,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -61,8 +55,6 @@ if TYPE_CHECKING:
 _ACCEPTED_NAME = re.compile(r"^[a-zA-Z0-9_-]+$")
 # Every spelling of the two concepts' class names in a request, whatever it is embedded in: a name, a `$ref`, a prompt.
 _CLASS_NAME_IN_REQUEST = re.compile(r"[^\s\"'`\\/#]*__(?:Result|Clause)")
-
-_REFUSAL_BODY = {"error": {"message": "stubbed refusal", "type": "invalid_request_error"}}
 
 _RESULT_CLASS_NAME = "legal_tools_Contract_review__Result"
 _CLAUSE_CLASS_NAME = "legal_tools_Contract_review__Clause"
@@ -109,84 +101,6 @@ main_clause = {{ type = "concept", concept_ref = "{_LONG_DOMAIN}.ClauseOfTheAgre
 _ANSWER = {"main_clause": {"title": "Rent"}}
 
 
-class _HttpClients(NamedTuple):
-    """The same stubbed transport behind a client of each HTTP library the SDKs send through."""
-
-    httpx_client: httpx.AsyncClient
-    httpx2_client: httpx2.AsyncClient
-
-
-class _StubTransport:
-    """Records the JSON body of each request and answers it with `make_answer`, or with a 400, which ends a call at once."""
-
-    def __init__(self, *, make_answer: Callable[[dict[str, Any]], dict[str, Any]] | None = None) -> None:
-        self.bodies: list[dict[str, Any]] = []
-        self.make_answer = make_answer
-
-    def handle_httpx(self, request: httpx.Request) -> httpx.Response:
-        status_code, answer = self._answer(request.content)
-        return httpx.Response(status_code=status_code, json=answer, request=request)
-
-    def handle_httpx2(self, request: httpx2.Request) -> httpx2.Response:
-        status_code, answer = self._answer(request.content)
-        return httpx2.Response(status_code=status_code, json=answer, request=request)
-
-    def make_httpx_client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(transport=httpx.MockTransport(self.handle_httpx))
-
-    def make_httpx2_client(self) -> httpx2.AsyncClient:
-        return httpx2.AsyncClient(transport=httpx2.MockTransport(self.handle_httpx2))
-
-    def _answer(self, content: bytes) -> tuple[int, dict[str, Any]]:
-        body = cast("dict[str, Any]", json.loads(content))
-        self.bodies.append(body)
-        if self.make_answer is None:
-            return 400, _REFUSAL_BODY
-        return 200, self.make_answer(body)
-
-
-def _openai_responses_worker(mocker: MockerFixture, structure_method: StructureMethod, http_clients: _HttpClients) -> LLMWorkerAbstract:
-    worker, _ = openai_responses_request.make_worker(
-        mocker, thinking_mode=ThinkingMode.NONE, response=openai_responses_request.function_call_response()
-    )
-    sdk_client = AsyncOpenAI(api_key="test-key", max_retries=0, http_client=http_clients.httpx_client)
-    worker.instructor_for_objects = from_openai(client=sdk_client, mode=structure_method.as_instructor_mode())
-    return worker
-
-
-def _openai_completions_worker(mocker: MockerFixture, structure_method: StructureMethod, http_clients: _HttpClients) -> LLMWorkerAbstract:
-    worker, _ = openai_completions_request.make_worker(
-        mocker, thinking_mode=ThinkingMode.NONE, response=openai_completions_request.tool_call_completion()
-    )
-    sdk_client = AsyncOpenAI(api_key="test-key", max_retries=0, http_client=http_clients.httpx_client)
-    worker.instructor_for_objects = from_openai(client=sdk_client, mode=structure_method.as_instructor_mode())
-    return worker
-
-
-def _anthropic_worker(mocker: MockerFixture, structure_method: StructureMethod, http_clients: _HttpClients) -> LLMWorkerAbstract:
-    worker, _ = anthropic_structured_request.make_structured_worker(mocker, structure_method=structure_method)
-    sdk_client = AsyncAnthropic(api_key="test-key", max_retries=0, http_client=http_clients.httpx_client)
-    worker.instructor_for_objects = from_anthropic(client=sdk_client, mode=structure_method.as_instructor_mode())
-    return worker
-
-
-def _mistral_worker(mocker: MockerFixture, structure_method: StructureMethod, http_clients: _HttpClients) -> LLMWorkerAbstract:
-    worker, _ = mistral_request.make_worker(
-        mocker, thinking_mode=ThinkingMode.NONE, response=mistral_request.tool_call_response(), structure_method=structure_method
-    )
-    sdk_client = Mistral(api_key="test-key", async_client=http_clients.httpx2_client)
-    worker.instructor_for_objects = from_mistral(client=sdk_client, mode=structure_method.as_instructor_mode(), use_async=True)
-    return worker
-
-
-def _google_worker(mocker: MockerFixture, structure_method: StructureMethod, http_clients: _HttpClients) -> LLMWorkerAbstract:
-    # The shape of the helper's own answer is never used: the instructor client is replaced below
-    worker = google_structured_request.make_structured_worker(mocker, structure_method=structure_method, captured={})
-    sdk_client = genai.Client(api_key="test-key", http_options=genai_types.HttpOptions(httpx_async_client=http_clients.httpx_client))
-    worker.instructor_for_objects = from_genai(client=sdk_client, mode=structure_method.as_instructor_mode(), use_async=True)
-    return worker
-
-
 def _openai_responses_answer(*, tool_name: str | None, payload: dict[str, Any]) -> dict[str, Any]:
     assert tool_name
     response = openai_responses_request.function_call_response(name=tool_name, arguments=payload)
@@ -231,7 +145,7 @@ def _google_answer(*, tool_name: str | None, payload: dict[str, Any]) -> dict[st
 class _StructuredMode(NamedTuple):
     """One way a worker hands the output class to its provider, and where the class's name sits in the request."""
 
-    make_worker: Callable[[MockerFixture, StructureMethod, _HttpClients], LLMWorkerAbstract]
+    make_worker: Callable[[MockerFixture, StructureMethod, HttpClients], LLMWorkerAbstract]
     structure_method: StructureMethod
     # Writes the provider's answer: a call to the named tool, or the JSON alone when the method calls no tool
     make_answer: Callable[..., dict[str, Any]]
@@ -245,7 +159,7 @@ class _StructuredMode(NamedTuple):
 _STRUCTURED_MODES = [
     pytest.param(
         _StructuredMode(
-            make_worker=_openai_responses_worker,
+            make_worker=make_openai_responses_worker,
             structure_method=StructureMethod.INSTRUCTOR_OPENAI_RESPONSES_TOOLS,
             make_answer=_openai_responses_answer,
             name_paths=[["tools", 0, "name"], ["tool_choice", "name"], ["text", "format", "name"]],
@@ -254,7 +168,7 @@ _STRUCTURED_MODES = [
     ),
     pytest.param(
         _StructuredMode(
-            make_worker=_openai_completions_worker,
+            make_worker=make_openai_completions_worker,
             structure_method=StructureMethod.INSTRUCTOR_OPENAI_TOOLS,
             make_answer=_chat_completion_answer,
             name_paths=[["tools", 0, "function", "name"], ["tool_choice", "function", "name"]],
@@ -263,7 +177,7 @@ _STRUCTURED_MODES = [
     ),
     pytest.param(
         _StructuredMode(
-            make_worker=_openai_completions_worker,
+            make_worker=make_openai_completions_worker,
             structure_method=StructureMethod.INSTRUCTOR_OPENROUTER_STRUCTURED_OUTPUTS,
             make_answer=_chat_completion_answer,
             name_paths=[["response_format", "json_schema", "name"]],
@@ -273,7 +187,7 @@ _STRUCTURED_MODES = [
     ),
     pytest.param(
         _StructuredMode(
-            make_worker=_openai_completions_worker,
+            make_worker=make_openai_completions_worker,
             structure_method=StructureMethod.INSTRUCTOR_JSON,
             make_answer=_chat_completion_answer,
             name_paths=[],
@@ -284,7 +198,7 @@ _STRUCTURED_MODES = [
     ),
     pytest.param(
         _StructuredMode(
-            make_worker=_anthropic_worker,
+            make_worker=make_anthropic_worker,
             structure_method=StructureMethod.INSTRUCTOR_ANTHROPIC_TOOLS,
             make_answer=_anthropic_answer,
             name_paths=[["tools", 0, "name"], ["tool_choice", "name"]],
@@ -293,7 +207,7 @@ _STRUCTURED_MODES = [
     ),
     pytest.param(
         _StructuredMode(
-            make_worker=_anthropic_worker,
+            make_worker=make_anthropic_worker,
             structure_method=StructureMethod.INSTRUCTOR_ANTHROPIC_REASONING_TOOLS,
             make_answer=_anthropic_answer,
             name_paths=[["tools", 0, "name"]],
@@ -302,7 +216,7 @@ _STRUCTURED_MODES = [
     ),
     pytest.param(
         _StructuredMode(
-            make_worker=_mistral_worker,
+            make_worker=make_mistral_worker,
             structure_method=StructureMethod.INSTRUCTOR_MISTRAL_TOOLS,
             make_answer=_chat_completion_answer,
             name_paths=[["tools", 0, "function", "name"]],
@@ -311,7 +225,7 @@ _STRUCTURED_MODES = [
     ),
     pytest.param(
         _StructuredMode(
-            make_worker=_mistral_worker,
+            make_worker=make_mistral_worker,
             structure_method=StructureMethod.INSTRUCTOR_MISTRAL_STRUCTURED_OUTPUTS,
             make_answer=_chat_completion_answer,
             name_paths=[["response_format", "json_schema", "name"]],
@@ -321,7 +235,7 @@ _STRUCTURED_MODES = [
     ),
     pytest.param(
         _StructuredMode(
-            make_worker=_google_worker,
+            make_worker=make_google_worker,
             structure_method=StructureMethod.INSTRUCTOR_GENAI_TOOLS,
             make_answer=_google_answer,
             name_paths=[["tools", 0, "functionDeclarations", 0, "name"]],
@@ -331,7 +245,7 @@ _STRUCTURED_MODES = [
     ),
     pytest.param(
         _StructuredMode(
-            make_worker=_google_worker,
+            make_worker=make_google_worker,
             structure_method=StructureMethod.INSTRUCTOR_GENAI_STRUCTURED_OUTPUTS,
             make_answer=_google_answer,
             name_paths=[],
@@ -401,10 +315,10 @@ class TestDottedDomainStructuredRequest:
         expected_name = f"ListOf{_RESULT_CLASS_NAME}" if is_list else _RESULT_CLASS_NAME
         llm_job = make_llm_job(mocker)
         llm_job.job_params.seed = None
-        transport = _StubTransport()
+        transport = StubTransport()
 
         async with transport.make_httpx_client() as httpx_client, transport.make_httpx2_client() as httpx2_client:
-            http_clients = _HttpClients(httpx_client=httpx_client, httpx2_client=httpx2_client)
+            http_clients = HttpClients(httpx_client=httpx_client, httpx2_client=httpx2_client)
             worker = structured_mode.make_worker(mocker, structured_mode.structure_method, http_clients)
             with pytest.raises(LLMCompletionError):
                 await worker._gen_object(llm_job=llm_job, schema=schema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
@@ -441,9 +355,9 @@ class TestDottedDomainStructuredRequest:
 
         llm_job = make_llm_job(mocker)
         llm_job.job_params.seed = None
-        transport = _StubTransport(make_answer=make_answer)
+        transport = StubTransport(make_answer=make_answer)
         async with transport.make_httpx_client() as httpx_client, transport.make_httpx2_client() as httpx2_client:
-            http_clients = _HttpClients(httpx_client=httpx_client, httpx2_client=httpx2_client)
+            http_clients = HttpClients(httpx_client=httpx_client, httpx2_client=httpx2_client)
             worker = structured_mode.make_worker(mocker, structured_mode.structure_method, http_clients)
             answer = await worker._gen_object(llm_job=llm_job, schema=schema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
         assert len(transport.bodies) == 1

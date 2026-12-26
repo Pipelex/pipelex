@@ -33,7 +33,13 @@ from mthds.protocol.problem.registry import CoreCode, ProblemDomain
 from pydantic import ValidationError
 from tenacity import RetryError
 
-from pipelex.cogt.exceptions import InferenceErrorCategory, LLMCompletionError, LLMModelNotFoundError, find_inference_error_category_in_chain
+from pipelex.cogt.exceptions import (
+    InferenceErrorCategory,
+    LLMCompletionError,
+    LLMCompletionRefusedError,
+    LLMModelNotFoundError,
+    find_inference_error_category_in_chain,
+)
 from pipelex.cogt.inference.error_classification import UserAction, UserActionKind, extract_underlying_sdk_exception
 from pipelex.cogt.llm.instructor_retry import make_instructor_schema_retrying
 from pipelex.errors.error_codes import error_code_spec
@@ -161,7 +167,7 @@ async def _raised_by_openai(transport: _ScriptedTransport) -> InstructorRetryExc
                 model="some-model",
                 messages=[{"role": "user", "content": "Generate a structured object."}],
                 response_model=DummySchema,
-                max_retries=make_instructor_schema_retrying(max_attempts=_MAX_ATTEMPTS),
+                max_retries=make_instructor_schema_retrying(max_attempts=_MAX_ATTEMPTS, may_reask=lambda: True),
             )
     return exc_info.value
 
@@ -177,7 +183,7 @@ async def _raised_by_anthropic(transport: _ScriptedTransport) -> InstructorRetry
                 max_tokens=64,
                 messages=[{"role": "user", "content": "Generate a structured object."}],
                 response_model=DummySchema,
-                max_retries=make_instructor_schema_retrying(max_attempts=_MAX_ATTEMPTS),
+                max_retries=make_instructor_schema_retrying(max_attempts=_MAX_ATTEMPTS, may_reask=lambda: True),
             )
     return exc_info.value
 
@@ -356,11 +362,11 @@ class TestInstructorRetryShapes:
         assert _WIRE_ID not in advice.detail
         assert "HTTP 412" in _diagnostics_of(problem).message
 
-    async def test_a_refusal_reaches_the_operator_by_its_class_alone(self, mocker: MockerFixture) -> None:
-        """Instructor's OpenAI parser asserts on a refusal with the refusal in its text: the operator reads the assertion's class.
+    async def test_a_refusal_reaches_the_operator_without_its_text(self, mocker: MockerFixture) -> None:
+        """Instructor's OpenAI parser asserts on a refusal with the refusal in its text: the operator reads that the model refused.
 
-        The assertion is not re-asked, so it ends the loop on the first attempt and is what the worker recovers, which it
-        must tell apart from an error of the OpenAI SDK, whose text is the provider's: the refusal is the model's answer.
+        The refusal is the model's answer, so neither the error nor its problem carries it, although the parser's
+        assertion, which does, is on the error's chain.
         """
         transport = _ScriptedTransport([_OPENAI_REFUSAL])
         llm_job = _make_object_job(mocker)
@@ -368,21 +374,16 @@ class TestInstructorRetryShapes:
         async with transport.make_http_client() as http_client:
             client = openai.AsyncOpenAI(api_key="unused-in-this-test", base_url=f"{_ORIGIN}/v1", max_retries=0, http_client=http_client)
             worker = _make_openai_completions_worker(mocker, client=client)
-            with pytest.raises(LLMCompletionError) as exc_info:
+            with pytest.raises(LLMCompletionRefusedError) as exc_info:
                 await worker._gen_object(llm_job=llm_job, schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         failure = exc_info.value
         assert transport.nb_requests == 1
-        wrapper = failure.__cause__
+        wrapper = failure.__context__
         assert isinstance(wrapper, InstructorRetryException)
         assert isinstance(extract_underlying_sdk_exception(wrapper), AssertionError)
-        assert failure.provider_metadata is not None
-        assert failure.provider_metadata.message == "AssertionError"
 
         problem = failure.to_problem(view=ProblemView.OPERATOR)
-        diagnostics = _diagnostics_of(problem)
-        assert diagnostics.message.endswith(": AssertionError")
-        assert _REFUSAL_MARKER not in diagnostics.message
-        assert diagnostics.provider is not None
-        assert diagnostics.provider.message == "AssertionError"
+        assert problem.code == CoreCode.MODEL_CONTENT_REFUSED
+        assert _REFUSAL_MARKER not in _diagnostics_of(problem).message
         assert _REFUSAL_MARKER not in json.dumps(problem.to_wire())

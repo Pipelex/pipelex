@@ -19,6 +19,7 @@ from pipelex.cogt.inference.error_classification import (
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify_inference_error
 from pipelex.cogt.inference.error_render import render_inference_error
 from pipelex.cogt.inference.inference_constants import InferenceOutputType
+from pipelex.cogt.llm.completion_stop import AnswerStop, read_answer_stop, read_first_choice
 from pipelex.cogt.llm.instructor_attempts import InstructorAttempts
 from pipelex.cogt.llm.instructor_retry import make_instructor_schema_retrying
 from pipelex.cogt.llm.llm_job import LLMJob
@@ -237,7 +238,7 @@ class MistralLLMWorker(LLMWorkerAbstract):
             llm_tokens_usage.nb_tokens_by_category = self.mistral_factory.make_nb_tokens_by_category(usage=usage)
 
         # Read before the content, so a text cut with nothing written is reported for what stopped it
-        self._check_completion_stop(llm_job=llm_job, stop_reason=response.choices[0].finish_reason, max_tokens=max_tokens)
+        self._check_completion_stop(llm_job=llm_job, stop=self._read_answer_stop(response=response), max_tokens=max_tokens)
 
         mistral_response_content = message.content
         result_text: str
@@ -287,6 +288,11 @@ class MistralLLMWorker(LLMWorkerAbstract):
             return self.mistral_factory.make_nb_tokens_by_category(usage=usage)
         return None
 
+    def _read_answer_stop(self, *, response: Any) -> AnswerStop:
+        """How one answer stopped, a text's or a structured generation's."""
+        first_choice = read_first_choice(response=response)
+        return read_answer_stop(stop_reason=getattr(first_choice, "finish_reason", None), model_handle=self.inference_model.name)
+
     @override
     async def _gen_object(
         self,
@@ -303,7 +309,7 @@ class MistralLLMWorker(LLMWorkerAbstract):
         messages = await self.mistral_factory.make_simple_messages_for_instructor(llm_job=llm_job)
         max_tokens = job_params.max_tokens or self.default_max_tokens
 
-        attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens)
+        attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens, read_stop=self._read_answer_stop)
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 response_model=provider_schema_class(schema=schema),
@@ -320,12 +326,17 @@ class MistralLLMWorker(LLMWorkerAbstract):
                 # re-asks on a malformed/invalid output but never retries a transport error, which ends the
                 # loop and comes out wrapped, for the except clause below to unwrap — transport retry is the
                 # SDK client floor (Tier 1) alone. Without this
-                # the Mistral worker passed no max_retries at all, so structured Mistral got no re-ask.
-                max_retries=make_instructor_schema_retrying(max_attempts=llm_job.job_config.schema_reask_max_attempts),
+                # the Mistral worker passed no max_retries at all, so structured Mistral got no re-ask. An answer that
+                # was refused or cut is not re-asked: the same request ends the same way.
+                max_retries=make_instructor_schema_retrying(
+                    max_attempts=llm_job.job_config.schema_reask_max_attempts, may_reask=lambda: attempts.may_reask
+                ),
                 # Counts each request and reads the usage of each answer, so the re-asks' spend is summed whichever way the call ends
                 hooks=attempts.make_hooks(),
             )
         except InstructorRetryException as instructor_exc:
+            # A refused or cut answer reads to instructor as one failing the schema, or breaks its parser: its stop says what it is
+            self._check_structured_stop(llm_job=llm_job, attempts=attempts, max_tokens=max_tokens)
             # instructor wraps SDK exceptions during retries; recover the underlying
             # one so transient/capacity/auth errors aren't all flattened to UNKNOWN.
             underlying_exc = extract_underlying_sdk_exception(instructor_exc=instructor_exc)
@@ -343,7 +354,10 @@ class MistralLLMWorker(LLMWorkerAbstract):
         except IncompleteOutputException as incomplete_exc:
             # instructor found the answer's first choice finished on `length`
             raise self._incomplete_output_error(
-                llm_job=llm_job, last_completion=incomplete_exc.last_completion, max_tokens=max_tokens
+                llm_job=llm_job,
+                last_completion=incomplete_exc.last_completion,
+                last_output_tokens=attempts.last_output_tokens,
+                max_tokens=max_tokens,
             ) from incomplete_exc
         except _SDK_ERRORS as sdk_exc:
             metadata = extract_mistral_metadata(sdk_exc)
@@ -362,5 +376,8 @@ class MistralLLMWorker(LLMWorkerAbstract):
         # The hooks summed the usage of every answer; the last answer's own is read only when they saw none
         if not attempts.has_usage and (llm_tokens_usage := llm_job.job_report.llm_tokens_usage) and (usage := completion.usage):
             llm_tokens_usage.nb_tokens_by_category = self.mistral_factory.make_nb_tokens_by_category(usage=usage)
+
+        # What the model wrote before it was stopped can satisfy the schema and still be unfinished, as a text can
+        self._check_structured_stop(llm_job=llm_job, attempts=attempts, max_tokens=max_tokens)
 
         return restore_schema_class_name(answer=result_object, schema=schema)

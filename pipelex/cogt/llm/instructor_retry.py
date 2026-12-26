@@ -7,7 +7,7 @@ from tenacity import AsyncRetrying, RetryCallState, retry_if_exception, retry_if
 from pipelex.language.contract_facts import renew_answer_pattern_search_budgets
 
 
-def make_instructor_schema_retrying(*, max_attempts: int, may_reask: Callable[[], bool] | None = None) -> AsyncRetrying:
+def make_instructor_schema_retrying(*, max_attempts: int, may_reask: Callable[[], bool]) -> AsyncRetrying:
     """Build a ``tenacity.AsyncRetrying`` that confines ``instructor``'s retry to schema re-ask.
 
     ``instructor`` accepts a pre-built ``AsyncRetrying`` as ``max_retries`` and drives its loop with
@@ -27,10 +27,10 @@ def make_instructor_schema_retrying(*, max_attempts: int, may_reask: Callable[[]
         max_attempts: Total number of attempts for the schema re-ask loop — the caller passes
             ``llm_job.job_config.schema_reask_max_attempts``.
         may_reask: Asked after an answer that fails the schema: False ends the loop, for an answer no re-ask can mend,
-            such as a refusal. None re-asks after every such answer.
+            such as a refusal.
 
     Returns:
-        A fresh ``AsyncRetrying`` whose retry predicate matches only validation failures.
+        A fresh ``AsyncRetrying`` whose retry predicate matches only validation failures, while ``may_reask`` holds.
     """
     # Mirror the exact set `instructor` itself re-asks (`_RETRYABLE_PARSE_ERRORS` in
     # `instructor.v2.core.retry`), so a genuine schema failure is re-asked whichever type it surfaces as:
@@ -40,7 +40,7 @@ def make_instructor_schema_retrying(*, max_attempts: int, may_reask: Callable[[]
 
     is_schema_failure = retry_if_exception_type((ValidationError, json.JSONDecodeError, AsyncValidationError, ResponseParsingError))
     return AsyncRetrying(
-        retry=is_schema_failure if may_reask is None else is_schema_failure & retry_if_exception(lambda _exc: may_reask()),
+        retry=is_schema_failure & retry_if_exception(lambda _exc: may_reask()),
         stop=stop_after_attempt(max_attempts),
         before=_renew_answer_budgets,
     )
