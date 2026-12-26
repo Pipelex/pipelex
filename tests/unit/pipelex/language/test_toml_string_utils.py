@@ -10,17 +10,16 @@ from pipelex.language.toml_string_utils import format_toml_string
 class TestFormatTomlString:
     """Verify format_toml_string produces correct tomlkit string nodes."""
 
-    def test_empty_string_stays_basic(self) -> None:
-        """An empty string should remain a single-line basic string."""
-        result = format_toml_string("")
-        rendered = result.as_string()
-        assert rendered == '""'
-
-    def test_short_string_stays_basic(self) -> None:
-        """A short string without newlines should remain a single-line basic string."""
-        result = format_toml_string("hello world")
-        rendered = result.as_string()
-        assert rendered == '"hello world"'
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("", '""', id="empty"),
+            pytest.param("hello world", '"hello world"', id="short"),
+        ],
+    )
+    def test_string_without_newline_stays_basic(self, text: str, expected: str) -> None:
+        """An empty string, or a short one without newlines, should remain a single-line basic string."""
+        assert format_toml_string(text).as_string() == expected
 
     def test_newline_triggers_multiline(self) -> None:
         """A string containing newlines should become a multi-line basic string."""
@@ -36,15 +35,9 @@ class TestFormatTomlString:
         rendered = result.as_string()
         assert rendered.startswith('"""')
 
-    def test_trailing_newline_added(self) -> None:
-        """By default, a multi-line string gets a trailing newline."""
-        result = format_toml_string("line1\nline2")
-        assert result.value.endswith("\n")
-
-    def test_leading_blank_line_added(self) -> None:
-        """By default, a multi-line string gets a leading blank line."""
-        result = format_toml_string("line1\nline2")
-        assert result.value.startswith("\n")
+    def test_leading_blank_line_and_trailing_newline_added(self) -> None:
+        """By default, a multi-line string gets a leading blank line and a trailing newline."""
+        assert format_toml_string("line1\nline2").value == "\nline1\nline2\n"
 
     def test_no_trailing_newline_when_disabled(self) -> None:
         result = format_toml_string("line1\nline2", ensure_trailing_newline=False)
