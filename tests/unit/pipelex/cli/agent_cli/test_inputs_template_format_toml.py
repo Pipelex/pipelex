@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+import pytest
 import tomli
 
 from pipelex.cli.agent_cli.commands.inputs._inputs_core import emit_inputs_result
@@ -12,7 +13,6 @@ from pipelex.cli.agent_cli.commands.inputs.pipe_cmd import inputs_pipe_cmd
 from pipelex.pipe_machinery.rendering.input_renderer import InputsTemplateFormat
 
 if TYPE_CHECKING:
-    import pytest
     from pytest_mock import MockerFixture
 
 PIPE_CMD_MODULE = "pipelex.cli.agent_cli.commands.inputs.pipe_cmd"
@@ -51,14 +51,35 @@ class TestAgentInputsTemplateFormatToml:
         assert not captured.out.lstrip().startswith("{")
         assert tomli.loads(captured.out) == INPUTS_TEMPLATE
 
-    def test_json_default_keeps_envelope(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """The default format keeps the structured JSON success envelope."""
-        self._patch_inputs(mocker, result={"success": True, "pipe_ref": "demo.my_pipe", "inputs": INPUTS_TEMPLATE})
+    @pytest.mark.parametrize(
+        ("result", "expected_inputs"),
+        [
+            pytest.param({"success": True, "pipe_ref": "demo.my_pipe", "inputs": INPUTS_TEMPLATE}, INPUTS_TEMPLATE, id="with-inputs"),
+            # A pipe without inputs keeps the plain envelope, naming the pipe it resolved; the message stays internal.
+            pytest.param(NO_INPUTS_RESULT, {}, id="without-inputs"),
+            # concept_comments is internal plumbing: it must not leak into the JSON envelope.
+            pytest.param(
+                {
+                    "success": True,
+                    "pipe_ref": "demo.my_pipe",
+                    "inputs": {"question": "text_value"},
+                    "concept_comments": {"question": "concept: demo.Question"},
+                },
+                {"question": "text_value"},
+                id="with-concept-comments",
+            ),
+        ],
+    )
+    def test_json_default_keeps_the_plain_envelope(
+        self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str], result: dict[str, Any], expected_inputs: dict[str, Any]
+    ) -> None:
+        """The default format keeps the structured JSON success envelope, and nothing else."""
+        self._patch_inputs(mocker, result=result)
 
         inputs_pipe_cmd("my_pipe")
 
         envelope = json.loads(capsys.readouterr().out)
-        assert envelope == {"success": True, "pipe_ref": "demo.my_pipe", "inputs": INPUTS_TEMPLATE}
+        assert envelope == {"success": True, "pipe_ref": "demo.my_pipe", "inputs": expected_inputs}
 
     def test_no_inputs_in_toml_mode_prints_comment(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
         """A pipe without inputs yields a TOML comment line — valid TOML that loads as an empty dict."""
@@ -69,15 +90,6 @@ class TestAgentInputsTemplateFormatToml:
         captured = capsys.readouterr()
         assert captured.out == "# Pipe 'demo.my_pipe' declares no inputs.\n"
         assert tomli.loads(captured.out) == {}
-
-    def test_no_inputs_in_json_mode_keeps_envelope(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """A pipe without inputs keeps the plain envelope in JSON mode, naming the pipe it resolved; the message stays internal."""
-        self._patch_inputs(mocker, result=NO_INPUTS_RESULT)
-
-        inputs_pipe_cmd("my_pipe")
-
-        envelope = json.loads(capsys.readouterr().out)
-        assert envelope == {"success": True, "pipe_ref": "demo.my_pipe", "inputs": {}}
 
     def test_light_toml_carries_concept_comments(self, capsys: pytest.CaptureFixture[str]) -> None:
         """The agent-CLI TOML surface carries the same `# concept:` hints the human build inputs does."""
@@ -94,18 +106,3 @@ class TestAgentInputsTemplateFormatToml:
         assert "# concept: demo.Question" in out
         assert "# concept: demo.Invoice" in out
         assert tomli.loads(out) == {"question": "text_value", "invoice": {"invoice_number": "INV-1"}}
-
-    def test_json_mode_strips_internal_concept_comments(self, capsys: pytest.CaptureFixture[str]) -> None:
-        """concept_comments is internal plumbing — it must not leak into the JSON envelope."""
-        result: dict[str, Any] = {
-            "success": True,
-            "pipe_ref": "demo.my_pipe",
-            "inputs": {"question": "text_value"},
-            "concept_comments": {"question": "concept: demo.Question"},
-        }
-
-        emit_inputs_result(result, template_format=InputsTemplateFormat.JSON)
-
-        envelope = json.loads(capsys.readouterr().out)
-        assert "concept_comments" not in envelope
-        assert envelope["inputs"] == {"question": "text_value"}

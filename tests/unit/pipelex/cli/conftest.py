@@ -10,6 +10,8 @@ import pytest
 
 from pipelex.cli.agent_cli.commands.agent_output import start_agent_cli_error_format
 from pipelex.cli.error_handlers import set_traceback_requested
+from pipelex.hosted.client_factory import PIPELEX_API_KEY_ENV_KEY, PIPELEX_BASE_URL_ENV_KEY
+from pipelex.tools.log.log import log
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -61,3 +63,20 @@ def tty_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
     mock_stdin = io.StringIO("")
     mock_stdin.isatty = lambda: True  # type: ignore[assignment]
     monkeypatch.setattr("sys.stdin", mock_stdin)
+
+
+@pytest.fixture
+def hosted_env(monkeypatch: pytest.MonkeyPatch, tty_stdin: None) -> None:  # ruff: ignore[unused-function-argument] - the stdin it puts in place
+    """Set a Pipelex API key and leave the default base URL, with a TTY stdin, for a run on the hosted runner."""
+    monkeypatch.setenv(PIPELEX_API_KEY_ENV_KEY, "plx_sk_test_not_a_secret")
+    monkeypatch.delenv(PIPELEX_BASE_URL_ENV_KEY, raising=False)
+
+
+@pytest.fixture
+def released_log() -> Iterator[None]:
+    """The process-wide facade, released before and after, since the doctor command works on it and not on a fresh instance."""
+    log.reset()
+    try:
+        yield
+    finally:
+        log.reset()

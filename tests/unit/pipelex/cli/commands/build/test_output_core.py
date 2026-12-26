@@ -113,20 +113,18 @@ class TestGenerateOutputCore:
 
         assert exc_info.value.exit_code == 1
 
-    def test_render_value_error_exits_zero(self, core_mocks: dict[str, Any], tmp_path: Path) -> None:
-        """A ValueError from rendering (e.g. nothing to represent) exits 0, not 1."""
-        core_mocks["render_output"].side_effect = ValueError("nothing to render")
+    @pytest.mark.parametrize(
+        ("render_error", "expected_exit_code"),
+        [
+            pytest.param(ValueError("nothing to render"), 0, id="value-error-exits-zero"),
+            pytest.param(RuntimeError("render exploded"), 1, id="unexpected-error-exits-one"),
+        ],
+    )
+    def test_render_error_exit_code(self, core_mocks: dict[str, Any], tmp_path: Path, render_error: Exception, expected_exit_code: int) -> None:
+        """A ValueError from rendering (e.g. nothing to represent) exits 0, any other rendering failure exits 1."""
+        core_mocks["render_output"].side_effect = render_error
 
         with pytest.raises(typer.Exit) as exc_info:
             asyncio.run(_generate_output_core(pipe_code="my_pipe", bundle_path=tmp_path / "demo.mthds"))
 
-        assert exc_info.value.exit_code == 0
-
-    def test_render_unexpected_error_exits_one(self, core_mocks: dict[str, Any], tmp_path: Path) -> None:
-        """An unexpected rendering failure exits 1."""
-        core_mocks["render_output"].side_effect = RuntimeError("render exploded")
-
-        with pytest.raises(typer.Exit) as exc_info:
-            asyncio.run(_generate_output_core(pipe_code="my_pipe", bundle_path=tmp_path / "demo.mthds"))
-
-        assert exc_info.value.exit_code == 1
+        assert exc_info.value.exit_code == expected_exit_code

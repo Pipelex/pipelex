@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import io
 import json
 from typing import TYPE_CHECKING, Any
 
@@ -9,7 +8,6 @@ import typer
 
 from pipelex.cli.agent_cli.commands.agent_output import CliOutputFormat
 from pipelex.cli.agent_cli.commands.run.bundle_cmd import run_bundle_cmd
-from pipelex.hosted.client_factory import PIPELEX_API_KEY_ENV_KEY, PIPELEX_BASE_URL_ENV_KEY
 from pipelex.hosted.run_config import RunExecution
 from pipelex.system.usage_stats.usage_stats_contract import UsageStatsError, UsageStatsErrorDomain
 from tests.unit.pipelex.cli.agent_cli.cases import RefusedBundles, RetiredEnvelope
@@ -49,15 +47,8 @@ def _write_bundle(*, directory: Path, source: str) -> Path:
     return bundle_path
 
 
+@pytest.mark.usefixtures("hosted_env")
 class TestRunHostedMethodRefusal:
-    @pytest.fixture(autouse=True)
-    def hosted_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(PIPELEX_API_KEY_ENV_KEY, "plx_sk_test_not_a_secret")
-        monkeypatch.delenv(PIPELEX_BASE_URL_ENV_KEY, raising=False)
-        mock_stdin = io.StringIO("")
-        mock_stdin.isatty = lambda: True  # type: ignore[assignment]
-        monkeypatch.setattr("sys.stdin", mock_stdin)
-
     @pytest.fixture
     def run_hosted(self, mocker: MockerFixture) -> AsyncMock:
         """The run on the runner, which a method refused before it is sent never reaches."""

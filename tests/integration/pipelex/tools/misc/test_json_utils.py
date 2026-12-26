@@ -20,12 +20,27 @@ class TestDeepUpdate:
         deep_update(target, updates=updates)
         assert target == {"key_a": 1, "key_b": 2, "key_c": 3}
 
-    def test_nested_dict_update(self):
-        """Test deep update of nested dictionaries."""
-        target = {"key_a": 1, "key_b": {"key_x": 2, "key_y": 3}}
-        updates = {"key_b": {"key_y": 4, "key_z": 5}}
+    @pytest.mark.parametrize(
+        ("target", "updates", "expected"),
+        [
+            pytest.param(
+                {"key_a": 1, "key_b": {"key_x": 2, "key_y": 3}},
+                {"key_b": {"key_y": 4, "key_z": 5}},
+                {"key_a": 1, "key_b": {"key_x": 2, "key_y": 4, "key_z": 5}},
+                id="second_level",
+            ),
+            pytest.param(
+                {"level_1": {"level_2": {"existing": "value"}}},
+                {"level_1": {"level_2": {"new_key": "new_value"}, "new_level": {"key": "value"}}, "new_top": "value"},
+                {"level_1": {"level_2": {"existing": "value", "new_key": "new_value"}, "new_level": {"key": "value"}}, "new_top": "value"},
+                id="additions_at_several_levels",
+            ),
+        ],
+    )
+    def test_nested_dict_update(self, target: dict[str, Any], updates: dict[str, Any], expected: dict[str, Any]):
+        """A key is overridden or added at whatever level of the nested dictionaries it sits."""
         deep_update(target, updates=updates)
-        assert target == {"key_a": 1, "key_b": {"key_x": 2, "key_y": 4, "key_z": 5}}
+        assert target == expected
 
     def test_list_override(self):
         """Test that lists are overridden, not concatenated."""

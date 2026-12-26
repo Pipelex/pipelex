@@ -27,7 +27,46 @@ from tests.integration.pipelex.pipes.operator.pipe_structure.structures_basic im
 @pytest.mark.inference
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeStructureInSequence:
-    """Hand-authored PipeSequence wrapping a PipeLLM + PipeStructure (no elaboration sugar)."""
+    """A PipeStructure run on its own, and in a hand-authored PipeSequence after a PipeLLM (no elaboration sugar)."""
+
+    async def test_pipe_structure_run_on_its_own(
+        self,
+        job_metadata: JobMetadata,
+        pipe_run_mode: PipeRunMode,
+        load_test_library: Callable[[list[Path]], None],
+    ) -> None:
+        """The pipe a run starts with structures the text it was given."""
+        load_test_library([Path("tests/integration/pipelex/pipes/operator/pipe_structure")])
+        structure_pipe = PipeFactory[PipeStructure].make_from_blueprint(
+            domain_code="test_pipe_structure_seq",
+            pipe_code="structure_restaurant_review_alone",
+            blueprint=PipeStructureBlueprint(
+                description="Turn the draft restaurant review text into a RestaurantReview",
+                inputs={"draft_text": NativeConceptCode.TEXT},
+                output="RestaurantReview",
+            ),
+            concept_codes_from_the_same_domain=["RestaurantReview"],
+        )
+        get_pipe_library().add_new_pipe(structure_pipe)
+
+        pipe_job = PipeJobFactory.make_pipe_job(
+            pipe=structure_pipe,
+            pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=pipe_run_mode),
+            job_metadata=job_metadata,
+            working_memory=WorkingMemoryFactory.make_from_single_stuff(
+                stuff=StuffFactory.make_stuff(
+                    concept=get_native_concept(NativeConceptCode.TEXT),
+                    content=TextContent(text="Sushi Hana, San Francisco: a bustling counter with a superb omakase, 9 out of 10, expensive."),
+                    name="draft_text",
+                ),
+            ),
+        )
+        pipe_output = await get_pipe_router().run(pipe_job=pipe_job)
+
+        review = pipe_output.main_stuff_as(content_type=RestaurantReview)
+        if pipe_run_mode.is_live:
+            assert "Sushi Hana" in review.name
+            assert "San Francisco" in review.city
 
     async def test_sequence_with_pipe_structure(
         self,
