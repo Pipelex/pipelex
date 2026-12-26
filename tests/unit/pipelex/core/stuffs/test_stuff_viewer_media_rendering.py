@@ -18,10 +18,7 @@ from typing import Any
 import pytest
 from typing_extensions import override
 
-from pipelex.core.stuffs.stuff_template_set import STUFF_TEMPLATE_SET
 from pipelex.core.stuffs.stuff_viewer import render_stuff_content_viewer
-from pipelex.tools.jinja2.jinja2_template_loader import TemplateLoader
-from pipelex.tools.jinja2.jinja2_template_registry import TemplateRegistry
 
 DOUBLE_QUOTE_IMAGE_URL = 'https://example.com/a"b.png'
 SINGLE_QUOTE_IMAGE_URL = "https://example.com/it's.png"
@@ -171,21 +168,10 @@ def _run_page_script(*, page: str, expression: str, workdir: Path) -> Any:
     return json.loads(completed.stdout)
 
 
+@pytest.mark.usefixtures("stuff_templates")
 @pytest.mark.asyncio(loop_scope="class")
 class TestStuffViewerMediaRendering:
     """A media url holding quotes renders as written in the stuff viewer."""
-
-    @pytest.fixture(autouse=True)
-    def setup_templates(self) -> None:
-        TemplateRegistry.clear()
-        TemplateLoader.reset()
-        stuff_name, stuff_package, stuff_templates = STUFF_TEMPLATE_SET
-        TemplateLoader.register_set(
-            name=stuff_name,
-            package=stuff_package,
-            templates=stuff_templates,
-        )
-        TemplateLoader.load("stuff")
 
     @pytest.mark.parametrize(
         ("content_type", "url", "wrapper_class", "media_tag", "media_attrs"),

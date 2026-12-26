@@ -16,10 +16,11 @@ from pipelex.cogt.inference.error_classification import UserActionKind
 from pipelex.errors.problem import PipelexProblem, ProblemDiagnostics, ProblemView, ProviderDiagnostics
 from pipelex.providers.openai.openai_img_gen_worker import OpenAIImgGenWorker
 
+_REQUEST = httpx.Request("POST", "https://api.openai.com/v1/images/generations")
+
 
 def _make_response(status_code: int, headers: dict[str, str] | None = None) -> httpx.Response:
-    request = httpx.Request("POST", "https://api.openai.com/v1/images/generations")
-    return httpx.Response(status_code=status_code, request=request, headers=headers or {})
+    return httpx.Response(status_code=status_code, request=_REQUEST, headers=headers or {})
 
 
 def _make_openai_img_gen_worker(mocker: MockerFixture) -> OpenAIImgGenWorker:
@@ -90,13 +91,97 @@ class TestOpenAIImgGenWorkerErrorHandling:
         assert exc_info.value.provider_metadata.request_id == "req_rl_1"
         assert exc_info.value.__cause__ is sdk_exc
 
-    async def test_quota_exhausted_is_capacity_with_check_billing(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        ("sdk_exc", "expected_category", "expected_action_kind", "expected_status_code"),
+        [
+            pytest.param(
+                openai.RateLimitError(
+                    "You exceeded your current quota, please check your plan and billing details. insufficient_quota",
+                    response=_make_response(429),
+                    body={"type": "insufficient_quota", "code": "insufficient_quota"},
+                ),
+                InferenceErrorCategory.CAPACITY,
+                UserActionKind.CHECK_BILLING,
+                429,
+                id="quota",
+            ),
+            # An image call is billed and not idempotent: once sent, a failure to answer is an unknown outcome
+            pytest.param(
+                openai.APITimeoutError(request=_REQUEST), InferenceErrorCategory.AMBIGUOUS, UserActionKind.WAIT_AND_RETRY, None, id="timeout"
+            ),
+            pytest.param(
+                openai.APIConnectionError(message="Connection refused", request=_REQUEST),
+                InferenceErrorCategory.AMBIGUOUS,
+                UserActionKind.WAIT_AND_RETRY,
+                None,
+                id="connection",
+            ),
+            pytest.param(
+                openai.InternalServerError(
+                    "server error",
+                    response=_make_response(500),
+                    body={"type": "server_error", "code": "internal_error"},
+                ),
+                InferenceErrorCategory.AMBIGUOUS,
+                UserActionKind.WAIT_AND_RETRY,
+                500,
+                id="server_error",
+            ),
+            pytest.param(
+                openai.BadRequestError(
+                    "Your request was rejected as a result of our safety system",
+                    response=_make_response(400),
+                    body={"type": "image_generation_user_error", "code": "content_policy_violation"},
+                ),
+                InferenceErrorCategory.CONTENT,
+                UserActionKind.CHANGE_INPUT,
+                400,
+                id="content_policy",
+            ),
+            pytest.param(
+                openai.BadRequestError(
+                    "missing required field",
+                    response=_make_response(400),
+                    body={"type": "invalid_request_error", "code": "missing_field"},
+                ),
+                InferenceErrorCategory.UNKNOWN,
+                UserActionKind.CONTACT_SUPPORT,
+                400,
+                id="unexplained_bad_request",
+            ),
+            pytest.param(
+                openai.AuthenticationError(
+                    "invalid api key",
+                    response=_make_response(401),
+                    body={"type": "invalid_request_error", "code": "invalid_api_key"},
+                ),
+                InferenceErrorCategory.CONFIGURATION,
+                UserActionKind.CHECK_CREDENTIALS,
+                401,
+                id="auth",
+            ),
+            pytest.param(
+                openai.PermissionDeniedError(
+                    "permission denied",
+                    response=_make_response(403),
+                    body={"type": "permission_denied", "code": "permission_denied"},
+                ),
+                InferenceErrorCategory.CONFIGURATION,
+                UserActionKind.CHECK_CREDENTIALS,
+                403,
+                id="permission_denied",
+            ),
+        ],
+    )
+    async def test_sdk_error_is_classified(
+        self,
+        mocker: MockerFixture,
+        sdk_exc: openai.APIError,
+        expected_category: InferenceErrorCategory,
+        expected_action_kind: UserActionKind,
+        expected_status_code: int | None,
+    ) -> None:
         worker = _make_openai_img_gen_worker(mocker)
-        sdk_exc = openai.RateLimitError(
-            "You exceeded your current quota, please check your plan and billing details. insufficient_quota",
-            response=_make_response(429),
-            body={"type": "insufficient_quota", "code": "insufficient_quota"},
-        )
         worker.openai_client.images.generate.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
 
         mocker.patch(
@@ -108,166 +193,13 @@ class TestOpenAIImgGenWorkerErrorHandling:
         with pytest.raises(ImgGenGenerationError) as exc_info:
             await worker._gen_image_list(img_gen_job=_make_img_gen_job(mocker), nb_images=1)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        assert exc_info.value.error_category is InferenceErrorCategory.CAPACITY
+        assert exc_info.value.error_category is expected_category
         assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHECK_BILLING
+        assert exc_info.value.user_action.kind is expected_action_kind
         assert exc_info.value.provider_metadata is not None
-        assert exc_info.value.provider_metadata.status_code == 429
-
-    async def test_timeout_is_an_unknown_outcome(self, mocker: MockerFixture) -> None:
-        worker = _make_openai_img_gen_worker(mocker)
-        request = httpx.Request("POST", "https://api.openai.com/v1/images/generations")
-        sdk_exc = openai.APITimeoutError(request=request)
-        worker.openai_client.images.generate.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        mocker.patch(
-            "pipelex.providers.openai.openai_img_gen_worker.ImgGenArgsFactory.make_args_for_model",
-            new_callable=mocker.AsyncMock,
-            return_value={"prompt": "test"},
-        )
-
-        with pytest.raises(ImgGenGenerationError) as exc_info:
-            await worker._gen_image_list(img_gen_job=_make_img_gen_job(mocker), nb_images=1)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.AMBIGUOUS
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.WAIT_AND_RETRY
-        assert exc_info.value.provider_metadata is not None
-        assert exc_info.value.provider_metadata.sdk_exception_type == "APITimeoutError"
-
-    async def test_connection_error_is_an_unknown_outcome(self, mocker: MockerFixture) -> None:
-        worker = _make_openai_img_gen_worker(mocker)
-        request = httpx.Request("POST", "https://api.openai.com/v1/images/generations")
-        sdk_exc = openai.APIConnectionError(message="Connection refused", request=request)
-        worker.openai_client.images.generate.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        mocker.patch(
-            "pipelex.providers.openai.openai_img_gen_worker.ImgGenArgsFactory.make_args_for_model",
-            new_callable=mocker.AsyncMock,
-            return_value={"prompt": "test"},
-        )
-
-        with pytest.raises(ImgGenGenerationError) as exc_info:
-            await worker._gen_image_list(img_gen_job=_make_img_gen_job(mocker), nb_images=1)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.AMBIGUOUS
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.WAIT_AND_RETRY
-
-    async def test_internal_server_error_is_an_unknown_outcome(self, mocker: MockerFixture) -> None:
-        worker = _make_openai_img_gen_worker(mocker)
-        sdk_exc = openai.InternalServerError(
-            "server error",
-            response=_make_response(500),
-            body={"type": "server_error", "code": "internal_error"},
-        )
-        worker.openai_client.images.generate.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        mocker.patch(
-            "pipelex.providers.openai.openai_img_gen_worker.ImgGenArgsFactory.make_args_for_model",
-            new_callable=mocker.AsyncMock,
-            return_value={"prompt": "test"},
-        )
-
-        with pytest.raises(ImgGenGenerationError) as exc_info:
-            await worker._gen_image_list(img_gen_job=_make_img_gen_job(mocker), nb_images=1)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.AMBIGUOUS
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.WAIT_AND_RETRY
-        assert exc_info.value.provider_metadata is not None
-        assert exc_info.value.provider_metadata.status_code == 500
-
-    async def test_content_policy_bad_request_is_content_change_input(self, mocker: MockerFixture) -> None:
-        worker = _make_openai_img_gen_worker(mocker)
-        sdk_exc = openai.BadRequestError(
-            "Your request was rejected as a result of our safety system",
-            response=_make_response(400),
-            body={"type": "image_generation_user_error", "code": "content_policy_violation"},
-        )
-        worker.openai_client.images.generate.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        mocker.patch(
-            "pipelex.providers.openai.openai_img_gen_worker.ImgGenArgsFactory.make_args_for_model",
-            new_callable=mocker.AsyncMock,
-            return_value={"prompt": "test"},
-        )
-
-        with pytest.raises(ImgGenGenerationError) as exc_info:
-            await worker._gen_image_list(img_gen_job=_make_img_gen_job(mocker), nb_images=1)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONTENT
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHANGE_INPUT
-
-    async def test_generic_bad_request_is_an_unexplained_refusal(self, mocker: MockerFixture) -> None:
-        worker = _make_openai_img_gen_worker(mocker)
-        sdk_exc = openai.BadRequestError(
-            "missing required field",
-            response=_make_response(400),
-            body={"type": "invalid_request_error", "code": "missing_field"},
-        )
-        worker.openai_client.images.generate.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        mocker.patch(
-            "pipelex.providers.openai.openai_img_gen_worker.ImgGenArgsFactory.make_args_for_model",
-            new_callable=mocker.AsyncMock,
-            return_value={"prompt": "test"},
-        )
-
-        with pytest.raises(ImgGenGenerationError) as exc_info:
-            await worker._gen_image_list(img_gen_job=_make_img_gen_job(mocker), nb_images=1)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.UNKNOWN
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CONTACT_SUPPORT
-
-    async def test_authentication_error_is_configuration_check_credentials(self, mocker: MockerFixture) -> None:
-        worker = _make_openai_img_gen_worker(mocker)
-        sdk_exc = openai.AuthenticationError(
-            "invalid api key",
-            response=_make_response(401),
-            body={"type": "invalid_request_error", "code": "invalid_api_key"},
-        )
-        worker.openai_client.images.generate.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        mocker.patch(
-            "pipelex.providers.openai.openai_img_gen_worker.ImgGenArgsFactory.make_args_for_model",
-            new_callable=mocker.AsyncMock,
-            return_value={"prompt": "test"},
-        )
-
-        with pytest.raises(ImgGenGenerationError) as exc_info:
-            await worker._gen_image_list(img_gen_job=_make_img_gen_job(mocker), nb_images=1)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHECK_CREDENTIALS
-        assert exc_info.value.provider_metadata is not None
-        assert exc_info.value.provider_metadata.status_code == 401
+        assert exc_info.value.provider_metadata.status_code == expected_status_code
+        assert exc_info.value.provider_metadata.sdk_exception_type == type(sdk_exc).__name__
         assert exc_info.value.__cause__ is sdk_exc
-
-    async def test_permission_denied_is_configuration_check_credentials(self, mocker: MockerFixture) -> None:
-        worker = _make_openai_img_gen_worker(mocker)
-        sdk_exc = openai.PermissionDeniedError(
-            "permission denied",
-            response=_make_response(403),
-            body={"type": "permission_denied", "code": "permission_denied"},
-        )
-        worker.openai_client.images.generate.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        mocker.patch(
-            "pipelex.providers.openai.openai_img_gen_worker.ImgGenArgsFactory.make_args_for_model",
-            new_callable=mocker.AsyncMock,
-            return_value={"prompt": "test"},
-        )
-
-        with pytest.raises(ImgGenGenerationError) as exc_info:
-            await worker._gen_image_list(img_gen_job=_make_img_gen_job(mocker), nb_images=1)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHECK_CREDENTIALS
 
     async def test_not_found_raises_img_gen_model_not_found_error_with_change_model(self, mocker: MockerFixture) -> None:
         worker = _make_openai_img_gen_worker(mocker)

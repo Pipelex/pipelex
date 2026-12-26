@@ -17,6 +17,8 @@ from pipelex.runtime_hub import get_class_registry
 from pipelex.system.registries.class_registry_utils import ClassRegistryUtils
 from tests.unit.pipelex.core.memory.input_shaper.data import CONCEPT_DEFS, CONCEPT_REFS, REFINING_CLASSES, SHAPER_TEST_DOMAIN
 
+PEOPLE_CSV_CONTENT = "name\nAda Lovelace\nGrace Hopper\n"
+
 
 @pytest.fixture(scope="class", autouse=True)
 def shaper_library(load_test_library: Callable[[list[Path]], None]) -> Generator[None, None, None]:
@@ -48,3 +50,11 @@ def shaper_library(load_test_library: Callable[[list[Path]], None]) -> Generator
     yield
 
     concept_library.remove_concepts_by_concept_refs(concept_refs=CONCEPT_REFS)
+
+
+@pytest.fixture
+def people_csv(tmp_path: Path) -> Path:
+    """A `people.csv` holding two people, the rows of a `ShaperPerson[]` input."""
+    csv_path = tmp_path / "people.csv"
+    csv_path.write_text(PEOPLE_CSV_CONTENT, encoding="utf-8")
+    return csv_path

@@ -259,27 +259,30 @@ class TestAzureImgGenWorkerSemantic:
         assert metadata.body == secret_body
 
     @pytest.mark.parametrize(
-        ("exc_class", "expected_category"),
+        ("exc_class", "has_request", "expected_category"),
         [
+            # Each id is the one `.test_durations` records the case under.
             # Pre-request transport failures — the request never reached Azure, so no billable
             # work was done — stay retryable (TRANSIENT).
-            (httpx.ConnectError, InferenceErrorCategory.TRANSIENT),
-            (httpx.ConnectTimeout, InferenceErrorCategory.TRANSIENT),
-            (httpx.PoolTimeout, InferenceErrorCategory.TRANSIENT),
+            pytest.param(httpx.ConnectError, True, InferenceErrorCategory.TRANSIENT, id="ConnectError-transient"),
+            pytest.param(httpx.ConnectTimeout, True, InferenceErrorCategory.TRANSIENT, id="ConnectTimeout-transient"),
+            pytest.param(httpx.PoolTimeout, True, InferenceErrorCategory.TRANSIENT, id="PoolTimeout-transient"),
             # Mid-/post-request transport failures — the request may have reached Azure and
             # generated (and billed) an image — are ambiguous on this non-idempotent submit, so
             # they are categorized AMBIGUOUS (non-retryable) to keep Temporal from re-submitting.
-            (httpx.ReadTimeout, InferenceErrorCategory.AMBIGUOUS),
-            (httpx.WriteTimeout, InferenceErrorCategory.AMBIGUOUS),
-            (httpx.ReadError, InferenceErrorCategory.AMBIGUOUS),
-            (httpx.WriteError, InferenceErrorCategory.AMBIGUOUS),
-            (httpx.RemoteProtocolError, InferenceErrorCategory.AMBIGUOUS),
+            pytest.param(httpx.ReadTimeout, True, InferenceErrorCategory.AMBIGUOUS, id="ReadTimeout-ambiguous"),
+            pytest.param(httpx.ReadTimeout, False, InferenceErrorCategory.AMBIGUOUS, id="ReadTimeout-ambiguous-without-request"),
+            pytest.param(httpx.WriteTimeout, True, InferenceErrorCategory.AMBIGUOUS, id="WriteTimeout-ambiguous"),
+            pytest.param(httpx.ReadError, True, InferenceErrorCategory.AMBIGUOUS, id="ReadError-ambiguous"),
+            pytest.param(httpx.WriteError, True, InferenceErrorCategory.AMBIGUOUS, id="WriteError-ambiguous"),
+            pytest.param(httpx.RemoteProtocolError, True, InferenceErrorCategory.AMBIGUOUS, id="RemoteProtocolError-ambiguous"),
         ],
     )
     async def test_transport_failure_categorization(
         self,
         mocker: MockerFixture,
         exc_class: type[httpx.TransportError],
+        has_request: bool,
         expected_category: InferenceErrorCategory,
     ) -> None:
         """Each httpx transport failure is wrapped in ImgGenGenerationError with a category that
@@ -287,7 +290,7 @@ class TestAzureImgGenWorkerSemantic:
         failures are non-retryable so Temporal does not re-submit the billable image generation.
         """
         worker = _make_worker(mocker)
-        request = httpx.Request("POST", "https://test.azure.com/api")
+        request = httpx.Request("POST", "https://test.azure.com/api") if has_request else None
         sdk_exc = exc_class("transport failure", request=request)
         _patch_httpx_post_raises(mocker, sdk_exc)
 
@@ -299,6 +302,7 @@ class TestAzureImgGenWorkerSemantic:
         assert exc_info.value.user_action.kind is UserActionKind.WAIT_AND_RETRY
         assert exc_info.value.provider_metadata is not None
         assert exc_info.value.provider_metadata.sdk_exception_type == exc_class.__name__
+        assert exc_info.value.__cause__ is sdk_exc
 
     @pytest.mark.parametrize("malformed_size", ["axb", "1024xfoo", "wide x tall"])
     async def test_malformed_size_is_wrapped(self, mocker: MockerFixture, malformed_size: str) -> None:

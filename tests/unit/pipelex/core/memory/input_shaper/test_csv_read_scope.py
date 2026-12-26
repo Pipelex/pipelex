@@ -19,16 +19,8 @@ from tests.unit.pipelex.core.memory.input_shaper.data import build_input_specs
 if TYPE_CHECKING:
     from pipelex.core.stuffs.stuff_content import StuffContent
 
-PEOPLE_CSV_CONTENT = "name\nAda Lovelace\nGrace Hopper\n"
-
 
 class TestCsvInputReadScope:
-    @pytest.fixture
-    def people_csv(self, tmp_path: Path) -> Path:
-        csv_path = tmp_path / "people.csv"
-        csv_path.write_text(PEOPLE_CSV_CONTENT, encoding="utf-8")
-        return csv_path
-
     def _values(self, people_csv: Path) -> list[Any]:
         return [
             str(people_csv),
