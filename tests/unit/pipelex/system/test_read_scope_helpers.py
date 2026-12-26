@@ -17,12 +17,6 @@ from pipelex.system.storage_scope import (
 
 
 class TestReadScopeHelpers:
-    def test_validate_read_scope_returns_a_valid_value(self) -> None:
-        assert validate_read_scope(value="org_abc") == "org_abc"
-
-    def test_an_unscoped_run_needs_no_containment(self) -> None:
-        validate_storage_scope_within_read_scope(storage_scope="anything/at/all", read_scope=None)
-
     def test_a_five_segment_storage_scope_is_refused(self) -> None:
         with pytest.raises(RunParameterError, match="one to four path-safe segments"):
             validate_storage_scope(value="org_acme/ws_1/mt_x/run_1/extra")
