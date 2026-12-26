@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 from typing import TYPE_CHECKING
 
@@ -59,6 +60,16 @@ def drift_console(mocker: MockerFixture) -> Console:
     recorded_console = Console(width=200, record=True, color_system=None)
     mocker.patch("pipelex.cli.dev_cli.commands.drift.drift_cmd.get_console", return_value=recorded_console)
     return recorded_console
+
+
+@pytest.fixture
+def log_calls_output(mocker: MockerFixture) -> io.StringIO:
+    """Route every `get_console()` call in the log-call check's command module to one StringIO-backed console."""
+    buffer = io.StringIO()
+    # Wide enough that no assertion depends on where Rich decides to wrap.
+    log_calls_console = Console(file=buffer, force_terminal=False, width=400)
+    mocker.patch("pipelex.cli.dev_cli.commands.check_log_calls_cmd.get_console", return_value=log_calls_console)
+    return buffer
 
 
 @pytest.fixture

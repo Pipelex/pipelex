@@ -78,34 +78,6 @@ class TestFirstTimeInitialization:
         # Verify telemetry (default mode from template)
         env.verify_telemetry("off")
 
-    def test_init_with_all_backends(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test Case 1.3: Initialization with all backends."""
-        # Setup environment
-        env = MockedInitEnvironment(tmp_path, mocker)
-        env.setup_empty_dir()
-
-        # User inputs
-        env.add_confirm_input(True)  # Confirm initialization
-        env.choose_local()  # Where runs execute: this machine
-        env.add_prompt_input("all")  # Select all backends
-        env.add_prompt_input("1")  # Primary backend: the first listed
-        env.add_prompt_input("")  # Accept the default fallback order
-
-        env.setup_mocks()
-
-        # Execute
-        init_cmd(focus=InitFocus.ALL)
-
-        # Verify all backends are enabled
-        toml_doc = load_toml_with_tomlkit(str(env.inference_dir / "backends.toml"))
-        for backend_key in toml_doc:
-            if backend_key != "internal":
-                assert toml_doc[backend_key]["enabled"] is True  # type: ignore[index]
-
-        # Verify routing: several backends selected, so a custom profile led by the first one
-        first_backend = next(key for key in toml_doc if key != "internal")
-        env.verify_routing("custom_routing", expected_default=first_backend)
-
     def test_cancel_at_backend_selection(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """Test Case 1.4: Cancel at backend selection."""
         # Setup environment

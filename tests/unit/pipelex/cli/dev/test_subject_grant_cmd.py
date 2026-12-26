@@ -95,42 +95,23 @@ class TestSubjectGrantCmd:
         assert "rationale" in self.console.export_text()
         assert "render" not in _read_registry(repo)
 
-    def test_refuses_literal_subject(self) -> None:
+    @pytest.mark.parametrize(
+        ("func_key", "expected"),
+        [
+            pytest.param("pipelex/sample/module.py::do_doctor_cmd", "literal-typed", id="literal-subject"),
+            pytest.param("pipelex/sample/module.py::all_keyword", "no positional subject", id="no-positional-subject"),
+            pytest.param("pipelex/sample/module.py::ghost", "no def", id="missing-def"),
+            pytest.param("pipelex/sample/module.py::__dunder_like__", "exempt", id="exempt-def"),
+            pytest.param("pipelex/sample/module.py", "FUNC key", id="malformed-key"),
+            # Same-qualname defs must agree on the subject name before one grant can cover them (D11).
+            pytest.param("pipelex/sample/overloads.py::parse", "disagree", id="disagreeing-overloads"),
+        ],
+    )
+    def test_refuses_an_ungrantable_def(self, func_key: str, expected: str) -> None:
         with pytest.raises(SystemExit) as exc_info:
-            subject_grant_cmd(func_key="pipelex/sample/module.py::do_doctor_cmd", rationale="please")
+            subject_grant_cmd(func_key=func_key, rationale="please")
         assert exc_info.value.code == 1
-        assert "literal-typed" in self.console.export_text()
-
-    def test_refuses_non_positional_subject(self) -> None:
-        with pytest.raises(SystemExit) as exc_info:
-            subject_grant_cmd(func_key="pipelex/sample/module.py::all_keyword", rationale="please")
-        assert exc_info.value.code == 1
-        assert "no positional subject" in self.console.export_text()
-
-    def test_refuses_missing_def(self) -> None:
-        with pytest.raises(SystemExit) as exc_info:
-            subject_grant_cmd(func_key="pipelex/sample/module.py::ghost", rationale="please")
-        assert exc_info.value.code == 1
-        assert "no def" in self.console.export_text()
-
-    def test_refuses_exempt_def(self) -> None:
-        with pytest.raises(SystemExit) as exc_info:
-            subject_grant_cmd(func_key="pipelex/sample/module.py::__dunder_like__", rationale="please")
-        assert exc_info.value.code == 1
-        assert "exempt" in self.console.export_text()
-
-    def test_refuses_malformed_key(self) -> None:
-        with pytest.raises(SystemExit) as exc_info:
-            subject_grant_cmd(func_key="pipelex/sample/module.py", rationale="please")
-        assert exc_info.value.code == 1
-        assert "FUNC key" in self.console.export_text()
-
-    def test_refuses_disagreeing_overloads(self) -> None:
-        """Same-qualname defs must agree on the subject name before one grant can cover them (D11)."""
-        with pytest.raises(SystemExit) as exc_info:
-            subject_grant_cmd(func_key="pipelex/sample/overloads.py::parse", rationale="please")
-        assert exc_info.value.code == 1
-        assert "disagree" in self.console.export_text()
+        assert expected in self.console.export_text()
 
     def test_refuses_unknown_registry_key(self, repo: Path) -> None:
         """The tightened schema: a registry entry carrying any key beyond param/rationale fails the load."""

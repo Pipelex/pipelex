@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import json
 from typing import TYPE_CHECKING, Any
 
@@ -39,7 +38,6 @@ from pipelex.cli.agent_cli.commands.run._run_hosted import STORED_TEXT_NOT_LOADE
 from pipelex.cli.agent_cli.commands.run.bundle_cmd import run_bundle_cmd
 from pipelex.cli.agent_cli.commands.run.method_cmd import run_method_cmd
 from pipelex.errors.problem import UNKNOWN_CODE_ITEM_DETAIL, ProblemView, make_problem
-from pipelex.hosted.client_factory import PIPELEX_API_KEY_ENV_KEY, PIPELEX_BASE_URL_ENV_KEY
 from pipelex.hosted.error_rendering import (
     HOSTED_FILE_MISMATCH_NEXT_STEP,
     HOSTED_FILE_REFUSED_NEXT_STEP,
@@ -87,15 +85,8 @@ def _run_hosted_with_unloaded_text(mocker: MockerFixture) -> None:
     mocker.patch(f"{AGENT_RUN_HOSTED_MODULE}.run_hosted", new=mocker.AsyncMock(return_value=outcome))
 
 
+@pytest.mark.usefixtures("hosted_env")
 class TestRunHostedEnvelope:
-    @pytest.fixture(autouse=True)
-    def hosted_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(PIPELEX_API_KEY_ENV_KEY, "plx_sk_test_not_a_secret")
-        monkeypatch.delenv(PIPELEX_BASE_URL_ENV_KEY, raising=False)
-        mock_stdin = io.StringIO("")
-        mock_stdin.isatty = lambda: True  # type: ignore[assignment]
-        monkeypatch.setattr("sys.stdin", mock_stdin)
-
     @pytest.fixture
     def run_hosted(self, mocker: MockerFixture) -> AsyncMock:
         upload = UploadRecord(uri="pipelex-storage://uploads/a.pdf", filename="a.pdf", content_type="application/pdf", size=3)
