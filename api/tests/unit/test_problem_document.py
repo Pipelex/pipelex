@@ -68,4 +68,12 @@ class TestProblemDocument:
         assert "WWW-Authenticate" not in bare.headers
         assert challenged.headers["WWW-Authenticate"] == "Bearer"
         assert _body_of(challenged.body)["code"] == "auth.missing_credential"
-        assert "Retry-After" not in challenged.headers
+
+    def test_further_headers_are_added_to_the_response_and_only_those(self):
+        problem = RunnerRequestError("method not allowed").with_error_code(CoreCode.REQUEST_METHOD_NOT_ALLOWED).to_problem(view=ProblemView.OPERATOR)
+
+        response = problem_json_response(problem, view=ProblemView.CALLER, headers={"Allow": "GET"})
+
+        assert response.status_code == 405
+        assert response.headers["Allow"] == "GET"
+        assert "Retry-After" not in response.headers

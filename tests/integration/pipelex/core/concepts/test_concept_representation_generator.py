@@ -169,6 +169,7 @@ class TestConvenienceFunctionsIntegration:
         result = generate_json_representation("test.Message", structure_class=Message)
         assert result["concept"] == "test.Message"
         (attachment,) = result["content"]["attachments"]
+        assert isinstance(attachment, dict), "the items of a nested list are expanded"
         assert attachment["name"] == "name_value"
         assert attachment["url"].startswith("https://mock.invalid/")
 
