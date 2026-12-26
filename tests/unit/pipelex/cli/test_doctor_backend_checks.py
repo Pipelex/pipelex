@@ -6,6 +6,8 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from pipelex.cli.commands.doctor_cmd import (
     check_backend_credentials,
     check_backend_files,
@@ -17,7 +19,6 @@ from pipelex.kit.paths import get_kit_configs_dir
 from pipelex.tools.secrets.env_secrets_provider import EnvSecretsProvider
 
 if TYPE_CHECKING:
-    import pytest
     from pytest_mock import MockerFixture
 
 BACKENDS_TOML = """
@@ -176,25 +177,28 @@ class TestDoctorBackendChecks:
         assert reports["openai"].is_valid is False
         assert reports["openai"].error_message == "invalid model spec"
 
-    def test_backend_files_library_error_not_naming_backend(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """A library error that declares no backend and names no file leaves it valid."""
+    @pytest.mark.parametrize(
+        "library_error",
+        [
+            pytest.param(InferenceBackendLibraryError("some unrelated failure"), id="declares-no-backend-and-names-no-file"),
+            pytest.param(
+                InferenceBackendLibraryError(
+                    "Unknown key on model 'x' for backend 'anthropic': not an openai-style header", backend_name="anthropic"
+                ),
+                id="declares-another-backend",
+            ),
+        ],
+    )
+    def test_backend_files_library_error_about_no_or_another_backend(
+        self, tmp_path: Path, mocker: MockerFixture, library_error: InferenceBackendLibraryError
+    ) -> None:
+        """A library error that declares no backend and names no file leaves the file valid.
+
+        So does an error about another backend, even when its prose mentions this one.
+        """
         self._setup_backend_file(tmp_path)
         library_mock = mocker.Mock()
-        library_mock.load.side_effect = InferenceBackendLibraryError("some unrelated failure")
-        mocker.patch("pipelex.cli.commands.doctor_cmd.InferenceBackendLibrary.make_empty", return_value=library_mock)
-
-        healthy, reports, _ = check_backend_files(secrets_provider=SECRETS_PROVIDER, config_dir=tmp_path)
-
-        assert healthy is True
-        assert reports["openai"].is_valid is True
-
-    def test_backend_files_library_error_about_another_backend(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """An error about another backend leaves this one valid, even when its prose mentions this one."""
-        self._setup_backend_file(tmp_path)
-        library_mock = mocker.Mock()
-        library_mock.load.side_effect = InferenceBackendLibraryError(
-            "Unknown key on model 'x' for backend 'anthropic': not an openai-style header", backend_name="anthropic"
-        )
+        library_mock.load.side_effect = library_error
         mocker.patch("pipelex.cli.commands.doctor_cmd.InferenceBackendLibrary.make_empty", return_value=library_mock)
 
         healthy, reports, _ = check_backend_files(secrets_provider=SECRETS_PROVIDER, config_dir=tmp_path)

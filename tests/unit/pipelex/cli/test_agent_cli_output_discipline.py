@@ -46,17 +46,15 @@ _ARMED_LOGGER_NAMES: tuple[str, ...] = (
 class TestAgentCliOutputDiscipline:
     @pytest.fixture(autouse=True)
     def _restore_globals(self):
-        """Restore PrettyPrinter.mode, the process-global ``logging.disable`` threshold,
-        AND the per-logger ``.level`` for every logger this test class arms — otherwise
+        """Restore PrettyPrinter.mode AND the per-logger ``.level`` for every logger this test class arms — otherwise
         the levels set on shared module-level loggers (``anthropic``, ``httpx``, ...) leak
-        into other tests that assume default NOTSET.
+        into other tests that assume default NOTSET. The shared ``restore_logging_cutoff``
+        restores the process-global ``logging.disable`` threshold.
         """
         original_mode = PrettyPrinter.mode
-        original_disable = logging.root.manager.disable
         original_levels = {name: logging.getLogger(name).level for name in _ARMED_LOGGER_NAMES}
         yield
         PrettyPrinter.mode = original_mode
-        logging.disable(original_disable)
         for name, level in original_levels.items():
             logging.getLogger(name).setLevel(level)
 

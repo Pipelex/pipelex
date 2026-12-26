@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import io
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from rich.console import Console
 
 from pipelex.cli.dev_cli.commands import check_log_calls_cmd as cmd_mod
 from pipelex.cli.dev_cli.commands.check_log_calls_cmd import check_log_calls_cmd
@@ -20,12 +18,9 @@ from pipelex.cli.dev_cli.commands.log_call_guard import (
 )
 
 if TYPE_CHECKING:
-    from pytest_mock import MockerFixture
+    import io
 
     from tests.unit.pipelex.cli.dev.conftest import GitRepo
-
-#: Wide enough that no assertion below depends on where Rich decides to wrap.
-CONSOLE_WIDTH = 400
 
 SAMPLE_MODULE = "pipelex/core/sample_module.py"
 API_MODULE = "api/pipelex_api/routes.py"
@@ -36,12 +31,6 @@ LISTED_SIGNATURE = 'warning: f"Loaded {alias}" [f-string]'
 
 
 class TestLogCallTrustedBaseline:
-    @pytest.fixture
-    def console_buffer(self, mocker: MockerFixture) -> io.StringIO:
-        buffer = io.StringIO()
-        mocker.patch.object(cmd_mod, "get_console", return_value=Console(file=buffer, force_terminal=False, width=CONSOLE_WIDTH))
-        return buffer
-
     @staticmethod
     def _write_tree(*, repo: GitRepo, sample_source: str, with_guard: bool = True, with_baseline: bool = True) -> None:
         """A tree the guard can scan: both scan roots, the guard's own module, and the baseline that matches the sample."""
@@ -87,7 +76,7 @@ class TestLogCallTrustedBaseline:
         assert resolve_merge_base(repo_root=git_repo.root, ref="no-such-branch") is None
 
     def test_adding_a_violation_with_its_exemption_fails_against_the_base(
-        self, git_repo: GitRepo, console_buffer: io.StringIO, monkeypatch: pytest.MonkeyPatch
+        self, git_repo: GitRepo, log_calls_output: io.StringIO, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The tree and its baseline agree, so the tree check alone passes; the comparison with the base refuses the new entry."""
         self._write_tree(repo=git_repo, sample_source=CONVERTED)
@@ -97,18 +86,20 @@ class TestLogCallTrustedBaseline:
         monkeypatch.chdir(git_repo.root)
 
         check_log_calls_cmd(quiet=True)
-        assert "✓ Log-call check: PASSED (1 baselined call(s) left)" in console_buffer.getvalue()
+        assert "✓ Log-call check: PASSED (1 baselined call(s) left)" in log_calls_output.getvalue()
 
         with pytest.raises(SystemExit) as exit_info:
             check_log_calls_cmd(quiet=True, against="HEAD")
 
         assert exit_info.value.code == 1
-        output = console_buffer.getvalue()
+        output = log_calls_output.getvalue()
         assert "1 baseline signature(s) were added since 'HEAD'" in output
         assert f"{SAMPLE_MODULE}::load  listed 1 time(s), 0 at the base" in output
         assert LISTED_SIGNATURE in output
 
-    def test_removing_an_entry_passes_against_the_base(self, git_repo: GitRepo, console_buffer: io.StringIO, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_removing_an_entry_passes_against_the_base(
+        self, git_repo: GitRepo, log_calls_output: io.StringIO, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         self._write_tree(repo=git_repo, sample_source=INTERPOLATED)
         git_repo.add_all()
         git_repo.commit("base, one baselined call")
@@ -117,10 +108,10 @@ class TestLogCallTrustedBaseline:
 
         check_log_calls_cmd(quiet=True, against="HEAD")
 
-        assert "✓ Log-call check: PASSED (0 baselined call(s) left, none added since 'HEAD')" in console_buffer.getvalue()
+        assert "✓ Log-call check: PASSED (0 baselined call(s) left, none added since 'HEAD')" in log_calls_output.getvalue()
 
     def test_the_merge_base_comparison_runs_when_it_resolves(
-        self, git_repo: GitRepo, console_buffer: io.StringIO, monkeypatch: pytest.MonkeyPatch
+        self, git_repo: GitRepo, log_calls_output: io.StringIO, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         self._write_tree(repo=git_repo, sample_source=CONVERTED)
         git_repo.add_all()
@@ -135,7 +126,7 @@ class TestLogCallTrustedBaseline:
             check_log_calls_cmd(quiet=True, against_merge_base="base")
 
         assert exit_info.value.code == 1
-        assert "were added since the merge base with base" in console_buffer.getvalue()
+        assert "were added since the merge base with base" in log_calls_output.getvalue()
 
     @pytest.mark.parametrize(
         ("topic", "against_merge_base", "with_guard", "expected_notice"),
@@ -147,7 +138,7 @@ class TestLogCallTrustedBaseline:
     def test_a_comparison_that_cannot_run_says_so_and_checks_the_tree(
         self,
         git_repo: GitRepo,
-        console_buffer: io.StringIO,
+        log_calls_output: io.StringIO,
         monkeypatch: pytest.MonkeyPatch,
         topic: str,
         against_merge_base: str,
@@ -163,12 +154,12 @@ class TestLogCallTrustedBaseline:
 
         check_log_calls_cmd(quiet=True, against_merge_base=against_merge_base)
 
-        output = console_buffer.getvalue()
+        output = log_calls_output.getvalue()
         assert expected_notice in output, topic
         assert "✓ Log-call check: PASSED (1 baselined call(s) left)" in output, topic
 
     def test_an_unresolvable_trusted_revision_fails_the_check(
-        self, git_repo: GitRepo, console_buffer: io.StringIO, monkeypatch: pytest.MonkeyPatch
+        self, git_repo: GitRepo, log_calls_output: io.StringIO, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         self._write_tree(repo=git_repo, sample_source=CONVERTED)
         git_repo.add_all()
@@ -179,7 +170,7 @@ class TestLogCallTrustedBaseline:
             check_log_calls_cmd(quiet=True, against="no-such-branch")
 
         assert exit_info.value.code == 1
-        assert "The revision 'no-such-branch' the log-call baseline is compared with does not resolve to a commit" in console_buffer.getvalue()
+        assert "The revision 'no-such-branch' the log-call baseline is compared with does not resolve to a commit" in log_calls_output.getvalue()
 
     def test_the_guard_module_path_names_this_guard(self) -> None:
         """A revision is read as running the guard when it holds this file, so a move of the module must move the constant."""
