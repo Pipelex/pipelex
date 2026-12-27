@@ -224,9 +224,11 @@ A document field is sent where the prompt prints the field itself. These reads p
 - a field of the document, such as `$claim.form.title`, which is text;
 - a check that the field is there (`{% if claim.annexes %}`), a comparison or a count (`{{ claim.annexes|length }}`);
 - a filter that makes another value of the field, such as `{{ claim.annexes|map(attribute="title")|join(", ") }}`, or one item taken out of a list (`{{ claim.annexes[0] }}`);
-- a loop over a list field, whose body reads each document as text: `{% for source in search.sources %}{{ source.title }}: {{ source.url }}{% endfor %}` lists the sources a [`PipeSearch`](PipeSearch.md) found, while `$search.sources` sends every one of them as a document. In a prompt that also prints the list, a loop that prints the item itself prints the number it is sent under, such as `[Document 2]`.
+- a loop over a list field, whose body reads each document as text: `{% for annex in claim.annexes %}{{ annex.title }}: {{ annex.url }}{% endfor %}` lists the annexes, while `$claim.annexes` sends every one of them. In a prompt that also prints the list, a loop that prints the item itself prints the number it is sent under, such as `[Document 2]`.
 
 A field that holds no document sends nothing either, so guard an optional field with an `{% if %}` as above to leave the words around it out.
+
+**The sources of a search are printed, never sent.** The `sources` of a `SearchResult` cite the web pages a [`PipeSearch`](PipeSearch.md) found, and no model reads a web page as a file, so `$search.sources` writes them as text. This holds for a `SearchResult` held in a field of a structure (`$report.search.sources`) and for a concept refining it. Loop over the sources to choose how each is written: `{% for source in search.sources %}{{ source.title }}: {{ source.url }}{% endfor %}`.
 
 ### Combining Text, Images, and Documents
 

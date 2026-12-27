@@ -24,8 +24,9 @@ reaches a file through a structure (`page.page_view`). A direct or list image is
 template parameter; a dotted image cannot be, since it lives inside an immutable artefact, so the
 registry's `finalize` hook turns it into its token as Jinja2 prints it. A document reached by a dotted
 path (`claim.form`, or the list `claim.annexes`) is printed as its token the same way, through the
-render's `DocumentTokens`. A field that holds no document, being optional in its structure, is no file:
-it takes no number, and the template prints it as it prints any field holding nothing.
+render's `DocumentTokens`. A field that holds no document in this run, being optional in its
+structure or typed by a union whose other member it holds, is no file: it takes no number, and the template
+prints it as it prints any other value.
 
 **An LLM prompt registers in its operator and renders in its leaf.** Registering reads only URLs out of
 working memory, while rendering reads the texts, which may live in storage; on a host runtime the
@@ -362,7 +363,7 @@ class PromptFiles:
 
     def _register_direct_document(self, *, document_reference: DocumentReference, context_provider: ContextProviderAbstract) -> None:
         try:
-            if _is_field_holding_nothing(variable_path=document_reference.variable_path, context_provider=context_provider):
+            if _is_field_without_document(document_reference=document_reference, context_provider=context_provider):
                 return
             document_content = context_provider.get_typed_object_or_attribute(
                 name=document_reference.variable_path,
@@ -384,7 +385,7 @@ class PromptFiles:
     def _register_direct_list_documents(self, *, document_reference: DocumentReference, context_provider: ContextProviderAbstract) -> None:
         is_field = "." in document_reference.variable_path
         try:
-            if _is_field_holding_nothing(variable_path=document_reference.variable_path, context_provider=context_provider):
+            if _is_field_without_document(document_reference=document_reference, context_provider=context_provider):
                 return
             document_items = context_provider.get_typed_object_or_attribute(
                 name=document_reference.variable_path,
@@ -424,13 +425,28 @@ def _items_of_list(*, list_value: Any) -> Any:
     return cast("ListContent[Any]", list_value).items if isinstance(list_value, ListContent) else list_value
 
 
-def _is_field_holding_nothing(*, variable_path: str, context_provider: ContextProviderAbstract) -> bool:
-    """Whether a dotted path reads a field that holds no value, or crosses one on its way: a structure's fields may be optional."""
-    segments = variable_path.split(".")
-    return any(
-        context_provider.get_typed_object_or_attribute(name=".".join(segments[:depth]), accept_list=True) is None
-        for depth in range(2, len(segments) + 1)
-    )
+def _is_field_without_document(*, document_reference: DocumentReference, context_provider: ContextProviderAbstract) -> bool:
+    """Whether a dotted reference reads a field that holds no document of its kind in this run, which the template then prints as any other value.
+
+    A structure's fields may be optional, so the field, or a structure on the way to it, may hold nothing; and a field
+    typed by a union (`DocumentContent | TextContent`) may hold the member that is no document.
+    """
+    segments = document_reference.variable_path.split(".")
+    if len(segments) == 1:
+        return False
+    field_value: Any = None
+    for depth in range(2, len(segments) + 1):
+        field_value = context_provider.get_typed_object_or_attribute(name=".".join(segments[:depth]), accept_list=True)
+        if field_value is None:
+            return True
+    match document_reference.kind:
+        case DocumentReferenceKind.DIRECT:
+            return not isinstance(field_value, DocumentContent)
+        case DocumentReferenceKind.DIRECT_LIST:
+            document_items = _items_of_list(list_value=field_value)
+            if not isinstance(document_items, (list, tuple)):
+                return True
+            return not all(isinstance(document_item, DocumentContent) for document_item in cast("list[Any] | tuple[Any, ...]", document_items))
 
 
 def _is_absent_optional(*, variable_path: str, is_optional: bool, context_provider: ContextProviderAbstract) -> bool:

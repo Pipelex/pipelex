@@ -44,6 +44,17 @@ photo = { type = "concept", concept_ref = "native.Image", description = "The dam
 annexes = { type = "list", item_type = "concept", item_concept_ref = "native.Document", description = "The annexes" }
 visits = { type = "list", item_type = "concept", item_concept_ref = "claim_fields.Visit", description = "Every visit" }
 inspection = { type = "concept", concept_ref = "claim_fields.Inspection", description = "The inspection" }
+
+[concept.PressReview]
+description = "What the press says of a parcel"
+refines = "native.SearchResult"
+
+[concept.Report]
+description = "A report resting on searches and on files of its own"
+[concept.Report.structure]
+search = { type = "concept", concept_ref = "native.SearchResult", description = "The search it rests on" }
+review = { type = "concept", concept_ref = "claim_fields.PressReview", description = "The press review" }
+sources = { type = "list", item_type = "concept", item_concept_ref = "native.Document", description = "The files it rests on" }
 """
 
 
@@ -136,14 +147,23 @@ class TestTemplateDocumentAnalyzerFields:
     def test_any_other_read_is_no_reference(self, load_empty_library: Callable[[], str], template_source: str, input_spec: str) -> None:
         assert self._references(load_empty_library, template_source=template_source, input_specs={"claim": input_spec}) == []
 
-    def test_the_sources_of_a_search_are_a_list_of_documents(self, load_empty_library: Callable[[], str]) -> None:
-        """A native structure's fields are followed as a method's own are: printed they are sent, looped over they are read as text."""
-        input_specs = {"search": "SearchResult"}
-        assert self._references(load_empty_library, template_source="$search.sources", input_specs=input_specs) == [
-            ("search.sources", DocumentReferenceKind.DIRECT_LIST)
+    @pytest.mark.parametrize(
+        ("template_source", "input_spec"),
+        [
+            pytest.param("$source.sources", "SearchResult", id="of_the_input"),
+            pytest.param("$source.search.sources", "Report", id="of_a_field"),
+            pytest.param("$source.sources", "PressReview", id="of_a_concept_refining_it"),
+            pytest.param("$source.review.sources", "Report", id="of_a_field_holding_a_concept_refining_it"),
+        ],
+    )
+    def test_the_sources_of_a_search_are_no_reference(self, load_empty_library: Callable[[], str], template_source: str, input_spec: str) -> None:
+        """They cite web pages, which no model reads as files, though each is typed as a document."""
+        assert self._references(load_empty_library, template_source=template_source, input_specs={"source": input_spec}) == []
+
+    def test_a_field_named_sources_of_another_structure_is_a_reference(self, load_empty_library: Callable[[], str]) -> None:
+        assert self._references(load_empty_library, template_source="$report.sources", input_specs={"report": "Report"}) == [
+            ("report.sources", DocumentReferenceKind.DIRECT_LIST)
         ]
-        looped = "{% for source in search.sources %}{{ source.title }}: {{ source.url }}{% endfor %}"
-        assert self._references(load_empty_library, template_source=looped, input_specs=input_specs) == []
 
     def test_a_list_content_field_is_a_list(self, load_empty_library: Callable[[], str]) -> None:
         """A structure class written in Python may hold its documents in a `ListContent`."""

@@ -58,6 +58,12 @@ class _Case(StructuredContent):
     inspection: _Inspection | None = None
 
 
+class _Binder(StructuredContent):
+    """A structure whose field holds a document or something else, as a class written in Python may type it."""
+
+    sheet: DocumentContent | TextContent | ListContent[TextContent] | str
+
+
 def _memory(contents: dict[str, StuffContent]) -> WorkingMemory:
     anything = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.ANYTHING)
     stuffs = [StuffFactory.make_stuff(concept=anything, content=content, name=name) for name, content in contents.items()]
@@ -169,17 +175,42 @@ class TestPromptAssembly:
         assert [document.uri for document in assembled.documents if isinstance(document, PromptDocumentUri)] == [_CLAIM]
 
     @pytest.mark.parametrize(
-        ("variable_path", "kind"),
+        ("binder", "kind", "expected_text"),
         [
-            pytest.param("page.page_view", DocumentReferenceKind.DIRECT, id="an_image"),
-            pytest.param("page.page_view", DocumentReferenceKind.DIRECT_LIST, id="no_list"),
-            pytest.param("page.missing", DocumentReferenceKind.DIRECT, id="no_such_field"),
+            pytest.param(_Binder(sheet=TextContent(text="Lost")), DocumentReferenceKind.DIRECT, "Lost", id="a_text"),
+            pytest.param(_Binder(sheet="Lost"), DocumentReferenceKind.DIRECT, "Lost", id="a_string"),
+            pytest.param(_Binder(sheet=TextContent(text="Lost")), DocumentReferenceKind.DIRECT_LIST, "Lost", id="a_text_for_a_list"),
+            pytest.param(
+                _Binder(sheet=ListContent[TextContent](items=[TextContent(text="Lost")])), DocumentReferenceKind.DIRECT_LIST, "Lost", id="other_items"
+            ),
         ],
     )
-    async def test_a_field_that_holds_no_document_of_the_kind_is_refused(self, variable_path: str, kind: DocumentReferenceKind) -> None:
-        content = UserPromptContent(template=_template("$note"), document_references=[DocumentReference(variable_path=variable_path, kind=kind)])
+    async def test_a_field_holding_another_value_is_printed_and_takes_no_number(
+        self, binder: _Binder, kind: DocumentReferenceKind, expected_text: str
+    ) -> None:
+        """A field typed by a union may hold its other member, which the prompt prints as text."""
+        content = UserPromptContent(
+            template=_template("Sheet: $binder.sheet Claim: $claim"),
+            document_references=[
+                DocumentReference(variable_path="binder.sheet", kind=kind),
+                DocumentReference(variable_path="claim", kind=DocumentReferenceKind.DIRECT),
+            ],
+        )
 
-        with pytest.raises(PromptContentError, match=variable_path):
+        assembled = await assemble_user_prompt(
+            prompt_content=content, context_provider=_memory({"binder": binder, "claim": DocumentContent(url=_CLAIM)}), templating_style=_STYLE
+        )
+
+        assert expected_text in assembled.text
+        assert assembled.text.endswith("Claim: [Document 1]")
+        assert [document.uri for document in assembled.documents if isinstance(document, PromptDocumentUri)] == [_CLAIM]
+
+    async def test_a_field_the_structure_does_not_have_is_refused(self) -> None:
+        content = UserPromptContent(
+            template=_template("$note"), document_references=[DocumentReference(variable_path="page.missing", kind=DocumentReferenceKind.DIRECT)]
+        )
+
+        with pytest.raises(PromptContentError, match=r"page\.missing"):
             await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
 
     async def test_each_file_keeps_the_format_its_content_established(self) -> None:

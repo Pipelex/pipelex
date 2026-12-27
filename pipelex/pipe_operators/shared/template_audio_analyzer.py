@@ -100,7 +100,7 @@ def find_file_variable_paths(
         native_concept_code: The native concept of the file kind: `Audio`, `Image` or `Document`.
         content_class: The content class a field holding that kind is annotated with, or a subclass of it.
         is_printed_only: Whether to keep only the paths the template prints as they are, leaving out a value that is
-            compared, sliced or made into another one by a filter (`search.sources|map(attribute='title')`).
+            compared, sliced or made into another one by a filter (`claim.annexes|map(attribute='title')`).
 
     Returns:
         The paths that reach the kind, each once, as the template writes them (`meeting.recording`, `item.recording`,
