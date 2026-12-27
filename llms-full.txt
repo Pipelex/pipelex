@@ -1336,7 +1336,7 @@ This section covers all Pipelex capabilities, organized by area.
 
 -   **[Pipe Operators](pipe-operators.md)**
 
-    The workers that do the actual processing: PipeLLM, PipeStructure, PipeExtract, PipeImgGen, PipeSearch, PipeJudge, PipeCompose, PipeDocGen, and PipeFunc.
+    The workers that do the actual processing: PipeLLM, PipeStructure, PipeExtract, PipeImgGen, PipeSearch, PipeJudge, PipeTranscribe, PipeSpeechGen, PipeCompose, PipeDocGen, and PipeFunc.
 
 -   **[Pipeline Orchestration](pipeline-orchestration.md)**
 
@@ -1356,7 +1356,7 @@ This section covers all Pipelex capabilities, organized by area.
 
 -   **[Document Extraction](document-extraction.md)**
 
-    Multi-provider OCR with Mistral OCR, Azure Document Intelligence, docling, and Deepseek-OCR. PDF processing, page rendering, layout analysis, and table recognition.
+    Multi-provider document extraction with Mistral OCR, docling, pypdfium2, and Linkup Fetch for web pages. PDF processing, page rendering, layout analysis, and table recognition.
 
 -   **[Image Generation](image-generation.md)**
 
@@ -1420,7 +1420,7 @@ This section covers all Pipelex capabilities, organized by area.
 
 -   **[Cost Tracking & Reporting](cost-tracking.md)**
 
-    Automatic token cost tracking per operation with console logging and CSV report export.
+    Automatic cost tracking of every inference call, with a cost table at the end of the run and CSV report export.
 
 </div>
 
@@ -1501,6 +1501,9 @@ Pre-built universal concepts available in every Pipelex project:
 - **Markdown** — A text written in Markdown, which refines Text and is formatted when shown
 - **Image** — Image data (base64, URL, or file path)
 - **Document** — A document container (PDF, image, or other file)
+- **Audio** — An audio recording, such as a meeting, a call or generated speech
+- **Transcript** — The text of a recording, in segments
+- **TranscriptSegment** — A stretch of a transcript, with its optional speaker and times
 - **Html** — HTML content
 - **TextAndImages** — Combined text and image content in a single structure
 - **Number** — Numeric value
@@ -1542,7 +1545,7 @@ The workers that perform the actual processing in your pipelines.
 
 ## Overview
 
-Pipe operators are the building blocks of Pipelex methods. Each operator performs a specific type of work: calling an LLM, structuring text into typed data, extracting text from documents, generating images, searching the web, judging, transcribing recordings, speaking text, composing data, or running custom code. Operators declare their input and output concepts, and the runtime validates type compatibility at definition time.
+Pipe operators are the building blocks of Pipelex methods. Each operator performs a specific type of work: calling an LLM, structuring text or a spreadsheet into typed data, extracting text from documents, generating images, searching the web, judging, transcribing recordings, speaking text, composing data, generating a document file, or running custom code. Operators declare their input and output concepts, and the runtime validates type compatibility at definition time.
 
 ## PipeLLM
 
@@ -1552,13 +1555,13 @@ See [PipeLLM reference](../building-methods/pipes/pipe-operators/PipeLLM.md).
 
 ## PipeStructure
 
-Turns free-form text into a structured typed concept via a single LLM call. Takes one `Text`-compatible input and produces a typed object (or list of objects) matching the output concept. Use it when the text comes from elsewhere — a PDF extraction, a search result, or an upstream step — and you need typed JSON.
+Turns a single input into structured, typed data, in one of two ways that the input's concept decides. From a `Text`-compatible input, a single LLM call produces a typed object (or list of objects) matching the output concept: use it when the text comes from elsewhere — a PDF extraction, a search result, or an upstream step — and you need typed JSON. From a `Document`-compatible input, it reads one table of a spreadsheet, an Excel workbook or a CSV file, into a list of typed records, and calls no model.
 
 See [PipeStructure reference](../building-methods/pipes/pipe-operators/PipeStructure.md).
 
 ## PipeExtract
 
-OCR and document extraction from PDFs and images. Supports multiple providers (pypdfium2, Mistral OCR, Azure Document Intelligence, docling, Deepseek-OCR), page rendering, embedded image extraction, and layout analysis. Swap providers by changing configuration, no code changes needed.
+OCR and document extraction from PDFs and images. Supports multiple providers (pypdfium2, Mistral OCR, docling, and Linkup Fetch for web pages), page rendering, embedded image extraction, and layout analysis. Swap providers by changing configuration, no code changes needed.
 
 See [PipeExtract reference](../building-methods/pipes/pipe-operators/PipeExtract.md).
 
@@ -1597,6 +1600,12 @@ See [PipeSpeechGen reference](../building-methods/pipes/pipe-operators/PipeSpeec
 Deterministic object construction without an LLM. Compose outputs from working memory variables, fixed values, Jinja2 templates, and nested structures. Ideal for aggregating results from previous steps or building inputs for downstream pipes.
 
 See [PipeCompose reference](../building-methods/pipes/pipe-operators/PipeCompose.md).
+
+## PipeDocGen
+
+Turns a method's result into a document file without an AI model: a PDF and, with the Pipelex document generation plugin, an Excel workbook, a Word document or a PowerPoint deck. A document engine lays out what the step's inputs already hold, or fills a template with it, and the step outputs a `Document`.
+
+See [PipeDocGen reference](../building-methods/pipes/pipe-operators/PipeDocGen.md).
 
 ## PipeFunc
 
@@ -1752,7 +1761,7 @@ When the runtime has a document converter (`[runtime.document_conversion]`, off 
 - **Embedded image extraction** — Capture images found within documents
 - **Layout analysis** — Structured extraction of complex document layouts
 - **Table recognition** — Automatic table detection and extraction
-- **Handwriting support** — Via providers that support handwriting recognition (e.g., Azure Document Intelligence)
+- **Handwriting support** — Via Mistral OCR, which reads handwritten text
 - **Multi-page processing** — Batch processing of document pages with per-page results
 - **Web page extraction** — Fetch and extract content from web page URLs via Linkup Fetch
 
@@ -1790,7 +1799,6 @@ The backends that generate images, each with your own key:
 - **Google Gemini** — Native Google image generation
 - **fal** — FLUX models (Black Forest Labs) and others via the fal platform
 - **Hugging Face Inference** — Open-source models like qwen-image
-- **BlackboxAI** — Via completions-based image generation
 - **Azure REST** — Azure-hosted image generation
 - **OpenRouter** — Multi-provider image generation access
 
@@ -2050,7 +2058,7 @@ A Rust-based formatter and linter for TOML that supports schema-based validation
 
 - **TOML files** — Standard TOML formatting
 - **MTHDS files** — Schema-aware formatting for method definitions
-- **PLX files** — Pipelex configuration formatting
+- **PLX files** — Method definitions under their legacy extension, formatted as MTHDS files are
 - **Alignment options** — Configurable alignment for entries and comments
 - **Per-file-type rules** — Different formatting rules for different file types
 
@@ -2073,7 +2081,7 @@ Full transparency into pipeline execution with interactive visualizations.
 
 ## Overview
 
-Every pipeline execution can be visualized as an interactive graph, giving developers full transparency into what happened, in what order, and with what data at each step. Running with the `--graph` flag writes the graph outputs (graph spec JSON, Mermaid chart, interactive HTML) to the run's output directory. To render a saved graph spec and open it in your browser, use `pipelex graph render <graph.json> --open`.
+Every pipeline execution can be visualized as an interactive graph, giving developers full transparency into what happened, in what order, and with what data at each step. By default, a `pipelex run` on your own machine writes the graph outputs (graph spec JSON, Mermaid chart, interactive HTML) to the run's output directory. Pass `--no-graph` to skip them for one run, or set `is_generate_graph = false` under `[interpreter.pipeline_execution]` to turn them off by default. A [run on the hosted API](../tools/cli/run.md#running-on-the-hosted-api) saves the graph spec alone, with the files describing its data, when the API returns one, and draws no chart or page; `--no-graph` skips it there too. To render a saved graph spec and open it in your browser, use `pipelex graph render <graph.json> --open`.
 
 ## Interactive HTML Visualization
 
@@ -2098,9 +2106,10 @@ Click a data node in the Mermaid viewer, `mermaidflow.html`, to view the actual 
 
 ## CLI Flags
 
-- `--graph` — Generate an execution graph after running a pipeline
-- `--graph-full-data` — Include full data payloads in the graph
-- `--graph-no-data` — Generate a structural graph without data
+Each flag overrides the configuration for one run. The two data flags apply to runs on your own machine only, and a hosted run refuses them:
+
+- `--graph` / `--no-graph` — Write the execution graph after running a pipeline, or skip it
+- `--graph-full-data` / `--graph-no-data` — Include full data payloads in the graph, or generate a structural graph without data
 
 <!-- path verified: resolves to docs/images/flow-chart-example.png -->
 ![Execution Graph Example](../images/flow-chart-example.png){ width="400" }
@@ -2124,7 +2133,7 @@ Check pipeline syntax, structure, and compatibility without execution:
 - **Structure validation** — Resolve pipe and concept references in the loaded library, refuse concepts whose structures form a cycle or whose fields name a concept that cannot be found, and verify each pipe's declared inputs against the concepts that operator accepts — plus a controller's declared output against what it actually produces (for a `PipeSequence`, its last step's output concept and multiplicity)
 - **Input validation** — Ensure required inputs are provided and correctly typed, and that every variable a step reads is bound by the time that step runs
 - **What each sequence step reads** — Follow each `PipeSequence` step by step and check every step against the concept and multiplicity of each name it reads, whichever declared input or earlier step stored it (`input_stuff_spec_mismatch`): a step reading a single `Page` where an extraction stored `Page[]` is refused before anything runs
-- **Declared inputs are read** — For `PipeLLM`, `PipeCompose`, `PipeSearch`, `PipeImgGen` and `PipeJudge`, every variable a template reads must be declared in `inputs` (`missing_input_variable`), and every declared input must be read by one of the pipe's templates (`extraneous_input_variable`): the prompt and system prompt of a `PipeLLM`, the template or the construct of a `PipeCompose`, the prompt of a `PipeSearch`, the prompt and negative prompt of a `PipeImgGen`, the prompt and question of a `PipeJudge`. An unread input is refused on the pipe that declares it, before any controller above it is asked to supply it. A `PipeJudge`'s question presents no file, so an `Image` or a `Document` it reads is refused as `input_stuff_spec_mismatch`: only its prompt presents files to the judging model. A name the template sets with `{% set %}` is its own, not an input, from that statement on: after an `{% if %}` it stays set only when every branch sets it, the `{% else %}` included, so a name only some branches set is read from the input of that name on the other paths; and a loop, a macro or a block keeps what it sets to its own body.
+- **Declared inputs are read** — For `PipeLLM`, `PipeCompose`, `PipeSearch`, `PipeImgGen`, `PipeJudge` and `PipeSpeechGen`, every variable a template reads must be declared in `inputs` (`missing_input_variable`), and every declared input must be read by one of the pipe's templates (`extraneous_input_variable`): the prompt and system prompt of a `PipeLLM`, the template or the construct of a `PipeCompose`, the prompt of a `PipeSearch`, the prompt and negative prompt of a `PipeImgGen`, the prompt and question of a `PipeJudge`, the text of a `PipeSpeechGen`, and the `output_filename` of a step that sets one. An unread input is refused on the pipe that declares it, before any controller above it is asked to supply it. A `PipeJudge`'s question presents no file, so an `Image` or a `Document` it reads is refused as `input_stuff_spec_mismatch`: only its prompt presents files to the judging model. A name the template sets with `{% set %}` is its own, not an input, from that statement on: after an `{% if %}` it stays set only when every branch sets it, the `{% else %}` included, so a name only some branches set is read from the input of that name on the other paths; and a loop, a macro or a block keeps what it sets to its own body.
 
 A pipe that references a sub-pipe from a package that isn't loaded is reported as **skipped** rather than validated, so a passing run is not proof that every cross-package dependency resolves.
 
@@ -2137,17 +2146,18 @@ Execute pipelines with mocked LLM responses to test pipeline logic, data flow, a
 
 - **Mock generation** — Format-compliant mock values for constrained fields, including structured outputs
 - **Judgments rendered, not answered** — A dry `PipeJudge` renders its evidence prompt and its questions as a live run does, then answers each with a mock verdict of the right kind carrying no probability; on a scale whose levels carry labels, the mock level carries its declared label
-- **Configurable mock behavior** — Control mock list sizes, template handling, and response formats
+- **Configurable mock behavior** — Control the length of mock text, the number of items in mock lists, the number of pages a mock extraction returns, and the image URLs mock images use
 - **Full pipeline execution** — Working memory, controllers, and data flow all work as in production
 - **No credentials needed** — A dry run boots without inference credentials, on both `pipelex run --dry-run` and `pipelex-agent run --dry-run`, and so does `pipelex validate`. Such a boot loads every enabled backend with all its models but resolves none of their keys, so validation and dry runs give the same verdict on a machine that holds no key at all as on one that holds them all: presets, the default models and a bare handle such as `model = "gpt-4o-mini"` resolve alike
 
 ## Allowed-to-Fail Pipes
 
-List specific pipe codes in `inference.dry_run.allowed_to_fail_pipes` so dry-run validation can tolerate expected failures without failing the overall validation pass.
+List pipes in `inference.dry_run.allowed_to_fail_pipes` so dry-run validation can tolerate expected failures without failing the overall validation pass. Name each one by its namespaced ref, `<domain>.<pipe_code>`, such as `invoicing.extract_totals`: a bare pipe code matches nothing.
 
 ## CLI Usage
 
-- `pipelex validate` — Static validation
+- `pipelex validate bundle my_bundle.mthds` — Static validation, then a dry run of every pipe in the bundle
+- `pipelex validate pipe my_pipe` — The same for one pipe
 - `pipelex run pipe my_pipe --dry-run` — Dry run execution
 - `pipelex run pipe my_pipe --dry-run --mock-inputs` — Generate synthetic inputs
 
@@ -2185,8 +2195,8 @@ A span or an event produced during a run is attributed to that run's own caller,
 ## Privacy Controls
 
 - **DO_NOT_TRACK** — Universal telemetry disable flag, respected by all integrations
-- **Configurable destinations** — Choose independently what data goes to PostHog, Langfuse or OTLP
-- **Content redaction** — Control whether prompt/completion content is included in spans
+- **Configurable destinations** — Turn PostHog, Langfuse and each OTLP exporter on or off independently
+- **Content redaction, on PostHog only** — Control whether the spans sent to your PostHog include prompt and completion content, pipe codes and output class names. Langfuse and OTLP exporters always receive the full span data, prompts and completions included, so enable them only where that content may go
 - **Mode-based gating** — Enable custom telemetry for CLI usage but disable it during unit tests
 
 For configuration, see [Telemetry Configuration](../configuration/config-practical/telemetry-config.md) and [Telemetry Setup](../setup/telemetry.md).
@@ -2297,7 +2307,7 @@ Pipelex automatically tracks token usage and calculates costs for every LLM call
 
 ## Console Reporting
 
-Real-time cost information displayed in the console during pipeline execution. Each inference call reports its token usage and estimated cost, with a summary total at the end of the run.
+When a `pipelex run` on your own machine finishes, the console prints one table of the run's token usage and estimated cost, with a row per model and a total. Nothing about cost is printed while the run is in progress, and an ordinary dry run, which spends nothing, prints no table. Pass `--no-costs` to turn cost reporting off for a run. A [run on the hosted API](../tools/cli/run.md#running-on-the-hosted-api) prints no cost table, and refuses `--costs` and `--no-costs`.
 
 ## CSV Export
 
@@ -2362,7 +2372,7 @@ The two inference documents, `.pipelex/inference/backends.toml` and `.pipelex/in
 
 ## Environment Variables
 
-Two configuration areas support `${...}` variable substitution in their TOML files: the inference backend configuration (`.pipelex/inference/backends.toml` and the per-backend TOML files under `.pipelex/inference/backends/`) and the telemetry configuration (`.pipelex/telemetry.toml`). In those files, use `${env:VAR}` for environment variables, `${secret:VAR}` for the secrets provider, and fallback chains like `${env:VAR|secret:VAR}`; a prefix other than `env` or `secret` is refused wherever it stands in a chain, even after a candidate that resolves. In the inference backend files, a variable stands only in a value a call sends, such as a key, an endpoint or a model id, never in a field that describes the model (see [Inference Backend Configuration](../configuration/config-technical/inference-backend-config.md)). The `pipelex.toml` layering described above does not perform substitution — a `${env:VAR}` there stays a literal string.
+Two configuration areas support `${...}` variable substitution in their TOML files: the inference backend configuration (`.pipelex/inference/backends.toml` and the per-backend TOML files under `.pipelex/inference/backends/`) and the telemetry configuration (`.pipelex/telemetry.toml`). In those files, use `${env:VAR}` for environment variables, `${secret:VAR}` for the secrets provider, and fallback chains like `${env:VAR|secret:VAR}`; a prefix other than `env` or `secret` is refused wherever it stands in a chain, even after a candidate that resolves. In the inference backend files, a variable stands only in a value a call sends, such as a key, an endpoint or a model id, never in a field that describes the model (see [Inference Backend Configuration](../configuration/config-technical/inference-backend-config.md)). The `pipelex.toml` layering described above performs no substitution of its own, so a `${env:VAR}` there stays a literal string, except in the credentials of the log sinks: the `otlp` sink's `headers` and the `gcp` sink's `credentials_file_path` accept the same placeholders, resolved when the sink is built (see [Logging Configuration](../configuration/config-practical/logging-config.md)).
 
 ## Key Configuration Areas
 
@@ -7695,7 +7705,7 @@ Each operator specializes in a specific kind of action, from interacting with La
 Here are the primary pipe operators available in Pipelex:
 
 -   [**`PipeLLM`**](./PipeLLM.md): The core operator for all interactions with Large Language Models (LLMs), including text generation, structured data extraction, and vision tasks.
--   [**`PipeStructure`**](./PipeStructure.md): Turns free-form text into structured, typed data via a single LLM call — ideal when the text comes from an upstream extraction, search, or generation step.
+-   [**`PipeStructure`**](./PipeStructure.md): Turns free-form text into structured, typed data via a single LLM call — ideal when the text comes from an upstream extraction, search, or generation step — or reads a spreadsheet into a list of typed records with no model.
 -   [**`PipeExtract`**](./PipeExtract.md): Performs Optical Character Recognition (OCR) on images and PDF documents to extract text and embedded images, and fetches and extracts content from web pages.
 -   [**`PipeImgGen`**](./PipeImgGen.md): Generates images from a text prompt using models like GPT Image, Flux, or other image generation models.
 -   [**`PipeSearch`**](./PipeSearch.md): Searches the web using a configurable search provider and returns structured results with an answer and source citations.
@@ -7717,7 +7727,7 @@ Pipelex provides the following pipe operators:
 - `PipeImgGen`: For AI-powered image generation
 - `PipeSearch`: For web search with structured results
 - `PipeJudge`: For a closed question answered with a verdict and its probabilities
-- `PipeStructure`: For turning free-form text into structured data
+- `PipeStructure`: For turning free-form text or a spreadsheet into structured data
 - `PipeTranscribe`: For turning a recording into a transcript
 - `PipeSpeechGen`: For speaking a text into a recording
 - `PipeDocGen`: For generating a document file, such as a PDF, from structured data
@@ -8091,7 +8101,7 @@ When `model` is specified as a table (inline LLM setting), it accepts the follow
 
 A setting the model it resolves to cannot take is refused when the method loads, before a run spends anything: validation runs the check the model's worker runs before every call, so a reasoning setting on a model that does not reason, a reasoning budget on a model taking only an effort, or a budget its `max_tokens` cannot hold is an `llm_setting_refused_by_model` error on the `model` or `model_to_structure` field holding the setting. The setting checked is the one the output is generated with: `model` for a single text, the structuring setting for anything else.
 
-A text the model cannot finish within `max_tokens`, or within its context window, fails the pipe with `LLMCompletionTruncatedError` rather than passing the partial text on as the pipe's output, and so does a structured output cut at `max_tokens`, which the error names as a structured output; a text the model refuses or a safety filter stops fails it with `LLMCompletionRefusedError`. On an Anthropic model, a structured output the model refuses, or that fills its context window, fails the same way at once, without asking the model again. The first names the output tokens used and the limit sent, so raising `max_tokens` or shortening the input is the fix; a model that reasons spends its reasoning from the same limit. On an Anthropic model, a structured output's `max_tokens` is held to what the structured-output timeout allows, so when that lowered limit cut it the error says so and its fix is a lower reasoning effort or a smaller output, never a higher `max_tokens`. A request the provider refuses outright because the prompt plus the output it requests with `max_tokens` exceed the model's context window fails with the code `model.context_exceeded`: shortening the input or lowering `max_tokens`, which may be the model's default when the pipe sets none, or choosing a model with a larger context window, fixes it.
+A text the model cannot finish within `max_tokens`, or within its context window, fails the pipe with `LLMCompletionTruncatedError` rather than passing the partial text on as the pipe's output, and a text the model refuses or a safety filter stops fails it with `LLMCompletionRefusedError`. A structured output fails the same way, on every provider, and the error names it as a structured output: it fails at once, without asking the model again, even when what the model had written satisfies the concept's structure. The first error names the output tokens used and the limit sent, so raising `max_tokens` or shortening the input is the fix; a model that reasons spends its reasoning from the same limit. On an Anthropic model, a structured output's `max_tokens` is held to what the structured-output timeout allows, so when that lowered limit cut it the error says so and its fix is a lower reasoning effort or a smaller output, never a higher `max_tokens`. A request the provider refuses outright because the prompt plus the output it requests with `max_tokens` exceed the model's context window fails with the code `model.context_exceeded`: shortening the input or lowering `max_tokens`, which may be the model's default when the pipe sets none, or choosing a model with a larger context window, fixes it.
 
 A `prompt` or `system_prompt` that names a filter or a test Jinja2 does not know inside a conditional block loads, because Jinja2 resolves such a name only when the block renders. The run then fails at the pipe, before any model is called, with the code `method.template_invalid`: the message names the field and the unknown name, quotes none of the prompt, and comes with a next step, and a hosted run answers it with HTTP 422.
 
@@ -14620,7 +14630,7 @@ class DryRunConfig(ConfigModel):
 - `nb_list_items`: Number of items to generate for list content during dry runs
 - `nb_extract_pages`: Number of pages to simulate for OCR operations during dry runs
 - `image_urls`: List of image URLs to use for dry run testing (must be non-empty)
-- `allowed_to_fail_pipes`: List of pipe names that are allowed to fail during dry runs (optional)
+- `allowed_to_fail_pipes`: List of the pipes that are allowed to fail during dry runs, each named by its namespaced ref, `<domain>.<pipe_code>`; a bare pipe code matches nothing (optional)
 
 ## Example Configuration
 
@@ -14630,7 +14640,7 @@ text_gen_truncate_length = 100
 nb_list_items = 3
 nb_extract_pages = 2
 image_urls = ["https://pipelex-pytest-assets.s3.eu-west-3.amazonaws.com/ai_lympics.jpg", "https://pipelex-pytest-assets.s3.eu-west-3.amazonaws.com/animal_lympics.jpg"]
-allowed_to_fail_pipes = ["optional_pipe", "experimental_pipe"]
+allowed_to_fail_pipes = ["my_domain.optional_pipe", "my_domain.experimental_pipe"]
 ```
 
 ## Dry Run Behavior
@@ -14742,7 +14752,7 @@ pipelex = "INFO"
 - Override log levels for specific packages
 - The defaults keep the HTTP clients under the inference SDKs quiet: `httpx = "WARNING"` and `httpcore = "INFO"`, with the same levels for `httpx2` and `httpcore2`, the forks openai 3.x sends its requests through, so an inference call prints no line of its own carrying the provider's endpoint URL
 - Use `-` instead of `.` in package names (e.g., `urllib3-connectionpool`)
-- A key works at any depth of the logger hierarchy, because Pipelex names every logger after the emitting module: `pipelex` governs the whole runtime, and `pipelex-pipe_operators-pipe_llm = "DEBUG"` opens one module while the rest of `pipelex` stays at its level
+- A key works at any depth of the logger hierarchy, because Pipelex names every logger after the emitting module: `pipelex` governs the whole runtime, and `pipelex-pipe_operators-llm-pipe_llm = "DEBUG"` opens one module while the rest of `pipelex` stays at its level
 
 ### The Sink
 
@@ -14920,7 +14930,7 @@ keywords_to_hilight = []
 No section of its own: the sink writes to `console_log_target`, one JSON object per line and no ANSI ever. Each line carries `time` (ISO 8601, UTC, milliseconds, `Z`), `severity` (the level name), `logger` (the module-named logger), `message`, `exception` when the record carries one, `trace_id`, `span_id` and `trace_flags` when OpenTelemetry's current span names a trace, `pipelex.trace_id` and `pipelex.span_id` when a Pipelex span is active, and then every field, the run-scoped identifiers and the `data` attribute flat beside them, under their own names. The three standard trace keys are the ones OpenTelemetry specifies for trace context in a JSON log that is not OTLP, lowercase hex at their full widths (32, 16 and 2 digits), and they name OpenTelemetry's current span, your own code's, which Pipelex reads and, unless you turn `join_host_trace` on, never changes, so a collector or an error tracker joins the line to your trace. The two `pipelex.*` keys, 32 and 16 hex digits, name the Pipelex span active at the log call, the pipe's own or the LLM call's during a run. The two sets are independent, so a line in a run under no span of yours carries only the `pipelex.*` keys (see [Logging](../../tools/logging.md#the-trace-context)). Every key the sink writes, the trace keys included, is reserved on every line, so a field named like one of them is carried under a `field_` prefix whether or not the line carries an exception or a span, and a non-finite float is written as the string `"NaN"`, `"Infinity"` or `"-Infinity"`. A value JSON refuses outright, a circular reference or a mapping with a non-string key, is written as its `repr`, and every other field on the same line keeps its JSON type, so a number or a boolean beside it stays queryable as one. The key names are the ones the CloudWatch agent, the Google Cloud Logging agent and any OTLP collector ingest without a parser.
 
 ```json
-{"time": "2026-09-16T10:12:03.417Z", "severity": "INFO", "logger": "pipelex.pipe_operators.pipe_llm", "message": "Running the pipe", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "span_id": "00f067aa0ba902b7", "trace_flags": "01", "pipelex.trace_id": "0af7651916cd43dd8448eb211c80319c", "pipelex.span_id": "b7ad6b7169203331", "request_id": "req-7f3a", "pipeline_run_id": "plr-01", "pipe_run_id": "pr-9c", "model": "gpt-5"}
+{"time": "2026-09-16T10:12:03.417Z", "severity": "INFO", "logger": "pipelex.pipe_operators.llm.pipe_llm", "message": "Running the pipe", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "span_id": "00f067aa0ba902b7", "trace_flags": "01", "pipelex.trace_id": "0af7651916cd43dd8448eb211c80319c", "pipelex.span_id": "b7ad6b7169203331", "request_id": "req-7f3a", "pipeline_run_id": "plr-01", "pipe_run_id": "pr-9c", "model": "gpt-5"}
 ```
 
 ## The `otlp` Sink
@@ -18032,14 +18042,14 @@ That report names the processor and the type of what it raised, and withholds th
 
 ## Logger names and levels
 
-Every record is emitted on the stdlib logger named after the module that made the call: a line from `pipelex/pipe_operators/pipe_llm.py` goes to `pipelex.pipe_operators.pipe_llm`, a line from your own `myapp.jobs.nightly` module goes to `myapp.jobs.nightly`. The module is read from one frame lookup at a fixed depth, so a log line costs a dictionary and a frame lookup; nothing walks the stack.
+Every record is emitted on the stdlib logger named after the module that made the call: a line from `pipelex/pipe_operators/llm/pipe_llm.py` goes to `pipelex.pipe_operators.llm.pipe_llm`, a line from your own `myapp.jobs.nightly` module goes to `myapp.jobs.nightly`. The module is read from one frame lookup at a fixed depth, so a log line costs a dictionary and a frame lookup; nothing walks the stack.
 
 Because the stdlib logger hierarchy inherits levels, a `package_log_levels` key at any depth works, with `-` standing for `.`:
 
 ```toml
 [runtime.log.package_log_levels]
 pipelex = "INFO"
-pipelex-pipe_operators-pipe_llm = "DEBUG"
+pipelex-pipe_operators-llm-pipe_llm = "DEBUG"
 httpx = "WARNING"
 ```
 
@@ -21794,7 +21804,7 @@ So usage is deliberately assembler-only. That gap is *asserted* rather than norm
 | File | Purpose |
 |------|---------|
 | `pipelex/graph/graphspec.py` | `NodeUsageSpec`, `GraphUsageSpec` and the four invariants |
-| `pipelex/tracing/usage_attribution.py` | `UsageAccumulator`, `roll_up`, `attribute_usage` |
+| `pipelex/tracing/usage_attribution.py` | `roll_up`, `attribute_usage`, `make_node_usage_spec` |
 | `pipelex/tracing/graphspec_assembler.py` | Folds `UsageReportEvent`, attributes in pass 2, returns the nodes that never started |
 | `pipelex/tracing/unattributed_usage_report.py` | Reports a graph whose nodes never started to the error trackers |
 | `pipelex/pipe_run/tracing_assembly.py` | Fires that report when its caller asks, never for a dry run's graph |
@@ -23344,7 +23354,7 @@ fal = ["flux-pro", "flux-2", "flux-2-pro"]
 
 [collections.extract]
 from_pdf = ["pypdfium2-extract-pdf", "docling-extract-text", "mistral-ocr", ...]
-from_image = ["docling-extract-text", "mistral-ocr", "deepseek-ocr", ...]
+from_image = ["docling-extract-text", "mistral-ocr", ...]
 
 ################################################################################
 # Profiles
@@ -24960,6 +24970,8 @@ A worker implements the provider half of a call, `_gen_text` or `_extract_pages`
 | `prep_prompt_documents` | `pipelex.cogt.document.prompt_document_utils` | prompt documents, prepared for a request |
 | `PreparedFileBase64`, `PreparedFileHttpUrl`, `PreparedFileStorageUri`, `PreparedFileLocalPath` | `pipelex.tools.uri.prepared_file` | the forms a prepared file takes |
 | `make_base64_url_from_any_uri` | `pipelex.tools.uri.uri_base64` | a file reference, inlined as a data URL |
+| `load_bytes_from_any_uri` | `pipelex.tools.uri.uri_bytes` | a file reference, read into its bytes whatever its format, and under `max_bytes` when a plugin gives one |
+| `parse_data_url` | `pipelex.tools.uri.data_url` | a data URL, read into its media type, whether it is base64, and its payload |
 
 **Errors: distilling, classifying and rendering a failure**
 
@@ -27007,7 +27019,7 @@ A message reaches the operator's diagnostics, the error tracker and every log li
 - **A table an input gives** is the caller's file: a CSV refusal names the file by the input it was given as, `the CSV file given for input 'people'`, with the row, the field and the column's position, never the file's path, a cell, or a column the concept does not declare, and gives the input as the problem's `input` parameter and its `location.input`, which the site that knows the input names with `CsvError.with_input()`, the codec not knowing it: the four sites of `StuffFactory.try_make_csv_list_content`, the three refusals before the table is read and the codec's own refusals it re-raises.
 - **A function a `PipeFunc` calls** is named by the class of what it raised, `The function raised KeyError`: its text is the function's own, and `pipe.function_raised` declares no parameter for it. Any other failure of the executor is named by its class, and a Pipelex error by the code it reports too, `PipeFuncExecutionError (runtime.unexpected)`, since an out-of-process executor's error, or a transport's, can carry the function's text in its own. A host plugin's carrier of a problem recovered across a transport boundary is named by that problem's code, `pipe.function_raised` for a function that raised in a sandbox, never by the catch-all `runtime.unexpected` its class declares (`reported_failure_code()` in `pipelex/pipe_run/located_failure.py`, which the run's own failure line reads as well).
 - **A template that fails to render** is described by a fixed sentence naming the class Jinja2 or Python raised and the template's line, `the template reads a value that is not defined (UndefinedError, at line 2 of the template)`, never by that exception's text, which quotes what the template reached for, a key of the run's data included, nor by the template source. A name is kept only when the parsed template spells it as a variable or an attribute (`template_spelled_names()` in `pipelex/tools/jinja2/jinja2_rendering.py`), never because the same word appears in the template's text: the variable an undefined names, the attribute the sandbox refused to read, the name it refused to store a callable under in a namespace, the method it refused to call, the method whose call overran the render budget. The sandbox words each refusal with those names and without them (`SandboxRefusalError`), as the render budget words its refusal of a call (`RenderBudgetExceededError`), and a refusal whose names the template does not all spell is written without them, `A template may not read an unsafe name on a 'object' value.`, `calling a method of a 'str' value needs about 1,000,000,000,000`. A name a replacement field reads in a format string counts as spelled too, but only where the literal is the string a `.format` or `.format_map` call formats, such as the `_x` that `'{0._x}'.format(v)` reads, since the template's own literal wrote the access being refused; a word any other string literal holds, as `mode == 'debug _token'` does, and the plain text outside the expressions never count, so the sandbox and the budget read one rule (`_spells_every_name()`). A template that cannot render as written is described by the kind of fault and its line, `syntax error at line 3.`, never by the token Jinja2 quotes, and a filter or a test its environment lacks is named when the template applies it by that name, `No filter named 'frob' at line 1.`. Parsing a template to find its variables is refused the same way, by the kind of fault and its line. Pipelex's own filters refuse what they were handed without quoting it: an unknown text format by the formats they know, an undefined value given a tag without the tag's name.
-- **A structured generation `instructor` gave up on** is classified from what ended its loop. When its re-asks end on a refused answer, the recovered `ValidationError` is written by its reasons, located by the requested class (`extract_openai_metadata()` and its siblings take it as `validated_type`), and any other failure to parse the answer by its class alone, such as the `AssertionError` `instructor`'s OpenAI parser raises with a model's refusal in its text: each worker passes its SDK's own error classes as `sdk_error_types`, and only those keep the text, which is the provider's; when nothing can be recovered, the failure is named by the class of the wrapper's cause, or of the wrapper itself (`describe_instructor_failure()`), never by a text or a representation, since a retry error's is a `Future`'s, a memory address included. `instructor`'s own text, which is the last validation error's and quotes the model's answer, is never used, and no sink writes `instructor`'s log records (see [Logging](../tools/logging.md)).
+- **A structured generation `instructor` gave up on** is classified from what ended its loop. When its re-asks end on an answer that fails the schema, the recovered `ValidationError` is written by its reasons, located by the requested class (`extract_openai_metadata()` and its siblings take it as `validated_type`), and any other failure to parse the answer by its class alone, such as the `KeyError` `instructor` raises on a Mistral answer that calls no tool when one was asked for: each worker passes its SDK's own error classes as `sdk_error_types`, and only those keep the text, which is the provider's; when nothing can be recovered, the failure is named by the class of the wrapper's cause, or of the wrapper itself (`describe_instructor_failure()`), never by a text or a representation, since a retry error's is a `Future`'s, a memory address included. `instructor`'s own text, which is the last validation error's and quotes the model's answer, is never used, and no sink writes `instructor`'s log records (see [Logging](../tools/logging.md)).
 - **A foreign exception** a pipe raised stands as a `PipelexUnexpectedError` whose message is its class, `KeyError`, never its text, which can be a key of the run's data or a value a function was handed; a `ValidationError` adds its reasons. A failure that follows the pipe's own, a delivery's or the graph tracer's, is logged by its class and its code, never its text, which names the caller's webhook URL or the trace's file, and a webhook's transport failure is named by its class. A trace event log's refusal, and the tracing assembly's errors on the run's output, are written by their reasons, located by the event models' schema.
 
 Rendering never fails. A template naming a parameter the problem does not hold makes `detail` fall back to the code's title, and the step to the generic sentence of its kind, such as `Correct the method as the problem describes, then validate it again.` The fallback is logged as a warning, `A problem's sentence could not be rendered from its template`, with the code and the reason as fields, so a raise site that forgot a parameter is found in the logs while the reader still reads a sentence.
@@ -27299,13 +27311,15 @@ One refusal outside any service's own namespace is classified by the runtime its
 
 ### The `instructor` Unwrap
 
-On structured-generation paths, `instructor` raises an `InstructorRetryException` from the exception that ended its retry loop. The loop re-asks only a response that fails the schema, so that exception is either the raw SDK exception of a call that failed in transport, or, once the re-ask budget is spent, the last parse failure. `extract_underlying_sdk_exception()` recovers it from the wrapper's cause, not from `failed_attempts`, which lists only parse failures and would name an earlier one when a re-ask then fails in transport. The recovered exception routes through the same per-provider categorization as the plain-text path. Once the re-ask budget is spent, the recovered exception is the last `pydantic.ValidationError`, whose text quotes the model's answer, so its metadata's `message` is written without it, by its reasons, located by the class the generation asked for, which each worker passes as `validated_type` (`describe_exception_without_input()`). The loop can also end at once on a failure to parse the answer that it does not re-ask, such as the `AssertionError` that `instructor`'s OpenAI parser raises with the model's refusal in its text. Each worker therefore passes its SDK's own error classes as `sdk_error_types`, the ones it catches on its plain path: a recovered exception of one of them keeps its text, which is the provider's and which the classification reads, and any other is written by its class alone. A fallback that recovers no exception names the wrapper's own cause by its class alone (`describe_instructor_failure()`). `_STATUSLESS_BY_TYPE_NAME` classifies the `ValidationError` as `CONTENT` / `CHANGE_INPUT` with `model.output_schema_mismatch`, a `runtime` code whose verdict invites a retry and which answers its registry status, 502. A recovered exception the classifier does not recognize lands in `UNKNOWN`.
+On structured-generation paths, `instructor` raises an `InstructorRetryException` from the exception that ended its retry loop. The loop re-asks only a response that fails the schema, so that exception is either the raw SDK exception of a call that failed in transport, or, once the re-ask budget is spent, the last parse failure. `extract_underlying_sdk_exception()` recovers it from the wrapper's cause, not from `failed_attempts`, which lists only parse failures and would name an earlier one when a re-ask then fails in transport. The recovered exception routes through the same per-provider categorization as the plain-text path. Once the re-ask budget is spent, the recovered exception is the last `pydantic.ValidationError`, whose text quotes the model's answer, so its metadata's `message` is written without it, by its reasons, located by the class the generation asked for, which each worker passes as `validated_type` (`describe_exception_without_input()`). The loop can also end at once on a failure to parse the answer that it does not re-ask, such as the `AssertionError` that `instructor`'s OpenAI parser raises with the model's refusal in its text, which the worker reports as the refusal it is, from the answer's stop (below). Each worker therefore passes its SDK's own error classes as `sdk_error_types`, the ones it catches on its plain path: a recovered exception of one of them keeps its text, which is the provider's and which the classification reads, and any other is written by its class alone. A fallback that recovers no exception names the wrapper's own cause by its class alone (`describe_instructor_failure()`). `_STATUSLESS_BY_TYPE_NAME` classifies the `ValidationError` as `CONTENT` / `CHANGE_INPUT` with `model.output_schema_mismatch`, a `runtime` code whose verdict invites a retry and which answers its registry status, 502. A recovered exception the classifier does not recognize lands in `UNKNOWN`.
 
-One exception escapes the loop unwrapped. `instructor` reads the stop value of every structured answer it parses, and raises its `IncompleteOutputException` for one cut at the request's output limit: an OpenAI-shaped completion, Mistral's included, whose first choice finished on `length`, or an Anthropic message that stopped on `max_tokens`. It never re-asks such an answer, and it raises the exception as it is, carrying the cut answer as its `last_completion`, never inside an `InstructorRetryException`. The workers whose structuring mode can raise it, the Anthropic, OpenAI Chat Completions and Mistral workers, catch it and raise `LLMCompletionTruncatedError` from it through `LLMWorkerAbstract._incomplete_output_error`, which reads the answer's stop value and output tokens with `read_incomplete_output` (in `pipelex/cogt/llm/completion_stop.py`). A structured output cut at its limit therefore reads `model.output_truncated`, as a text cut at the same limit does, and names the same stop value, output tokens and `max_tokens`, the error's `output_kind` saying a structured output was cut rather than a text. When the Anthropic worker's structured-output timeout lowered the limit, the worker passes a `MaxTokensCeiling` naming the limit it was given and the timeout, and the error says the limit was lowered and to what, then gives as its next step, in its message and its `user_action`, a lower reasoning effort or a smaller output, since a higher `max_tokens` would be lowered the same way. The Gemini and Responses API structuring modes never raise it.
+One exception escapes the loop unwrapped. `instructor` reads the stop value of every structured answer it parses, and raises its `IncompleteOutputException` for one cut at the request's output limit: an OpenAI-shaped completion, Mistral's included, whose first choice finished on `length`, or an Anthropic message that stopped on `max_tokens`. It never re-asks such an answer, and it raises the exception as it is, carrying the cut answer as its `last_completion`, never inside an `InstructorRetryException`. The workers whose structuring mode can raise it, the Anthropic, OpenAI Chat Completions and Mistral workers, catch it and raise `LLMCompletionTruncatedError` from it through `LLMWorkerAbstract._incomplete_output_error`, which reads the answer's stop value and output tokens with `read_incomplete_output` (in `pipelex/cogt/llm/completion_stop.py`). A structured output cut at its limit therefore reads `model.output_truncated`, as a text cut at the same limit does, and names the same stop value, output tokens and `max_tokens`, the error's `output_kind` saying a structured output was cut rather than a text. When the Anthropic worker's structured-output timeout lowered the limit, the worker passes a `MaxTokensCeiling` naming the limit it was given and the timeout, and the error says the limit was lowered and to what, then gives as its next step, in its message and its `user_action`, a lower reasoning effort or a smaller output, since a higher `max_tokens` would be lowered the same way. The Gemini and Responses API structuring modes never raise it: their workers read the cut from the answer's stop, as below.
 
-Any other abnormal stop reads to `instructor` as an answer that fails the schema, which it would re-ask. On the Anthropic worker, `InstructorAttempts` keeps the stop value of each structured answer, and `make_instructor_schema_retrying` re-asks only after a normal one. An answer the model refused (`refusal`), or one that filled its context window (`model_context_window_exceeded`), therefore ends the generation at that request, and the worker raises the error a text stopped the same way raises, `LLMCompletionRefusedError` or `LLMCompletionTruncatedError`, whose `output_kind` says it was a structured output. It does so even when what the model had written satisfies the schema, since the answer is unfinished. The other workers re-ask after such an answer.
+Any other abnormal stop reads to `instructor` as an answer that fails the schema, which it would re-ask, or breaks its parser, and an answer that happens to satisfy the schema is handed back whatever stopped it. So every worker generating objects through `instructor` reads how each answer stopped, in the one method that its text generation uses too, `_read_answer_stop`, which gives an `AnswerStop`: the outcome, and the provider's value an error names. `InstructorAttempts` keeps the last answer's, and `make_instructor_schema_retrying` re-asks only after a normal one. An answer that was refused or filtered, cut at an output limit `instructor` does not look for (Gemini's `MAX_TOKENS`, a Responses API answer `incomplete` at `max_output_tokens`, a gateway's `max_tokens`), that filled its context window, or that was stopped because the provider limited the account, therefore ends the generation at that request. `LLMWorkerAbstract._check_structured_stop` then raises the error a text stopped the same way raises, `LLMCompletionRefusedError`, `LLMCompletionTruncatedError` or the account's `provider.credential_refused`, and the `output_kind` of the first two says it was a structured output. It does so even when what the model had written satisfies the schema, since the answer is unfinished.
 
-A truncation raised after a re-ask names the output tokens of the answer that was cut, `InstructorAttempts.last_output_tokens`, while the job's usage sums every attempt. `instructor` writes that sum over the own usage of the last OpenAI or Anthropic answer, so the answer is not where the count is read there.
+OpenAI states a model's own refusal beside a normal stop: in the message's `refusal` field on Chat Completions, in a `refusal` content part on the Responses API. Those two workers read it before the stop value, for a text and for a structured output, so it wins over a cut, which a higher `max_tokens` would not mend. The error names the stop value `refusal`, and never the refusal's text, which is the model's answer.
+
+A truncation raised after a re-ask names the output tokens of the answer that was cut, `InstructorAttempts.last_output_tokens`, or none when that answer reported none, while the job's usage sums every attempt. `instructor` writes that sum over the own usage of the last OpenAI or Anthropic answer, so the answer is not where the count is read there. The count is that of the tokens the output limit held, reasoning included. OpenAI's and Anthropic's output count includes it; Gemini counts its thinking apart, so the Google worker adds the two for the error, on a text and on a structured output (`GoogleFactory.count_output_tokens`), while the job's usage and cost keep them as two categories.
 
 ### Model and Provider Attribution
 
@@ -27623,9 +27637,9 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 | Any other provider **4xx** (405, 409, 422 and the like) with none of those signals | `CONFIGURATION` / `CHANGE_INPUT`, not repeated; `runtime.unexpected` → HTTP 500 |
 | Local file extractor raises a builtin (docling, pypdfium2) | `FileNotFoundError` → `input.reference_not_found`, `ValueError` / `RuntimeError` → `input.file_unreadable`, both `CONTENT` → **HTTP 422**; `OSError` → `UNKNOWN`, `runtime.unexpected` (see `_LOCAL_EXTRACT_BY_TYPE_NAME`) |
 | A text completion stops at its output limit or context window (`length`, `max_tokens`, `MAX_TOKENS`, an `incomplete` Responses answer at `max_output_tokens`, `model_context_window_exceeded`, `model_length`), with partial or empty text | Every LLM worker reads the stop before returning text and raises `LLMCompletionTruncatedError` → `CONTENT` / `CHANGE_INPUT`, not repeated: `model.output_truncated`, the method's, at the output limit, which the method's `max_tokens` sets, and `model.context_exceeded`, the input's, at the context window, both → **HTTP 422**. The message, for the operator, names the model, the pipe, the stop value, the output tokens used and the `max_tokens` sent, never the partial text; the caller reads the code's sentence, with the model and the token counts as its parameters. The error's `truncation_limit` tells the output limit from the context window (`model_context_window_exceeded`, `model_length`), and so does its code's next step: a higher `max_tokens` for the first, a shorter input for the second. A gateway in non-strict mode passing each provider's own value through the completions shape is read the same way, since the classifier reads the union of the provider vocabularies |
-| A text completion refused or stopped by a safety filter (`content_filter`, `refusal`, `content_filtered`, `guardrail_intervened`, Gemini's `SAFETY` and its kin), or a Gemini prompt blocked before any candidate (its `prompt_feedback.block_reason`, whatever its value) | `LLMCompletionRefusedError` → `CONTENT` / `CHANGE_INPUT`, not repeated; `model.content_refused` → **HTTP 422** |
+| A text completion refused or stopped by a safety filter (`content_filter`, `refusal`, `content_filtered`, `guardrail_intervened`, Gemini's `SAFETY` and its kin), a refusal OpenAI states beside a normal stop (the message's `refusal` field, or a `refusal` content part of a Responses API answer), or a Gemini prompt blocked before any candidate (its `prompt_feedback.block_reason`, whatever its value) | `LLMCompletionRefusedError` → `CONTENT` / `CHANGE_INPUT`, not repeated; `model.content_refused` → **HTTP 422** |
 | A structured output cut at its output limit (`instructor`'s `IncompleteOutputException`, for an OpenAI or Mistral first choice finished on `length` or an Anthropic message stopped on `max_tokens`) | The Anthropic, OpenAI Chat Completions and Mistral workers raise `LLMCompletionTruncatedError` from it, at the output limit: `model.output_truncated` → **HTTP 422**, whose message, for the operator, names the same stop value, output tokens and `max_tokens` a cut text names, and whose sentence the caller reads with the same parameters (see [The `instructor` Unwrap](#the-instructor-unwrap)) |
-| A structured output from an Anthropic model that refused (`refusal`), or whose answer filled its context window (`model_context_window_exceeded`) | The Anthropic worker does not re-ask, and raises what a text stopped the same way raises: `LLMCompletionRefusedError`, `model.content_refused`, or `LLMCompletionTruncatedError`, `model.context_exceeded`, both `CONTENT` / `CHANGE_INPUT`, not repeated → **HTTP 422** |
+| A structured output stopped the same way on any worker generating objects through `instructor`: refused or filtered, cut at an output limit `instructor` does not look for (`MAX_TOKENS`, `max_output_tokens`), or having filled its context window (`model_context_window_exceeded`, `model_length`), even when what the model had written satisfies the schema | The worker does not re-ask, and raises what a text stopped the same way raises: `LLMCompletionRefusedError`, `model.content_refused`, or `LLMCompletionTruncatedError`, `model.output_truncated` or `model.context_exceeded`, all `CONTENT` / `CHANGE_INPUT`, not repeated → **HTTP 422** (see [The `instructor` Unwrap](#the-instructor-unwrap)) |
 | A Gemini image generation refused or stopped by a safety filter: a candidate whose `finish_reason` names a filter (`IMAGE_SAFETY`, `IMAGE_PROHIBITED_CONTENT`, `SAFETY` and their kin), or no candidate and a `prompt_feedback.block_reason` | The Google image worker reads the reason before it looks for an image, through `GoogleFactory.read_stop_signal`, which the Google text worker shares: the finish reason from Gemini's vocabulary with `classify_image_finish_reason`, and any block reason as a refusal. It raises `ImgGenGenerationError` → `CONTENT` / `CHANGE_INPUT`, not repeated; `model.content_refused` → **HTTP 422**, whose sentence names the model's handle for the caller, and whose message, for the operator, names the reason and what it says, so a recitation (`RECITATION`, `IMAGE_RECITATION`) or an unsupported language (`LANGUAGE`) is never called a safety filter's block. A candidate that holds no image for another reason (`NO_IMAGE`, `IMAGE_OTHER`) is still an unusable answer, `provider.response_invalid`, and a finish reason Gemini adds later is logged at warning level as an image generation's and taken as normal |
 | A Gemini image generation its output token limit cut before the image: a candidate whose `finish_reason` is `MAX_TOKENS` and that holds no image | The Google image worker reads it with the refusals, before it looks for an image, and raises `ImgGenOutputTruncatedError`, a subclass of `ImgGenGenerationError` → `CONTENT` / `CHANGE_INPUT`, not repeated; `model.output_truncated` → **HTTP 422**, whose message, for the operator, names the model's handle and the finish reason. The worker sends no output limit of its own, so its advice (`user_action`) is a simpler prompt or another image model. An image the model finished before the limit is whole, and returned |
 | A stop value no provider vocabulary lists | Logged at warning level with the model and the value, and taken as normal: the text is returned. An `incomplete` Responses answer whose reason is missing or unknown is the exception: logged at warning level and taken as a truncation, since the status alone says the text is unfinished |
@@ -27668,7 +27682,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.147.1` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.148.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -28529,13 +28543,11 @@ The curated allowlist is intentionally short. Each entry is a genuine ordered tu
 
 - `pipelex.system.environment.set_env` — `set_env(key: str, value: str)`. Canonical key/value pair mirroring dict assignment; naming them would be pure noise.
 - `pipelex.kit.single_file_agent_rules.unified_diff` — `unified_diff(before: str, after: str, path: str)`. `before`/`after` is the canonical ordered diff pair; `path` is the diff header. Reads as the universally-known diff convention.
-- `pipelex.tools.misc.diff.diff_files` — `diff_files(path1, path2)`. Symmetric two-operand comparison; the `1`/`2` suffixes self-label ordering and there is no old/new semantics that keywords could clarify.
-- `pipelex.tools.misc.diff.diff_dirs` — `diff_dirs(dir1, dir2)`. Same symmetric two-directory comparison; `dir1`/`dir2` is a self-labelling ordered pair.
 - `pipelex.tools.typing.class_utils.are_classes_equivalent` — `are_classes_equivalent(class_1, class_2)`. Symmetric structural-equivalence check; order is irrelevant (equivalence is commutative) and the `1`/`2` suffixes self-label the operands. No trailing options.
 
 The operating rule for two-operand functions — when only one of the operand-positional and the all-keyword form should win:
 
-- **A clean symmetric/ordered pair with NO trailing options** may go on the allowlist and stay fully positional (the entries above). Order is either irrelevant (`are_classes_equivalent`) or universally understood (`diff_files`'s `1`/`2`).
+- **A clean symmetric/ordered pair with NO trailing options** may go on the allowlist and stay fully positional (the entries above). Order is either irrelevant (`are_classes_equivalent`) or universally understood (`set_env`'s `key`/`value`).
 - **A pair that also carries trailing options** is reshaped to fully keyword-only instead — the whole-function allowlist is all-or-nothing, so it cannot keep the pair positional while forcing the options keyword, and letting the options go positional is exactly the unreadable case this convention targets. Examples now keyword-only: `copy_file(*, source_path, target_path, overwrite=True)`, `mirror_dir(*, source_dir, target_dir, …)`, `sync_toml_values(*, source_path, target_path, dry_run=False)`, `has_diff_dirs(*, dir1, dir2, exclude_files=None, exclude_dirs=None)`, `is_multiplicity_compatible(*, source_multiplicity, target_multiplicity)`, the graph tracer's `add_edge(*, source_node_id, target_node_id, edge_kind, …)`.
 
 This deliberately keeps the allowlist whole-function (no per-entry "leading positional count" machinery): the handful of pairs that would benefit from staying positional-with-keyword-options are rare enough that reshaping to all-keyword is the simpler, uniform answer.
@@ -29634,6 +29646,10 @@ Not every code↔doc relationship deserves a review contract. This repo distingu
 The standing rule: **anything mechanizable becomes a derived check.** If a review contract keeps opening and the review is always the same mechanical comparison, delete the contract and write a derived check instead — it needs no judgment and can't be rubber-stamped. The best review contract is one you eventually mechanize out of existence. Corollary: generated artifacts (`docs/errors/`, `derived/`, `tests/data/errors/error_identity.txt`, the migration goldens) must never appear in a contract's `review` list — reviewing generator *output* is how you end up editing generated files, and a generated artifact's staleness is already somebody's derived check.
 
 **A review target does not have to be prose.** Most are docs, because most staleness is a sentence that stopped being true — but the obligation is "look at this and judge", and what has to be judged is sometimes source. `config-docs` carries the migration ledgers and the modules holding the validators that narrow a configuration value domain: a narrowing expressed in a validator is invisible to the fingerprint projection the coverage gate reads, so no derived check can ever demand the ledger entry it owes, and the review list is the only place that obligation can land. The bar is the same as for a doc — the target must be something a person reads and judges, never something a command regenerates.
+
+## What the contracts do not cover
+
+A contract watches the pages it names, and it opens only when a trigger file changes. A page no contract names can go stale without any check failing, and so can a named page when the code that falsified it is not among the triggers. The full sweep is the `/docs-audit` skill (`.claude/skills/docs-audit/`): it reads the pages of a section, or of the whole site, against the code they describe, whatever changed recently, and reports each stale claim with its evidence before anything is fixed. It is run on demand and gates nothing. A page it finds stale for a reason that will recur is a candidate for a new contract, under the rule in [Manifest hygiene](#manifest-hygiene).
 
 ## How it works
 
@@ -32475,14 +32491,18 @@ If you pass `Document` content as a list (`[{"url": "…"}, {"url": "…"}]`), P
 For Python clients, you can also pass `DictStuff` instances instead of plain dicts. `DictStuff` is a Pydantic model with the same structure as the explicit format.
 
 ```python
-from pipelex.client import PipelexClient
-from pipelex.core.stuffs.stuff import DictStuff
+from pathlib import Path
 
-client = PipelexClient(api_token="YOUR_API_KEY")
+from pipelex.core.stuffs.stuff import DictStuff
+from pipelex_sdk.client import PipelexAPIClient
+
+client = PipelexAPIClient(api_key="YOUR_API_KEY")
+method_folder = Path("my_method")
 
 # Using DictStuff instance with dict content
-response = await client.execute_pipeline(
+response = await client.start_and_wait(
     pipe_code="process_invoice",
+    tree=method_folder,
     inputs={
         "invoice": DictStuff(
             concept="accounting.Invoice",
@@ -32496,8 +32516,9 @@ response = await client.execute_pipeline(
 )
 
 # Using DictStuff instance with list of dicts content
-response = await client.execute_pipeline(
+response = await client.start_and_wait(
     pipe_code="process_invoices",
+    tree=method_folder,
     inputs={
         "invoices": DictStuff(
             concept="accounting.Invoice",
@@ -32510,8 +32531,9 @@ response = await client.execute_pipeline(
 )
 
 # Using DictStuff instance with list of strings (for Text concept)
-response = await client.execute_pipeline(
+response = await client.start_and_wait(
     pipe_code="analyze_texts",
+    tree=method_folder,
     inputs={
         "documents": DictStuff(
             concept="Text",
