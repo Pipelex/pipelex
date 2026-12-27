@@ -33,6 +33,10 @@ OPENAI_STRICT_STRING_FORMATS: frozenset[str] = frozenset({"date-time", "time", "
 
 # A lookahead or a lookbehind, found by reading over the escaped characters and the character classes, where `(?=` is text.
 _LOOKAROUND_SCANNER = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|(?P<lookaround>\(\?<?[=!])", re.DOTALL)
+# What opens a lookahead or a lookbehind, wherever it is written.
+_LOOKAROUND_OPENING = re.compile(r"\(\?<?[=!]")
+# A comment, or an inline `x` flag, under which `#` opens one: a comment may hold a `[` that closes no class.
+_COMMENT_SYNTAX = re.compile(r"\(\?(?:#|[a-zA-Z-]*x)")
 
 # The keywords whose value is a map of names to subschemas, so a name there is never a keyword, a property named `format` included.
 _SUBSCHEMA_MAP_KEYWORDS = frozenset({"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"})
@@ -57,7 +61,13 @@ _SUBSCHEMA_LIST_KEYWORDS = frozenset({"anyOf", "allOf", "oneOf", "prefixItems"})
 
 
 def has_lookaround(*, pattern: str) -> bool:
-    """Whether a regular expression holds a lookahead or a lookbehind, positive or negative."""
+    """Whether a regular expression holds a lookahead or a lookbehind, positive or negative.
+
+    In a pattern that can hold a comment, the same characters written as text count as one too: such a pattern is left
+    out of the schema for nothing, while the value is still validated.
+    """
+    if _COMMENT_SYNTAX.search(pattern):
+        return bool(_LOOKAROUND_OPENING.search(pattern))
     return any(match.group("lookaround") for match in _LOOKAROUND_SCANNER.finditer(pattern))
 
 

@@ -143,6 +143,10 @@ class TestOpenAIStrictSchema:
             (r"[(?=](?=a)", True),
             (r"\\(?=a)", True),
             (_DECIMAL_PATTERN, True),
+            # A comment holding a bracket that opens no class
+            ("(?x) # [ comment\n (?=[0-9]) [0-9]+", True),
+            (r"^(?#[)(?=[0-9])[0-9]+$", True),
+            (r"^(?#a digit)\d$", False),
             (r"^(?:\d|a)+$", False),
             (r"^(?P<digit>\d)$", False),
             # An optional parenthesis then an equals sign, and a class holding the three characters
