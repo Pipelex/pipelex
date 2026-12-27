@@ -222,8 +222,9 @@ Its annexes: $claim.annexes
 A document field is sent where the prompt prints the field itself. These reads print something else, so they send nothing:
 
 - a field of the document, such as `$claim.form.title`, which is text;
-- a check that the field is there (`{% if claim.annexes %}`) or a count (`{{ claim.annexes|length }}`);
-- a loop over a list field, whose body reads each document as text: `{% for source in search.sources %}{{ source.title }}: {{ source.url }}{% endfor %}` lists the sources a [`PipeSearch`](PipeSearch.md) found, while `$search.sources` sends every one of them as a document.
+- a check that the field is there (`{% if claim.annexes %}`), a comparison or a count (`{{ claim.annexes|length }}`);
+- a filter that makes another value of the field, such as `{{ claim.annexes|map(attribute="title")|join(", ") }}`, or one item taken out of a list (`{{ claim.annexes[0] }}`);
+- a loop over a list field, whose body reads each document as text: `{% for source in search.sources %}{{ source.title }}: {{ source.url }}{% endfor %}` lists the sources a [`PipeSearch`](PipeSearch.md) found, while `$search.sources` sends every one of them as a document. In a prompt that also prints the list, a loop that prints the item itself prints the number it is sent under, such as `[Document 2]`.
 
 A field that holds no document sends nothing either, so guard an optional field with an `{% if %}` as above to leave the words around it out.
 

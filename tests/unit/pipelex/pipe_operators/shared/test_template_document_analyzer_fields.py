@@ -83,6 +83,9 @@ class TestTemplateDocumentAnalyzerFields:
             pytest.param("{{ claim.form }}", "claim.form", DocumentReferenceKind.DIRECT, id="jinja2"),
             pytest.param("$claim.signed_form", "claim.signed_form", DocumentReferenceKind.DIRECT, id="refined_document_that_is_optional"),
             pytest.param("$claim.annexes", "claim.annexes", DocumentReferenceKind.DIRECT_LIST, id="list"),
+            pytest.param("{{ claim.signed_form|default('none') }}", "claim.signed_form", DocumentReferenceKind.DIRECT, id="default"),
+            pytest.param("{{ claim.form if claim.title else 'none' }}", "claim.form", DocumentReferenceKind.DIRECT, id="conditional"),
+            pytest.param("{% set form = claim.form %}{{ form }}", "claim.form", DocumentReferenceKind.DIRECT, id="through_a_set_name"),
             pytest.param("$claim.inspection.visit.report", "claim.inspection.visit.report", DocumentReferenceKind.DIRECT, id="three_levels_down"),
             pytest.param(
                 "{% if claim.annexes %}$claim.annexes{% endif %}", "claim.annexes", DocumentReferenceKind.DIRECT_LIST, id="printed_under_its_guard"
@@ -110,8 +113,14 @@ class TestTemplateDocumentAnalyzerFields:
             pytest.param("$claim.form", "Anything", id="anything"),
             pytest.param("$claim.url", "Document", id="field_of_a_document_input"),
             pytest.param("{% if claim.form %}yes{% endif %}", "Claim", id="presence_check"),
+            pytest.param("{% if claim.form == none %}no form{% endif %}", "Claim", id="comparison"),
             pytest.param("{{ claim.annexes|length }}", "Claim", id="count"),
+            pytest.param("{{ claim.annexes|map(attribute='title')|join(', ') }}", "Claim", id="titles_of_a_list"),
+            pytest.param("{{ claim.annexes[0] }}", "Claim", id="one_item_of_a_list"),
             pytest.param("{% for annex in claim.annexes %}{{ annex }}{% endfor %}", "Claim", id="loop"),
+            pytest.param("{% for annex in claim.annexes[:1] %}{{ annex.title }}{% endfor %}", "Claim", id="loop_over_a_slice"),
+            pytest.param("{% for annex in claim.annexes or [] %}{{ annex.title }}{% endfor %}", "Claim", id="loop_over_a_list_or_none"),
+            pytest.param("{% set annexes = claim.annexes %}{% for annex in annexes %}{{ annex.title }}{% endfor %}", "Claim", id="set_then_loop"),
         ],
     )
     def test_any_other_read_is_no_reference(self, load_empty_library: Callable[[], str], template_source: str, input_spec: str) -> None:

@@ -6,8 +6,8 @@ should be extracted at runtime.
 
 A dotted reference (`$claim.form`) is followed through the concept's structure to the field it names, as the
 image analyzer follows one. It references a document only where the template prints the field: asking whether
-the field is there, counting it or looping over it prints no document, and the loop's body reads each item as
-text, so a prompt listing the titles of a search's sources does not send the sources.
+the field is there, comparing it, counting it, looping over it or making another value of it with a filter such
+as `map` prints no document, so a prompt listing the titles of a search's sources does not send the sources.
 """
 
 from typing import Any, cast, get_args, get_origin
@@ -96,6 +96,7 @@ class TemplateDocumentAnalyzer:
                         template_category=template_category,
                         native_concept_code=NativeConceptCode.DOCUMENT,
                         content_class=DocumentContent,
+                        is_printed_only=True,
                     )
                 if var_ref.path not in printed_document_paths:
                     continue

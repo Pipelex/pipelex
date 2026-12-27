@@ -25,7 +25,9 @@ prompt), `PipeSearch` (its prompt), `PipeJudge` (its prompt and every question) 
 
 The same walk finds the reads of an `Image` or a `Document` through `find_file_variable_paths`, and `refuse_file_reads`
 refuses them as `refuse_audio_reads` refuses a recording, with a finding of the caller's: `PipeSpeechGen` uses it to refuse a
-text that would speak one, with the same allowance for a presence check, a count and a loop.
+text that would speak one, with the same allowance for a presence check, a count and a loop. The document analyzer uses
+it with `is_printed_only`, which counts a field as read only where the template prints it: a refusal errs on the side
+of refusing, but a document sent to a model that the prompt never shows is one nobody asked for.
 """
 
 from collections.abc import Callable
@@ -83,6 +85,7 @@ def find_file_variable_paths(
     template_category: TemplateCategory,
     native_concept_code: NativeConceptCode,
     content_class: type[StuffContent],
+    is_printed_only: bool = False,
 ) -> list[str]:
     """The paths of the template's variables that reach a file of one native kind, single or a list, in the order they are read.
 
@@ -96,6 +99,8 @@ def find_file_variable_paths(
         template_category: The category the template is parsed under.
         native_concept_code: The native concept of the file kind: `Audio`, `Image` or `Document`.
         content_class: The content class a field holding that kind is annotated with, or a subclass of it.
+        is_printed_only: Whether to keep only the paths the template prints as they are, leaving out a value that is
+            compared, sliced or made into another one by a filter (`search.sources|map(attribute='title')`).
 
     Returns:
         The paths that reach the kind, each once, as the template writes them (`meeting.recording`, `item.recording`,
@@ -113,6 +118,7 @@ def find_file_variable_paths(
         raise Jinja2DetectVariablesError(msg) from parse_error
     file_paths: list[str] = []
     unread_node_ids = _ids_of_chains_not_read_as_values(template=parsed_ast)
+    printed_node_ids = _ids_of_printed_expressions(template=parsed_ast) if is_printed_only else None
 
     def collect_file_path(*, node: nodes.Node, bindings: ScopeBindings) -> bool:
         if id(node) in unread_node_ids:
@@ -129,6 +135,8 @@ def find_file_variable_paths(
         if chain is None:
             # A chain that starts from a call or a filter, or whose subscript is computed: its parts are walked into
             return False
+        if printed_node_ids is not None and id(node) not in printed_node_ids:
+            return True
         name, segments, written = chain
         path = resolve_bound_path(name=name, attributes=segments, bindings=bindings)
         if path is None or path[0] not in input_specs:
@@ -184,6 +192,39 @@ def _ids_of_chains_not_read_as_values(*, template: nodes.Template) -> set[int]:
         if isinstance(for_node.target, nodes.Name) and attribute_chain(for_node.iter) is not None:
             unread_node_ids.add(id(for_node.iter))
     return unread_node_ids
+
+
+# The filters that hand a file on, or print its token, rather than make another value of it: `$x` is written with
+# `format` and `@x` with `tag`
+_FILE_KEEPING_FILTERS = frozenset({"format", "tag", "default", "d"})
+
+
+def _ids_of_printed_expressions(*, template: nodes.Template) -> set[int]:
+    """The nodes whose own value the template prints, directly or through a name it sets."""
+    printed_node_ids: set[int] = set()
+    printed_names: set[str] = set()
+
+    def add_printed(*, expression: nodes.Node | None) -> None:
+        if isinstance(expression, nodes.Filter) and expression.name in _FILE_KEEPING_FILTERS:
+            add_printed(expression=expression.node)
+        elif isinstance(expression, nodes.CondExpr):
+            add_printed(expression=expression.expr1)
+            add_printed(expression=expression.expr2)
+        elif isinstance(expression, (nodes.And, nodes.Or)):
+            add_printed(expression=expression.left)
+            add_printed(expression=expression.right)
+        elif expression is not None:
+            printed_node_ids.add(id(expression))
+            if isinstance(expression, nodes.Name):
+                printed_names.add(expression.name)
+
+    for output_node in template.find_all(nodes.Output):
+        for expression in output_node.nodes:
+            add_printed(expression=expression)
+    for assign_node in template.find_all(nodes.Assign):
+        if isinstance(assign_node.target, nodes.Name) and assign_node.target.name in printed_names:
+            add_printed(expression=assign_node.node)
+    return printed_node_ids
 
 
 def _read_chain(*, node: nodes.Node) -> tuple[str, list[str], str] | None:
