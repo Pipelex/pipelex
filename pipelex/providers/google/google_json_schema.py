@@ -14,7 +14,7 @@ error, so each such part is rewritten:
 - `patternProperties` is sent as `additionalProperties`. The answer is still validated by the caller's class, so the
   pattern of a mapping's keys is checked all the same;
 - `propertyNames` listing the only keys a mapping takes, as pydantic writes a `dict` keyed by an enum or by a `Literal`,
-  is sent as one optional property per key, and no other;
+  is sent as one optional property per key, and no other, the schema of the values being stated once in `$defs`;
 - what stands beside a `$ref`, such as the description of a field holding another class, is sent beside an `anyOf` whose
   one choice is that `$ref`.
 
@@ -42,7 +42,10 @@ def rewrite_ignored_keywords(*, json_schema: dict[str, Any]) -> dict[str, Any]:
     Only schema nodes are read, so a property named `const`, or a `default` holding the word, is left as it is.
     """
     rewritten_schema = copy.deepcopy(json_schema)
-    _rewrite_node(schema_node=rewritten_schema, definitions=rewritten_schema.get("$defs", {}))
+    definitions = rewritten_schema.setdefault("$defs", {})
+    _rewrite_node(schema_node=rewritten_schema, definitions=definitions)
+    if not definitions:
+        del rewritten_schema["$defs"]
     return rewritten_schema
 
 
@@ -59,9 +62,15 @@ def _rewrite_node(*, schema_node: dict[str, Any], definitions: dict[str, Any]) -
         )
     listed_keys = _listed_keys(schema_node=schema_node, definitions=definitions)
     if listed_keys and "properties" not in schema_node:
-        value_schema = schema_node["additionalProperties"]
         # `{}` takes any value: a property is described by a schema, never by `True`
-        schema_node["properties"] = {key: {} if value_schema is True else copy.deepcopy(value_schema) for key in listed_keys}
+        value_schema: dict[str, Any] = {} if schema_node["additionalProperties"] is True else schema_node["additionalProperties"]
+        if value_schema.keys() - {"type", "$ref"}:
+            # Repeated under each key, the schema of a mapping of mappings would grow with the product of their keys
+            value_name = f"mapping_value_{len(definitions)}"
+            definitions[value_name] = value_schema
+            _rewrite_node(schema_node=value_schema, definitions=definitions)
+            value_schema = {"$ref": f"#/$defs/{value_name}"}
+        schema_node["properties"] = {key: dict(value_schema) for key in listed_keys}
         schema_node["additionalProperties"] = False
         del schema_node["propertyNames"]
     for subschema in direct_subschemas(schema_node=schema_node):

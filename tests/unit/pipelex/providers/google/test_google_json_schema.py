@@ -31,6 +31,10 @@ class _Checks(BaseModel):
     by_single: dict[Literal["success"], Any]
 
 
+class _NestedChecks(BaseModel):
+    by_both: dict[_Outcome, dict[Literal["fast", "slow"], dict[str, int]] | None]
+
+
 class _Fruit(BaseModel):
     kind: Literal["fruit"]
     name: str
@@ -121,6 +125,22 @@ class TestGoogleJsonSchema:
             assert field_schema["additionalProperties"] is False
             assert "propertyNames" not in field_schema
             assert "required" not in field_schema
+
+    def test_the_values_of_listed_keys_are_described_once(self) -> None:
+        json_schema = mapping_json_schema(schema=_NestedChecks)
+
+        assert json_schema is not None
+        by_outcome = json_schema["properties"]["by_both"]["properties"]
+        assert set(by_outcome) == {"success", "error"}
+        assert by_outcome["success"] == by_outcome["error"]
+        by_speed, null_schema = json_schema["$defs"][by_outcome["success"]["$ref"].removeprefix("#/$defs/")]["anyOf"]
+        assert null_schema == {"type": "null"}
+        assert by_speed["additionalProperties"] is False
+        assert "propertyNames" not in by_speed
+        assert set(by_speed["properties"]) == {"fast", "slow"}
+        assert by_speed["properties"]["fast"] == by_speed["properties"]["slow"]
+        labels = json_schema["$defs"][by_speed["properties"]["fast"]["$ref"].removeprefix("#/$defs/")]
+        assert labels["additionalProperties"] == {"type": "integer"}
 
     def test_what_stands_beside_a_ref_is_sent_beside_a_choice_of_that_ref(self) -> None:
         json_schema = mapping_json_schema(schema=_HoldsDescribedLabels)
