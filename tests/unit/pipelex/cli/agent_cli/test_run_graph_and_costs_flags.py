@@ -93,6 +93,14 @@ class TestRunGraphAndCostsFlags:
         )
         run_hosted.assert_not_awaited()
 
+    def test_the_flag_is_refused_before_the_inputs_are_read(self, run_hosted: AsyncMock, run_args: list[str]) -> None:
+        """A caller holding stdin open is answered at once, and inputs that do not parse do not hide the flag."""
+        result = CliRunner().invoke(agent_app, [*run_args, "--runner", "hosted", "--no-graph"], input="{not json")
+
+        assert result.exit_code == 1, result.output
+        assert json.loads(result.stderr)["params"]["argument"] == "--graph/--no-graph"
+        run_hosted.assert_not_awaited()
+
     def test_a_hosted_run_given_neither_runs(self, run_hosted: AsyncMock, run_args: list[str]) -> None:
         result = CliRunner().invoke(agent_app, [*run_args, "--runner", "hosted"])
 

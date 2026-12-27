@@ -29,7 +29,7 @@ def get_or_load_pipelex_config() -> PipelexConfig:
     try:
         return config_manager.load_config_validated(config_cls=PipelexConfig)
     except TomlError as toml_error:
-        raise config_syntax_error(toml_error=toml_error, message=f"Could not setup config because of: {toml_error.message}") from toml_error
+        raise config_syntax_error(toml_error=toml_error, context="Could not setup config because of") from toml_error
     except CONFIG_REFUSED as config_error:
         raise_config_setup_error(config_error=config_error, surface_id=PIPELEX_CONFIG_SURFACE_ID)
 

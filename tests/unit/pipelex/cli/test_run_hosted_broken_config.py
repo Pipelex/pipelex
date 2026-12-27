@@ -52,7 +52,7 @@ SETTING = "interpreter.method_tree_limits.max_files"
     ("config_text", "code", "named"),
     [
         pytest.param(INVALID_CONFIG, "pipelex.config.invalid", SETTING, id="invalid"),
-        pytest.param(UNPARSABLE_CONFIG, "pipelex.config.syntax", "TOML parsing error in file", id="unparsable"),
+        pytest.param(UNPARSABLE_CONFIG, "pipelex.config.syntax", "(at line 1, column ", id="unparsable"),
     ],
 )
 class TestRunHostedBrokenConfig:

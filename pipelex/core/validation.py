@@ -188,7 +188,7 @@ def raise_config_setup_error(*, config_error: Exception, surface_id: str, config
     raise PipelexConfigError(msg, migration=report.migration, surface=surface, file=file, setting=report.setting) from config_error
 
 
-def config_syntax_error(*, toml_error: TomlError, message: str) -> PipelexConfigError:
+def config_syntax_error(*, toml_error: TomlError, context: str) -> PipelexConfigError:
     """The `PipelexConfigError` of a main configuration whose TOML does not parse, `pipelex.config.syntax`.
 
     The configuration is layered, the packaged file then the home and the project ones, so the refusal names the layer that
@@ -196,8 +196,9 @@ def config_syntax_error(*, toml_error: TomlError, message: str) -> PipelexConfig
 
     Args:
         toml_error: What parsing the layer raised.
-        message: The refusal's own sentence, which quotes `toml_error`.
+        context: What could not be done, which opens the refusal's message, before the parser's words and the position.
     """
+    message = f"{context}: {toml_error.message} (at line {toml_error.lineno}, column {toml_error.colno})"
     failed_file = path_label(path=toml_error.path) if toml_error.path is not None else None
     surface, _ = _SURFACE_PARTS[PIPELEX_CONFIG_SURFACE_ID]
     return (

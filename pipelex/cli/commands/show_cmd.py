@@ -48,7 +48,7 @@ def do_show_config() -> None:
         final_config = config_manager.load_config()
         pretty_print(final_config, title="Pipelex configuration")
     except TomlError as exc:
-        raise config_syntax_error(toml_error=exc, message=f"Error loading configuration: {exc}") from exc
+        raise config_syntax_error(toml_error=exc, context="Error loading configuration") from exc
     except OSError as exc:
         msg = f"Error loading configuration: {exc}"
         failed_file = path_label(path=Path(str(exc.filename))) if exc.filename is not None else None

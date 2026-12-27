@@ -86,6 +86,7 @@ class TestRunExecution:
         with pytest.raises(PipelexConfigError, match="Could not setup config because of: TOML parsing error in file") as exc_info:
             configured_run_execution()
 
+        assert "(at line 2, column " in exc_info.value.message
         assert exc_info.value.resolve_error_code() == PipelexErrorCode.CONFIG_SYNTAX
         step = exc_info.value.to_problem(view=ProblemView.OPERATOR).next_step.detail
         assert step.startswith(f"Fix the TOML of the file '{expected_file}' of the pipelex configuration at line 2, column ")

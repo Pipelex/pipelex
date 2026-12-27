@@ -145,13 +145,16 @@ def run_pipe_cmd(
         else:
             library_dir = [*export_dirs, *library_dir]
 
+    # The flags are refused before the inputs are read: reading stdin waits for its caller to close it.
+    execution = resolve_agent_run_execution(runner=runner, hosted=hosted, base_url=base_url, workspace=workspace)
+    if execution.is_hosted:
+        refuse_local_only_flags(dry_run=dry_run, mock_inputs=mock_inputs, graph=graph, costs=costs)
+
     # Load inputs: --inputs flag takes priority, then stdin fallback
     parsed_inputs = parse_cli_inputs(inputs_arg=inputs, stdin_fallback=True)
     pipeline_inputs: dict[str, Any] | None = parsed_inputs.pipeline_inputs
 
-    execution = resolve_agent_run_execution(runner=runner, hosted=hosted, base_url=base_url, workspace=workspace)
     if execution.is_hosted:
-        refuse_local_only_flags(dry_run=dry_run, mock_inputs=mock_inputs, graph=graph, costs=costs)
         # The hosted API holds no library of yours: the one a local run would load is sent along.
         try:
             library_contents = hosted_pipe_library_contents(library_dirs=library_dir)
