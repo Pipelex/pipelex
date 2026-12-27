@@ -8,8 +8,9 @@ the `$ref` and null, lost one of two descriptions when its class has a docstring
 in the tools mode.
 
 Each described `$ref` is therefore pointed at a copy of its definition, whose description is the field's followed by the
-definition's own. The copy goes through both conversions, and nothing else in the request changes. Copying definitions,
-rather than writing one in place of each `$ref`, keeps the walk finite on a class that refers to itself.
+definition's own. The copy goes through both conversions, and nothing else in the request changes. Definitions are
+copied, rather than written in place of each `$ref`, so that this walk ends on a class that refers to itself. Such a class
+still generates nothing: instructor, which replaces every `$ref` by what it names, fails on it before any request.
 
 A class holding a mapping is sent as a standard JSON Schema instead, where `google_json_schema` keeps these descriptions.
 """
