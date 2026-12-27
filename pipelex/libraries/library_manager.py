@@ -50,7 +50,7 @@ from pipelex.core.validation import report_validation_error
 from pipelex.interpreter_hub import get_current_library, get_current_library_id_or_none, scoped_current_library
 from pipelex.libraries.collision_messages import DeclarationKind, duplicate_ref_items, duplicate_ref_msg
 from pipelex.libraries.concept.exceptions import ConceptLibraryError
-from pipelex.libraries.concept_reference_validation import validate_concept_references_in_blueprints
+from pipelex.libraries.concept_reference_validation import split_concept_ref_context, validate_concept_references_in_blueprints
 from pipelex.libraries.contract_fact_sites import ensure_contract_fact_sites_valid
 from pipelex.libraries.crate_class_cache import CRATE_CLASS_CACHE, CrateClasses
 from pipelex.libraries.crate_qualification import QualifiedCrateContent, qualify_crate
@@ -104,7 +104,6 @@ from pipelex.mthds_parsing.handle_pipe_errors import categorize_pipe_validation_
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import (
     ElaborationMetadata,
-    LocatedPipeReference,
     MainPipeResultLine,
     PipeBlueprintUnion,
     PipelexBundleBlueprint,
@@ -166,6 +165,110 @@ def find_methods_dirs_from_blueprints(blueprints: list[PipelexBundleBlueprint]) 
                 break
             current = parent
     return result
+
+
+class _PackageReference(NamedTuple):
+    """One reference a bundle makes into a method package named by its address, by a pipe or by a concept."""
+
+    alias: str
+    reference: str
+    is_pipe_reference: bool
+    #: The pipe or the concept of the bundle that makes the reference, whichever it is.
+    pipe_code: str | None
+    concept_code: str | None
+    field_path: str
+    blueprint: PipelexBundleBlueprint
+
+    def unresolved_item(self, *, message: str) -> PipesAndConceptValidationErrorData | PipelexBundleBlueprintValidationErrorData:
+        """The verdict item saying the package could not be resolved, located where this reference is written."""
+        if self.is_pipe_reference:
+            return PipesAndConceptValidationErrorData(
+                error_type=PipeValidationErrorType.UNRESOLVED_PACKAGE_DEPENDENCY,
+                domain_code=self.blueprint.domain,
+                source=self.blueprint.source,
+                pipe_code=self.pipe_code,
+                missing_pipe_code=self.reference,
+                message=message,
+                field_path=self.field_path,
+            )
+        return PipelexBundleBlueprintValidationErrorData(
+            error_type=PipeValidationErrorType.UNRESOLVED_PACKAGE_DEPENDENCY,
+            domain_code=self.blueprint.domain,
+            source=self.blueprint.source,
+            pipe_code=self.pipe_code,
+            concept_code=self.concept_code,
+            message=message,
+            field_path=self.field_path,
+            # The concept the reference names, where concept_code is the one that makes it.
+            params={"concept": self.reference},
+        )
+
+
+def _package_references_of(*, blueprint: PipelexBundleBlueprint) -> list[_PackageReference]:
+    """Every reference a bundle makes into a package named by its address: those its pipes make, then its concept references."""
+    references: list[_PackageReference] = []
+    for pipe_reference in blueprint.collect_located_pipe_references():
+        alias = _address_based_alias_of(reference=pipe_reference.pipe_ref)
+        if alias is not None:
+            references.append(
+                _PackageReference(
+                    alias=alias,
+                    reference=pipe_reference.pipe_ref,
+                    is_pipe_reference=True,
+                    pipe_code=pipe_reference.referring_pipe_code,
+                    concept_code=None,
+                    field_path=pipe_reference.field_path,
+                    blueprint=blueprint,
+                )
+            )
+    for concept_ref, field_path in blueprint.collect_concept_references():
+        alias = _address_based_alias_of(reference=concept_ref)
+        if alias is not None:
+            pipe_code, concept_code, _field_name = split_concept_ref_context(context=field_path)
+            references.append(
+                _PackageReference(
+                    alias=alias,
+                    reference=concept_ref,
+                    is_pipe_reference=False,
+                    pipe_code=pipe_code,
+                    concept_code=concept_code,
+                    field_path=field_path,
+                    blueprint=blueprint,
+                )
+            )
+    return references
+
+
+def _address_based_alias_of(*, reference: str) -> str | None:
+    """The package address a cross-package reference is prefixed by, or None for a reference naming no package by its address."""
+    if not QualifiedRef.has_cross_package_prefix(reference):
+        return None
+    alias, _remainder = QualifiedRef.split_cross_package_ref(reference)
+    return alias if QualifiedRef.is_address_based_alias(alias) else None
+
+
+def _unresolved_packages_refusal(
+    *, items: "list[PipesAndConceptValidationErrorData | PipelexBundleBlueprintValidationErrorData]"
+) -> LibraryLoadingError:
+    """The refusal of a load whose packages could not be resolved, with an item for each."""
+    return LibraryLoadingError(
+        message=" ".join(item.message for item in items),
+        blueprint_validation_errors=[item for item in items if isinstance(item, PipelexBundleBlueprintValidationErrorData)],
+        pipe_concept_validation_errors=[item for item in items if isinstance(item, PipesAndConceptValidationErrorData)],
+    )
+
+
+def _unresolved_refines_reason(*, refines: str, library: Library) -> str:
+    """Why a `refines` into another package names no concept the library holds, with what to write instead when that is known."""
+    alias, remainder = QualifiedRef.split_cross_package_ref(refines)
+    if alias not in library.dependency_libraries and not QualifiedRef.is_address_based_alias(alias):
+        return (
+            f"'{alias}' is not a package address, so no package can be loaded for it. "
+            f"Name the package by its address, such as 'github.com/owner/repository/{alias}->{remainder}'."
+        )
+    if "." not in remainder:
+        return f"a concept of another package is named with its domain, as in '{alias}->domain.{remainder}'."
+    return f"the package '{alias}' declares no concept '{remainder}'."
 
 
 def _parse_dependency_bundle(*, tree_bundle: TreeBundle, bundle_source: str, package_address: str) -> PipelexBundleBlueprint:
@@ -929,7 +1032,8 @@ class LibraryManager(LibraryManagerAbstract):
         A crate carries no dependency packages, so a crate loaded here, typically one transported to a worker
         or a sandbox, cannot tell a structure field naming a dependency's concept, which the transport left
         behind, from a field naming nothing. Its structure classes are rebuilt against what the library holds,
-        and one still incomplete is left to fail at first use rather than refusing the load: the refusal
+        and one still incomplete is left to fail at first use rather than refusing the load. Likewise, a concept
+        refining a dependency's concept gets a class holding none of the refined fields (L-261005-253b84). The refusal
         belongs to load_from_blueprints, the load that resolves the bundle's dependencies, and the library a
         crate comes from went through it.
 
@@ -1000,9 +1104,9 @@ class LibraryManager(LibraryManagerAbstract):
             library_id: The library to load into
             crate: The LibraryCrate to load
             is_crate_prevalidated: As load_from_crate describes it
-            refuses_unresolved_structures: Whether a structure class still incomplete once the concepts are loaded
-                refuses the load. True only where the load resolved the bundle's dependencies first, so that a
-                reference which resolves to nothing is the bundle's own fault.
+            refuses_unresolved_structures: Whether a concept refining a package's concept the library does not hold, or a
+                structure class still incomplete once the concepts are loaded, refuses the load. True only where the
+                load resolved the bundle's dependencies first, so that a reference which resolves to nothing is the bundle's own fault.
             live_trees: The trees this process holds, by digest: a pipe whose bundle's tree is one of them is built as a
                 member of it, and every other as a member of a tree the crate names by digest alone.
             written_pipe_trees: As load_from_crate describes it: a step built in a tree this process wrote out for it,
@@ -1070,7 +1174,12 @@ class LibraryManager(LibraryManagerAbstract):
                     class_registry.register_class(structure_class, name=class_name)
                 all_concepts = cached_classes.concepts
             else:
-                all_concepts = self._load_concepts_from_crate(crate.concepts)
+                all_concepts = self._load_concepts_from_crate(
+                    crate.concepts,
+                    cross_package_base_class_names=self._resolve_cross_package_bases(
+                        library=library, crate=crate, refuses_unresolved_refines=refuses_unresolved_structures
+                    ),
+                )
                 if class_cache_seed is not None:
                     built_classes = CrateClasses(
                         concepts=all_concepts,
@@ -1389,11 +1498,62 @@ class LibraryManager(LibraryManagerAbstract):
                         concept_blueprint,
                     )
 
-        return self._topological_load_concepts(ref_to_entry)
+        # The one caller loads a dependency's concepts. The package's own dependencies are not loaded, so a concept of it
+        # refining one of theirs has no base to inherit.
+        return self._topological_load_concepts(ref_to_entry, cross_package_base_class_names={})
+
+    @staticmethod
+    def _resolve_cross_package_bases(*, library: Library, crate: LibraryCrate, refuses_unresolved_refines: bool) -> dict[str, str]:
+        """The structure class each concept of a crate refining another package's concept inherits, by concept_ref.
+
+        The class is read from the concept the loaded package holds, so it is whatever that load gave it: a generated
+        class, a described-only concept's text placeholder or a class registered from Python.
+
+        Args:
+            library: The library the crate loads into, which holds the packages loaded for it
+            crate: The crate whose concepts are about to be built
+            refuses_unresolved_refines: Whether a refined concept no loaded package holds refuses the load, rather than
+                being left out of the answer
+
+        Raises:
+            ConceptLibraryError: `refuses_unresolved_refines` is set and refined concepts resolve to nothing, with an item
+                for each, located on its `refines`.
+        """
+        base_class_names: dict[str, str] = {}
+        unresolved_items: list[PipelexBundleBlueprintValidationErrorData] = []
+        for concept_ref, concept_blueprint in crate.concepts.items():
+            if isinstance(concept_blueprint, str) or concept_blueprint.refines is None:
+                continue
+            refines = concept_blueprint.refines
+            if not QualifiedRef.has_cross_package_prefix(refines):
+                continue
+            refined_concept = library.resolve_concept(refines)
+            if refined_concept is not None:
+                base_class_names[concept_ref] = refined_concept.structure_class_name
+                continue
+            if not refuses_unresolved_refines:
+                continue
+            parsed_ref = QualifiedRef.parse_concept_ref(raw=concept_ref)
+            unresolved_items.append(
+                PipelexBundleBlueprintValidationErrorData(
+                    error_type=PipeValidationErrorType.UNRESOLVED_CONCEPT,
+                    domain_code=parsed_ref.domain_path,
+                    source=crate.source_map.get(concept_ref),
+                    concept_code=parsed_ref.local_code,
+                    message=f"Concept '{concept_ref}' refines '{refines}', but {_unresolved_refines_reason(refines=refines, library=library)}",
+                    field_path=f"concept.{parsed_ref.local_code}.refines",
+                    params={"concept": refines},
+                )
+            )
+        if unresolved_items:
+            raise ConceptLibraryError(" ".join(item.message for item in unresolved_items), blueprint_validation_errors=unresolved_items)
+        return base_class_names
 
     def _load_concepts_from_crate(
         self,
         concepts: dict[str, ConceptBlueprint | str],
+        *,
+        cross_package_base_class_names: "Mapping[str, str]",
     ) -> list["Concept"]:
         """Load concepts from a crate's flat concept dict in topological order.
 
@@ -1403,6 +1563,7 @@ class LibraryManager(LibraryManagerAbstract):
 
         Args:
             concepts: Flat dict mapping concept_ref to ConceptBlueprint or string description
+            cross_package_base_class_names: What `_resolve_cross_package_bases` answered for these concepts
 
         Returns:
             List of loaded concepts in topological order
@@ -1426,11 +1587,13 @@ class LibraryManager(LibraryManagerAbstract):
                 concept_blueprint,
             )
 
-        return self._topological_load_concepts(ref_to_entry)
+        return self._topological_load_concepts(ref_to_entry, cross_package_base_class_names=cross_package_base_class_names)
 
     def _topological_load_concepts(
         self,
         ref_to_entry: "Mapping[str, tuple[str, str, ConceptBlueprint | str]]",
+        *,
+        cross_package_base_class_names: "Mapping[str, str]",
     ) -> list["Concept"]:
         """Sort concepts by refines dependencies and instantiate them.
 
@@ -1439,6 +1602,8 @@ class LibraryManager(LibraryManagerAbstract):
 
         Args:
             ref_to_entry: Mapping of concept_ref to (domain_code, concept_code, blueprint_or_string)
+            cross_package_base_class_names: concept_ref -> the structure class of the other package's concept it refines,
+                for those whose refined concept a loaded package holds
 
         Returns:
             List of loaded concepts in topological order
@@ -1485,6 +1650,7 @@ class LibraryManager(LibraryManagerAbstract):
                 domain_code=domain_code,
                 concept_code=concept_code,
                 blueprint_or_string_description=concept_blueprint,
+                cross_package_base_class_name=cross_package_base_class_names.get(concept_ref),
             )
             all_concepts.append(concept)
 
@@ -2097,12 +2263,13 @@ class LibraryManager(LibraryManagerAbstract):
         address_dependency_sources: AddressDependencySources = AddressDependencySources.ANYWHERE,
         tree_listing: MethodTreeListing | None = None,
     ) -> None:
-        """Scan blueprints for cross-package pipe refs with address-based aliases and load them.
+        """Scan blueprints for cross-package pipe and concept refs with address-based aliases and load them.
 
-        Collects all cross-package pipe references from controller blueprints
-        (sequences, batches, conditions, parallels), identifies those whose
-        alias contains '/' (i.e. a full package address), and loads each
-        unique address-based dependency. A dependency is looked up first among
+        Collects the pipe references of the controller blueprints (sequences,
+        batches, conditions, parallels) and every concept reference (what a
+        concept refines, the concepts its structure fields hold, a pipe's inputs
+        and output), identifies those whose alias contains '/' (i.e. a full
+        package address), and loads each unique address-based dependency. A dependency is looked up first among
         the packages of ``methods_dirs``, the load's own, then among the
         installed methods; one missing from both is fetched by address
         (honoring an ``@<tag>`` pin) and installed when fetch-on-miss is enabled.
@@ -2113,7 +2280,8 @@ class LibraryManager(LibraryManagerAbstract):
 
         A package that cannot be resolved is the caller's to fix, since the reference is part of their bundle: every
         address is tried, then the load is refused with one ``unresolved_package_dependency`` item per address that
-        failed, located on the first pipe naming it. A failure of the host's own store (``MethodInstallError``), the
+        failed, located on the first reference naming it, a bundle's pipe references coming before its concept
+        references. A failure of the host's own store (``MethodInstallError``), the
         refusal of a package's Python structures (``MethodStructuresRefusedError``), the refusal of a fetched copy's
         Python where it may not run (``MethodFetchedPythonRefusedError``) and the refusal of a fetched copy
         its callers' locks do not record (``MethodLockMismatchError``, ``MethodLockInvalidError``) propagate as they are.
@@ -2138,20 +2306,15 @@ class LibraryManager(LibraryManagerAbstract):
         """
         library = self.get_library(library_id=library_id)
 
-        # Each address-based alias, with the first reference naming it and the bundle that makes it, in bundle order.
-        first_references: dict[str, tuple[LocatedPipeReference, PipelexBundleBlueprint]] = {}
+        # Each address-based alias, with the first reference naming it, in bundle order.
+        first_references: dict[str, _PackageReference] = {}
         # The trees of the bundles calling each alias, whose locks a copy of it this runtime fetched is checked against.
         caller_trees: dict[str, list[MethodTree]] = {}
         for blueprint in blueprints:
-            for reference in blueprint.collect_located_pipe_references():
-                if not QualifiedRef.has_cross_package_prefix(reference.pipe_ref):
-                    continue
-                alias, _remainder = QualifiedRef.split_cross_package_ref(reference.pipe_ref)
-                if not QualifiedRef.is_address_based_alias(alias):
-                    continue
-                first_references.setdefault(alias, (reference, blueprint))
+            for reference in _package_references_of(blueprint=blueprint):
+                first_references.setdefault(reference.alias, reference)
                 if blueprint.tree_bundle is not None:
-                    caller_trees.setdefault(alias, []).append(blueprint.tree_bundle.tree)
+                    caller_trees.setdefault(reference.alias, []).append(blueprint.tree_bundle.tree)
 
         if not first_references:
             return
@@ -2182,32 +2345,20 @@ class LibraryManager(LibraryManagerAbstract):
                     load_fetches=load_fetches,
                 )
                 if len(to_fetch.missing) > MAX_FETCHES_PER_LOAD:
-                    too_many_items: list[PipesAndConceptValidationErrorData] = []
-                    for full_address in [alias for alias in first_references if alias in to_fetch.missing]:
-                        reference, blueprint = first_references[full_address]
-                        too_many_items.append(
-                            PipesAndConceptValidationErrorData(
-                                error_type=PipeValidationErrorType.UNRESOLVED_PACKAGE_DEPENDENCY,
-                                domain_code=blueprint.domain,
-                                source=blueprint.source,
-                                pipe_code=reference.referring_pipe_code,
-                                missing_pipe_code=reference.pipe_ref,
-                                message=too_many_fetches_message(full_address=full_address, fetch_count=len(to_fetch.missing)),
-                                field_path=reference.field_path,
-                            )
-                        )
-                    raise LibraryLoadingError(
-                        message=" ".join(item.message for item in too_many_items),
-                        pipe_concept_validation_errors=too_many_items,
+                    raise _unresolved_packages_refusal(
+                        items=[
+                            reference.unresolved_item(message=too_many_fetches_message(full_address=full_address, fetch_count=len(to_fetch.missing)))
+                            for full_address, reference in first_references.items()
+                            if full_address in to_fetch.missing
+                        ]
                     )
                 # Under `fetching_off_the_load`, the fetches are handed out here, before any, and run off this load's thread.
                 defer_fetches(full_addresses=[*to_fetch.missing, *to_fetch.to_check], extra_search_dirs=extra_search_dirs, load_fetches=load_fetches)
                 # Checking a tag whose copy is held comes last here too, so it takes no time from the fetch of a missing package.
                 resolution_order.sort(key=lambda alias: alias in to_fetch.to_check)
 
-        unresolved: dict[str, PipesAndConceptValidationErrorData] = {}
+        unresolved: dict[str, PipesAndConceptValidationErrorData | PipelexBundleBlueprintValidationErrorData] = {}
         for full_address in resolution_order:
-            reference, blueprint = first_references[full_address]
             if full_address in library.dependency_libraries:
                 # An earlier batch of this library loaded the package, and this batch runs the tree it loaded: when that
                 # tree is a copy this runtime fetched, the locks of this batch's callers are checked against it too.
@@ -2232,22 +2383,10 @@ class LibraryManager(LibraryManagerAbstract):
                 # included, since a cause on the host (git missing, an unwritable clone directory) becomes an item too.
                 causes = " <- ".join(f"{type(cause).__name__}: {cause}" for cause in iter_cause_chain(exc))
                 log.warning("A method package could not be resolved", fields={"package_address": full_address, **error_fields(exc=exc, text=causes)})
-                unresolved[full_address] = PipesAndConceptValidationErrorData(
-                    error_type=PipeValidationErrorType.UNRESOLVED_PACKAGE_DEPENDENCY,
-                    domain_code=blueprint.domain,
-                    source=blueprint.source,
-                    pipe_code=reference.referring_pipe_code,
-                    missing_pipe_code=reference.pipe_ref,
-                    message=exc.message,
-                    field_path=reference.field_path,
-                )
+                unresolved[full_address] = first_references[full_address].unresolved_item(message=exc.message)
 
         if unresolved:
-            unresolved_items = [unresolved[full_address] for full_address in first_references if full_address in unresolved]
-            raise LibraryLoadingError(
-                message=" ".join(item.message for item in unresolved_items),
-                pipe_concept_validation_errors=unresolved_items,
-            )
+            raise _unresolved_packages_refusal(items=[unresolved[full_address] for full_address in first_references if full_address in unresolved])
 
         # Wire concept resolver after all deps are loaded
         library.concept_library.set_concept_resolver(library.resolve_concept)
@@ -2524,8 +2663,8 @@ class LibraryManager(LibraryManagerAbstract):
 
         if refusals:
             refusals.append(
-                "A structure field may name a concept declared by a bundle already loaded, or by a method package that "
-                "one of the bundle's pipes references (`address->domain.Concept`)."
+                "A structure field may name a concept declared by a bundle already loaded, or by a method package named by "
+                "its address (`address->domain.Concept`)."
             )
             raise LibraryLoadingError(" ".join(refusals)).with_error_code(CoreCode.METHOD_CONCEPT_INVALID)
 

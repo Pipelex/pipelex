@@ -503,11 +503,13 @@ class ConceptFactory:
         *,
         concept_code: str,
         domain_code: str,
+        cross_package_base_class_name: str | None,
     ) -> StructureNameAndRefine:
         """Handle REFINES declaration type.
 
         Concept refines another concept - generate a new class that inherits from the refined
-        structure class.
+        structure class. `cross_package_base_class_name` is that class's name when the refined concept
+        is another package's, as `make_from_blueprint` describes it.
         """
         if blueprint.refines is None:
             msg = "Expected refines to be set"
@@ -517,16 +519,18 @@ class ConceptFactory:
 
         qualified_class_name = make_qualified_structure_class_name(domain_code=domain_code, concept_code=concept_code)
 
-        # Cross-package refines: base class isn't available locally, so generate a standalone,
-        # field-less StructuredContent subclass (no base_class_name is passed). The refinement
-        # relationship is tracked in the concept model's refines field for runtime compatibility
-        # checks. Because no local fact describes the base's shape, the input-form descriptor
-        # reports such a concept as `unknown` rather than promoting it to prose.
+        # Cross-package refines: the base is the class the loaded package gave the refined concept, which only the
+        # caller can look up. With none, on a load that resolves no dependency (a crate's, which carries no packages,
+        # or a dependency's own concepts), the class is a StructuredContent holding none of the refined fields: a crate
+        # carrying its dependencies, L-261005-253b84, is what removes that arm. The refinement is kept as written in
+        # the concept's `refines`, for the runtime compatibility checks, and the input-form descriptor, which reads the
+        # crate, reports such a concept as `unknown` rather than promoting it to prose.
         if QualifiedRef.has_cross_package_prefix(current_refine):
             try:
                 the_generated_class = StructureGenerator().generate_from_structure_blueprint(
                     class_name=qualified_class_name,
                     structure_blueprint={},
+                    base_class_name=cross_package_base_class_name,
                     description=blueprint.description,
                 )
             except ConceptStructureGeneratorError as exc:
@@ -580,9 +584,23 @@ class ConceptFactory:
         domain_code: str,
         concept_code: str,
         blueprint_or_string_description: ConceptBlueprint | str,
+        cross_package_base_class_name: str | None = None,
     ) -> Concept:
+        """Make a concept from its blueprint, generating and registering its structure class when it needs one.
+
+        Args:
+            domain_code: The domain declaring the concept
+            concept_code: The concept's code in that domain
+            blueprint_or_string_description: What the bundle declares: a blueprint, or a description alone
+            cross_package_base_class_name: For a concept refining another package's (`address->domain.Concept`), the
+                registered structure class of the refined concept, which the generated class inherits. None when the
+                load resolves no dependency: the generated class then holds none of the refined concept's fields.
+        """
         concept = cls._make_concept_from_blueprint(
-            domain_code=domain_code, concept_code=concept_code, blueprint_or_string_description=blueprint_or_string_description
+            domain_code=domain_code,
+            concept_code=concept_code,
+            blueprint_or_string_description=blueprint_or_string_description,
+            cross_package_base_class_name=cross_package_base_class_name,
         )
         # The concept's own hints, declared unit and declared file formats ride the runtime concept; what it inherits along
         # `refines` is resolved once its library's concepts are all loaded (`resolve_meaning_facts`).
@@ -607,6 +625,7 @@ class ConceptFactory:
         domain_code: str,
         concept_code: str,
         blueprint_or_string_description: ConceptBlueprint | str,
+        cross_package_base_class_name: str | None,
     ) -> Concept:
         # Determine declaration type
         declaration_type: ConceptDeclarationType
@@ -697,6 +716,7 @@ class ConceptFactory:
                     blueprint=blueprint,
                     concept_code=concept_code,
                     domain_code=domain_code,
+                    cross_package_base_class_name=cross_package_base_class_name,
                 )
                 return Concept(
                     domain_code=domain_and_concept_code.domain_code,

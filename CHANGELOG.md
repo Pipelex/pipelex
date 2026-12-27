@@ -5,9 +5,12 @@
 ### Changed
 
 - **`typer` 0.26 is required (Breaking)**: `pipelex` now requires `typer` 0.26, where it accepted 0.16 and later. An application that holds an older `typer` upgrades it to install this version.
+- **A `refines` naming another package's concept that cannot be found is refused (Breaking)**: a concept whose `refines` is prefixed by anything but a package address, such as `scoring_dep->scoring.WeightedScore`, or names a concept the package does not declare, now refuses the bundle with `method.concept_unresolved`, located on `concept.<Code>.refines`. A short prefix used to be accepted and gave a concept with no fields. Write the package's full address, as in `github.com/acme/scoring-lib/scoring->scoring.WeightedScore`.
+- **A package named only by a concept is loaded**: a method package that a bundle names only in a concept's `refines` or in a structure field is now looked up, and fetched on a miss, like one a pipe calls. A package that cannot be resolved refuses the bundle with an `unresolved_package_dependency` item on that reference.
 
 ### Fixed
 
+- **A concept refining another package's concept inherits its fields**: its structure came out with no field at all, so the model was asked for nothing, a pipe's output contract listed no property, and a step reading an inherited field failed. A method running on Temporal workers does not have the fields yet.
 - **A `dict` field or a `JSON` output generates on OpenAI models**: a structured output holding a mapping, such as a required `type = "dict"` field, or the native `JSON` concept, no longer fails with OpenAI's HTTP 400 `invalid_json_schema` on the OpenAI and Azure OpenAI models called through the Responses API, which is most of them. OpenAI generates such a structure without its strict constraint, and the answer is validated as strictly as any other. A structure without a mapping is still generated under a strict schema.
 - **An error of a `pipelex` command prints its message, not a traceback**: on `typer` 0.26, which a fresh install picks, an error such as an unreadable backend file reached the terminal under a long Python traceback. It is again a panel with its message, on stderr, with exit code 1, and `--traceback` now prints the stack trace before it. The usage statistics of that command, when they are on, now carry the error's code.
 - **Usage statistics name the command on `typer` 0.26**: every command was counted as `other`, and `pipelex --version` and the `usage-stats` commands, which are never counted, were.

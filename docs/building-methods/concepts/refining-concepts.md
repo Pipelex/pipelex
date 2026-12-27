@@ -207,33 +207,34 @@ Both `VIPCustomer` and `InactiveCustomer` will have access to the `name` and `em
 
 ## Cross-Package Refinement
 
-You can refine concepts that live in a different package. This lets you specialize a shared concept from a dependency without modifying the dependency itself.
+You can refine a concept that another method package declares. Your concept inherits the fields of the package's concept, and you specialize it without modifying the package.
 
 ### Syntax
 
-Use the `->` cross-package reference operator in the `refines` field:
+Use the `->` cross-package reference operator in the `refines` field, after the package's address:
 
 ```toml
 [concept.RefinedConcept]
-description = "A more specialized version of a cross-package concept"
-refines = "alias->domain.BaseConceptCode"
+description = "A more specialized version of another package's concept"
+refines = "github.com/owner/repository/package->domain.BaseConceptCode"
 ```
 
 | Part | Description |
 |------|-------------|
-| `alias` | The dependency alias declared in your `METHODS.toml` `[dependencies]` section |
+| `github.com/owner/repository/package` | The package's address: the `address` of its `METHODS.toml`, followed by its `name`. An `@<tag>` after it pins a version. |
 | `->` | Cross-package reference operator |
-| `domain` | The dot-separated domain path inside the dependency package |
+| `domain` | The dot-separated domain path inside the package |
 | `BaseConceptCode` | The `PascalCase` concept code to refine |
 
 ### Full Example
 
-Suppose you depend on a scoring library that defines a `WeightedScore` concept:
+Suppose a scoring library defines a `WeightedScore` concept:
 
-**Dependency package** (`scoring-lib`):
+**The package** (`github.com/acme/scoring-lib/scoring`):
 
 ```toml title="METHODS.toml"
 [package]
+name = "scoring"
 address = "github.com/acme/scoring-lib"
 version = "2.0.0"
 description = "Scoring utilities."
@@ -248,50 +249,74 @@ domain = "scoring"
 [concept.WeightedScore]
 description = "A weighted score result"
 
+[concept.WeightedScore.structure]
+score = { type = "number", description = "The weighted score", required = true }
+rationale = { type = "text", description = "Why this score" }
+
 [pipe.compute_weighted_score]
 type = "PipeLLM"
 description = "Compute a weighted score"
 inputs = { item = "Text" }
 output = "WeightedScore"
-prompt = "Compute a weighted score for: {{ item }}"
+prompt = "Compute a weighted score for: $item"
 ```
 
-**Your consumer package**:
-
-```toml title="METHODS.toml"
-[package]
-address = "github.com/acme/analysis-app"
-version = "1.0.0"
-description = "Analysis application."
-
-[dependencies]
-scoring_lib = { address = "github.com/acme/scoring-lib", version = "^2.0.0" }
-
-[exports.analysis]
-pipes = ["compute_detailed_score"]
-```
+**Your bundle**:
 
 ```toml title="analysis.mthds"
 domain = "analysis"
+main_pipe = "analyze_item"
 
 [concept.DetailedScore]
-description = "An extended score with additional detail"
-refines = "scoring_lib->scoring.WeightedScore"
+description = "A score computed with a detailed analysis"
+refines = "github.com/acme/scoring-lib/scoring->scoring.WeightedScore"
+
+[pipe.analyze_item]
+type = "PipeSequence"
+description = "Score an item in detail, then report the score"
+inputs = { item = "Text" }
+output = "Text"
+steps = [
+    { pipe = "compute_detailed_score", result = "detailed" },
+    { pipe = "report_score", result = "report" },
+]
 
 [pipe.compute_detailed_score]
 type = "PipeLLM"
 description = "Compute a detailed score"
 inputs = { item = "Text" }
 output = "DetailedScore"
-prompt = "Compute a detailed score for: {{ item }}"
+prompt = "Compute a detailed score for: $item"
+
+[pipe.report_score]
+type = "PipeCompose"
+description = "Write the score on one line"
+inputs = { detailed = "DetailedScore" }
+output = "Text"
+template = "Score: {{ detailed.score }}"
 ```
 
-`DetailedScore` inherits the structure of `WeightedScore` from the `scoring_lib` dependency's `scoring` domain.
+`DetailedScore` inherits the `score` and `rationale` fields of `WeightedScore`: the model fills them, and later steps read them, as `detailed.score` above. A package's concept with a description alone holds a text, so a concept refining it holds a text too.
 
-!!! important
-    The base concept must be accessible from the dependency. The dependency must export the pipes in the domain that contains the concept, or the concept's domain must be reachable via an exported pipe's bundle.
+### How the Package Is Found
 
-For more on how dependencies and cross-package references work, see [Packages](../packages.md#cross-package-references).
+The `refines` is enough to load the package: none of your pipes has to call one of the package's. It is looked up like a package a pipe calls, among the packages shipped with your method and the installed ones, then fetched when neither holds it (see [Include by Address](../packages.md#include-by-address-fetch-on-miss)). Any concept of the package can be refined, whatever pipes its `METHODS.toml` exports.
+
+### When the Concept Cannot Be Found
+
+A `refines` that names nothing refuses the bundle, and the error is located on `concept.<YourConcept>.refines`:
+
+- **The part before `->` is not a package address**, as in `scoring->scoring.WeightedScore`: no package can be loaded for it, and the error is `method.concept_unresolved`. Write the package's full address.
+- **The package declares no such concept**: the error is `method.concept_unresolved` too. Check the domain and the concept code.
+- **The package itself cannot be found or fetched**: the error is `method.dependency_missing`, as for a pipe that calls it.
+
+!!! note "A package's own dependencies"
+    Pipelex loads the packages your bundles name, not those a package names in turn. When the concept you refine itself refines a concept of a third package, your concept does not get the fields of that third one.
+
+!!! warning "Runs on Temporal workers"
+    A Temporal worker receives the method without the packages it names, so there a concept refining a package's concept still has none of the inherited fields.
+
+For more on how packages and cross-package references work, see [Packages](../packages.md#cross-package-references).
 
 ## Type Compatibility
 

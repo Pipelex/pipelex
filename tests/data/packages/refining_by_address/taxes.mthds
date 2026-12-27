@@ -1,0 +1,18 @@
+domain      = "pkg_test_taxes"
+description = "A consumer whose only mention of the invoicing library is what its concepts refine"
+main_pipe   = "pkg_test_tax_invoice"
+
+[concept.PkgTestTaxedInvoice]
+description = "An invoice with its tax worked out"
+refines     = "github.com/mthds/invoicing-lib/invoicing->pkg_test_invoicing.PkgTestInvoice"
+
+[concept.PkgTestTaxRemark]
+description = "A remark about the tax of an invoice"
+refines     = "github.com/mthds/invoicing-lib/invoicing->pkg_test_invoicing.PkgTestRemark"
+
+[pipe.pkg_test_tax_invoice]
+type        = "PipeLLM"
+description = "Work out the tax of an order's invoice"
+inputs      = { order = "Text" }
+output      = "PkgTestTaxedInvoice"
+prompt      = "Write the taxed invoice for: $order"
