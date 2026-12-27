@@ -3,7 +3,6 @@ from enum import StrEnum
 from pathlib import Path
 from typing import NoReturn
 
-import click
 import typer
 from rich.console import Console
 from rich.markup import escape
@@ -43,9 +42,8 @@ class ErrorContext(StrEnum):
 
 
 # Whether --traceback was passed, recorded at parse time by PipelexCLI.make_context.
-# This is a ContextVar (mirroring set_agent_cli_error_format) rather than a read of the
-# global Click context: typer >= 0.26 / click >= 8.4 do not push a global context during
-# subcommand dispatch, so reading the flag there silently lost it on handled errors.
+# This is a ContextVar (mirroring set_agent_cli_error_format) because typer publishes no way to
+# read the running command's context from outside the command.
 _traceback_requested: ContextVar[bool] = ContextVar("pipelex_cli_traceback_requested", default=False)
 
 
@@ -58,26 +56,13 @@ def _advice_detail(*, error: PipelexError) -> str | None:
 
 
 def set_traceback_requested(*, value: bool) -> None:
-    """Record whether --traceback was passed, independent of the Click context."""
+    """Record whether --traceback was passed."""
     _traceback_requested.set(value)
 
 
 def is_traceback_requested() -> bool:
     """Check whether the --traceback global flag was passed on the CLI invocation."""
-    # Authoritative path: the flag recorded at parse time, context-independent.
-    if _traceback_requested.get():
-        return True
-    # Fallback for callers that push a Click context directly (tests / embedders).
-    try:
-        ctx = click.get_current_context(silent=True)
-    except RuntimeError:
-        return False
-    if ctx is None:
-        return False
-    obj = ctx.find_root().obj
-    if obj is None:
-        return False
-    return bool(obj.get("traceback", False))
+    return _traceback_requested.get()
 
 
 def print_traceback_if_requested(*, console: Console) -> None:

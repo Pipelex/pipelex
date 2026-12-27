@@ -8,12 +8,12 @@ bracketed lowercase word such as `[run]` or `[str]` as a style tag: one that nam
 from __future__ import annotations
 
 import inspect
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-import click
 import pytest
 import typer
 from rich.text import Text
+from typer.core import TyperGroup
 from typer.testing import CliRunner
 
 from pipelex.cli._cli import app as pipelex_app
@@ -37,10 +37,10 @@ def _rendered_help(*, app: typer.Typer, args: list[str]) -> str:
     """
     result = CliRunner().invoke(app, [*args, "--help"], env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.output
-    return " ".join(click.unstyle(result.output).replace("│", " ").split())
+    return " ".join(Text.from_ansi(result.output).plain.replace("│", " ").split())
 
 
-def _help_texts(*, command: click.Command, path: str) -> Iterator[tuple[str, str]]:
+def _help_texts(*, command: Any, path: str) -> Iterator[tuple[str, str]]:
     """Every text Typer renders through Rich markup for a command and its subcommands, with where it comes from."""
     command_texts = {
         "help": command.help,
@@ -56,7 +56,7 @@ def _help_texts(*, command: click.Command, path: str) -> Iterator[tuple[str, str
             text = getattr(param, label, None)
             if isinstance(text, str) and text:
                 yield f"{path} {param.name} ({label})", text
-    if isinstance(command, click.Group):
+    if isinstance(command, TyperGroup):
         for name, subcommand in command.commands.items():
             yield from _help_texts(command=subcommand, path=f"{path} {name}")
 

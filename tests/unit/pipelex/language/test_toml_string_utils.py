@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import pytest
+import tomli
+from tomlkit import document
 
 from pipelex.language.toml_string_utils import format_toml_string
 
@@ -37,22 +39,22 @@ class TestFormatTomlString:
 
     def test_leading_blank_line_and_trailing_newline_added(self) -> None:
         """By default, a multi-line string gets a leading blank line and a trailing newline."""
-        assert format_toml_string("line1\nline2").value == "\nline1\nline2\n"
+        assert format_toml_string("line1\nline2").as_string() == '"""\nline1\nline2\n"""'
 
     def test_no_trailing_newline_when_disabled(self) -> None:
         result = format_toml_string("line1\nline2", ensure_trailing_newline=False)
-        assert result.value == "\nline1\nline2"
+        assert result.as_string() == '"""\nline1\nline2"""'
 
     def test_no_leading_blank_line_when_disabled(self) -> None:
         result = format_toml_string("line1\nline2", ensure_leading_blank_line=False)
-        assert result.value == "line1\nline2\n"
+        assert result.as_string() == '"""line1\nline2\n"""'
 
     def test_force_multiline(self) -> None:
         """A short string should become multi-line when force_multiline=True."""
         result = format_toml_string("short", force_multiline=True)
         rendered = result.as_string()
         assert rendered.startswith('"""')
-        assert result.value == "\nshort\n"
+        assert result.as_string() == '"""\nshort\n"""'
 
     def test_prefer_literal(self) -> None:
         """When prefer_literal=True, should use literal multi-line strings."""
@@ -72,3 +74,26 @@ class TestFormatTomlString:
         result = format_toml_string(text, prefer_literal=True, force_multiline=True)
         rendered = result.as_string()
         assert rendered.startswith('"""')
+
+    @pytest.mark.parametrize("ensure_leading_blank_line", [True, False])
+    @pytest.mark.parametrize("prefer_literal", [True, False])
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Extract $x\n",
+            "\nA text starting with a newline\n",
+            "\n\nand with two\n",
+            'Quotes """ and a \\ backslash\n',
+            "\"quoted\" from the first character to the 'last'\n",
+            "'''triple''' single quotes\n",
+            "\ttab and é\n",
+            "a" * 101 + "\n",
+            "\n",
+        ],
+    )
+    def test_the_text_read_back_is_the_text_written(self, text: str, prefer_literal: bool, ensure_leading_blank_line: bool) -> None:
+        toml_doc = document()
+        toml_doc["prompt"] = format_toml_string(text, prefer_literal=prefer_literal, ensure_leading_blank_line=ensure_leading_blank_line)
+
+        assert toml_doc["prompt"] == text
+        assert tomli.loads(toml_doc.as_string())["prompt"] == text

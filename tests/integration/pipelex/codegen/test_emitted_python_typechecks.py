@@ -103,7 +103,7 @@ class TestEmittedPythonTypechecks:
         error_count, raw = _run_strict_pyright(directory=tmp_path)
         assert error_count == 0, f"emitted Python failed strict pyright:\n{raw}"
 
-    def test_emitted_python_execs_into_real_classes(self, tmp_path: Path) -> None:
+    def test_emitted_python_execs_into_real_classes(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         crate = _rich_crate()
         library = resolve_concepts_from_crate(crate)
         for emitted in [*emit_python_structures(library), *emit_python_pydantic(library)]:
@@ -114,7 +114,8 @@ class TestEmittedPythonTypechecks:
             assert spec is not None
             assert spec.loader is not None
             module = importlib.util.module_from_spec(spec)
-            sys.modules[module_name] = module
+            # Registered for this test alone: a method's own `structures` module, imported later, must not find this one.
+            monkeypatch.setitem(sys.modules, module_name, module)
             spec.loader.exec_module(module)
             # The Summary concept refines the native Text — the emitted class must carry that base.
             summary_bases = [base.__name__ for base in module.Summary.__mro__]

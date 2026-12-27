@@ -220,6 +220,7 @@ LangfuseCredentialsError | pipelex.config.variable_missing
 LibraryError | one of runtime.unexpected, request.invalid, method.concept_unresolved, pipelex.config.invalid
 LibraryLoadingError | one of method.invalid, method.cycle, method.name_conflict, method.pipe_not_exported, method.dependency_missing, method.concept_invalid, method.not_found
 LinkupError | pipelex.config.credential_missing
+LinkupExtractResponseError | provider.response_invalid
 LinkupSearchEmptyResultError | model.no_result
 LinkupSearchResponseError | provider.response_invalid
 ListWhereSingularError | input.wrong_multiplicity

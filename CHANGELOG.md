@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **`typer` 0.26 is required (Breaking)**: `pipelex` now requires `typer` 0.26, where it accepted 0.16 and later. An application that holds an older `typer` upgrades it to install this version.
+
+### Fixed
+
+- **An error of a `pipelex` command prints its message, not a traceback**: on `typer` 0.26, which a fresh install picks, an error such as an unreadable backend file reached the terminal under a long Python traceback. It is again a panel with its message, on stderr, with exit code 1, and `--traceback` now prints the stack trace before it. The usage statistics of that command, when they are on, now carry the error's code.
+- **Usage statistics name the command on `typer` 0.26**: every command was counted as `other`, and `pipelex --version` and the `usage-stats` commands, which are never counted, were.
+- **A prompt written to a `.mthds` file reads back as it was given**: with `tomlkit` 0.15.1 and later, which a fresh install picks, a prompt gained a blank line at its start each time it was written, and with an earlier `tomlkit` a prompt starting with a blank line lost it.
+- **A malformed Linkup response is reported as the provider's fault**: a search or fetch answer without a field the Linkup SDK requires fails with `provider.response_invalid`, where it came out unclassified, and its request is counted in the run's usage. A failed extraction is now counted there whenever its worker recorded usage before failing, whichever the provider.
+
 ## [v0.148.1] - 2026-12-27
 
 ### Fixed

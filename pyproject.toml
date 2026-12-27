@@ -67,10 +67,10 @@ dependencies = [
   # which tomli exposes on every supported Python but stdlib tomllib only gained in 3.14.
   "tomli>=2.3.0",
   "tomlkit>=0.13.2",
-  # Capped: pipelex subclasses typer's TyperGroup and overrides make_context, so
-  # it is coupled to typer/click internals. Tested through 0.26; the dependency
-  # canary flags new releases to validate before raising this bound.
-  "typer>=0.16.0,<0.27",
+  # One minor version: pipelex subclasses typer's TyperGroup and overrides `main` and `make_context`, so it is
+  # coupled to what typer keeps inside, which 0.26 changed by carrying its own copy of click. The dependency canary's
+  # "Beyond typer cap" job runs the CLI on the next release, before this bound is raised.
+  "typer>=0.26.0,<0.27",
   "typing-extensions>=4.13.2",
   "urllib3>=2.7.0",
 ]
@@ -300,13 +300,6 @@ strictParameterNoneValue = true
 strictSetInference = true
 typeCheckingMode = "strict"
 
-# click 8.4 made `ParamType` generic, and the typer in the lock names it without its type arguments, so every
-# `typer.Option` and `typer.Argument` is partially unknown. Only the CLI declares them, and only this rule is off there.
-[[tool.pyright.executionEnvironments]]
-root = "pipelex/cli"
-extraPaths = [".", "./tests"]
-reportUnknownMemberType = false
-
 [tool.pytest]
 minversion = "9.0"
 # All tests live under tests/ — this keeps bare `pytest` runs from scanning the whole repo (and from
@@ -534,6 +527,13 @@ runtime-evaluated-base-classes = [
 # the same allowlist and also sees an import in a module-level `try` block or class body; the per-file
 # ignore for `pipelex/cli/` below mirrors its allowlist.
 banned-module-level-imports = ["rich"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# Typer carries its own copy of click, so a class of the `click` package is never the one a command is made of: an
+# `isinstance` against it is false and an exception of it is not caught, both without an error. Pipelex does not
+# depend on click either.
+"click".msg = "Typer has its own copy of click: use Typer's public names (`typer`, `typer.core`), or `pipelex.cli.root_group` for an error."
+"typer._click".msg = "Typer keeps its copy of click private: use Typer's public names (`typer`, `typer.core`)."
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = [

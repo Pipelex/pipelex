@@ -37,7 +37,7 @@ When changing CLI command signatures, output schemas, or error types, check whet
 ## Code Layout
 
 ```
-_agent_cli.py                  # Typer app setup, version callback, PipelexAgentCLI(TyperGroup) — command registration, ordering
+_agent_cli.py                  # Typer app setup, version callback, PipelexAgentCLI(PipelexRootGroup) — command registration, ordering
 commands/
   agent_output.py              # agent_success(), agent_error() and the refusals, agent_error_problem() for a problem built elsewhere, the problem's Markdown
   agent_cli_factory.py         # make_pipelex_for_agent_cli() — init, a failure reported as its problem

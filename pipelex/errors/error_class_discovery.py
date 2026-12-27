@@ -39,8 +39,8 @@ def _force_load_all_error_modules() -> None:
        ``exceptions.py`` or ``<topic>_exceptions.py``. A name-filtered ``rglob``
        therefore captures the complete error-class set, with no allowlist.
     2. Every properly-named error module imports only base error classes
-       (``PipelexError`` / ``CogtError`` / ``CredentialsError`` /
-       ``ClickException``) and no third-party SDK. Force-loading adds no
+       (``PipelexError`` / ``CogtError`` / ``CredentialsError``)
+       and no third-party SDK. Force-loading adds no
        optional-plugin weight to pytest collection or dev CLI invocations.
 
     Production code (notably ``Pipelex.make()``) does NOT touch this: discovery

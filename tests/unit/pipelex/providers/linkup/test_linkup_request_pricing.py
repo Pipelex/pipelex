@@ -16,20 +16,15 @@ import pytest
 from linkup import LinkupFetchResponse, LinkupSourcedAnswer
 from pydantic import BaseModel
 
-from pipelex.cogt.extract.extract_input import ExtractInput
-from pipelex.cogt.extract.extract_job import ExtractJob
-from pipelex.cogt.extract.extract_job_components import ExtractJobConfig, ExtractJobParams, ExtractJobReport
 from pipelex.cogt.inference.inference_call_summary import INFERENCE_CALL_ENDS_MESSAGE
-from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.usage.pricing_unit import PricingUnit
 from pipelex.cogt.usage.token_category import TokenCategory
-from pipelex.providers.linkup.linkup_extract_worker import LinkupExtractWorker
 from pipelex.system.telemetry.otel_constants import GenAISpanAttr
 from pipelex.tools.log.log_fields import attached_field_names
 from tests.unit.pipelex.providers.linkup.linkup_test_helpers import (
     LINKUP_REQUEST_RATE,
-    linkup_job_metadata,
-    linkup_model,
+    linkup_extract_job,
+    linkup_extract_worker,
     linkup_search_job,
     linkup_search_worker,
 )
@@ -65,17 +60,10 @@ async def _search_structured(mocker: MockerFixture) -> TokensUsage | None:
 
 
 async def _fetch_page(mocker: MockerFixture) -> TokensUsage | None:
-    linkup_client = mocker.patch("pipelex.providers.linkup.linkup_extract_worker.LinkupClient").return_value
-    linkup_client.async_fetch = mocker.AsyncMock(return_value=LinkupFetchResponse(markdown="# Acme"))
-    model = linkup_model(model_type=ModelType.TEXT_EXTRACTOR, name="linkup-fetch", model_id="fetch", inputs=["web_page"], outputs=["pages"])
-    worker = LinkupExtractWorker(extra_config={}, inference_model=model, api_key="test-key")
-    extract_job = ExtractJob(
-        extract_input=ExtractInput(document_uri="https://example.com/acme"),
-        job_params=ExtractJobParams.make_default_extract_job_params(),
-        job_config=ExtractJobConfig(),
-        job_report=ExtractJobReport(),
-        job_metadata=linkup_job_metadata(),
-    )
+    # `favicon` is required from linkup-sdk 0.15, and no field of the response before it
+    page = LinkupFetchResponse.model_validate({"markdown": "# Acme", "favicon": "https://example.com/favicon.ico"})
+    worker = linkup_extract_worker(mocker, fetch=mocker.AsyncMock(return_value=page))
+    extract_job = linkup_extract_job()
     await worker.extract_pages(extract_job=extract_job)
     return extract_job.job_report.extract_tokens_usage
 

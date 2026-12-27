@@ -4,11 +4,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-import click
 import httpx
 import pytest
 import tomli
 from pytest_mock import MockerFixture
+from rich.text import Text
 from typer.testing import CliRunner
 
 from pipelex.cli.dev_cli._dev_cli import app
@@ -42,32 +42,34 @@ class TestOpenRouterCommand:
         assert "Internal Development Tools" not in result.stdout
 
     @pytest.mark.usefixtures("mocked_catalog")
-    def test_export_refuses_overwrite(self) -> None:
+    def test_export_refuses_overwrite(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         runner = CliRunner()
-        with runner.isolated_filesystem():
-            args = ["openrouter", "list-models", "--save", "--json", "-f", "text.v1"]
-            first = runner.invoke(app, args)
-            assert first.exit_code == 0, first.output
-            path = Path(json.loads(first.stdout)["saved_to"])
-            original = path.read_text(encoding="utf-8")
-            second = runner.invoke(app, args)
-            assert second.exit_code == 1
-            assert not second.stdout
-            assert json.loads(second.stderr)["ok"] is False
-            assert path.read_text(encoding="utf-8") == original
+        monkeypatch.chdir(tmp_path)
+        args = ["openrouter", "list-models", "--save", "--json", "-f", "text.v1"]
+        first = runner.invoke(app, args)
+        assert first.exit_code == 0, first.output
+        path = Path(json.loads(first.stdout)["saved_to"])
+        original = path.read_text(encoding="utf-8")
+        second = runner.invoke(app, args)
+        assert second.exit_code == 1
+        assert not second.stdout
+        assert json.loads(second.stderr)["ok"] is False
+        assert path.read_text(encoding="utf-8") == original
 
-    def test_export_reports_skipped_modalities(self, mocker: MockerFixture, catalog_models: list[dict[str, Any]]) -> None:
+    def test_export_reports_skipped_modalities(
+        self, mocker: MockerFixture, catalog_models: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         models = [OpenRouterModel.model_validate(model) for model in catalog_models]
         models.append(OpenRouterModel.model_validate({"id": "acme/audio", "architecture": {"output_modalities": ["speech"]}}))
         mocker.patch("pipelex.cli.dev_cli.commands.openrouter.openrouter_cmd.fetch_models", return_value=models)
         runner = CliRunner()
-        with runner.isolated_filesystem():
-            result = runner.invoke(app, ["openrouter", "list-models", "--save", "--json"])
-            assert result.exit_code == 0, result.output
-            payload = json.loads(result.stdout)
-            assert payload["skipped_model_ids"] == ["acme/audio"]
-            assert len(payload["models"]) == len(models)
-            assert "acme/audio" not in tomli.loads(Path(payload["saved_to"]).read_text(encoding="utf-8"))
+        monkeypatch.chdir(tmp_path)
+        result = runner.invoke(app, ["openrouter", "list-models", "--save", "--json"])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.stdout)
+        assert payload["skipped_model_ids"] == ["acme/audio"]
+        assert len(payload["models"]) == len(models)
+        assert "acme/audio" not in tomli.loads(Path(payload["saved_to"]).read_text(encoding="utf-8"))
 
     @pytest.mark.parametrize("payload", [{"wrong": []}, {"data": [{"id": 123}]}, {"data": "invalid"}])
     def test_malformed_response(self, mocker: MockerFixture, payload: dict[str, Any]) -> None:
@@ -91,4 +93,4 @@ class TestOpenRouterCommand:
         assert "openrouter" in CliRunner().invoke(app, ["--help"]).stdout
         result = CliRunner().invoke(app, ["openrouter", "list-models", "--help"], color=color)
         assert result.exit_code == 0
-        assert "--save" in click.unstyle(result.stdout)
+        assert "--save" in Text.from_ansi(result.stdout).plain
