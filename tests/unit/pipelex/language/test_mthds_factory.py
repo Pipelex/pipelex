@@ -99,16 +99,25 @@ class TestMthdsFactoryUnit:
         # Check if it's a multiline string by checking if it has newlines in the value
         assert "\n" in result.value
 
-    def test_format_tomlkit_string_leading_blank_line(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
+    @pytest.mark.parametrize(
+        ("ensure_leading_blank_line", "expected"),
+        [
+            # The text starts on the line after the opening quotes
+            (True, "'''\ncontent\n'''"),
+            (False, "'''content\n'''"),
+        ],
+    )
+    def test_format_tomlkit_string_leading_blank_line(
+        self, mocker: MockerFixture, mock_mthds_config: MthdsConfig, ensure_leading_blank_line: bool, expected: str
+    ):
         """Test leading blank line configuration."""
-        mock_mthds_config.strings.ensure_leading_blank_line = True
+        mock_mthds_config.strings.ensure_leading_blank_line = ensure_leading_blank_line
         mock_mthds_config.strings.force_multiline = True
         _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
 
         result = MthdsFactory.format_tomlkit_string("content")
         assert isinstance(result, tomlkit.items.String)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-        # The text starts on the line after the opening quotes
-        assert result.as_string() == "'''\ncontent\n'''"
+        assert result.as_string() == expected
         # Check if it's a multiline string by checking if it has newlines in the value
         assert "\n" in result.value
 
