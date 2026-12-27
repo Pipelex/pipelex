@@ -11,6 +11,7 @@ commands never send, queue or print the notice.
 
 import time
 from collections.abc import Callable, Sequence
+from enum import Enum
 from typing import Any, NamedTuple, Protocol, TypeAlias, TypeVar, cast, runtime_checkable
 
 import typer
@@ -110,11 +111,10 @@ def _format_feeds_errors(*, param: CliParameter | None) -> bool:
 
     `inputs`' `--format` chooses a template's serialization, json or toml, and its errors never follow it.
     """
-    if param is None:
+    # Every `--format` defaults to a member of the enum it takes, which names its formats without typer's private types.
+    if param is None or not isinstance(param.default, Enum):
         return False
-    # Only the type of a parameter that takes one of a closed list has choices, and typer keeps its class private.
-    choices: Sequence[object] = getattr(param.type, "choices", ())
-    return frozenset(str(choice) for choice in choices) == _ERROR_FORMATS
+    return frozenset(str(choice.value) for choice in type(param.default)) == _ERROR_FORMATS
 
 
 def _errors_are_json(*, command: CliCommand, args: Sequence[str], root_error_format: str | None) -> bool:
