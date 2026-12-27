@@ -3,8 +3,9 @@
 pydantic writes such a field as a `$ref` with the field's description beside it. A Gemini request states its schema in a
 type with no `$ref`, so the Google SDK, in the JSON mode, and instructor, in the tools mode, put the definition in its
 place and drop what stood beside it. The schema then states the description nowhere, with no error, and a prompt that
-does not state it either lets the model give the field the wrong value. An optional field, written as a choice between the `$ref` and null, lost one of two descriptions when its
-class has a docstring: its own in the JSON mode, the class's in the tools mode.
+does not state it either lets the model give the field the wrong value. An optional field, written as a choice between
+the `$ref` and null, lost one of two descriptions when its class has a docstring: its own in the JSON mode, the class's
+in the tools mode.
 
 Each described `$ref` is therefore pointed at a copy of its definition, whose description is the field's followed by the
 definition's own. The copy goes through both conversions, and nothing else in the request changes. Copying definitions,
