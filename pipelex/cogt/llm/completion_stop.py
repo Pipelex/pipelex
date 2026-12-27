@@ -27,9 +27,8 @@ read it.
 Structured generation goes through the structuring library, instructor, which reads some stops itself: it raises its
 `IncompleteOutputException` for a structured answer cut at its output limit, carrying that answer, and
 `read_incomplete_output` reads the answer's stop value and output tokens, so that the worker raises the same
-truncation a text cut at its limit raises. It does so for a Gemini answer from 1.18 only, and from 1.18 too for every
-Responses API answer whose status is `incomplete`, one a content filter stopped included, so those two workers raise
-by the stop they kept. It takes any other stop for an answer that fails the schema, and re-asks, and it
+truncation a text cut at its limit raises. It does so for a Gemini answer too, and for every Responses API answer whose
+status is `incomplete`, one a content filter stopped included, so those two workers raise by the stop they kept. It takes any other stop for an answer that fails the schema, and re-asks, and it
 hands back a stopped answer that happens to satisfy the schema. Every worker generating objects through it therefore
 keeps each structured answer's stop (see `InstructorAttempts`), re-asks only after a normal one, and raises any other as it
 does for a text (see `LLMWorkerAbstract._check_structured_stop`).
