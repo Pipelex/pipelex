@@ -1,24 +1,38 @@
-"""The schema a structured call sends to OpenAI's strict structured outputs, which accept only some string formats.
+"""The schema a structured call sends to OpenAI's strict structured outputs, which accept only part of JSON Schema.
 
-OpenAI's strict schemas accept a `format` from a fixed list (`OPENAI_STRICT_STRING_FORMATS`, from the "Supported schemas"
-section of OpenAI's structured outputs guide) and refuse the whole request on any other with an HTTP 400
-`invalid_json_schema`, such as the standard's `uri`. The Responses worker sends such a strict schema: instructor's
-`RESPONSES_TOOLS` mode writes the class's schema into `text.format` with `strict` on. So the class handed to instructor
-writes its schema without the formats OpenAI refuses, naming each in its node's description so the model still reads it,
-while every validator stays the caller's: a text field stating `uri` keeps asserting it on the value the model writes,
-and a value breaking it is re-asked or refused as any other validation failure.
+A strict schema holding a keyword OpenAI does not take is refused with the whole request, an HTTP 400
+`invalid_json_schema`. Two keywords a pipelex class can write are concerned:
 
-The other structured-output providers pipelex drives keep every format of the standard: Anthropic's structured outputs
-list `uri` among the formats they accept, Gemini's schema allows any format value, and the tool modes of the other
-providers send no strict schema.
+- a `format` outside a fixed list (`OPENAI_STRICT_STRING_FORMATS`, from the "Supported schemas" section of OpenAI's
+  structured outputs guide), such as the standard's `uri`;
+- a `pattern` holding a lookahead or a lookbehind, `regex lookaround is not supported`. Up to 2.13 pydantic writes one
+  for the text form of every `Decimal`, and the author of a method may state one.
+
+A strict schema is sent by instructor's `RESPONSES_TOOLS` mode, the Responses worker's, which writes the class's schema
+into `text.format`, and, from instructor 1.18, by its `JSON_SCHEMA` mode, which the Chat Completions worker uses for a
+model whose structure method names it. Before 1.18 that mode's schema is not strict, which OpenAI accepts and Claude,
+behind a gateway, refuses for the same patterns. The class handed to instructor there writes its schema without what
+OpenAI refuses, naming each in its node's description so the model still reads it, while every validator stays the
+caller's: a text field stating `uri` keeps asserting it on the value the model writes, a `Decimal` its digits and its
+bounds, and a value breaking one is re-asked or refused as any other validation failure.
+
+The other structured-output providers pipelex drives keep every format and every pattern in the modes their models are
+configured with: Gemini's schema allows any format value and any pattern, and the tool and JSON modes of the others send
+no strict schema. A JSON-schema response format is another matter, whichever provider answers it: Anthropic's and
+Mistral's accept `uri` and refuse a lookaround as OpenAI's does. The Chat Completions worker writes the same schema for
+every provider behind it, and no model pipelex ships asks the Mistral or the Anthropic worker for that format.
 """
 
+import re
 from typing import Any, cast
 
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
 
 # The string formats OpenAI's strict structured outputs accept, as their guide lists them.
 OPENAI_STRICT_STRING_FORMATS: frozenset[str] = frozenset({"date-time", "time", "date", "duration", "email", "hostname", "ipv4", "ipv6", "uuid"})
+
+# A lookahead or a lookbehind, found by reading over the escaped characters and the character classes, where `(?=` is text.
+_LOOKAROUND_SCANNER = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|(?P<lookaround>\(\?<?[=!])", re.DOTALL)
 
 # The keywords whose value is a map of names to subschemas, so a name there is never a keyword, a property named `format` included.
 _SUBSCHEMA_MAP_KEYWORDS = frozenset({"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"})
@@ -42,41 +56,54 @@ _SUBSCHEMA_KEYWORDS = frozenset(
 _SUBSCHEMA_LIST_KEYWORDS = frozenset({"anyOf", "allOf", "oneOf", "prefixItems"})
 
 
-def drop_unsupported_formats(*, json_schema: dict[str, Any], supported_formats: frozenset[str]) -> dict[str, Any]:
-    """Leave out, in place, every `format` the provider does not support, and name it in its node's description.
+def has_lookaround(*, pattern: str) -> bool:
+    """Whether a regular expression holds a lookahead or a lookbehind, positive or negative."""
+    return any(match.group("lookaround") for match in _LOOKAROUND_SCANNER.finditer(pattern))
+
+
+def drop_refused_keywords(*, json_schema: dict[str, Any]) -> dict[str, Any]:
+    """Leave out, in place, every `format` and `pattern` a strict OpenAI schema refuses, and name it in its node's description.
 
     Only schema nodes are read: the values of data keywords such as `default`, `examples`, `enum` and `const` are left as
-    they are, and so is a property named `format`.
+    they are, and so is a property named `format` or `pattern`.
 
     Args:
         json_schema: A JSON schema, changed in place.
-        supported_formats: The `format` values the provider accepts.
 
     Returns:
         The same schema, for chaining.
     """
-    _drop_in_node(node=json_schema, supported_formats=supported_formats)
+    _drop_in_node(node=json_schema)
     return json_schema
 
 
-def has_unsupported_format(*, json_schema: dict[str, Any], supported_formats: frozenset[str]) -> bool:
-    """Whether a schema node states a `format` the provider does not support."""
-    return _drop_in_node(node=json_schema, supported_formats=supported_formats, is_dry=True)
+def has_refused_keyword(*, json_schema: dict[str, Any]) -> bool:
+    """Whether a schema node states a `format` or a `pattern` a strict OpenAI schema refuses."""
+    return _drop_in_node(node=json_schema, is_dry=True)
 
 
-def _drop_in_node(*, node: Any, supported_formats: frozenset[str], is_dry: bool = False) -> bool:
+def _refused_keywords(*, schema_node: dict[str, Any]) -> list[str]:
+    """The keywords of one schema node whose value a strict OpenAI schema refuses."""
+    refused_keywords: list[str] = []
+    stated_format = schema_node.get("format")
+    if isinstance(stated_format, str) and stated_format not in OPENAI_STRICT_STRING_FORMATS:
+        refused_keywords.append("format")
+    stated_pattern = schema_node.get("pattern")
+    if isinstance(stated_pattern, str) and has_lookaround(pattern=stated_pattern):
+        refused_keywords.append("pattern")
+    return refused_keywords
+
+
+def _drop_in_node(*, node: Any, is_dry: bool = False) -> bool:
     if not isinstance(node, dict):
         return False
     schema_node = cast("dict[str, Any]", node)
-    is_found = False
-    stated_format = schema_node.get("format")
-    if isinstance(stated_format, str) and stated_format not in supported_formats:
-        is_found = True
-        if not is_dry:
-            del schema_node["format"]
-            description = schema_node.get("description")
-            hint = f"format: {stated_format}"
-            schema_node["description"] = f"{description} ({hint})" if isinstance(description, str) and description else hint
+    refused_keywords = _refused_keywords(schema_node=schema_node)
+    is_found = bool(refused_keywords)
+    if refused_keywords and not is_dry:
+        hint = ", ".join(f"{keyword}: {schema_node.pop(keyword)}" for keyword in refused_keywords)
+        description = schema_node.get("description")
+        schema_node["description"] = f"{description} ({hint})" if isinstance(description, str) and description else hint
     for keyword, value in schema_node.items():
         subschemas: list[Any]
         if keyword in _SUBSCHEMA_MAP_KEYWORDS and isinstance(value, dict):
@@ -88,19 +115,19 @@ def _drop_in_node(*, node: Any, supported_formats: frozenset[str], is_dry: bool 
         else:
             continue
         for subschema in subschemas:
-            is_found = _drop_in_node(node=subschema, supported_formats=supported_formats, is_dry=is_dry) or is_found
+            is_found = _drop_in_node(node=subschema, is_dry=is_dry) or is_found
     return is_found
 
 
 def openai_strict_schema_class(*, schema: type[BaseModelTypeVar]) -> type[BaseModelTypeVar]:
-    """The class to hand instructor for a strict OpenAI schema: `schema` itself, or a subclass writing no refused format.
+    """The class to hand instructor for a strict OpenAI schema: `schema` itself, or a subclass writing no refused keyword.
 
-    A class whose schema states only formats OpenAI accepts is returned as it is. Otherwise the subclass keeps the class's
+    A class whose schema states only formats and patterns OpenAI accepts is returned as it is. Otherwise the subclass keeps the class's
     name, title, docstring, fields and validators, and changes only the schema it writes, so what instructor validates
     the answer with is the caller's class, and the object it returns is an instance of it. The schema is written when
     this is called, under whatever scope the caller opened (`generation_schema`), as instructor writes it next.
     """
-    if not has_unsupported_format(json_schema=schema.model_json_schema(), supported_formats=OPENAI_STRICT_STRING_FORMATS):
+    if not has_refused_keyword(json_schema=schema.model_json_schema()):
         return schema
 
     def model_json_schema(  # kw-only: ignore (pydantic's own classmethod, called positionally by its callers)
@@ -111,7 +138,7 @@ def openai_strict_schema_class(*, schema: type[BaseModelTypeVar]) -> type[BaseMo
         # The schema the class itself writes, through its own `model_json_schema`, bound to the subclass being written.
         parent_schema_writer: Any = super(strict_class, cls)
         json_schema = cast("dict[str, Any]", parent_schema_writer.model_json_schema(*args, **kwargs))
-        return drop_unsupported_formats(json_schema=json_schema, supported_formats=OPENAI_STRICT_STRING_FORMATS)
+        return drop_refused_keywords(json_schema=json_schema)
 
     namespace: dict[str, Any] = {
         "__module__": schema.__module__,

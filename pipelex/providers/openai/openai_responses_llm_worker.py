@@ -251,7 +251,7 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
         job_params = llm_job.applied_job_params or llm_job.job_params
         openai_reasoning = self._resolve_reasoning(inference_model=self.inference_model, job_params=job_params)
         self._log_reasoning_sent(api_name="OpenAI Responses", settings={"reasoning": openai_reasoning})
-        from instructor.core import InstructorRetryException  # ruff: ignore[import-outside-top-level]
+        from instructor.core import IncompleteOutputException, InstructorRetryException  # ruff: ignore[import-outside-top-level]
 
         if not hasattr(self.instructor_for_objects, "responses"):
             msg = "Instructor client is not configured for the Responses API. Set a responses-capable structure_method for this model."
@@ -276,8 +276,9 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
         # `max_retries` refuses the AsyncRetrying below; the cast is for mypy alone
         responses_helper = cast("AsyncResponse", self.instructor_for_objects.responses)  # pyright: ignore[reportUnnecessaryCast]
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens, read_stop=self._read_answer_stop)
-        # instructor's RESPONSES_TOOLS mode sends the schema strict, and OpenAI refuses some formats there, such as `uri`:
-        # the class handed over writes its schema without them, while its validators still check the value written.
+        # instructor's RESPONSES_TOOLS mode sends the schema strict, and OpenAI refuses some keywords there, such as the
+        # `uri` format or a `Decimal`'s pattern: the class handed over writes its schema without them, while its
+        # validators still check the value written.
         sent_schema = provider_schema_class(schema=openai_strict_schema_class(schema=schema))
         try:
             result_object, completion = await responses_helper.create_with_completion(
@@ -320,6 +321,15 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
             raise self._make_structured_generation_failure(
                 api_name="OpenAI Responses", schema=schema, instructor_exc=instructor_exc
             ) from instructor_exc
+        except IncompleteOutputException as incomplete_exc:
+            # From 1.18 instructor finds an answer whose status is `incomplete` itself, one a content filter stopped included
+            self._check_structured_stop(llm_job=llm_job, attempts=attempts, max_tokens=job_params.max_tokens)
+            raise self._incomplete_output_error(
+                llm_job=llm_job,
+                last_completion=incomplete_exc.last_completion,
+                last_output_tokens=attempts.last_output_tokens,
+                max_tokens=job_params.max_tokens,
+            ) from incomplete_exc
         except _SDK_ERRORS as sdk_exc:
             metadata = extract_openai_metadata(sdk_exc)
             classification = classify_inference_error(metadata, family=InferenceErrorFamily.LLM)

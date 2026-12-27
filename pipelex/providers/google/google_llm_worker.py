@@ -341,7 +341,7 @@ class GoogleLLMWorker(LLMWorkerAbstract):
         contents = await GoogleFactory.prepare_user_contents(llm_job.llm_prompt)
 
         # Deferred import: avoid pulling heavy SDK at module-load time
-        from instructor.core import InstructorRetryException  # ruff: ignore[import-outside-top-level]
+        from instructor.core import IncompleteOutputException, InstructorRetryException  # ruff: ignore[import-outside-top-level]
 
         attempts = InstructorAttempts(
             read_nb_tokens=self._read_answer_nb_tokens,
@@ -392,6 +392,15 @@ class GoogleLLMWorker(LLMWorkerAbstract):
                     model_handle=self.inference_model.name,
                 ) from instructor_exc
             raise self._make_structured_generation_failure(api_name="Google", schema=schema, instructor_exc=instructor_exc) from instructor_exc
+        except IncompleteOutputException as incomplete_exc:
+            # From 1.18 instructor finds an answer finished on `MAX_TOKENS` itself
+            self._check_structured_stop(llm_job=llm_job, attempts=attempts, max_tokens=job_params.max_tokens)
+            raise self._incomplete_output_error(
+                llm_job=llm_job,
+                last_completion=incomplete_exc.last_completion,
+                last_output_tokens=attempts.last_output_tokens,
+                max_tokens=job_params.max_tokens,
+            ) from incomplete_exc
         except _SDK_ERRORS as sdk_exc:
             metadata = extract_google_metadata(sdk_exc)
             classification = classify_inference_error(metadata, family=InferenceErrorFamily.LLM)
