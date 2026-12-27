@@ -26,10 +26,12 @@ from tests.helpers import (
     openai_completions_request,
     openai_responses_request,
 )
+from tests.helpers.completion_stop import make_text_llm_job
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from pydantic import BaseModel
     from pytest_mock import MockerFixture
 
     from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
@@ -127,3 +129,21 @@ def make_google_worker(mocker: MockerFixture, structure_method: StructureMethod,
     sdk_client = genai.Client(api_key="test-key", http_options=genai_types.HttpOptions(httpx_async_client=http_clients.httpx_client))
     worker.instructor_for_objects = from_genai(client=sdk_client, mode=structure_method.as_instructor_mode(), use_async=True)
     return worker
+
+
+async def generate_with_google_over_http(
+    mocker: MockerFixture, *, structure_method: StructureMethod, schema: type[BaseModel], answers: list[dict[str, Any]]
+) -> tuple[BaseModel, list[dict[str, Any]]]:
+    """The object the Google worker generates from the answers, given one per request, and the bodies of the requests sent."""
+    remaining = iter(answers)
+    transport = StubTransport(
+        make_answer=lambda _body: google_structured_request.make_response(
+            structure_method=structure_method, schema_name=schema.__name__, payload=next(remaining)
+        ).model_dump(mode="json", by_alias=True, exclude_none=True)
+    )
+    llm_job = make_text_llm_job()
+    llm_job.job_config.schema_reask_max_attempts = len(answers)
+    async with transport.make_httpx_client() as httpx_client, transport.make_httpx2_client() as httpx2_client:
+        worker = make_google_worker(mocker, structure_method, HttpClients(httpx_client=httpx_client, httpx2_client=httpx2_client))
+        generated = await worker._gen_object(llm_job=llm_job, schema=schema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+    return generated, transport.bodies

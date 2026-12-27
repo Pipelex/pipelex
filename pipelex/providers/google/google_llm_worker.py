@@ -411,7 +411,7 @@ class GoogleLLMWorker(LLMWorkerAbstract):
                 ) from instructor_exc
             raise self._make_structured_generation_failure(api_name="Google", schema=schema, instructor_exc=instructor_exc) from instructor_exc
         except IncompleteOutputException as incomplete_exc:
-            # From 1.18 instructor finds an answer finished on `MAX_TOKENS` itself
+            # instructor finds an answer finished on `MAX_TOKENS` itself
             self._check_structured_stop(llm_job=llm_job, attempts=attempts, max_tokens=job_params.max_tokens)
             raise self._incomplete_output_error(
                 llm_job=llm_job,

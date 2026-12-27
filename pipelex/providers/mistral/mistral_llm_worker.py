@@ -310,6 +310,8 @@ class MistralLLMWorker(LLMWorkerAbstract):
         max_tokens = job_params.max_tokens or self.default_max_tokens
 
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens, read_stop=self._read_answer_stop)
+        # instructor types the object it returns as Any
+        result_object: BaseModelTypeVar
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 response_model=provider_schema_class(schema=schema),
