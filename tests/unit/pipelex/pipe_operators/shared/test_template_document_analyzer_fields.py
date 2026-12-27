@@ -91,7 +91,10 @@ class TestTemplateDocumentAnalyzerFields:
             ),
             pytest.param("{% with form = claim.form %}{{ form }}{% endwith %}", "claim.form", DocumentReferenceKind.DIRECT, id="through_a_with"),
             pytest.param(
-                "{% macro show(file) %}{{ file }}{% endmacro %}{{ show(claim.form) }}", "claim.form", DocumentReferenceKind.DIRECT, id="through_a_macro"
+                "{% macro show(file) %}{{ file }}{% endmacro %}{{ show(claim.form) }}",
+                "claim.form",
+                DocumentReferenceKind.DIRECT,
+                id="through_a_macro",
             ),
             pytest.param("$claim.inspection.visit.report", "claim.inspection.visit.report", DocumentReferenceKind.DIRECT, id="three_levels_down"),
             pytest.param(
