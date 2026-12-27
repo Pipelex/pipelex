@@ -24,13 +24,15 @@ Do not cap a dependency only because it might break one day. The canary says whe
 
 | Dependency | Range | Why it is capped | What lifting it takes |
 |---|---|---|---|
-| `anthropic` | under 1.0 | From 2.0 `messages.create` and `messages.stream` take no `temperature`, which the Claude worker always passes, so every call fails. 1.0 already breaks the worker's tests. | Moving the worker to the 2026-10-21 Messages API (L-261115-1755cf) |
-| `openai` | under 3.0 | Version 3 has not been assessed against the OpenAI workers. | Live text, structured, image and Responses calls on version 3 (L-261227-169003) |
-| `posthog` | under 8.0 | The test proving that customers' source lines are stripped from an error report can no longer observe what version 8 sends. | That proof, on version 8 (L-261227-7c25ea) |
-| `pydantic` | under 2.14 | The JSON schema of a `Decimal` became that of "a number or a text", so a class rebuilt from its schema loses the field's type and limits. | Carrying the type in the schema some other way (L-261227-1b3bb5) |
+| `anthropic` | under 1.0 | From 2.0 `messages.create` and `messages.stream` take no `temperature`, which the Claude worker always passes, so every call fails. 1.0 already breaks the worker's tests. | Moving the worker to the 2026-10-21 Messages API |
+| `openai` | under 3.0 | Version 3 has not been assessed against the OpenAI workers. | Live text, structured, image and Responses calls on version 3 |
+| `posthog` | under 8.0 | The test proving that customers' source lines are stripped from an error report can no longer observe what version 8 sends. | That proof, on version 8 |
+| `pydantic` | under 2.14 | The JSON schema of a `Decimal` became that of "a number or a text", so a class rebuilt from its schema loses the field's type and limits. | Carrying the type in the schema some other way |
 | `typer` | one minor version | Pipelex subclasses `TyperGroup` and overrides `main` and `make_context`, so it depends on what typer keeps inside, which a minor release may change. | The canary's `Beyond typer cap` job green on the next minor version |
 | `huggingface_hub` | under 2.6 | 2.6 drops inference providers that a Hugging Face model may name. | Dropping those providers, or reaching them another way |
 | `instructor` | under 2.0 | A planned major version we have not assessed. | Assessing it once it is published |
+
+The comment above a capped line in `pyproject.toml` says the same, and names the work item that lifts the cap when there is one.
 
 The `pydantic` cap is the one to lift first, since so many packages share that dependency.
 
