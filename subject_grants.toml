@@ -3652,10 +3652,6 @@ rationale = "Query keyed by the domain code it lists; single operand."
 param = "concept_refs"
 rationale = "Verb-object: the refs naming the removed concepts; single operand."
 
-["pipelex/libraries/concept_reference_validation.py::_split_concept_ref_context"]
-param = "context"
-rationale = "Transforms the context string; single operand."
-
 ["pipelex/libraries/concept_reference_validation.py::validate_concept_references_in_blueprints"]
 param = "blueprints"
 rationale = "Verb-object: validates refs within the blueprints; single operand."

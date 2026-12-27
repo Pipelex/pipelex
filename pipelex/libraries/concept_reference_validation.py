@@ -7,7 +7,7 @@ from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipelexBundleBlueprin
 from pipelex.validation_error_types import PipeValidationErrorType
 
 
-def _split_concept_ref_context(context: str) -> tuple[str | None, str | None, str]:
+def split_concept_ref_context(*, context: str) -> tuple[str | None, str | None, str]:
     """Split a concept-reference context path into ``(owning_pipe_code, owning_concept_code, field_name)``.
 
     The context paths produced by ``PipelexBundleBlueprint.collect_concept_references``
@@ -112,7 +112,7 @@ def validate_concept_references_in_blueprints(
             concept_ref = ConceptFactory.make_concept_ref_with_domain(domain_code=domain_code, concept_code=ref.local_code)
             if concept_ref not in resolvable_concept_refs:
                 undeclared.append(f"'{concept_ref_or_code}' in {context} is not declared in domain '{domain_code}' (source: '{source or 'unknown'}')")
-                owning_pipe_code, owning_concept_code, field_name = _split_concept_ref_context(context)
+                owning_pipe_code, owning_concept_code, field_name = split_concept_ref_context(context=context)
                 item_message = f"Concept '{concept_ref_or_code}' in {context} is not declared in domain '{domain_code}' and is not native."
                 if domain_code not in declared_concepts_by_domain:
                     declared_concepts_by_domain[domain_code] = _declared_concept_codes(
