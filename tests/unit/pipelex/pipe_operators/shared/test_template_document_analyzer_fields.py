@@ -7,6 +7,7 @@ import pytest
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.structured_content import StructuredContent
+from pipelex.core.stuffs.text_content import TextContent
 from pipelex.interpreter_hub import get_library_manager
 from pipelex.kernel.prompt_references import DocumentReferenceKind
 from pipelex.mthds_parsing.parser import MthdsParser
@@ -58,8 +59,17 @@ sources = { type = "list", item_type = "concept", item_concept_ref = "native.Doc
 """
 
 
+class DocumentAnalyzerInsert(StructuredContent):
+    page: DocumentContent
+
+
 class DocumentAnalyzerBinder(StructuredContent):
     sheets: ListContent[DocumentContent]
+    cover: DocumentContent | TextContent
+    note: TextContent | DocumentContent | None
+    notes: TextContent | list[DocumentContent]
+    loose: list[TextContent | DocumentContent]
+    insert: TextContent | DocumentAnalyzerInsert
 
 
 _CLASS_BACKED_CONCEPT = """
@@ -135,6 +145,7 @@ class TestTemplateDocumentAnalyzerFields:
             pytest.param("$claim.url", "Document", id="field_of_a_document_input"),
             pytest.param("{% if claim.form %}yes{% endif %}", "Claim", id="presence_check"),
             pytest.param("{% if claim.form == none %}no form{% endif %}", "Claim", id="comparison"),
+            pytest.param("{{ claim.form and 'A form was filed.' }}", "Claim", id="presence_check_in_an_and"),
             pytest.param("{{ claim.annexes|length }}", "Claim", id="count"),
             pytest.param("{{ claim.annexes|map(attribute='title')|join(', ') }}", "Claim", id="titles_of_a_list"),
             pytest.param("{{ claim.annexes[0] }}", "Claim", id="one_item_of_a_list"),
@@ -165,13 +176,26 @@ class TestTemplateDocumentAnalyzerFields:
             ("report.sources", DocumentReferenceKind.DIRECT_LIST)
         ]
 
-    def test_a_list_content_field_is_a_list(self, load_empty_library: Callable[[], str]) -> None:
-        """A structure class written in Python may hold its documents in a `ListContent`."""
+    @pytest.mark.parametrize(
+        ("field_path", "expected_kind"),
+        [
+            pytest.param("sheets", DocumentReferenceKind.DIRECT_LIST, id="list_content"),
+            pytest.param("cover", DocumentReferenceKind.DIRECT, id="document_first_in_a_union"),
+            pytest.param("note", DocumentReferenceKind.DIRECT, id="document_second_in_a_union"),
+            pytest.param("notes", DocumentReferenceKind.DIRECT_LIST, id="list_in_a_union"),
+            pytest.param("loose", DocumentReferenceKind.DIRECT_LIST, id="union_in_a_list"),
+            pytest.param("insert.page", DocumentReferenceKind.DIRECT, id="past_a_union"),
+        ],
+    )
+    def test_a_field_a_python_class_types_is_followed(
+        self, load_empty_library: Callable[[], str], field_path: str, expected_kind: DocumentReferenceKind
+    ) -> None:
+        """A structure class written in Python may type a field in ways a method's own structure cannot, a union in any order included."""
         library_id = load_empty_library()
         get_class_registry().register_class(DocumentAnalyzerBinder)
 
         references = self._references(
-            lambda: library_id, template_source="$binder.sheets", input_specs={"binder": "Binder"}, bundle=_BUNDLE + _CLASS_BACKED_CONCEPT
+            lambda: library_id, template_source=f"$binder.{field_path}", input_specs={"binder": "Binder"}, bundle=_BUNDLE + _CLASS_BACKED_CONCEPT
         )
 
-        assert references == [("binder.sheets", DocumentReferenceKind.DIRECT_LIST)]
+        assert references == [(f"binder.{field_path}", expected_kind)]

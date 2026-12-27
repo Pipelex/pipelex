@@ -175,19 +175,17 @@ class TestPromptAssembly:
         assert [document.uri for document in assembled.documents if isinstance(document, PromptDocumentUri)] == [_CLAIM]
 
     @pytest.mark.parametrize(
-        ("binder", "kind", "expected_text"),
+        ("binder", "kind"),
         [
-            pytest.param(_Binder(sheet=TextContent(text="Lost")), DocumentReferenceKind.DIRECT, "Lost", id="a_text"),
-            pytest.param(_Binder(sheet="Lost"), DocumentReferenceKind.DIRECT, "Lost", id="a_string"),
-            pytest.param(_Binder(sheet=TextContent(text="Lost")), DocumentReferenceKind.DIRECT_LIST, "Lost", id="a_text_for_a_list"),
+            pytest.param(_Binder(sheet=TextContent(text="Lost")), DocumentReferenceKind.DIRECT, id="a_text"),
+            pytest.param(_Binder(sheet="Lost"), DocumentReferenceKind.DIRECT, id="a_string"),
+            pytest.param(_Binder(sheet=TextContent(text="Lost")), DocumentReferenceKind.DIRECT_LIST, id="a_text_for_a_list"),
             pytest.param(
-                _Binder(sheet=ListContent[TextContent](items=[TextContent(text="Lost")])), DocumentReferenceKind.DIRECT_LIST, "Lost", id="other_items"
+                _Binder(sheet=ListContent[TextContent](items=[TextContent(text="Lost")])), DocumentReferenceKind.DIRECT_LIST, id="other_items"
             ),
         ],
     )
-    async def test_a_field_holding_another_value_is_printed_and_takes_no_number(
-        self, binder: _Binder, kind: DocumentReferenceKind, expected_text: str
-    ) -> None:
+    async def test_a_field_holding_another_value_is_printed_and_takes_no_number(self, binder: _Binder, kind: DocumentReferenceKind) -> None:
         """A field typed by a union may hold its other member, which the prompt prints as text."""
         content = UserPromptContent(
             template=_template("Sheet: $binder.sheet Claim: $claim"),
@@ -201,9 +199,23 @@ class TestPromptAssembly:
             prompt_content=content, context_provider=_memory({"binder": binder, "claim": DocumentContent(url=_CLAIM)}), templating_style=_STYLE
         )
 
-        assert expected_text in assembled.text
+        assert "Lost" in assembled.text
         assert assembled.text.endswith("Claim: [Document 1]")
         assert [document.uri for document in assembled.documents if isinstance(document, PromptDocumentUri)] == [_CLAIM]
+
+    async def test_a_field_missing_past_the_other_member_of_a_union_takes_no_number(self) -> None:
+        """The template's own guard decides what is printed, as for a field that holds nothing."""
+        content = UserPromptContent(
+            template=_template("Done.{% if binder.sheet.report is defined %} $binder.sheet.report{% endif %}"),
+            document_references=[DocumentReference(variable_path="binder.sheet.report", kind=DocumentReferenceKind.DIRECT)],
+        )
+
+        assembled = await assemble_user_prompt(
+            prompt_content=content, context_provider=_memory({"binder": _Binder(sheet=TextContent(text="Lost"))}), templating_style=_STYLE
+        )
+
+        assert assembled.text == "Done."
+        assert assembled.documents == []
 
     async def test_a_field_the_structure_does_not_have_is_refused(self) -> None:
         content = UserPromptContent(

@@ -22,13 +22,13 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
 from pipelex.core.stuffs.document_content import DocumentContent
-from pipelex.core.stuffs.image_field_search import list_content_item_types, types_reached
+from pipelex.core.stuffs.image_field_search import field_member_types, list_content_item_types, types_reached
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.search_result_content import SearchResultContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_required_concept
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind
-from pipelex.pipe_operators.shared.template_audio_analyzer import find_file_variable_paths
+from pipelex.pipe_operators.shared.template_printed_paths import find_printed_dotted_paths
 from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_variable_references
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
@@ -76,8 +76,8 @@ class TemplateDocumentAnalyzer:
         )
 
         document_references: list[DocumentReference] = []
-        # The paths the template prints a document through, found once a dotted reference needs them.
-        printed_document_paths: list[str] | None = None
+        # The dotted paths the template prints, found once a dotted reference needs them.
+        printed_paths: set[str] | None = None
 
         for var_ref in variable_refs:
             # Get the root variable name (for dotted paths like "submission.pdf")
@@ -96,17 +96,11 @@ class TemplateDocumentAnalyzer:
                 if has_multiplicity:
                     # A template reads no field of a list, only of its items
                     continue
-                if printed_document_paths is None:
-                    printed_document_paths = find_file_variable_paths(
-                        template_source=template_source,
-                        input_specs=input_specs,
-                        domain_code=domain_code,
-                        template_category=template_category,
-                        native_concept_code=NativeConceptCode.DOCUMENT,
-                        content_class=DocumentContent,
-                        is_printed_only=True,
+                if printed_paths is None:
+                    printed_paths = find_printed_dotted_paths(
+                        template_source=template_source, input_names=set(input_specs), template_category=template_category
                     )
-                if var_ref.path not in printed_document_paths:
+                if var_ref.path not in printed_paths:
                     continue
 
             # Resolve the concept for this variable
@@ -206,6 +200,9 @@ class TemplateDocumentAnalyzer:
             return None
 
         # For dotted paths (e.g., "claim.form"), follow the path through the structure to the types its field may hold.
+        if not root_concept.declares_a_structure_class:
+            # A concept with no structure class, such as Anything, has no fields to follow
+            return None
         root_class = get_concept_library().get_structure_class(concept=root_concept)
         field_names = var_path[len(root_var) + 1 :].split(".")
         if _is_sources_of_a_search(root_class=root_class, field_names=field_names):
@@ -239,4 +236,4 @@ def _is_document_list_type(*, field_type: Any) -> bool:
         item_types = list_content_item_types(list_content_type=cast("type[Any]", field_type))
     else:
         return False
-    return any(_is_document_type(field_type=item_type) for item_type in item_types)
+    return any(_is_document_type(field_type=member_type) for item_type in item_types for member_type in field_member_types(field_type=item_type))

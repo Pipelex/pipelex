@@ -429,13 +429,16 @@ def _is_field_without_document(*, document_reference: DocumentReference, context
     """Whether a dotted reference reads a field that holds no document of its kind in this run, which the template then prints as any other value.
 
     A structure's fields may be optional, so the field, or a structure on the way to it, may hold nothing; and a field
-    typed by a union (`DocumentContent | TextContent`) may hold the member that is no document.
+    typed by a union (`DocumentContent | TextContent`) may hold the member that is no document, or, on the way to it,
+    the member that has no such field.
     """
     segments = document_reference.variable_path.split(".")
     if len(segments) == 1:
         return False
     field_value: Any = None
     for depth in range(2, len(segments) + 1):
+        if depth > 2 and not hasattr(field_value, segments[depth - 1]):
+            return True
         field_value = context_provider.get_typed_object_or_attribute(name=".".join(segments[:depth]), accept_list=True)
         if field_value is None:
             return True
