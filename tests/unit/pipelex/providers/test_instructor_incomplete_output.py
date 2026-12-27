@@ -8,7 +8,7 @@
 # This module drives each worker whose structuring mode can raise it, the Anthropic, OpenAI completions and Mistral
 # workers, over a real SDK client whose transport is an `httpx.MockTransport` answering with the provider's own cut
 # answer, and through instructor's real loop with the schema-only retrying the workers pass. Gemini's and the Responses
-# API's structuring modes raise it from instructor 1.18 only: whichever version runs, their workers read the cut from the
+# API's structuring modes raise it too, but their workers first read the cut from the
 # answer's own stop, as every worker reads a refusal and a filled context window, which `test_structured_stop.py` drives.
 
 from __future__ import annotations

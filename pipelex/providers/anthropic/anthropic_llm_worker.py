@@ -560,6 +560,8 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
         from instructor.core import IncompleteOutputException, InstructorRetryException  # ruff: ignore[import-outside-top-level]
 
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens, read_stop=self._read_answer_stop)
+        # instructor types the object it returns as Any
+        result_object: BaseModelTypeVar
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 messages=messages,
