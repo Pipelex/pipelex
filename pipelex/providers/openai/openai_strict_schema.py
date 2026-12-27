@@ -1,23 +1,26 @@
 """The schema a structured call sends to OpenAI's strict structured outputs, which accept only part of JSON Schema.
 
-A strict schema holding a keyword OpenAI does not take is refused with the whole request, an HTTP 400
-`invalid_json_schema`. Two keywords a pipelex class can write are concerned:
+A schema sent as strict and holding a keyword OpenAI does not take is refused with the whole request, an HTTP 400
+`invalid_json_schema`. A function tool sent to the Responses API with no `strict` of its own is not refused: OpenAI makes
+it strict when it takes the whole schema, and otherwise generates the answer without that constraint, saying so only in
+the response. Two keywords a pipelex class can write are concerned:
 
 - a `format` outside a fixed list (`OPENAI_STRICT_STRING_FORMATS`, from the "Supported schemas" section of OpenAI's
   structured outputs guide), such as the standard's `uri`;
 - a `pattern` holding a lookahead or a lookbehind, `regex lookaround is not supported`. Up to 2.13 pydantic writes one
   for the text form of every `Decimal`, and the author of a method may state one.
 
-A strict schema is sent by instructor's `RESPONSES_TOOLS` mode, the Responses worker's, which writes the class's schema
-into `text.format`. The class handed to instructor there writes its schema without what OpenAI refuses, naming each in
-its node's description so the model still reads it, while every validator stays the caller's: a text field stating `uri`
-keeps asserting it on the value the model writes, a `Decimal` its digits and its bounds, and a value breaking one is
-re-asked or refused as any other validation failure.
+The Responses worker sends such a tool, through instructor's `RESPONSES_TOOLS` mode. The class handed to instructor there
+writes its schema without what OpenAI refuses, so that the tool stays strict, naming each in its node's description so the
+model still reads it, while every validator stays the caller's: a text field stating `uri` keeps asserting it on the value
+the model writes, a `Decimal` its digits and its bounds, and a value breaking one is re-asked or refused as any other
+validation failure. That mode also writes the schema into `text.format`, which the worker sends as not strict, since a
+strict one takes no mapping field, such as a `dict[str, str]` (`make_responses_instructor`).
 
 The Chat Completions worker sends the schema as the response format for a model whose structure method names
-instructor's `JSON_SCHEMA` mode. It asks for one that is not strict, since a strict one takes no mapping field, such as
-a `dict[str, str]`. OpenAI then takes a lookaround, but Claude, behind a gateway, refuses it all the same, so the class
-sent in that mode leaves out the same keywords.
+instructor's `JSON_SCHEMA` mode. It asks for one that is not strict, for the same reason. OpenAI then takes a
+lookaround, but Claude, behind a gateway, refuses it all the same, so the class sent in that mode leaves out the same
+keywords.
 
 The other structured-output providers pipelex drives keep every format and every pattern in the modes their models are
 configured with: Gemini's schema allows any format value and any pattern, and the tool and JSON modes of the others send

@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 from pipelex.cogt.exceptions import InferenceErrorCategory, LLMCompletionError, LLMModelNotFoundError
 from pipelex.cogt.inference.error_classification import UserActionKind
-from pipelex.providers.openai.openai_responses_llm_worker import OpenAIResponsesLLMWorker
+from pipelex.providers.openai.openai_responses_llm_worker import OpenAIResponsesLLMWorker, make_responses_instructor
 from tests.helpers.instructor_test_utils import DummySchema, make_llm_job, wrap_in_instructor_retry
 
 
@@ -272,7 +272,7 @@ class TestOpenAIResponsesWorkerObjectErrorHandling:
         openai_client = openai.AsyncOpenAI(api_key="fake")
         sdk_exc = _make_openai_rate_limit_error("Rate limit exceeded — please retry")
         openai_client.responses.create = mocker.AsyncMock(side_effect=sdk_exc)  # type: ignore[method-assign]
-        worker.instructor_for_objects = instructor.from_openai(openai_client, mode=instructor.Mode.RESPONSES_TOOLS)
+        worker.instructor_for_objects = make_responses_instructor(sdk_client=openai_client, mode=instructor.Mode.RESPONSES_TOOLS)
 
         with pytest.raises(LLMCompletionError) as exc_info:
             await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]

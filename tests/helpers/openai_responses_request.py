@@ -1,7 +1,7 @@
 """Fakes for driving the OpenAI Responses worker's text and structured calls over a recording OpenAI SDK client.
 
-The worker's text client and its instructor client, built in ``RESPONSES_TOOLS`` mode as the worker builds it,
-share one SDK client whose ``responses.create`` records the request and answers with the response given, so a
+The worker is built through its own constructor, so its text client and its instructor client are the ones it makes.
+They share one SDK client whose ``responses.create`` records the request and answers with the response given, so a
 test asserts what is actually sent, through instructor on the structured path. The hosted plane's
 ``manifold_responses`` SDK runs this worker, so this is the request that reaches the gateway.
 """
@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from openai import AsyncOpenAI, Omit
 from openai.types.responses import Response, ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
 
+from pipelex.cogt.config_cogt import InstructorConfig
 from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.providers.openai.openai_config import OpenAIConfig, OpenAIReasoningLevel
 from pipelex.providers.openai.openai_responses_factory import OpenAIResponsesFactory
@@ -74,15 +75,13 @@ def make_worker(
     thinking_mode: ThinkingMode,
     response: Response,
     accepts_temperature: bool = True,
+    structure_method: StructureMethod = StructureMethod.INSTRUCTOR_OPENAI_RESPONSES_TOOLS,
 ) -> tuple[OpenAIResponsesLLMWorker, AsyncMock]:
     """A worker whose text client and instructor client share one SDK client, whose call records the request."""
-    from instructor import from_openai  # ruff: ignore[import-outside-top-level]
-
     sdk_client = AsyncOpenAI(api_key="test-key")
     create = mocker.AsyncMock(return_value=response)
     mocker.patch.object(sdk_client.responses, "create", new=create)
 
-    worker = object.__new__(OpenAIResponsesLLMWorker)
     model = mocker.MagicMock()
     model.desc = "test-model-desc"
     model.reasoning_levels = None
@@ -91,14 +90,12 @@ def make_worker(
     model.thinking_mode = thinking_mode
     model.accepts_temperature = accepts_temperature
     model.extra_headers = None
-    worker.inference_model = model
+    model.get_instructor_mode.return_value = structure_method.as_instructor_mode()
     factory = OpenAIResponsesFactory(is_http_url_enabled=False)
     mocker.patch.object(factory, "make_input_items", new_callable=mocker.AsyncMock, return_value=[{"role": "user", "content": "Generate."}])
-    worker.openai_responses_factory = factory
-    worker.openai_client_for_responses = sdk_client
-    worker.instructor_for_objects = from_openai(client=sdk_client, mode=StructureMethod.INSTRUCTOR_OPENAI_RESPONSES_TOOLS.as_instructor_mode())
 
     config = mocker.MagicMock()
+    config.inference.llm.instructor = InstructorConfig(is_dump_kwargs_enabled=False, is_dump_response_enabled=False, is_dump_error_enabled=False)
     config.inference.llm.openai = OpenAIConfig(
         effort_to_level_map=OPENAI_LEVEL_MAP,
         default_reasoning_levels=[
@@ -111,6 +108,7 @@ def make_worker(
         ],
     )
     mocker.patch("pipelex.providers.openai.openai_responses_llm_worker.get_config", return_value=config)
+    worker = OpenAIResponsesLLMWorker(openai_responses_factory=factory, sdk_instance=sdk_client, inference_model=model)
     return worker, create
 
 
