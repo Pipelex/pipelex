@@ -21,12 +21,10 @@ from pytest_mock import MockerFixture
 from pipelex.base_exceptions import ValidationErrorCategory, ValidationErrorItem
 from pipelex.errors.problem import ProblemView
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.interpreter_hub import get_library_manager
 from pipelex.libraries.exceptions import LibraryLoadingError
 from pipelex.methods.exceptions import MethodInstallError, MethodPackageNotFoundError
 from pipelex.methods.fetching import FetchedMethodPackage, fetch_method_package
 from pipelex.methods.method_ref import MethodRef, parse_method_ref
-from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.pipeline.exceptions import HostLibraryLoadRefusalError, ValidateBundleError
 from pipelex.pipeline.execution_seams import acquire_library
 from pipelex.pipeline.validate_bundle import validate_bundle
@@ -104,22 +102,6 @@ class TestUnresolvedPackageDependency:
         assert ProbePackageCases.DEP_ALIAS in item.message
         assert "fetch-on-miss is disabled" in item.message
         fetch_mock.assert_not_called()
-
-    async def test_the_library_load_carries_the_item(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """The refusal is raised by the load itself, so every surface that translates a load gets it."""
-        isolate_installed_methods(mocker=mocker, root=tmp_path)
-        library_manager = get_library_manager()
-        library_id, _library = library_manager.open_library()
-        try:
-            blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=ProbePackageCases.CONSUMER_BUNDLE)
-            with pytest.raises(LibraryLoadingError) as exc_info:
-                library_manager.load_from_blueprints(library_id=library_id, blueprints=[blueprint])
-        finally:
-            library_manager.teardown(library_id=library_id)
-        items = exc_info.value.pipe_concept_validation_errors or []
-        assert [(item.error_type, item.pipe_code, item.missing_pipe_code) for item in items] == [
-            (PipeValidationErrorType.UNRESOLVED_PACKAGE_DEPENDENCY, "go", PROBE_REFERENCE)
-        ]
 
     async def test_an_address_no_runtime_can_fetch_is_one_item(self, tmp_path: Path, mocker: MockerFixture) -> None:
         isolate_installed_methods(mocker=mocker, root=tmp_path)

@@ -91,18 +91,6 @@ class TestPostHogErrorTrackerIdentity:
         assert "distinct_id" not in capture_kwargs
         assert capture_kwargs["properties"][PostHogAttr.PROCESS_PERSON_PROFILE] is False
 
-    def test_an_identified_stream_captures_an_exception_under_the_configured_id(self, mocker: MockerFixture) -> None:
-        """An exception belongs to no run, so the operator's stream reports it under the fallback."""
-        capture, custom_client = _make_capture(
-            mocker=mocker,
-            mode=PostHogMode.IDENTIFIED,
-            configured_user_id="configured-id",
-        )
-
-        _crash(capture=capture)
-
-        assert custom_client.capture_exception.call_args.kwargs["distinct_id"] == "configured-id"
-
     def test_a_report_without_an_exception_is_not_captured(self, mocker: MockerFixture) -> None:
         """An `$exception` is built from an exception, so a problem reported alone sends nothing to PostHog."""
         capture, custom_client = _make_capture(

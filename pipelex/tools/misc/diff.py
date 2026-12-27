@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pipelex.tools.misc.file_utils import is_excluded_by_name
-from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode, require_rich_for_rendering
+from pipelex.tools.misc.pretty import require_rich_for_rendering
 
 if TYPE_CHECKING:
     from collections.abc import Set as AbstractSet
@@ -75,23 +75,6 @@ def has_diff_dirs(
         return any(_has_diff(sub) for sub in filtered_subdirs.values())
 
     return _has_diff(filecmp.dircmp(str(dir1), str(dir2)))
-
-
-def diff_files(path1: str | Path, path2: str | Path) -> str:
-    path1 = Path(path1)
-    path2 = Path(path2)
-
-    left_lines = path1.read_text(encoding="utf-8").splitlines(keepends=True)
-    right_lines = path2.read_text(encoding="utf-8").splitlines(keepends=True)
-
-    diff_iter = difflib.unified_diff(
-        left_lines,
-        right_lines,
-        fromfile=str(path1),
-        tofile=str(path2),
-        lineterm="",
-    )
-    return "\n".join(diff_iter)
 
 
 # TODO: improve using toml reader/writer?
@@ -363,23 +346,3 @@ def make_diff_dirs_pretty(
         return Text("No differences found", style="green")
 
     return Group(*sections)
-
-
-def diff_dirs(dir1: str | Path, dir2: str | Path) -> None:
-    """Print differences between two directories using PrettyPrinter.
-
-    This function generates a formatted display of all differences including
-    files only in left, only in right, and different files with full diff content.
-    """
-    if PrettyPrinter.mode is PrettyPrintMode.SILENT:
-        # A silent printer builds no renderable, and does not walk both trees to build one.
-        return
-    dir1 = Path(dir1)
-    dir2 = Path(dir2)
-
-    pretty_diff = make_diff_dirs_pretty(dir1=dir1, dir2=dir2)
-    PrettyPrinter.pretty_print(
-        content=pretty_diff,
-        title=f"Directory Diff: {dir1} ↔ {dir2}",
-        border_style="bold blue",
-    )

@@ -24,17 +24,10 @@ class TestPrettySilent:
         yield
         PrettyPrinter.mode = original_mode
 
-    def test_silent_mode_produces_no_stdout(self, capsys: CaptureFixture[str]) -> None:
+    @pytest.mark.parametrize("content", ["Hello world", {"key": "value"}], ids=["str", "dict"])
+    def test_silent_mode_prints_nothing(self, capsys: CaptureFixture[str], content: str | dict[str, str]) -> None:
         """pretty_print should produce zero output when mode is SILENT."""
-        pretty_print(content="Hello world", title="Greeting", width=60, console_width=80)
-
-        captured = capsys.readouterr()
-        assert captured.out == ""
-        assert captured.err == ""
-
-    def test_silent_mode_produces_no_stdout_for_dict(self, capsys: CaptureFixture[str]) -> None:
-        """Dicts should also be suppressed."""
-        pretty_print(content={"key": "value"}, title="Dict", width=60, console_width=80)
+        pretty_print(content=content, title="Greeting", width=60, console_width=80)
 
         captured = capsys.readouterr()
         assert captured.out == ""

@@ -70,11 +70,19 @@ class TestHtmlContentRenders:
         assert result == HtmlContentCases.EXPECTED_RENDERED_MARKDOWN
 
     @pytest.mark.asyncio
-    async def test_rendered_html_async(self):
+    @pytest.mark.parametrize(
+        ("css_class", "expected"),
+        [
+            (HtmlContentCases.SAMPLE_CSS_CLASS, HtmlContentCases.EXPECTED_RENDERED_HTML),
+            (HtmlContentCases.XSS_CSS_CLASS, HtmlContentCases.EXPECTED_XSS_PROTECTED_HTML),
+        ],
+        ids=["a plain class", "a hostile class"],
+    )
+    async def test_rendered_html_async(self, css_class: str, expected: str):
         """Verify async rendered_html returns the same as sync version."""
-        content = HtmlContent(inner_html=HtmlContentCases.SAMPLE_INNER_HTML, css_class=HtmlContentCases.SAMPLE_CSS_CLASS)
+        content = HtmlContent(inner_html=HtmlContentCases.SAMPLE_INNER_HTML, css_class=css_class)
         result = await content.rendered_html_async()
-        assert result == HtmlContentCases.EXPECTED_RENDERED_HTML
+        assert result == expected
 
     @pytest.mark.asyncio
     async def test_rendered_json_async(self):

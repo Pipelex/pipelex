@@ -87,3 +87,14 @@ class GoogleErrorHandlingCases:
             "review",
         ),
     ]
+
+
+class GeminiOutputTokensCases:
+    """The counts a cut Gemini answer reports, and the output tokens its error names: what it wrote and what it spent thinking."""
+
+    USAGE_CASES: ClassVar[list[tuple[dict[str, int], int | None]]] = [
+        ({"candidatesTokenCount": 10, "thoughtsTokenCount": 990}, 1000),
+        ({"thoughtsTokenCount": 1000}, 1000),
+        ({"candidatesTokenCount": 0}, 0),
+        ({}, None),
+    ]

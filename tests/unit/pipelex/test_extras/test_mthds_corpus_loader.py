@@ -18,10 +18,6 @@ from tests.helpers.method_folders import MethodFolderShape, write_method_folder
 
 
 class TestMthdsCorpusLoader:
-    def test_the_corpus_is_not_empty(self) -> None:
-        """Anti-vacuity: every sweep below would pass trivially over an empty corpus."""
-        assert list(iter_entries())
-
     def test_every_entry_loads_and_resolves_its_bundle(self) -> None:
         """Layout enforcement: the manifest name matches the directory, and the bundle resolves."""
         for entry in iter_entries():

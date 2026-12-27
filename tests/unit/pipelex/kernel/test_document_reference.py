@@ -6,49 +6,33 @@ from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenc
 class TestDocumentReference:
     """Tests for DocumentReference and DocumentReferenceKind models."""
 
-    def test_create_direct_reference(self) -> None:
-        """Test creating a DIRECT document reference."""
-        ref = DocumentReference(
-            variable_path="report",
-            kind=DocumentReferenceKind.DIRECT,
-        )
+    @pytest.mark.parametrize(
+        ("variable_path", "kind"),
+        [
+            pytest.param("report", DocumentReferenceKind.DIRECT, id="direct"),
+            pytest.param("documents", DocumentReferenceKind.DIRECT_LIST, id="direct_list"),
+        ],
+    )
+    def test_create_reference(self, variable_path: str, kind: DocumentReferenceKind) -> None:
+        """Test creating a document reference of each kind."""
+        ref = DocumentReference(variable_path=variable_path, kind=kind)
 
-        assert ref.variable_path == "report"
-        assert ref.kind == DocumentReferenceKind.DIRECT
+        assert ref.variable_path == variable_path
+        assert ref.kind == kind
 
-    def test_create_direct_list_reference(self) -> None:
-        """Test creating a DIRECT_LIST document reference."""
-        ref = DocumentReference(
-            variable_path="documents",
-            kind=DocumentReferenceKind.DIRECT_LIST,
-        )
+    @pytest.mark.parametrize(
+        ("variable_path", "kind", "expected_kind"),
+        [
+            pytest.param("contract", DocumentReferenceKind.DIRECT, "DIRECT", id="direct"),
+            pytest.param("attachments", DocumentReferenceKind.DIRECT_LIST, "DIRECT_LIST", id="direct_list"),
+        ],
+    )
+    def test_str_representation(self, variable_path: str, kind: DocumentReferenceKind, expected_kind: str) -> None:
+        """Test string representation for a reference without nested paths."""
+        result = str(DocumentReference(variable_path=variable_path, kind=kind))
 
-        assert ref.variable_path == "documents"
-        assert ref.kind == DocumentReferenceKind.DIRECT_LIST
-
-    def test_str_representation_direct(self) -> None:
-        """Test string representation for DIRECT reference."""
-        ref = DocumentReference(
-            variable_path="contract",
-            kind=DocumentReferenceKind.DIRECT,
-        )
-
-        result = str(ref)
-
-        assert "DIRECT" in result
-        assert "contract" in result
-
-    def test_str_representation_direct_list(self) -> None:
-        """Test string representation for DIRECT_LIST reference."""
-        ref = DocumentReference(
-            variable_path="attachments",
-            kind=DocumentReferenceKind.DIRECT_LIST,
-        )
-
-        result = str(ref)
-
-        assert "DIRECT_LIST" in result
-        assert "attachments" in result
+        assert expected_kind in result
+        assert variable_path in result
 
     def test_nested_path_variable(self) -> None:
         """Test creating a reference with dotted variable path (e.g., submission.pdf)."""
@@ -63,16 +47,6 @@ class TestDocumentReference:
 
 class TestDocumentReferenceKind:
     """Tests for DocumentReferenceKind enum."""
-
-    def test_direct_value(self) -> None:
-        """Test DIRECT enum value."""
-        assert DocumentReferenceKind.DIRECT == "direct"
-        assert DocumentReferenceKind.DIRECT.value == "direct"
-
-    def test_direct_list_value(self) -> None:
-        """Test DIRECT_LIST enum value."""
-        assert DocumentReferenceKind.DIRECT_LIST == "direct_list"
-        assert DocumentReferenceKind.DIRECT_LIST.value == "direct_list"
 
     def test_kind_is_strenum(self) -> None:
         """Test that the kind can be used as a string directly."""

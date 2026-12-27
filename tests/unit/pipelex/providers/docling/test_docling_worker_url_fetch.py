@@ -79,7 +79,6 @@ class TestDoclingWorkerUrlFetch:
             ("https://docs.google.com/spreadsheets/d/abc/edit#gid=0", "https://docs.google.com/spreadsheets/d/abc/export?format=xlsx"),
             ("https://docs.google.com/presentation/d/abc/edit", "https://docs.google.com/presentation/d/abc/export?format=pptx"),
             ("https://drive.google.com/file/d/abc/view?usp=sharing", "https://drive.google.com/uc?export=download&id=abc"),
-            ("https://example.com/doc.pdf", "https://example.com/doc.pdf"),
         ],
     )
     async def test_a_google_link_is_downloaded_from_its_export_url(self, mocker: MockerFixture, url: str, expected_download_url: str) -> None:

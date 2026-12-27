@@ -186,31 +186,24 @@ class TestTheSchemaVersionFloor:
         assert not plan.was_written
         assert target.read_text(encoding="utf-8") == original
 
-    def test_a_file_declaring_exactly_the_floor_is_migrated(
+    @pytest.mark.parametrize(
+        "declared",
+        [
+            # The floor is the oldest version the ledger still reaches, not the first one it refuses
+            pytest.param(2, id="exactly_the_floor"),
+            # Which is every file in the field: nothing writes the reserved key
+            pytest.param(None, id="nothing_declared"),
+        ],
+    )
+    def test_a_file_at_the_floor_or_declaring_nothing_is_migrated(
         self,
+        declared: int | None,
         tmp_path: Path,
         build_entry: EntryBuilder,
         build_ledger: LedgerBuilder,
         build_surface: SurfaceBuilder,
     ) -> None:
-        """The floor is the oldest version the ledger still reaches, not the first one it refuses."""
-        target = self._stale_file(tmp_path=tmp_path, declared=2)
-        ledger = self._ledger(build_entry=build_entry, build_ledger=build_ledger, floor=2)
-
-        plan = migrate_file(surface=build_surface(), ledger=ledger, file_path=target, dry_run=False, moment=MOMENT)
-
-        assert plan.blocked_reason is None
-        assert plan.was_written
-
-    def test_a_file_declaring_nothing_is_migrated(
-        self,
-        tmp_path: Path,
-        build_entry: EntryBuilder,
-        build_ledger: LedgerBuilder,
-        build_surface: SurfaceBuilder,
-    ) -> None:
-        """Which is every file in the field: nothing writes the reserved key."""
-        target = self._stale_file(tmp_path=tmp_path, declared=None)
+        target = self._stale_file(tmp_path=tmp_path, declared=declared)
         ledger = self._ledger(build_entry=build_entry, build_ledger=build_ledger, floor=2)
 
         plan = migrate_file(surface=build_surface(), ledger=ledger, file_path=target, dry_run=False, moment=MOMENT)

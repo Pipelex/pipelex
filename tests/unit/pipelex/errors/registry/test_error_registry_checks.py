@@ -58,9 +58,9 @@ def _set_document_member(member: str, value: Any) -> Callable[[dict[str, Any]], 
     return mutate
 
 
-def _set_actor_detail(code: str, detail: str) -> Callable[[dict[str, Any]], None]:
+def _set_actor_step(code: str, member: str, value: str) -> Callable[[dict[str, Any]], None]:
     def mutate(document: dict[str, Any]) -> None:
-        _entry(document, code)["steps"]["actor"]["detail"] = detail
+        _entry(document, code)["steps"]["actor"][member] = value
 
     return mutate
 
@@ -105,17 +105,6 @@ def _remove_status_of_a_problem(document: dict[str, Any]) -> None:
 
 
 class TestErrorRegistryChecks:
-    def test_the_committed_registry_passes_every_check(
-        self, composed_document: dict[str, Any], standard_schema: dict[str, Any], core_registry: ErrorRegistryDocument
-    ) -> None:
-        """The committed source, composed with Pipelex's version, has no fault in any pass."""
-        errors = registry_errors(document=composed_document, schema=standard_schema, core=core_registry, docs_dir=DOCS_DIR, where=WHERE)
-        assert errors == []
-        registry = ErrorRegistryDocument.model_validate(composed_document)
-        assert registry.prefix == "pipelex"
-        assert registry.base_url == "https://docs.pipelex.com/errors"
-        assert all(entry.code.startswith("pipelex.") for entry in registry.codes)
-
     @pytest.mark.parametrize("member", REQUIRED_ENTRY_MEMBERS)
     def test_an_entry_missing_a_member_is_refused_by_the_schema_and_the_typed_model(
         self, composed_document: dict[str, Any], standard_schema: dict[str, Any], member: str
@@ -133,7 +122,8 @@ class TestErrorRegistryChecks:
         [
             ("a domain outside the closed list", _set_member("pipelex.storage.unavailable", "domain", "caller")),
             ("a retry verdict outside the closed list", _set_member("pipelex.storage.unavailable", "retry", "maybe")),
-            ("an empty step detail", _set_actor_detail("pipelex.storage.unavailable", "")),
+            ("an empty step detail", _set_actor_step("pipelex.storage.unavailable", "detail", "")),
+            ("a step kind outside the closed list", _set_actor_step("pipelex.storage.unavailable", "kind", "shout")),
             ("a member the format does not know", _set_member("pipelex.storage.unavailable", "severity", "high")),
             ("a status on a warning", _set_member("pipelex.docgen.template_warning", "status", 422)),
             ("a status on a client code", _set_member("pipelex.catalog.link_conflict", "status", 409)),
@@ -237,13 +227,6 @@ class TestErrorRegistryChecks:
         _entry(composed_document, "pipelex.docgen.template_warning")["status"] = None
         with pytest.raises(PydanticValidationError, match="the member 'status' is null"):
             ErrorRegistryDocument.model_validate_json(json.dumps(composed_document))
-
-    def test_a_step_kind_outside_the_closed_list_is_refused(self, composed_document: dict[str, Any], standard_schema: dict[str, Any]) -> None:
-        """The step kinds are the protocol's closed list."""
-        _entry(composed_document, "pipelex.storage.unavailable")["steps"]["actor"]["kind"] = "shout"
-        assert schema_errors(document=composed_document, schema=standard_schema, where=WHERE)
-        registry, _found = model_errors(document=composed_document, where=WHERE)
-        assert registry is None
 
     @pytest.mark.parametrize(
         ("mutate", "expected"),

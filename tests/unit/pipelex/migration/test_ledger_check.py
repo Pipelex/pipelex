@@ -422,45 +422,32 @@ mapping    = { premium = "standard" }
         issues = check_ledger(surface=_surface(config_model=_SchemaTwoLevelMemberGone), migration_dir=tmp_path)
         assert LedgerIssueKind.ILLEGAL_REMAP in _kinds(issues)
 
-    def test_a_safe_remap_of_a_value_that_is_still_legal_is_refused(self, tmp_path: Path) -> None:
-        """The remap legality rule, and the reason replay neutrality holds.
-
-        `premium` is still a legal tier at schema 2, so a user who chose it deliberately would
-        have it rewritten on every run — and replay over a current-valid file would not be a no-op.
-        """
-        ops = """
+    @pytest.mark.parametrize(
+        ("mapping", "offending_value"),
+        [
+            # `premium` is still a legal tier at schema 2, so a user who chose it deliberately would have it rewritten on
+            # every run, and replay over a current-valid file would not be a no-op.
+            pytest.param('{ basic = "standard", premium = "standard" }', "premium", id="old spelling still legal"),
+            # The value-side twin of the misspelled rename destination: rewriting to a spelling the new schema does not
+            # accept migrates every file to something the model rejects, with the tool reporting success.
+            pytest.param('{ basic = "standrad" }', "standrad", id="new spelling rejected"),
+        ],
+    )
+    def test_an_illegal_safe_remap_is_refused(self, tmp_path: Path, mapping: str, offending_value: str) -> None:
+        """The remap legality rule, and the reason replay neutrality holds."""
+        ops = f"""
 [[migration.ops]]
 kind       = "remap_value"
 table_path = []
 key        = "tier"
-mapping    = { basic = "standard", premium = "standard" }
+mapping    = {mapping}
 """
         _write_ledger(migration_dir=tmp_path, current_schema_version=2, entries=_entry(ops=ops))
         _snapshot(migration_dir=tmp_path, config_model=_SchemaOne, schema_version=1)
         _snapshot(migration_dir=tmp_path, config_model=_SchemaTwoEnumMemberGone, schema_version=2)
         issues = check_ledger(surface=_surface(config_model=_SchemaTwoEnumMemberGone), migration_dir=tmp_path)
         assert LedgerIssueKind.ILLEGAL_REMAP in _kinds(issues)
-        assert "premium" in " ".join(issue.message for issue in issues)
-
-    def test_a_remap_to_a_spelling_the_new_schema_rejects_is_refused(self, tmp_path: Path) -> None:
-        """The value-side twin of the misspelled rename destination.
-
-        Rewriting to a spelling the new schema does not accept migrates every file to something
-        the model rejects, with the tool reporting success.
-        """
-        ops = """
-[[migration.ops]]
-kind       = "remap_value"
-table_path = []
-key        = "tier"
-mapping    = { basic = "standrad" }
-"""
-        _write_ledger(migration_dir=tmp_path, current_schema_version=2, entries=_entry(ops=ops))
-        _snapshot(migration_dir=tmp_path, config_model=_SchemaOne, schema_version=1)
-        _snapshot(migration_dir=tmp_path, config_model=_SchemaTwoEnumMemberGone, schema_version=2)
-        issues = check_ledger(surface=_surface(config_model=_SchemaTwoEnumMemberGone), migration_dir=tmp_path)
-        assert LedgerIssueKind.ILLEGAL_REMAP in _kinds(issues)
-        assert "standrad" in " ".join(issue.message for issue in issues)
+        assert offending_value in " ".join(issue.message for issue in issues)
 
     def test_a_safe_remap_of_a_free_string_is_refused(self, tmp_path: Path) -> None:
         """Staleness can never be proven from the schema when any string is legal."""

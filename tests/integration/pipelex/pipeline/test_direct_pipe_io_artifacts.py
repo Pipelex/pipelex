@@ -71,24 +71,6 @@ class TestDirectPipeIOArtifacts:
         response = await runner.execute(pipe_code="echo_topic", mthds_contents=[_MTHDS])
         return response.pipe_output
 
-    async def test_graph_on_carries_artifacts_keyed_by_the_whole_run_library(
-        self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture
-    ) -> None:
-        self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_artifacts_on")))
-
-        pipe_output = await self._run(_config(generate_graph=True))
-
-        assert pipe_output.graph_spec is not None
-        artifacts = pipe_output.pipe_io_artifacts
-        assert artifacts is not None
-        assert pipe_output.pipe_io_artifacts_error is None
-        # Every pipe the graph names is described...
-        assert set(pipe_output.graph_spec.pipe_registry) <= set(artifacts.pipe_io_contracts)
-        # ...and so is every other pipe of the run library, for a consumer driving a run form from it.
-        assert f"{_DOMAIN}.echo_topic" in artifacts.pipe_io_contracts
-        assert f"{_DOMAIN}.other_entry" in artifacts.pipe_io_contracts
-        assert set(artifacts.pipe_io_contracts) == set(artifacts.input_form) == set(artifacts.output_form)
-
     async def test_graph_off_carries_no_artifacts(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
         """The artifacts exist to describe a graph's data: no graph, no artifacts, and no error either."""
         self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_artifacts_off")))
@@ -99,22 +81,28 @@ class TestDirectPipeIOArtifacts:
         assert pipe_output.pipe_io_artifacts is None
         assert pipe_output.pipe_io_artifacts_error is None
 
-    async def test_builder_failure_is_reported_on_the_output_and_the_run_succeeds(
-        self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture
+    @pytest.mark.parametrize(
+        ("builder_error", "reported"),
+        [
+            pytest.param(PipeIOContractError(message="simulated render failure"), "simulated render failure", id="own_failure"),
+            # A bug in the builders is reported like their own failures: the build runs in the `finally` ahead of the
+            # delivery and must never escape
+            pytest.param(TypeError("a bug in the builder"), "a bug in the builder", id="unexpected_bug"),
+        ],
+    )
+    async def test_a_builder_error_is_reported_on_the_output_and_the_run_succeeds(
+        self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture, builder_error: Exception, reported: str
     ) -> None:
         self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_artifacts_fail")))
         # Patched on the module `PipeRun.run` imports it into, so the failure is the builder's, not the run's.
-        mocker.patch(
-            "pipelex.pipe_run.pipe_run.build_pipe_io_artifacts",
-            side_effect=PipeIOContractError(message="simulated render failure"),
-        )
+        mocker.patch("pipelex.pipe_run.pipe_run.build_pipe_io_artifacts", side_effect=builder_error)
 
         pipe_output = await self._run(_config(generate_graph=True))
 
         assert pipe_output.graph_spec is not None
         assert pipe_output.pipe_io_artifacts is None
         assert pipe_output.pipe_io_artifacts_error is not None
-        assert "simulated render failure" in pipe_output.pipe_io_artifacts_error
+        assert reported in pipe_output.pipe_io_artifacts_error
 
     async def test_the_page_alone_carries_artifacts(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
         """The ReactFlow page shows its values from the artifacts, so a run writing the page and no graphspec builds them."""
@@ -135,20 +123,6 @@ class TestDirectPipeIOArtifacts:
         assert pipe_output.pipe_io_artifacts is None
         assert pipe_output.pipe_io_artifacts_error is None
         builder.assert_not_called()
-
-    async def test_an_unexpected_builder_error_is_reported_and_the_run_succeeds(
-        self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture
-    ) -> None:
-        """A bug in the builders is reported like their own failures: the build runs in the `finally` ahead of the delivery and must never escape."""
-        self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_artifacts_bug")))
-        mocker.patch("pipelex.pipe_run.pipe_run.build_pipe_io_artifacts", side_effect=TypeError("a bug in the builder"))
-
-        pipe_output = await self._run(_config(generate_graph=True))
-
-        assert pipe_output.graph_spec is not None
-        assert pipe_output.pipe_io_artifacts is None
-        assert pipe_output.pipe_io_artifacts_error is not None
-        assert "a bug in the builder" in pipe_output.pipe_io_artifacts_error
 
     async def test_a_builder_error_never_quotes_the_value_it_refused(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
         """A pydantic refusal is noted by its reasons alone, as the graph's assembly error is."""

@@ -16,7 +16,7 @@ Each operator specializes in a specific kind of action, from interacting with La
 Here are the primary pipe operators available in Pipelex:
 
 -   [**`PipeLLM`**](./PipeLLM.md): The core operator for all interactions with Large Language Models (LLMs), including text generation, structured data extraction, and vision tasks.
--   [**`PipeStructure`**](./PipeStructure.md): Turns free-form text into structured, typed data via a single LLM call — ideal when the text comes from an upstream extraction, search, or generation step.
+-   [**`PipeStructure`**](./PipeStructure.md): Turns free-form text into structured, typed data via a single LLM call — ideal when the text comes from an upstream extraction, search, or generation step — or reads a spreadsheet into a list of typed records with no model.
 -   [**`PipeExtract`**](./PipeExtract.md): Performs Optical Character Recognition (OCR) on images and PDF documents to extract text and embedded images, and fetches and extracts content from web pages.
 -   [**`PipeImgGen`**](./PipeImgGen.md): Generates images from a text prompt using models like GPT Image, Flux, or other image generation models.
 -   [**`PipeSearch`**](./PipeSearch.md): Searches the web using a configurable search provider and returns structured results with an answer and source citations.
@@ -38,7 +38,7 @@ Pipelex provides the following pipe operators:
 - `PipeImgGen`: For AI-powered image generation
 - `PipeSearch`: For web search with structured results
 - `PipeJudge`: For a closed question answered with a verdict and its probabilities
-- `PipeStructure`: For turning free-form text into structured data
+- `PipeStructure`: For turning free-form text or a spreadsheet into structured data
 - `PipeTranscribe`: For turning a recording into a transcript
 - `PipeSpeechGen`: For speaking a text into a recording
 - `PipeDocGen`: For generating a document file, such as a PDF, from structured data

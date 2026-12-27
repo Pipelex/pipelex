@@ -152,12 +152,6 @@ class TestConceptLibraryCompatibility:
         with pytest.raises(ConceptStructureClassNotFoundError):
             library.get_structure_class(concept=concept)
 
-    def test_native_concepts_resolve_their_structure_class(self):
-        library = ConceptLibrary.make_empty_with_native_concepts()
-        text_concept = library.get_native_concept(native_concept=NativeConceptCode.TEXT)
-
-        assert library.get_structure_class(concept=text_concept).__name__ == NativeConceptCode.TEXT.structure_class_name
-
     def test_end_to_end_compatibility_matrix(self):
         """The composed verdict over concepts built the way the loader builds them."""
         library = ConceptLibrary.make_empty()

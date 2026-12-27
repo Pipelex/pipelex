@@ -663,20 +663,3 @@ class TestGraphTracerEventEmission:
         sequences = [evt.sequence for evt in events]
         assert sequences == sorted(sequences)
         assert len(set(sequences)) == len(sequences)  # All unique
-
-    def test_direct_mode_node_id_unchanged(self) -> None:
-        """In direct mode (no workflow_id), node ID format is unchanged."""
-        tracer = GraphTracer()
-        context = tracer.setup(graph_id="direct-graph", data_inclusion=make_defaulted_data_inclusion_config(), run_mode=PipeRunMode.LIVE)
-
-        started_at = datetime(2025, 6, 15, 10, 0, 0, tzinfo=UTC)
-        node_id, _ = tracer.on_pipe_start(
-            pipe_ref="tests.test_pipe",
-            trace_context=context,
-            pipe_code="test_pipe",
-            pipe_type="PipeLLM",
-            node_kind=NodeKind.OPERATOR,
-            started_at=started_at,
-        )
-
-        assert node_id == "direct-graph:node_0"

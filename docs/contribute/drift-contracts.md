@@ -16,6 +16,10 @@ The standing rule: **anything mechanizable becomes a derived check.** If a revie
 
 **A review target does not have to be prose.** Most are docs, because most staleness is a sentence that stopped being true — but the obligation is "look at this and judge", and what has to be judged is sometimes source. `config-docs` carries the migration ledgers and the modules holding the validators that narrow a configuration value domain: a narrowing expressed in a validator is invisible to the fingerprint projection the coverage gate reads, so no derived check can ever demand the ledger entry it owes, and the review list is the only place that obligation can land. The bar is the same as for a doc — the target must be something a person reads and judges, never something a command regenerates.
 
+## What the contracts do not cover
+
+A contract watches the pages it names, and it opens only when a trigger file changes. A page no contract names can go stale without any check failing, and so can a named page when the code that falsified it is not among the triggers. The full sweep is the `/docs-audit` skill (`.claude/skills/docs-audit/`): it reads the pages of a section, or of the whole site, against the code they describe, whatever changed recently, and reports each stale claim with its evidence before anything is fixed. It is run on demand and gates nothing. A page it finds stale for a reason that will recur is a candidate for a new contract, under the rule in [Manifest hygiene](#manifest-hygiene).
+
 ## How it works
 
 Three pieces:

@@ -8,7 +8,8 @@
 # This module drives each worker whose structuring mode can raise it, the Anthropic, OpenAI completions and Mistral
 # workers, over a real SDK client whose transport is an `httpx.MockTransport` answering with the provider's own cut
 # answer, and through instructor's real loop with the schema-only retrying the workers pass. Gemini's and the Responses
-# API's structuring modes never raise it, so their workers are not driven here.
+# API's structuring modes never raise it: their workers read the cut from the answer's own stop, as every worker reads a
+# refusal and a filled context window, which `test_structured_stop.py` drives.
 
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.cogt.exceptions import CompletionOutputKind, CompletionTruncationLimit, LLMCompletionTruncatedError, MaxTokensCeiling
 from pipelex.providers.anthropic.anthropic_llm_worker import AnthropicLLMWorker
+from pipelex.providers.mistral.mistral_factory import MistralFactory
 from pipelex.providers.mistral.mistral_llm_worker import MistralLLMWorker
 from pipelex.providers.openai.openai_completions_factory import OpenAICompletionsFactory
 from pipelex.providers.openai.openai_completions_llm_worker import OpenAICompletionsLLMWorker
@@ -107,7 +109,7 @@ _MISTRAL_CUT_ANSWER: _ScriptedResponse = (
     },
 )
 
-# An answer whose tool call fails `DummySchema`, which requires `text`: instructor re-asks it.
+# An answer whose tool call fails `DummySchema`, which requires `text`: instructor re-asks it. Mistral's has the same shape.
 _OPENAI_INVALID_ANSWER: _ScriptedResponse = (
     200,
     {
@@ -220,6 +222,7 @@ def _mistral_worker(mocker: MockerFixture, *, http_client: httpx2.AsyncClient) -
     worker.inference_model = _inference_model(mocker, name="mistral-large", model_id="mistral-large-latest")
     worker.default_max_tokens = 4096
     mistral_factory = mocker.MagicMock()
+    mistral_factory.make_nb_tokens_by_category = MistralFactory().make_nb_tokens_by_category
     mistral_factory.make_simple_messages_for_instructor = mocker.AsyncMock(return_value=[{"role": "user", "content": "Summarize the contract."}])
     worker.mistral_factory = mistral_factory
     client = Mistral(api_key="unused-in-this-test", server_url=_ORIGIN, async_client=http_client)
@@ -327,3 +330,15 @@ class TestInstructorIncompleteOutput:
         assert error.output_tokens == _OUTPUT_TOKENS
         assert isinstance(error.__cause__, IncompleteOutputException)
         _assert_names_a_structured_output(error)
+
+    async def test_a_mistral_cut_after_a_re_ask_names_its_own_output_tokens(self, mocker: MockerFixture) -> None:
+        transport = _ScriptedTransport([_OPENAI_INVALID_ANSWER, _MISTRAL_CUT_ANSWER])
+        llm_job = _structured_job(max_tokens=_MAX_TOKENS)
+        async with transport.make_mistral_http_client() as http_client:
+            worker = _mistral_worker(mocker, http_client=http_client)
+            with pytest.raises(LLMCompletionTruncatedError) as exc_info:
+                await worker._gen_object(llm_job=llm_job, schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert transport.nb_requests == 2
+        assert exc_info.value.resolve_error_code() == CoreCode.MODEL_OUTPUT_TRUNCATED
+        assert exc_info.value.output_tokens == _OUTPUT_TOKENS

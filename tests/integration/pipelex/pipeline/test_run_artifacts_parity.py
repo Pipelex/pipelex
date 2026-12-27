@@ -61,6 +61,7 @@ class TestRunArtifactsParity:
         pipe_output = response.pipe_output
         assert pipe_output.graph_spec is not None
         assert pipe_output.pipe_io_artifacts is not None, pipe_output.pipe_io_artifacts_error
+        assert pipe_output.pipe_io_artifacts_error is None
         graph_config = execution_config.graph.model_copy(
             update={
                 "graphs_inclusion": GraphsInclusionConfig(graphspec_json=True, mermaidflow_mmd=False, mermaidflow_html=False, reactflow_html=False)

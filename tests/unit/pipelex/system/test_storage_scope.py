@@ -22,7 +22,6 @@ from pipelex.system.storage_scope import (
     DRY_RUN_USER_ID,
     LOCAL_STORAGE_SCOPE,
     LOCAL_USER_ID,
-    validate_storage_scope,
 )
 from pipelex.system.telemetry.otel_constants import OTelConstants
 
@@ -41,22 +40,13 @@ class TestAcceptedScopes:
             pytest.param("org_acme/ws_1/mt_x/run_1", id="workspace-method-run"),
             pytest.param("org_acme/ws_1/runs/run_1", id="workspace-runs-run"),
             "A-Z_az-09",
+            # Real field values: one the validator refused would turn every dry run into a `ValidationError`.
             DRY_RUN_STORAGE_SCOPE,
             LOCAL_STORAGE_SCOPE,
         ],
     )
     def test_one_to_four_path_safe_segments_are_accepted(self, scope: str) -> None:
         assert _metadata(scope).run_metadata.storage_scope == scope
-
-    def test_the_two_named_constants_are_valid_scopes(self) -> None:
-        """They are used as real field values, so they must satisfy the field.
-
-        A constant that the validator rejects would turn every dry run into a
-        `ValidationError` — and dry runs are the validation path, so the failure
-        would surface as "your bundle is invalid".
-        """
-        assert validate_storage_scope(value=DRY_RUN_STORAGE_SCOPE)
-        assert validate_storage_scope(value=LOCAL_STORAGE_SCOPE)
 
 
 class TestRefusedScopes:

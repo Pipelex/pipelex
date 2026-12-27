@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from pipelex.config import get_config
 from pipelex.methods.fetching import FetchedMethodPackage, ensure_package_within_bounds
 from pipelex.methods.method_ref import MethodRef
 from pipelex.methods.package_locator import locate_package_in_clone
@@ -74,6 +75,22 @@ def reset_api_config_fixture(request: FixtureRequest):
     print("\n[magenta] Api teardown[/magenta]")
     get_api_config.cache_clear()
     pipelex_instance.teardown()
+
+
+@pytest.fixture(name="sandbox_hosted_mode")
+def sandbox_hosted_mode_fixture() -> Generator[None, None, None]:
+    """Select a non-`direct` PipeFunc execution mode, which is what makes a deployment sandbox-hosted.
+
+    Flipping the config rather than patching a helper makes the route's gate and pipelex's loader read
+    the same answer. The token is neutral: no sandbox plugin is installed, and nothing here runs a PipeFunc.
+    """
+    pipe_func_config = get_config().interpreter.pipe_func
+    previous = pipe_func_config.execution_mode
+    pipe_func_config.execution_mode = "sandbox"
+    try:
+        yield
+    finally:
+        pipe_func_config.execution_mode = previous
 
 
 def commit_stub_clone(*, clone_root: Path) -> None:

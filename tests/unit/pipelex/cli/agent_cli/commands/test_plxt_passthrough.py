@@ -15,6 +15,8 @@ from pipelex.cli.agent_cli.commands.plxt_passthrough import run_plxt
 from pipelex.system.usage_stats.usage_stats_contract import UsageStatsEnvVar
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pytest_mock import MockerFixture
 
 
@@ -88,28 +90,18 @@ class TestPlxtPassthrough:
         assert call_kwargs["check"] is False
         assert call_kwargs["env"].get(UsageStatsEnvVar.TOOL_SWITCH) == "0"
 
-    def test_fmt_cmd_delegates_to_plxt_with_fmt_subcommand(
-        self,
-        mocker: MockerFixture,
+    @pytest.mark.parametrize(
+        ("command", "module_name", "subcommand"),
+        [
+            pytest.param(fmt_cmd, "fmt_cmd", "fmt", id="fmt"),
+            pytest.param(lint_cmd, "lint_cmd", "lint", id="lint"),
+        ],
+    )
+    def test_command_delegates_to_plxt_with_its_subcommand(
+        self, mocker: MockerFixture, command: Callable[[str], None], module_name: str, subcommand: str
     ) -> None:
-        """fmt_cmd calls run_plxt with 'fmt' subcommand."""
-        mock_run_plxt = mocker.patch(
-            "pipelex.cli.agent_cli.commands.fmt_cmd.run_plxt",
-        )
+        mock_run_plxt = mocker.patch(f"pipelex.cli.agent_cli.commands.{module_name}.run_plxt")
 
-        fmt_cmd("some/file.mthds")
+        command("some/file.mthds")
 
-        mock_run_plxt.assert_called_once_with("fmt", file_path="some/file.mthds")
-
-    def test_lint_cmd_delegates_to_plxt_with_lint_subcommand(
-        self,
-        mocker: MockerFixture,
-    ) -> None:
-        """lint_cmd calls run_plxt with 'lint' subcommand."""
-        mock_run_plxt = mocker.patch(
-            "pipelex.cli.agent_cli.commands.lint_cmd.run_plxt",
-        )
-
-        lint_cmd("some/file.mthds")
-
-        mock_run_plxt.assert_called_once_with("lint", file_path="some/file.mthds")
+        mock_run_plxt.assert_called_once_with(subcommand, file_path="some/file.mthds")

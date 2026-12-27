@@ -88,39 +88,43 @@ class TestDriftCheckCmd:
         drift_check_cmd(repo_root=git_repo.root)
         assert "PASSED" in drift_console.export_text()
 
-    def test_dead_trigger_glob_fails_with_manifest_hint(self, git_repo: GitRepo, drift_console: Console) -> None:
-        manifest = """
-version = 1
-
-[contracts.demo-docs]
-description = "Demo docs must track demo source."
-triggers = ["nonexistent/**"]
-review = ["docs/demo.md"]
-"""
+    @pytest.mark.parametrize(
+        ("contract_lines", "expected", "absent"),
+        [
+            # The emptiness of the effective set is caused by the dead glob, so only the dead pattern is reported.
+            pytest.param(
+                'triggers = ["nonexistent/**"]\nreview = ["docs/demo.md"]\n',
+                ["trigger pattern 'nonexistent/**' matches no tracked file", "edit drift.toml first"],
+                ["fully excluded"],
+                id="dead-trigger",
+            ),
+            # Rot symmetry: a review target matching no tracked file is as hard an error as a dead trigger.
+            pytest.param(
+                'triggers = ["src/**/*.py"]\nreview = ["docs/missing.md"]\n',
+                ["review target 'docs/missing.md' matches no tracked file"],
+                [],
+                id="dead-review-target",
+            ),
+            # A contract whose excludes swallow every trigger match can never go stale.
+            pytest.param(
+                'triggers = ["src/**/*.py"]\nexclude = ["src/**"]\nreview = ["docs/demo.md"]\n',
+                ["fully excluded", "edit drift.toml first"],
+                [],
+                id="triggers-fully-excluded",
+            ),
+        ],
+    )
+    def test_manifest_rot_fails(self, git_repo: GitRepo, drift_console: Console, contract_lines: str, expected: list[str], absent: list[str]) -> None:
+        manifest = f'\nversion = 1\n\n[contracts.demo-docs]\ndescription = "Demo docs must track demo source."\n{contract_lines}'
         _seed_repo(git_repo, manifest=manifest)
         _ack_contract(git_repo.root, contract_id="demo-docs")
         with pytest.raises(SystemExit):
             drift_check_cmd(repo_root=git_repo.root)
         output = drift_console.export_text()
-        assert "trigger pattern 'nonexistent/**' matches no tracked file" in output
-        assert "edit drift.toml first" in output
-
-    def test_zero_match_review_target_fails(self, git_repo: GitRepo, drift_console: Console) -> None:
-        """Rot symmetry: a review target matching no tracked file is as hard an error as a dead trigger."""
-        manifest = """
-version = 1
-
-[contracts.demo-docs]
-description = "Demo docs must track demo source."
-triggers = ["src/**/*.py"]
-review = ["docs/missing.md"]
-"""
-        _seed_repo(git_repo, manifest=manifest)
-        _ack_contract(git_repo.root, contract_id="demo-docs")
-        with pytest.raises(SystemExit):
-            drift_check_cmd(repo_root=git_repo.root)
-        output = drift_console.export_text()
-        assert "review target 'docs/missing.md' matches no tracked file" in output
+        for text in expected:
+            assert text in output
+        for text in absent:
+            assert text not in output
 
     def test_ack_contract_field_mismatch_fails(self, git_repo: GitRepo, drift_console: Console) -> None:
         _seed_repo(git_repo)
@@ -140,43 +144,6 @@ review = ["docs/missing.md"]
         with pytest.raises(SystemExit):
             drift_check_cmd(repo_root=git_repo.root)
         assert "no matching contract" in drift_console.export_text()
-
-    def test_triggers_fully_shadowed_by_exclude_is_manifest_rot(self, git_repo: GitRepo, drift_console: Console) -> None:
-        """A contract whose excludes swallow every trigger match can never go stale — flag it as rot."""
-        manifest = """
-version = 1
-
-[contracts.demo-docs]
-description = "Demo docs must track demo source."
-triggers = ["src/**/*.py"]
-exclude = ["src/**"]
-review = ["docs/demo.md"]
-"""
-        _seed_repo(git_repo, manifest=manifest)
-        _ack_contract(git_repo.root, contract_id="demo-docs")
-        with pytest.raises(SystemExit):
-            drift_check_cmd(repo_root=git_repo.root)
-        output = drift_console.export_text()
-        assert "fully excluded" in output
-        assert "edit drift.toml first" in output
-
-    def test_dead_trigger_does_not_double_report_empty_effective_set(self, git_repo: GitRepo, drift_console: Console) -> None:
-        """When the emptiness is caused by dead trigger globs, only the dead-pattern issue is reported."""
-        manifest = """
-version = 1
-
-[contracts.demo-docs]
-description = "Demo docs must track demo source."
-triggers = ["nonexistent/**"]
-review = ["docs/demo.md"]
-"""
-        _seed_repo(git_repo, manifest=manifest)
-        _ack_contract(git_repo.root, contract_id="demo-docs")
-        with pytest.raises(SystemExit):
-            drift_check_cmd(repo_root=git_repo.root)
-        output = drift_console.export_text()
-        assert "matches no tracked file" in output
-        assert "fully excluded" not in output
 
     def test_schema_invalid_manifest_is_hard_error(self, git_repo: GitRepo) -> None:
         _seed_repo(git_repo, manifest="version = 1\n\n[contracts.demo-docs]\ntriggers = []\n")

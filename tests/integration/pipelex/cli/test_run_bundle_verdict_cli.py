@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import typer
-from rich.console import Console
 
 from pipelex.cli.agent_cli.commands.agent_output import CliOutputFormat, set_agent_cli_error_format
 from pipelex.cli.agent_cli.commands.run.bundle_cmd import run_bundle_cmd as agent_run_bundle_cmd
@@ -29,6 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pytest_mock import MockerFixture
+    from rich.console import Console
 
 _MISSPELLED_CONCEPT_BUNDLE = """
 domain      = "harbour_notices"
@@ -50,14 +50,6 @@ _TOML_SYNTAX_ERROR_BUNDLE = """
 domain      = "harbour_notices
 main_pipe   = "write_tide_notice"
 """
-
-
-@pytest.fixture
-def console(mocker: MockerFixture) -> Console:
-    """A recording console patched into the error handlers, so the panel can be read back."""
-    recorded_console = Console(width=200, record=True, color_system=None)
-    mocker.patch("pipelex.cli.error_handlers.get_error_console", return_value=recorded_console)
-    return recorded_console
 
 
 def _write_bundle(*, directory: Path, content: str) -> Path:

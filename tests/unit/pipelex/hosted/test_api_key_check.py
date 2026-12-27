@@ -100,6 +100,8 @@ class TestApiKeyCheck:
 
         assert check.verdict == ApiKeyVerdict.ACCEPTED
         assert check.account_email == "ada@example.com"
+        # A platform that predates the `organization` member omits it, as this profile does.
+        assert check.organization is None
         assert check.base_url == API_URL
         assert [request.url.path for request in requests.received] == ["/v1/me"]
         assert requests.received[0].headers["Authorization"] == f"Bearer {TEST_KEY}"
@@ -135,14 +137,6 @@ class TestApiKeyCheck:
         assert check.verdict == ApiKeyVerdict.ACCEPTED
         assert check.account_email == "ada@example.com"
         assert check.organization == expected
-
-    def test_a_platform_that_predates_the_organization_member_names_none(self, mocker: MockerFixture) -> None:
-        _patch_client(mocker, handler=lambda request: httpx.Response(200, json=PROFILE, request=request))
-
-        check = check_pipelex_api_key(api_key=TEST_KEY)
-
-        assert check.verdict == ApiKeyVerdict.ACCEPTED
-        assert check.organization is None
 
     @pytest.mark.parametrize("status", [401, 403])
     def test_a_401_or_a_403_refuses_the_key(self, mocker: MockerFixture, status: int) -> None:

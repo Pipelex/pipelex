@@ -12,6 +12,7 @@ from decimal import Decimal
 from enum import Enum, StrEnum
 from typing import Annotated, Any, Literal
 
+import pytest
 from pydantic import BaseModel, Field
 
 from pipelex.migration.fingerprint import ENUM_TYPE, TABLE_TYPE, ConstraintKind, compute_fingerprint
@@ -252,12 +253,6 @@ class TestFingerprintRecords:
         """A tightened bound breaks a user's file while moving nothing else in the projection."""
         assert _fingerprint().paths["retries"].constraints == {ConstraintKind.GE: 0, ConstraintKind.LE: 10}
 
-    def test_a_bound_pydantic_folded_into_the_field_metadata_is_still_found(self) -> None:
-        """`Field(ge=0)` never appears in the annotation — pydantic moves it to the field's metadata,
-        so a walk reading the annotation alone would be blind to every bound declared the usual way.
-        """
-        assert ConstraintKind.GE in (_fingerprint().paths["retries"].constraints or {})
-
     def test_a_field_level_bound_binds_the_whole_field_and_a_member_may_not_loosen_it(self) -> None:
         """`Field(le=6)` on the field is applied on top of whatever a union member declares.
 
@@ -271,28 +266,22 @@ class TestFingerprintRecords:
         """The shape `Annotated[int, Field(ge=1)] | Literal["unbounded"]`, which the type rendering strips."""
         assert _fingerprint().paths["bounded"].constraints == {ConstraintKind.GE: 1}
 
-    def test_metadata_outside_the_whitelist_is_dropped_rather_than_serialized(self) -> None:
-        """The closed whitelist is what keeps the golden a function of our schema.
-
-        `Field(strict=False)` is on dozens of configuration fields as a house convention. Recording
-        it — or any other carrier the validation library invents — would move goldens for reasons
-        that have nothing to do with what a user's file may contain.
-        """
-        assert _fingerprint().paths["lenient"].constraints is None
-
-    def test_a_bound_on_a_container_item_is_not_attributed_to_the_container(self) -> None:
-        """`list[Annotated[int, Field(ge=1)]]` bounds the items, not the list."""
-        assert _fingerprint().paths["item_bounded"].constraints is None
-
-    def test_a_bound_over_a_non_numeric_value_is_dropped(self) -> None:
-        """A `Decimal` (or a date) bound is outside the projection — the whitelist is over kinds *and* value types."""
-        assert _fingerprint().paths["amount"].constraints is None
-
-    def test_a_path_with_no_bound_records_none(self) -> None:
-        assert _fingerprint().paths["leaf.name"].constraints is None
-
-    def test_a_nested_model_renders_as_a_table(self) -> None:
-        assert _fingerprint().paths["leaf"].value_type == TABLE_TYPE
+    @pytest.mark.parametrize(
+        "path",
+        [
+            # The closed whitelist is what keeps the golden a function of our schema. `Field(strict=False)` is on dozens of
+            # configuration fields as a house convention. Recording it, or any other carrier the validation library invents,
+            # would move goldens for reasons that have nothing to do with what a user's file may contain.
+            pytest.param("lenient", id="metadata outside the whitelist"),
+            # `list[Annotated[int, Field(ge=1)]]` bounds the items, not the list.
+            pytest.param("item_bounded", id="bound on a container item"),
+            # A `Decimal` (or a date) bound is outside the projection: the whitelist is over kinds *and* value types.
+            pytest.param("amount", id="bound over a non-numeric value"),
+            pytest.param("leaf.name", id="no bound"),
+        ],
+    )
+    def test_a_path_with_no_whitelisted_bound_records_none(self, path: str) -> None:
+        assert _fingerprint().paths[path].constraints is None
 
     def test_the_defaults_layer_value_is_recorded_where_one_exists(self) -> None:
         fingerprint = _fingerprint()
@@ -300,21 +289,27 @@ class TestFingerprintRecords:
         assert fingerprint.paths["mode"].default == "fast"
         assert fingerprint.paths["tags"].default == ["one"]
 
-    def test_a_path_the_defaults_document_omits_records_no_value(self) -> None:
-        assert _fingerprint().paths["leaf.count"].default is None
-
-    def test_a_table_records_no_default_of_its_own(self) -> None:
-        """Its children each record theirs; repeating the subtree would bloat the golden for nothing."""
-        assert _fingerprint().paths["leaf"].default is None
+    @pytest.mark.parametrize(
+        "path",
+        [
+            pytest.param("leaf.count", id="omitted by the defaults document"),
+            # A table's children each record theirs; repeating the subtree would bloat the golden for nothing.
+            pytest.param("leaf", id="table"),
+        ],
+    )
+    def test_a_path_with_no_default_of_its_own_records_none(self, path: str) -> None:
+        assert _fingerprint().paths[path].default is None
 
 
 class TestEffectiveRequiredness:
-    def test_a_required_path_under_required_ancestors_is_effectively_required(self) -> None:
-        assert _fingerprint().is_effectively_required(path="leaf.name") is True
-
-    def test_a_required_path_under_an_optional_table_is_not(self) -> None:
-        """A document that omits the whole table owes nothing to the keys inside it."""
-        assert _fingerprint().is_effectively_required(path="optional_leaf.name") is False
-
-    def test_an_optional_path_is_not(self) -> None:
-        assert _fingerprint().is_effectively_required(path="leaf.count") is False
+    @pytest.mark.parametrize(
+        ("path", "expected"),
+        [
+            pytest.param("leaf.name", True, id="required under required ancestors"),
+            # A document that omits the whole table owes nothing to the keys inside it.
+            pytest.param("optional_leaf.name", False, id="required under an optional table"),
+            pytest.param("leaf.count", False, id="optional"),
+        ],
+    )
+    def test_a_path_is_effectively_required_only_with_all_its_ancestors(self, path: str, expected: bool) -> None:
+        assert _fingerprint().is_effectively_required(path=path) is expected

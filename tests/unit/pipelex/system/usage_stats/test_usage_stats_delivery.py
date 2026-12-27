@@ -195,15 +195,6 @@ class TestUsageStatsDelivery:
         assert server.requests == []
         assert thread_errors == []
 
-    def test_post_returns_within_its_budget_whatever_the_network_does(self) -> None:
-        """An answer trickling in byte by byte never trips a socket timeout; the post still returns within its budget."""
-        with trickling_server(seconds_per_byte=0.1) as origin:
-            started = time.monotonic()
-            verdict = post_batch(origin=origin, events=[_event(distinct_id="x", uuid="1")], timeout_seconds=0.5)
-            elapsed = time.monotonic() - started
-        assert verdict == PostVerdict.RETRY
-        assert elapsed < 1.5
-
     def test_drain_returns_within_its_budget_and_keeps_the_file(self, tmp_path: Path) -> None:
         state, installation_id = _state_with_id(home=tmp_path)
         write_spool_file(

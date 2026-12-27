@@ -77,16 +77,6 @@ class TestDirectTracingAssembly:
         assert pipe_output.graph_spec.meta["mode"] == GraphSpecMode.DRY
         assert pipe_output.usage_assembly_error is None
 
-    async def test_costs_only_leaves_graph_spec_none(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
-        """F1 (DIRECT): a costs-only run must not produce a node-less GraphSpec under --no-graph."""
-        self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_costs_only")))
-
-        pipe_output = await self._run(_config(generate_graph=False, generate_usage=True))
-
-        assert pipe_output.tokens_usages is not None
-        assert len(pipe_output.tokens_usages) >= 1
-        assert pipe_output.graph_spec is None
-
     async def test_graph_only_leaves_tokens_usages_none(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
         self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_graph_only")))
 
@@ -104,14 +94,22 @@ class TestDirectTracingAssembly:
 
         assert render_spy.call_count >= 1
 
-    async def test_costs_only_skips_stuff_serialization(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
-        """E1: in costs-only mode the per-pipe JSON payload (graph-only) is never built, even with full data inclusion."""
-        self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_costs_full")))
+    @pytest.mark.parametrize("full_data", [False, True], ids=["default_data", "full_data"])
+    async def test_costs_only_leaves_graph_spec_none_and_skips_stuff_serialization(
+        self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture, full_data: bool
+    ) -> None:
+        """A costs-only run reports its usage and pays for no graph, whatever data a graph would include.
+
+        F1: it must not produce a node-less GraphSpec under --no-graph. E1: the per-pipe JSON payload, which only
+        feeds the graph, is never built.
+        """
+        self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_costs_only")))
         render_spy = mocker.spy(StuffContent, "smart_dump")
 
-        pipe_output = await self._run(_config(generate_graph=False, generate_usage=True, full_data=True))
+        pipe_output = await self._run(_config(generate_graph=False, generate_usage=True, full_data=full_data))
 
         assert render_spy.call_count == 0
+        assert pipe_output.graph_spec is None
         # And the usage still rode back — the optimization didn't break cost reporting.
         assert pipe_output.tokens_usages is not None
         assert len(pipe_output.tokens_usages) >= 1

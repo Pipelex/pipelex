@@ -87,6 +87,9 @@ class TestABackendFileIsADocumentNotAModel:
         """A backend file of comments only, and the loader loads it without complaint."""
         assert describe_model_spec_document_rejection(document={}) is None
 
+    def test_a_defaults_whose_value_is_not_a_table_is_refused_without_any_model(self) -> None:
+        assert describe_model_spec_document_rejection(document={"defaults": "not a table"}) is not None
+
     def test_a_model_whose_value_is_not_a_table_is_refused(self) -> None:
         document: dict[str, Any] = {"defaults": {"sdk": "openai"}, "gpt-4o": "not a table"}
 

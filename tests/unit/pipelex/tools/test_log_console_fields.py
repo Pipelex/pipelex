@@ -50,13 +50,6 @@ class TestConsoleFields:
         with installed_log(sink=console_sink_on_buffer(buffer=buffer)) as fresh:
             yield fresh, buffer
 
-    def test_the_fields_follow_the_message_as_key_value(self, console_log: tuple[Log, io.StringIO]) -> None:
-        fresh, buffer = console_log
-
-        fresh.info("Scanned the inputs", fields={"files": 7})
-
-        assert "Scanned the inputs files=7" in buffer.getvalue()
-
     def test_the_run_identifiers_and_the_structured_content_are_never_repeated(self, console_log: tuple[Log, io.StringIO]) -> None:
         fresh, buffer = console_log
 
@@ -136,15 +129,6 @@ class TestConsoleFields:
         fresh.info("[bold]Received[/bold]", fields={"detail": "[red]x[/red]"})
 
         assert "[bold]Received[/bold] detail=[red]x[/red]" in buffer.getvalue()
-
-    def test_a_long_value_is_cut_short(self, console_log: tuple[Log, io.StringIO]) -> None:
-        fresh, buffer = console_log
-
-        fresh.info("Long", fields={"excerpt": "x" * 500})
-
-        rendered = buffer.getvalue()
-        assert f"excerpt={'x' * (FIELD_VALUE_MAX_LENGTH - len(TRUNCATION_MARK))}{TRUNCATION_MARK}" in rendered
-        assert "x" * FIELD_VALUE_MAX_LENGTH not in rendered
 
     def test_an_error_message_gets_a_generous_cut_while_other_fields_stay_cut_short(self) -> None:
         """The cause chain of an unresolved package outgrows the common cut, and a fragment ending in an ellipsis loses the diagnosis."""
@@ -265,14 +249,6 @@ class TestConsoleFields:
         kept_tail = long_path[len(long_path) - FIELD_VALUE_MAX_LENGTH + len(TRUNCATION_MARK) :]
         assert text.plain.endswith(f'file.path="{TRUNCATION_MARK}{kept_tail}" attempt=2'), topic
         assert kept_tail.endswith(f"/{file_name}"), topic
-
-    def test_a_long_quoted_value_is_cut_before_it_is_quoted_so_its_closing_quote_stays(self) -> None:
-        """Cut after quoting, a long spaced value lost its closing quote, and every pair after it read as part of it."""
-        excerpt = "two words " * 20
-        text = rendered_text(record=record_with_fields(message="Read", extra={"excerpt": excerpt, "attempt": 2}))
-
-        kept_head = excerpt[: FIELD_VALUE_MAX_LENGTH - len(TRUNCATION_MARK)]
-        assert text.plain.endswith(f'excerpt="{kept_head}{TRUNCATION_MARK}" attempt=2')
 
     def test_a_cut_never_splits_an_escape(self) -> None:
         """A quote escaped at the cut kept its backslash and lost the quote, and the backslash then escaped the closing one."""

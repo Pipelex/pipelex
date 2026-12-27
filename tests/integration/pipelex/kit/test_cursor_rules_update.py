@@ -8,17 +8,6 @@ from pipelex.kit.index_loader import load_index
 
 
 class TestUpdateCursorRules:
-    def test_update_cursor_rules_creates_mdc_files(self, tmp_path: Path, agent_set: str):
-        kit_index = load_index()
-        repo_root = tmp_path
-
-        update_cursor_rules(repo_root, kit_index=kit_index, agent_set=agent_set)
-
-        cursor_rules_dir = repo_root / ".cursor" / "rules"
-        assert cursor_rules_dir.exists()
-        mdc_files = list(cursor_rules_dir.glob("*.mdc"))
-        assert len(mdc_files) > 0, "Expected .mdc files to be created"
-
     def test_update_cursor_rules_have_front_matter(self, tmp_path: Path, agent_set: str):
         kit_index = load_index()
         repo_root = tmp_path

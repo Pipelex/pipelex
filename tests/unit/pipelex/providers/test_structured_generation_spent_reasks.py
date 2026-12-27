@@ -36,6 +36,7 @@ from opentelemetry.trace import StatusCode
 from pydantic import ValidationError
 
 from pipelex.cogt.exceptions import CogtError
+from pipelex.cogt.llm.completion_stop import AnswerStop, CompletionStopOutcome
 from pipelex.cogt.llm.instructor_attempts import InstructorAttempts
 from pipelex.cogt.llm.instructor_retry import make_instructor_schema_retrying
 from pipelex.cogt.llm.llm_job import LLMJob
@@ -233,7 +234,7 @@ def _google_worker(mocker: MockerFixture) -> LLMWorkerAbstract:
     worker.reporting_delegate = None
     worker.inference_model = _model(sdk="google", model_id="gemini-test-2026")
     instructor_client = mocker.MagicMock()
-    answer = SimpleNamespace(
+    answer = genai_types.GenerateContentResponse(
         usage_metadata=genai_types.GenerateContentResponseUsageMetadata(
             prompt_token_count=_ANSWER_INPUT_TOKENS, candidates_token_count=_ANSWER_OUTPUT_TOKENS
         )
@@ -316,6 +317,12 @@ def _read_no_usage(*, response: Any) -> NbTokensByCategoryDict | None:
     """A provider whose answers report no usage."""
     del response
     return None
+
+
+def _read_normal_stop(*, response: Any) -> AnswerStop:
+    """Every answer of these tests stopped normally."""
+    del response
+    return AnswerStop(outcome=CompletionStopOutcome.NORMAL, stop_reason="stop")
 
 
 class _InvalidAnswers:
@@ -408,7 +415,7 @@ class TestStructuredGenerationSpentReasks:
 
     async def test_openai_answers_are_summed_once_each(self) -> None:
         answers = _InvalidAnswers(body=_OPENAI_INVALID_ANSWER)
-        attempts = InstructorAttempts(read_nb_tokens=_read_openai_answer)
+        attempts = InstructorAttempts(read_nb_tokens=_read_openai_answer, read_stop=_read_normal_stop)
         async with httpx.AsyncClient(transport=httpx.MockTransport(answers.handle)) as http_client:
             client = openai.AsyncOpenAI(
                 api_key="unused-in-this-test", base_url="https://gateway.example.com/v1", max_retries=0, http_client=http_client
@@ -418,7 +425,7 @@ class TestStructuredGenerationSpentReasks:
                     model="gpt-test-2026",
                     messages=[{"role": "user", "content": "Generate a structured object."}],
                     response_model=DummySchema,
-                    max_retries=make_instructor_schema_retrying(max_attempts=_MAX_ATTEMPTS),
+                    max_retries=make_instructor_schema_retrying(max_attempts=_MAX_ATTEMPTS, may_reask=lambda: attempts.may_reask),
                     hooks=attempts.make_hooks(),
                 )
 
@@ -428,7 +435,7 @@ class TestStructuredGenerationSpentReasks:
 
     async def test_anthropic_answers_are_summed_once_each(self) -> None:
         answers = _InvalidAnswers(body=_ANTHROPIC_INVALID_ANSWER)
-        attempts = InstructorAttempts(read_nb_tokens=_read_anthropic_answer)
+        attempts = InstructorAttempts(read_nb_tokens=_read_anthropic_answer, read_stop=_read_normal_stop)
         async with httpx.AsyncClient(transport=httpx.MockTransport(answers.handle)) as http_client:
             client = anthropic.AsyncAnthropic(
                 api_key="unused-in-this-test", base_url="https://gateway.example.com", max_retries=0, http_client=http_client
@@ -439,7 +446,7 @@ class TestStructuredGenerationSpentReasks:
                     max_tokens=64,
                     messages=[{"role": "user", "content": "Generate a structured object."}],
                     response_model=DummySchema,
-                    max_retries=make_instructor_schema_retrying(max_attempts=_MAX_ATTEMPTS),
+                    max_retries=make_instructor_schema_retrying(max_attempts=_MAX_ATTEMPTS, may_reask=lambda: attempts.may_reask),
                     hooks=attempts.make_hooks(),
                 )
 
@@ -449,7 +456,7 @@ class TestStructuredGenerationSpentReasks:
 
     async def test_answers_reporting_no_usage_leave_the_reports_usage_alone(self) -> None:
         """A provider whose answers report no usage keeps the usage its worker reads after the call; the attempts are counted still."""
-        attempts = InstructorAttempts(read_nb_tokens=_read_no_usage)
+        attempts = InstructorAttempts(read_nb_tokens=_read_no_usage, read_stop=_read_normal_stop)
         hooks = attempts.make_hooks()
         for _ in range(_MAX_ATTEMPTS):
             hooks.emit_completion_arguments(model="gpt-test-2026")
@@ -465,3 +472,24 @@ class TestStructuredGenerationSpentReasks:
         assert not attempts.has_usage
         assert llm_job.job_report.attempt_count == _MAX_ATTEMPTS
         assert tokens_usage.nb_tokens_by_category == {TokenCategory.INPUT: 7, TokenCategory.OUTPUT: 2}
+
+    async def test_a_new_request_forgets_how_the_answer_before_it_stopped(self) -> None:
+        """A request that then fails in transport is never judged on the answer before it."""
+        attempts = InstructorAttempts(
+            read_nb_tokens=_read_openai_answer,
+            read_stop=lambda response: AnswerStop(outcome=CompletionStopOutcome.REFUSED, stop_reason=response.stop_reason),
+        )
+        hooks = attempts.make_hooks()
+        usage = CompletionUsage(prompt_tokens=_ANSWER_INPUT_TOKENS, completion_tokens=_ANSWER_OUTPUT_TOKENS, total_tokens=0)
+
+        hooks.emit_completion_arguments(model="gpt-test-2026")
+        hooks.emit_completion_response(SimpleNamespace(usage=usage, stop_reason="content_filter"))
+        assert attempts.last_stop == AnswerStop(outcome=CompletionStopOutcome.REFUSED, stop_reason="content_filter")
+        assert attempts.last_output_tokens == _ANSWER_OUTPUT_TOKENS
+        assert not attempts.may_reask
+
+        hooks.emit_completion_arguments(model="gpt-test-2026")
+        assert attempts.last_stop is None
+        assert attempts.last_output_tokens is None
+        assert attempts.may_reask
+        assert attempts.nb_tokens_by_category[TokenCategory.OUTPUT] == _ANSWER_OUTPUT_TOKENS

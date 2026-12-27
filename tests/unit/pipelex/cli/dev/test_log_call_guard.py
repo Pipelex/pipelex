@@ -285,10 +285,6 @@ class TestLogCallGuard:
             [(LogCallRule.NON_LITERAL, expected_detail)]
         ], topic
 
-    def test_an_expansion_that_cannot_be_read_is_named_in_the_signature(self) -> None:
-        offending = _offending("def load(params):\n    log.warning(**params)\n")
-        assert [call.signature for call in offending] == ["warning: **params [non-literal]"]
-
     @pytest.mark.parametrize(
         ("topic", "body", "expected_qualified_name"),
         [
@@ -306,18 +302,6 @@ class TestLogCallGuard:
     def test_a_call_is_keyed_by_its_file_and_enclosing_qualified_name(self, topic: str, body: str, expected_qualified_name: str) -> None:
         offending = _offending(body)
         assert [call.key for call in offending] == [f"{SAMPLE_PATH}::{expected_qualified_name}"], topic
-
-    def test_the_signature_is_the_method_and_the_message_source_never_a_line(self) -> None:
-        offending = _offending(
-            """
-            def load(alias, exc):
-                log.warning(
-                    f"Could not load '{alias}': {exc!r:>10}",
-                    title=f"Load of {alias}",
-                )
-            """
-        )
-        assert offending[0].signature == 'warning: f"Could not load \'{alias}\': {exc!r:>10}", title=f"Load of {alias}" [f-string]'
 
     @pytest.mark.parametrize(
         ("topic", "body", "expected_signature"),
@@ -356,10 +340,32 @@ class TestLogCallGuard:
                 'def load():\n    msg = "["\n    msg = msg + "red]Loaded"\n    log.debug(msg)\n',
                 "debug: msg [markup] where msg = '['; msg = msg + 'red]Loaded'",
             ),
+            ("an unreadable expansion", "def load(params):\n    log.warning(**params)\n", "warning: **params [non-literal]"),
+            (
+                "an f-string and its title, spread over several lines",
+                """
+                def load(alias, exc):
+                    log.warning(
+                        f"Could not load '{alias}': {exc!r:>10}",
+                        title=f"Load of {alias}",
+                    )
+                """,
+                'warning: f"Could not load \'{alias}\': {exc!r:>10}", title=f"Load of {alias}" [f-string]',
+            ),
+            (
+                "a module constant holding markup",
+                'PREFIX = "[red]Loaded[/red] "\n\ndef load(alias):\n    log.info(PREFIX + alias)\n',
+                "info: PREFIX + alias [concatenation, markup] where PREFIX = '[red]Loaded[/red] '; alias = <parameter>",
+            ),
+            (
+                "a None title stays out",
+                'def load(alias):\n    log.info(f"Loaded {alias}", title=None)\n',
+                'info: f"Loaded {alias}" [f-string]',
+            ),
         ],
     )
-    def test_a_named_message_s_signature_carries_its_bindings_and_its_rules(self, topic: str, body: str, expected_signature: str) -> None:
-        """The bindings are source text, sorted, never a line: what the call logs is its identity."""
+    def test_a_signature_is_the_method_the_message_source_and_its_rules(self, topic: str, body: str, expected_signature: str) -> None:
+        """A name's bindings are in it too, as source text, sorted, never a line: what the call logs is its identity."""
         assert [call.signature for call in _offending(body)] == [expected_signature], topic
 
     @pytest.mark.parametrize(
@@ -383,10 +389,6 @@ class TestLogCallGuard:
         after_calls = _offending(after)
         assert len(before_calls) == len(after_calls) == 1, topic
         assert before_calls[0].signature != after_calls[0].signature, topic
-
-    def test_new_markup_is_named_in_the_signature_s_rules(self) -> None:
-        offending = _offending('PREFIX = "[red]Loaded[/red] "\n\ndef load(alias):\n    log.info(PREFIX + alias)\n')
-        assert offending[0].signature == "info: PREFIX + alias [concatenation, markup] where PREFIX = '[red]Loaded[/red] '; alias = <parameter>"
 
     @pytest.mark.parametrize(
         ("topic", "body", "expected_tag"),
@@ -419,10 +421,6 @@ class TestLogCallGuard:
     )
     def test_a_title_that_is_statically_none_is_no_message(self, topic: str, body: str) -> None:
         assert _offending(f"def load(alias):\n    {body}\n") == [], topic
-
-    def test_a_none_title_stays_out_of_the_signature(self) -> None:
-        offending = _offending('def load(alias):\n    log.info(f"Loaded {alias}", title=None)\n')
-        assert [call.signature for call in offending] == ['info: f"Loaded {alias}" [f-string]']
 
     def test_moving_a_call_down_its_function_keeps_its_signature_and_key(self) -> None:
         """Lines never enter the identity, so an edit above a call moves nothing in the baseline."""

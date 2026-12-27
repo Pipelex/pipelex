@@ -8,8 +8,6 @@ root with no `.pipelex/`, and keyless (`needs_inference=False`) so no credential
 
 from __future__ import annotations
 
-import shutil
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -17,15 +15,11 @@ import pytest
 from pipelex.cogt.model_backends.backend import PipelexBackend
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.models.model_manager import ModelManager
-from pipelex.kit.paths import get_kit_configs_dir
 from pipelex.plugins.plugin_model_declarations import PluginModelDeclarations
-from pipelex.system.configuration.config_loader import INFERENCE_DIR_NAME
-from pipelex.system.environment import CONFIG_DIR_NAME
 from pipelex.tools.secrets.env_secrets_provider import EnvSecretsProvider
 
 if TYPE_CHECKING:
-    from pytest_mock import MockerFixture
-
+    from pathlib import Path
 
 pytestmark = pytest.mark.usefixtures("no_pipelex_home")
 
@@ -43,18 +37,6 @@ KIT_INTERNAL_MODELS = [
 
 
 class TestInternalModelsUnderTheKitProfile:
-    @pytest.fixture
-    def global_inference_dir(self, tmp_path: Path, mocker: MockerFixture) -> Path:
-        """A faked home carrying the kit's inference tree, and a project root with no `.pipelex/` to shadow it."""
-        fake_home = tmp_path / "home"
-        inference_dir = fake_home / CONFIG_DIR_NAME / INFERENCE_DIR_NAME
-        shutil.copytree(Path(str(get_kit_configs_dir())) / INFERENCE_DIR_NAME, inference_dir)
-        project_root = tmp_path / "project"
-        (project_root / ".git").mkdir(parents=True)
-        mocker.patch.object(Path, "home", return_value=fake_home)
-        mocker.patch.object(Path, "cwd", return_value=project_root)
-        return inference_dir
-
     @pytest.mark.parametrize(
         "backends_toml",
         [INTERNAL_ONLY_BACKENDS, INTERNAL_AND_TYPESAFE_BACKENDS, INTERNAL_AND_MISTRAL_BACKENDS],

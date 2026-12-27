@@ -35,7 +35,7 @@ _PIPE_KIND_EXTRA_FIELDS: dict[str, dict[str, Any]] = {
     "PipeParallel": {"branches": [{"pipe": "sub_pipe"}]},
     "PipeSequence": {"steps": [{"pipe": "sub_pipe"}]},
     # `PipeSignature` is deliberately absent: a signature is typeless, so there is no typed table for
-    # it — an explicit `type = "PipeSignature"` table matches no arm (see test_explicit_signature_tag_is_rejected).
+    # it — an explicit `type = "PipeSignature"` table matches no arm (see test_a_type_naming_no_concrete_kind_is_rejected).
 }
 
 
@@ -293,19 +293,19 @@ class TestMthdsSchemaGeneration:
             assert "output_filename" not in definitions[controller]["properties"]
             assert "activity" in definitions[controller]["properties"]
 
-    def test_typoed_type_is_rejected(self, schema: dict[str, Any]) -> None:
-        """A misspelled `type` matches no arm (not a concrete kind; the signature arm pins the tag)."""
+    @pytest.mark.parametrize(
+        "type_tag",
+        [
+            pytest.param("PipeLLMM", id="typo"),
+            # The signature arm has no `type` property (extra property under `additionalProperties: false`) and every
+            # concrete arm pins its own `type` enum: `PipeSignature` is no longer a selectable type
+            pytest.param("PipeSignature", id="explicit_signature_tag"),
+        ],
+    )
+    def test_a_type_naming_no_concrete_kind_is_rejected(self, schema: dict[str, Any], type_tag: str) -> None:
+        """A `type` that names no concrete pipe kind matches no arm."""
         validator = _pipe_union_oneof_validator(schema)
-        table = {"type": "PipeLLMM", "description": "typo", "output": "Text"}
-        assert not validator.is_valid(table)
-
-    def test_explicit_signature_tag_is_rejected(self, schema: dict[str, Any]) -> None:
-        """An explicit `type = "PipeSignature"` table matches no arm: the signature arm has no `type`
-        property (extra property under `additionalProperties: false`) and every concrete arm pins its
-        own `type` enum. `PipeSignature` is no longer a selectable type.
-        """
-        validator = _pipe_union_oneof_validator(schema)
-        table = {"type": "PipeSignature", "description": "explicit tag", "output": "Text"}
+        table = {"type": type_tag, "description": "no such kind", "output": "Text"}
         assert not validator.is_valid(table)
 
     @pytest.mark.parametrize("pipe_type", sorted(_PIPE_KIND_EXTRA_FIELDS))

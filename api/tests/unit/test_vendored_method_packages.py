@@ -12,7 +12,7 @@ import io
 import json
 import tempfile
 import zipfile
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +20,6 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from mthds.protocol.problem.registry import CoreCode
-from pipelex.config import get_config
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment
 from pipelex.pipe_run.pipe_job import PipeJob
@@ -91,18 +90,6 @@ class _RecordingOrchestrator:
         async with ordered_run_setup(order=order, method=method) as pipe_job:
             self.dispatches.append(pipe_job.pipe.code)
             return PipelexPipeDispatchAck(pipeline_run_id="run-1", workflow_id="wf-1")
-
-
-@pytest.fixture(name="sandbox_hosted_mode")
-def sandbox_hosted_mode_fixture() -> Generator[None, None, None]:
-    """Select a non-`direct` PipeFunc execution mode, which makes the deployment sandbox-hosted for the route and the loader alike."""
-    pipe_func_config = get_config().interpreter.pipe_func
-    previous = pipe_func_config.execution_mode
-    pipe_func_config.execution_mode = "sandbox"
-    try:
-        yield
-    finally:
-        pipe_func_config.execution_mode = previous
 
 
 def _build_client(

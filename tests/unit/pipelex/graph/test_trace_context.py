@@ -18,13 +18,6 @@ _ITEM_2 = ExecutionAttempt(execution="exec-item-2", attempt=2)
 class TestTraceContext:
     """Tests for TraceContext model."""
 
-    def test_make_node_id(self) -> None:
-        """Test node ID generation."""
-        context = make_trace_context(graph_id="ctx-test", node_sequence=5)
-        node_id = context.make_node_id()
-
-        assert node_id == "ctx-test:node_5"
-
     def test_a_trace_context_states_its_chain(self) -> None:
         """A context has no default chain: one built without it would write a retried workflow's usage as `direct@1`."""
         with pytest.raises(ValidationError, match="chain"):

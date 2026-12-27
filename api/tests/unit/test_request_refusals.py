@@ -1,5 +1,8 @@
 from typing import Any
 
+from pytest_mock import MockerFixture
+
+from pipelex_api import request_refusals
 from pipelex_api.request_refusals import MAX_REFUSED_FIELDS, refused_request_error
 
 # How many faults past the bound a refusal reports, as a list the caller sent can fail item by item.
@@ -26,6 +29,8 @@ class TestRequestRefusals:
         assert items is not None
         assert len(items) == MAX_REFUSED_FIELDS
 
-    def test_a_message_within_the_bound_names_every_fault(self):
+    def test_a_message_within_the_bound_names_every_fault_reading_its_path_once(self, mocker: MockerFixture):
+        path_spy = mocker.spy(request_refusals, "_fault_field_path")
         refusal = refused_request_error(faults=_item_faults(count=2), located_by_request_part=True)
+        assert path_spy.call_count == 2
         assert refusal.message == "callback_urls.0: Value error, malformed; callback_urls.1: Value error, malformed"

@@ -2,7 +2,7 @@
 
 The ``X-Request-ID`` reaches the worker by riding the workflow input
 (``arg.pipe_job.job_metadata.run_metadata.request_id``); there is no ContextVar layer. These
-tests pin that the job is prepared under the id it was given, and that an omitted id stays
+tests pin that the job is prepared under the id it was given and carries it, and that an omitted id stays
 ``None``. ``test_execute_request_id.py`` pins the id itself on the job the pipe run receives.
 """
 
@@ -49,7 +49,7 @@ class TestPipelineRunSetupRequestId:
 
         mocker.patch.object(pipeline_run_setup_module, "prepare_pipe_job", side_effect=_prepare_recording_the_run)
 
-        _, pipeline_run_id, _ = await pipeline_run_setup(
+        pipe_job, pipeline_run_id, _ = await pipeline_run_setup(
             storage_scope="test/scope",
             read_scope=None,
             user_id="test-user",
@@ -61,6 +61,7 @@ class TestPipelineRunSetupRequestId:
 
         assert run_keys == [RunKey(request_id="r-pipeline-setup-abc-123", pipeline_run_id=pipeline_run_id)]
         assert current_run_key() is None
+        assert pipe_job.job_metadata.run_metadata.request_id == "r-pipeline-setup-abc-123"
 
     async def test_request_id_absent_defaults_to_none(self) -> None:
         """Omitting ``request_id`` leaves ``job_metadata.run_metadata.request_id`` as ``None``."""

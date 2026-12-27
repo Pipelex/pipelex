@@ -16,35 +16,35 @@ def mock_secrets_provider(mocker: MockerFixture) -> Any:
 
 
 class TestSubstituteVars:
-    def test_simple_secret_substitution(self, mock_secrets_provider: Any) -> None:
-        mock_secrets_provider.get_secret.return_value = "secret_value"
+    @pytest.mark.parametrize(
+        ("content", "secret_value", "expected", "secret_id"),
+        [
+            pytest.param("Hello ${API_KEY}", "secret_value", "Hello secret_value", "API_KEY", id="no_prefix"),
+            pytest.param("Value: ${secret:API_KEY}", "secret_value", "Value: secret_value", "API_KEY", id="secret_prefix"),
+            pytest.param(
+                "Value: ${env:MISSING_VAR|secret:FALLBACK_KEY}",
+                "secret_fallback",
+                "Value: secret_fallback",
+                "FALLBACK_KEY",
+                id="env_to_secret_fallback",
+            ),
+            pytest.param("Value: ${ API_KEY }", "secret_value", "Value: secret_value", " API_KEY ", id="whitespace_kept_in_the_name"),
+        ],
+    )
+    def test_secret_substitution(self, mock_secrets_provider: Any, content: str, secret_value: str, expected: str, secret_id: str) -> None:
+        """Test that a placeholder resolving to a secret asks the provider for it once, by its name."""
+        mock_secrets_provider.get_secret.return_value = secret_value
 
-        result = substitute_vars("Hello ${API_KEY}", secrets_provider=mock_secrets_provider)
+        result = substitute_vars(content, secrets_provider=mock_secrets_provider)
 
-        assert result == "Hello secret_value"
-        mock_secrets_provider.get_secret.assert_called_once_with(secret_id="API_KEY")
+        assert result == expected
+        mock_secrets_provider.get_secret.assert_called_once_with(secret_id=secret_id)
 
     def test_explicit_env_substitution(self, mocker: MockerFixture, mock_secrets_provider: Any) -> None:
         mocker.patch.dict(os.environ, {"TEST_VAR": "env_value"})
         result = substitute_vars("Value: ${env:TEST_VAR}", secrets_provider=mock_secrets_provider)
 
         assert result == "Value: env_value"
-
-    def test_explicit_secret_substitution(self, mock_secrets_provider: Any) -> None:
-        mock_secrets_provider.get_secret.return_value = "secret_value"
-
-        result = substitute_vars("Value: ${secret:API_KEY}", secrets_provider=mock_secrets_provider)
-
-        assert result == "Value: secret_value"
-        mock_secrets_provider.get_secret.assert_called_once_with(secret_id="API_KEY")
-
-    def test_fallback_env_to_secret(self, mock_secrets_provider: Any) -> None:
-        mock_secrets_provider.get_secret.return_value = "secret_fallback"
-
-        result = substitute_vars("Value: ${env:MISSING_VAR|secret:FALLBACK_KEY}", secrets_provider=mock_secrets_provider)
-
-        assert result == "Value: secret_fallback"
-        mock_secrets_provider.get_secret.assert_called_once_with(secret_id="FALLBACK_KEY")
 
     def test_env_takes_precedence_in_fallback(self, mocker: MockerFixture, mock_secrets_provider: Any) -> None:
         mocker.patch.dict(os.environ, {"EXISTING_VAR": "env_value"})
@@ -85,30 +85,53 @@ class TestSubstituteVars:
 
         assert result == "API: secret_API_KEY, DB: env_value, Token: secret_TOKEN"
 
-    def test_no_placeholders(self, mock_secrets_provider: Any) -> None:
-        """Test content with no placeholders remains unchanged."""
-        content = "This is just plain text with no variables"
-        result = substitute_vars(content, secrets_provider=mock_secrets_provider)
-        assert result == content
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param("This is just plain text with no variables", id="no_placeholder"),
+            pytest.param("This ${VAR\nNAME} should not match", id="placeholder_across_lines"),
+            pytest.param("This ${VAR\"NAME} and ${VAR'NAME} should not match", id="placeholder_with_quotes"),
+        ],
+    )
+    def test_content_without_a_valid_placeholder_is_unchanged(self, mock_secrets_provider: Any, content: str) -> None:
+        """Test that content comes back as it is when nothing in it is a placeholder."""
+        assert substitute_vars(content, secrets_provider=mock_secrets_provider) == content
 
     def test_missing_env_var_raises_error(self, mock_secrets_provider: Any) -> None:
         """Test that missing required env var raises VarNotFoundError."""
         with pytest.raises(VarNotFoundError, match="Environment variable 'MISSING_VAR' is required but not set"):
             substitute_vars("Value: ${env:MISSING_VAR}", secrets_provider=mock_secrets_provider)
 
-    def test_missing_secret_raises_error(self, mock_secrets_provider: Any) -> None:
-        """Test that missing required secret raises error."""
+    @pytest.mark.parametrize(
+        ("content", "error_class", "match"),
+        [
+            pytest.param(
+                "Value: ${secret:MISSING_SECRET}",
+                VarNotFoundError,
+                "Could not get variable 'MISSING_SECRET': Secret not found",
+                id="secret_prefix",
+            ),
+            pytest.param("Value: ${MISSING_SECRET}", VarNotFoundError, "Could not get variable 'MISSING_SECRET': Secret not found", id="no_prefix"),
+            pytest.param(
+                "Value: ${env:MISSING_ENV|secret:MISSING_SECRET}",
+                VarFallbackPatternError,
+                "Could not get variable from fallback pattern: env:MISSING_ENV\\|secret:MISSING_SECRET",
+                id="env_then_secret",
+            ),
+            pytest.param(
+                "Value: ${secret:MISSING_SECRET|env:MISSING_ENV}",
+                VarFallbackPatternError,
+                "Could not get variable from fallback pattern: secret:MISSING_SECRET\\|env:MISSING_ENV",
+                id="secret_then_env",
+            ),
+        ],
+    )
+    def test_an_unresolvable_secret_raises_error(self, mock_secrets_provider: Any, content: str, error_class: type[Exception], match: str) -> None:
+        """Test that a secret nobody holds raises an error naming the variable, or the whole pattern when every fallback is missing."""
         mock_secrets_provider.get_secret.side_effect = SecretNotFoundError("Secret not found")
 
-        with pytest.raises(VarNotFoundError, match="Could not get variable 'MISSING_SECRET': Secret not found"):
-            substitute_vars("Value: ${secret:MISSING_SECRET}", secrets_provider=mock_secrets_provider)
-
-    def test_missing_default_secret_raises_error(self, mock_secrets_provider: Any) -> None:
-        """Test that missing default secret (no prefix) raises error."""
-        mock_secrets_provider.get_secret.side_effect = SecretNotFoundError("Secret not found")
-
-        with pytest.raises(VarNotFoundError, match="Could not get variable 'MISSING_SECRET': Secret not found"):
-            substitute_vars("Value: ${MISSING_SECRET}", secrets_provider=mock_secrets_provider)
+        with pytest.raises(error_class, match=match):
+            substitute_vars(content, secrets_provider=mock_secrets_provider)
 
     def test_an_unknown_prefix_after_a_candidate_that_resolves_is_refused(self, mocker: MockerFixture, mock_secrets_provider: Any) -> None:
         """The verdict on the syntax does not wait on which candidate resolves first."""
@@ -116,19 +139,6 @@ class TestSubstituteVars:
 
         with pytest.raises(UnknownVarPrefixError, match="Unknown variable prefix: 'secrte'"):
             substitute_vars("${env:FIRST_CANDIDATE|secrte:SECOND_CANDIDATE}", secrets_provider=mock_secrets_provider)
-
-    def test_fallback_both_missing_raises_error(self, mock_secrets_provider: Any) -> None:
-        mock_secrets_provider.get_secret.side_effect = SecretNotFoundError("Secret not found")
-
-        with pytest.raises(VarFallbackPatternError, match="Could not get variable from fallback pattern: env:MISSING_ENV\\|secret:MISSING_SECRET"):
-            substitute_vars("Value: ${env:MISSING_ENV|secret:MISSING_SECRET}", secrets_provider=mock_secrets_provider)
-
-    def test_reverse_fallback_both_missing_raises_error(self, mock_secrets_provider: Any) -> None:
-        """Test that when both secret and env are missing in reverse order, error is raised."""
-        mock_secrets_provider.get_secret.side_effect = SecretNotFoundError("Secret not found")
-
-        with pytest.raises(VarFallbackPatternError, match="Could not get variable from fallback pattern: secret:MISSING_SECRET\\|env:MISSING_ENV"):
-            substitute_vars("Value: ${secret:MISSING_SECRET|env:MISSING_ENV}", secrets_provider=mock_secrets_provider)
 
     def test_complex_variable_names(self, mocker: MockerFixture, mock_secrets_provider: Any) -> None:
         """Test complex variable names with underscores, numbers, etc."""
@@ -138,16 +148,6 @@ class TestSubstituteVars:
         result = substitute_vars("${env:API_KEY_V2} and ${DB_PASSWORD_123}", secrets_provider=mock_secrets_provider)
 
         assert result == "complex_env and complex_secret"
-
-    def test_whitespace_handling(self, mock_secrets_provider: Any) -> None:
-        """Test that whitespace around variable names is handled correctly."""
-        mock_secrets_provider.get_secret.return_value = "secret_value"
-
-        # Note: whitespace should be preserved as part of the variable name
-        result = substitute_vars("Value: ${ API_KEY }", secrets_provider=mock_secrets_provider)
-
-        assert result == "Value: secret_value"
-        mock_secrets_provider.get_secret.assert_called_once_with(secret_id=" API_KEY ")
 
     def test_nested_braces_not_matched(self, mock_secrets_provider: Any) -> None:
         """Test that nested braces are not matched by the pattern."""
@@ -177,21 +177,6 @@ Line 3: ${env:HOME}"""
 Line 2: Some text
 Line 3: /home/user"""
         assert result == expected
-
-    def test_pattern_does_not_match_across_newlines(self, mock_secrets_provider: Any) -> None:
-        """Test that the pattern doesn't match variables that span multiple lines."""
-        content = """This ${VAR
-NAME} should not match"""
-        result = substitute_vars(content, secrets_provider=mock_secrets_provider)
-        # Should remain unchanged
-        assert result == content
-
-    def test_pattern_does_not_match_with_quotes(self, mock_secrets_provider: Any) -> None:
-        """Test that the pattern doesn't match variables containing quotes."""
-        content = "This ${VAR\"NAME} and ${VAR'NAME} should not match"
-        result = substitute_vars(content, secrets_provider=mock_secrets_provider)
-        # Should remain unchanged
-        assert result == content
 
     def test_unknown_prefix_raises_error(self, mock_secrets_provider: Any) -> None:
         """Test that unknown prefix raises UnknownVarPrefixError."""

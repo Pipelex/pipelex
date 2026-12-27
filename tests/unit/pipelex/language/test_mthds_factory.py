@@ -271,48 +271,29 @@ class TestMthdsFactoryUnit:
         assert "field2" in result
         assert PIPE_CATEGORY_FIELD_KEY not in result
 
-    def test_add_spaces_to_inline_tables_simple(self):
-        """Test adding spaces to simple inline tables."""
-        input_toml = "{key = value}"
-        result = MthdsFactory.add_spaces_to_inline_tables(input_toml)
-        assert result == "{ key = value }"
-
-    def test_add_spaces_to_inline_tables_already_spaced(self):
-        """Test that already spaced tables are preserved."""
-        input_toml = "{ key = value }"
-        result = MthdsFactory.add_spaces_to_inline_tables(input_toml)
-        assert result == "{ key = value }"
-
-    def test_add_spaces_to_inline_tables_nested(self):
-        """Test adding spaces to nested inline tables."""
-        input_toml = "{outer = {inner = value}}"
-        result = MthdsFactory.add_spaces_to_inline_tables(input_toml)
-        assert result == "{ outer = { inner = value } }"
-
-    def test_add_spaces_to_inline_tables_with_jinja2(self):
-        """Test that Jinja2 templates are preserved."""
-        input_toml = "template = '{{ variable }}' and {key = value}"
-        result = MthdsFactory.add_spaces_to_inline_tables(input_toml)
-        assert result == "template = '{{ variable }}' and { key = value }"
-
-    def test_add_spaces_to_inline_tables_complex(self):
-        """Test complex inline table spacing."""
-        input_toml = "config = {db = {host = 'localhost', port = 5432}, cache = {enabled = true}}"
-        result = MthdsFactory.add_spaces_to_inline_tables(input_toml)
-        expected = "config = { db = { host = 'localhost', port = 5432 }, cache = { enabled = true } }"
-        assert result == expected
-
-    def test_add_spaces_to_inline_tables_partial_spacing(self):
-        """Test partial spacing scenarios."""
-        # Left space only
-        input_toml = "{ key = value}"
-        result = MthdsFactory.add_spaces_to_inline_tables(input_toml)
-        assert result == "{ key = value }"
-
-        # Right space only
-        input_toml = "{key = value }"
-        result = MthdsFactory.add_spaces_to_inline_tables(input_toml)
-        assert result == "{ key = value }"
+    @pytest.mark.parametrize(
+        ("input_toml", "expected"),
+        [
+            pytest.param("{key = value}", "{ key = value }", id="simple"),
+            pytest.param("{ key = value }", "{ key = value }", id="already spaced"),
+            pytest.param("{outer = {inner = value}}", "{ outer = { inner = value } }", id="nested"),
+            pytest.param(
+                "template = '{{ variable }}' and {key = value}",
+                "template = '{{ variable }}' and { key = value }",
+                id="Jinja2 template preserved",
+            ),
+            pytest.param(
+                "config = {db = {host = 'localhost', port = 5432}, cache = {enabled = true}}",
+                "config = { db = { host = 'localhost', port = 5432 }, cache = { enabled = true } }",
+                id="complex",
+            ),
+            pytest.param("{ key = value}", "{ key = value }", id="left space only"),
+            pytest.param("{key = value }", "{ key = value }", id="right space only"),
+        ],
+    )
+    def test_add_spaces_to_inline_tables(self, input_toml: str, expected: str):
+        """Every inline table gets a space inside each brace, once, and Jinja2 templates are left alone."""
+        assert MthdsFactory.add_spaces_to_inline_tables(input_toml) == expected
 
     def test_make_table_obj_for_pipe(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
         """Test making table object for pipe section."""

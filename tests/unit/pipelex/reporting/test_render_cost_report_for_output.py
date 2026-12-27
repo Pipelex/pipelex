@@ -6,6 +6,7 @@ output itself (``tokens_usages is None`` exactly when cost reporting was off), n
 These tests pin that derivation and the no-op/render outcomes it produces.
 """
 
+import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.cogt.llm.llm_report import LLMTokensUsage
@@ -14,6 +15,7 @@ from pipelex.cogt.usage.token_category import TokenCategory
 from pipelex.config import get_config
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.reporting.cost_report_renderer import render_cost_report_for_output
+from pipelex.reporting.reporting_types import AnyTokensUsage
 from pipelex.system.job_metadata import JobMetadata
 
 _RUN_ID = "output-helper-run"
@@ -35,21 +37,20 @@ class TestRenderCostReportForOutput:
         mocker.patch.object(reporting_config, "is_log_costs_to_console", True)
         mocker.patch.object(reporting_config, "is_generate_cost_report_file_enabled", False)
 
-    def test_no_op_when_tokens_usages_none(self, mocker: MockerFixture) -> None:
-        """tokens_usages is None encodes 'cost reporting was off' -> the derived gate is False -> no render."""
+    @pytest.mark.parametrize(
+        "tokens_usages",
+        [
+            # None encodes 'cost reporting was off': the derived gate is False
+            pytest.param(None, id="none"),
+            # An empty list (costs on, no inference) is not None, but the primitive's `not tokens_usages` guard no-ops
+            pytest.param([], id="empty"),
+        ],
+    )
+    def test_no_op_when_the_output_has_no_usage(self, mocker: MockerFixture, tokens_usages: list[AnyTokensUsage] | None) -> None:
         spy = mocker.patch("pipelex.reporting.cost_report_renderer.CostRegistry.render_report")
         self._enable_channels(mocker)
 
-        render_cost_report_for_output(PipeOutput(pipeline_run_id=_RUN_ID, tokens_usages=None))
-
-        spy.assert_not_called()
-
-    def test_no_op_when_tokens_usages_empty(self, mocker: MockerFixture) -> None:
-        """An empty list (costs on, no inference) is not None, but the primitive's `not tokens_usages` guard no-ops."""
-        spy = mocker.patch("pipelex.reporting.cost_report_renderer.CostRegistry.render_report")
-        self._enable_channels(mocker)
-
-        render_cost_report_for_output(PipeOutput(pipeline_run_id=_RUN_ID, tokens_usages=[]))
+        render_cost_report_for_output(PipeOutput(pipeline_run_id=_RUN_ID, tokens_usages=tokens_usages))
 
         spy.assert_not_called()
 

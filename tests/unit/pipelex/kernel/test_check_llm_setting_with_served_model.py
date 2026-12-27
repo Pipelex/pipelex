@@ -73,19 +73,17 @@ class TestCheckLLMSettingWithServedModel:
             is_structured=is_structured,
         )
 
-    def test_a_backend_without_a_check_is_held_to_the_shared_rule(self, mocker: MockerFixture) -> None:
-        """A model with no thinking takes no reasoning setting, whatever plugin serves it."""
-        _serve(mocker, served=_make_model(thinking_mode=ThinkingMode.NONE), check=None)
-        with pytest.raises(LLMSettingRefusedError, match=r"does not support reasoning \(thinking_mode=none\)"):
-            check_llm_setting_with_served_model(llm_setting=_SETTING, is_structured=True)
+    @pytest.mark.parametrize("is_structured", [False, True])
+    def test_a_refusal_names_the_model_by_its_handle(self, mocker: MockerFixture, is_structured: bool) -> None:
+        """A backend without a check is held to the shared rule, and its refusal hides the names only an operator may see.
 
-    def test_a_refusal_names_the_model_by_its_handle(self, mocker: MockerFixture) -> None:
-        """A worker names the model with its SDK, backend and provider id, which only its operator may see."""
+        A worker names the model with its SDK, backend and provider id, which only its operator may see.
+        """
         _serve(mocker, served=_make_model(thinking_mode=ThinkingMode.NONE), check=None)
         with pytest.raises(LLMSettingRefusedError) as exc_info:
-            check_llm_setting_with_served_model(llm_setting=_SETTING, is_structured=False)
+            check_llm_setting_with_served_model(llm_setting=_SETTING, is_structured=is_structured)
         message = str(exc_info.value)
-        assert message.startswith("Model 'some-model' does not support reasoning")
+        assert message.startswith("Model 'some-model' does not support reasoning (thinking_mode=none)")
         caller = exc_info.value.to_problem(view=ProblemView.CALLER)
         assert caller.code == CoreCode.MODEL_CAPABILITY_UNSUPPORTED
         assert "'some-model'" in caller.detail

@@ -21,7 +21,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 import typer
-from rich.console import Console
 
 from pipelex.cli.agent_cli.commands.agent_output import CliOutputFormat, set_agent_cli_error_format
 from pipelex.cli.agent_cli.commands.validate.bundle_cmd import validate_bundle_cmd as agent_validate_bundle_cmd
@@ -35,6 +34,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pytest_mock import MockerFixture
+    from rich.console import Console
 
 _UNKNOWN_MODEL_BUNDLE = """
 domain      = "tide_tables"
@@ -53,14 +53,6 @@ prompt      = "Write a short note for the harbour board from these tide times: $
 # The corpus's dry-run residual: a PipeCondition whose rule renders to nothing, so its dry run fails.
 _DRY_RUN_FAILURE_ENTRY = "invalid_dry_run_residual"
 _DRY_RUN_FAILURE_PIPE = "route_parcel"
-
-
-@pytest.fixture
-def console(mocker: MockerFixture) -> Console:
-    """A recording console patched into the error handlers, so the panel can be read back."""
-    recorded_console = Console(width=200, record=True, color_system=None)
-    mocker.patch("pipelex.cli.error_handlers.get_error_console", return_value=recorded_console)
-    return recorded_console
 
 
 @pytest.fixture

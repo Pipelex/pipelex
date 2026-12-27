@@ -30,6 +30,7 @@ The tests marked `pipelex_api` (a live hosted API, `docs/contribute/hosted-end-t
 | `pipelex/cogt/` | `tests/unit/pipelex/cogt/ tests/integration/pipelex/cogt/` |
 | `pipelex/core/` | `tests/unit/pipelex/core/ tests/integration/pipelex/core/ tests/integration/pipelex/pipes/` |
 | `pipelex/graph/` | `tests/unit/pipelex/graph/ tests/e2e/pipelex/graph/` |
+| `pipelex/interpreter_plugins/` | `tests/unit/pipelex/plugins/ tests/integration/pipelex/plugins/` |
 | `pipelex/kernel/` | `tests/unit/pipelex/kernel/ tests/unit/pipelex/pipe_operators/ tests/integration/pipelex/pipes/` |
 | `pipelex/kit/` | `tests/unit/pipelex/kit/ tests/integration/pipelex/kit/` |
 | `pipelex/language/` | `tests/unit/pipelex/language/ tests/integration/pipelex/language/` |
@@ -45,6 +46,8 @@ The tests marked `pipelex_api` (a live hosted API, `docs/contribute/hosted-end-t
 | `pipelex/providers/` | `tests/unit/pipelex/providers/ tests/integration/pipelex/providers/` |
 | `pipelex/system/` | `tests/unit/pipelex/system/ tests/integration/pipelex/system/` |
 | `pipelex/tools/` | `tests/unit/pipelex/tools/ tests/integration/pipelex/tools/` |
+
+A source area with no row has its tests under its own name: `tests/unit/pipelex/<area>/`, and `tests/integration/pipelex/<area>/` where that directory exists.
 
 Note: `pipe_controllers/`, `pipe_operators/`, and `pipe_run/` share integration tests at `tests/integration/pipelex/pipes/` -- deduplicate the path when multiple of these areas are touched.
 

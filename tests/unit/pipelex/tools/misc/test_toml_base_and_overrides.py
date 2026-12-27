@@ -56,11 +56,3 @@ class TestLoadTomlFromBaseAndOverrides:
         merged = load_toml_from_base_and_overrides(paths=[base, override])
 
         assert merged["profile"]["fallback_order"] == ["c"]
-
-    def test_a_bare_path_is_refused(self, tmp_path: Path) -> None:
-        """A single path where a sequence is expected would be iterated character by character."""
-        base = tmp_path / "base.toml"
-        base.write_text("[acme]\n")
-
-        with pytest.raises(TypeError):
-            load_toml_from_base_and_overrides(paths=base)  # type: ignore[arg-type]

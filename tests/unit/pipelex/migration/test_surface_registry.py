@@ -116,33 +116,41 @@ class TestSurfaceDeclarations:
 
 
 class TestRegistryConsistency:
-    def test_two_surfaces_sharing_an_id_are_refused(self) -> None:
-        with pytest.raises(ValidationError, match="share the surface id"):
-            SurfaceRegistry(
-                surfaces=[
-                    _surface(surface_id="same", base_file="a.toml"),
-                    _surface(surface_id="same", base_file="b.toml"),
-                ]
-            )
-
-    def test_two_surfaces_sharing_a_base_file_are_refused(self) -> None:
-        with pytest.raises(ValidationError, match="share the base file"):
-            SurfaceRegistry(
-                surfaces=[
-                    _surface(surface_id="a", base_file="same.toml"),
-                    _surface(surface_id="b", base_file="same.toml"),
-                ]
-            )
-
-    def test_two_surfaces_sharing_a_tier_glob_are_refused(self) -> None:
-        """A file claimed by two globs has no rule to separate them, unlike a glob and an exact name."""
-        with pytest.raises(ValidationError, match="share the tier glob"):
-            SurfaceRegistry(
-                surfaces=[
+    @pytest.mark.parametrize(
+        ("surfaces", "refusal"),
+        [
+            pytest.param(
+                [_surface(surface_id="same", base_file="a.toml"), _surface(surface_id="same", base_file="b.toml")],
+                "share the surface id",
+                id="id",
+            ),
+            pytest.param(
+                [_surface(surface_id="a", base_file="same.toml"), _surface(surface_id="b", base_file="same.toml")],
+                "share the base file",
+                id="base_file",
+            ),
+            # A file claimed by two globs has no rule to separate them, unlike a glob and an exact name
+            pytest.param(
+                [
                     _surface(surface_id="a", base_file="a.toml", tier_glob="shared_*.toml"),
                     _surface(surface_id="b", base_file="b.toml", tier_glob="shared_*.toml"),
-                ]
-            )
+                ],
+                "share the tier glob",
+                id="tier_glob_at_the_root",
+            ),
+            pytest.param(
+                [
+                    _surface(surface_id="a", base_file="a.toml", tier_glob="shared_*.toml", subdirectory=BACKENDS),
+                    _surface(surface_id="b", base_file="b.toml", tier_glob="shared_*.toml", subdirectory=BACKENDS),
+                ],
+                "share the tier glob",
+                id="tier_glob_in_one_subdirectory",
+            ),
+        ],
+    )
+    def test_two_surfaces_making_the_same_claim_are_refused(self, surfaces: list[Surface], refusal: str) -> None:
+        with pytest.raises(ValidationError, match=refusal):
+            SurfaceRegistry(surfaces=surfaces)
 
     def test_two_surfaces_sharing_a_tier_glob_in_different_directories_are_fine(self) -> None:
         """A glob is a claim within one directory, so the same glob shape twice is not a collision.
@@ -158,15 +166,6 @@ class TestRegistryConsistency:
             ]
         )
         assert len(registry.surfaces) == 2
-
-    def test_two_surfaces_sharing_a_tier_glob_in_the_same_directory_are_still_refused(self) -> None:
-        with pytest.raises(ValidationError, match="share the tier glob"):
-            SurfaceRegistry(
-                surfaces=[
-                    _surface(surface_id="a", base_file="a.toml", tier_glob="shared_*.toml", subdirectory=BACKENDS),
-                    _surface(surface_id="b", base_file="b.toml", tier_glob="shared_*.toml", subdirectory=BACKENDS),
-                ]
-            )
 
     @pytest.mark.parametrize(
         ("base_file", "tier_glob"),

@@ -68,70 +68,35 @@ class TestDriftModels:
         with pytest.raises(DriftManifestError, match=r"drift\.toml"):
             load_manifest(tmp_path)
 
-    def test_load_manifest_malformed_toml(self, tmp_path: Path) -> None:
-        _write_manifest(tmp_path, content="version = [unclosed")
-        with pytest.raises(DriftManifestError):
-            load_manifest(tmp_path)
-
-    def test_load_manifest_invalid_contract_id_charset(self, tmp_path: Path) -> None:
-        """Contract ids become filenames and TOML keys — restrict them to [a-z0-9-]+."""
-        _write_manifest(
-            tmp_path,
-            content="""
-version = 1
-
-[contracts."Bad_ID"]
-description = "Nope."
-triggers = ["a.py"]
-review = ["docs/a.md"]
-""",
-        )
-        with pytest.raises(DriftManifestError, match="Bad_ID"):
-            load_manifest(tmp_path)
-
-    def test_load_manifest_unknown_field_rejected(self, tmp_path: Path) -> None:
-        _write_manifest(
-            tmp_path,
-            content="""
-version = 1
-
-[contracts.config-docs]
-description = "Config docs."
-triggers = ["a.py"]
-review = ["docs/a.md"]
-unknown_field = "typo"
-""",
-        )
-        with pytest.raises(DriftManifestError, match="unknown_field"):
-            load_manifest(tmp_path)
-
-    def test_load_manifest_missing_required_field(self, tmp_path: Path) -> None:
-        _write_manifest(
-            tmp_path,
-            content="""
-version = 1
-
-[contracts.config-docs]
-triggers = ["a.py"]
-review = ["docs/a.md"]
-""",
-        )
-        with pytest.raises(DriftManifestError, match="description"):
-            load_manifest(tmp_path)
-
-    def test_load_manifest_empty_triggers_rejected(self, tmp_path: Path) -> None:
-        _write_manifest(
-            tmp_path,
-            content="""
-version = 1
-
-[contracts.config-docs]
-description = "Config docs."
-triggers = []
-review = ["docs/a.md"]
-""",
-        )
-        with pytest.raises(DriftManifestError):
+    @pytest.mark.parametrize(
+        ("content", "match"),
+        [
+            pytest.param("version = [unclosed", None, id="malformed-toml"),
+            # Contract ids become filenames and TOML keys — restrict them to [a-z0-9-]+.
+            pytest.param(
+                'version = 1\n\n[contracts."Bad_ID"]\ndescription = "Nope."\ntriggers = ["a.py"]\nreview = ["docs/a.md"]\n',
+                "Bad_ID",
+                id="contract-id-charset",
+            ),
+            pytest.param(
+                'version = 1\n\n[contracts.config-docs]\ndescription = "Config docs."\ntriggers = ["a.py"]\nreview = ["docs/a.md"]\n'
+                'unknown_field = "typo"\n',
+                "unknown_field",
+                id="unknown-field",
+            ),
+            pytest.param(
+                'version = 1\n\n[contracts.config-docs]\ntriggers = ["a.py"]\nreview = ["docs/a.md"]\n', "description", id="missing-required-field"
+            ),
+            pytest.param(
+                'version = 1\n\n[contracts.config-docs]\ndescription = "Config docs."\ntriggers = []\nreview = ["docs/a.md"]\n',
+                None,
+                id="empty-triggers",
+            ),
+        ],
+    )
+    def test_load_manifest_rejects(self, tmp_path: Path, content: str, match: str | None) -> None:
+        _write_manifest(tmp_path, content=content)
+        with pytest.raises(DriftManifestError, match=match):
             load_manifest(tmp_path)
 
     def test_ack_round_trip(self, tmp_path: Path) -> None:

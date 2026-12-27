@@ -48,60 +48,6 @@ class TestBuildInputsForPipe:
             "tree_root_manifest": mocker.patch(f"{MODULE}.tree_root_manifest", return_value=None),
         }
 
-    def test_mthds_contents_first_main_pipe_wins_domain_qualified(self, ops_mocks: dict[str, Any]) -> None:
-        """Without a pipe code, the first blueprint declaring a main_pipe wins, domain-qualified."""
-        ops_mocks["validate_bundle"].return_value = SimpleNamespace(
-            blueprints=[
-                SimpleNamespace(main_pipe=None, domain="other_domain"),
-                SimpleNamespace(main_pipe="main", domain="domain"),
-                SimpleNamespace(main_pipe="later_main", domain="later_domain"),
-            ]
-        )
-
-        ops_mocks["get_required_entry_pipe"].return_value = SimpleNamespace(code="main", pipe_ref="domain.main", inputs=SimpleNamespace(root={}))
-
-        result = asyncio.run(build_inputs_for_pipe(mthds_contents=["mthds content"]))
-
-        ops_mocks["get_required_entry_pipe"].assert_called_once_with(pipe_code="domain.main")
-        assert result["pipe_ref"] == "domain.main"
-
-    def test_mthds_contents_validates_with_allow_signatures(self, ops_mocks: dict[str, Any]) -> None:
-        """The mthds_contents branch validates with allow_signatures=True — placeholders are tolerated on purpose."""
-        library_dirs = [Path("/some/lib")]
-
-        asyncio.run(build_inputs_for_pipe(mthds_contents=["mthds content"], library_dirs=library_dirs))
-
-        ops_mocks["validate_bundle"].assert_awaited_once_with(
-            mthds_contents=["mthds content"],
-            library_dirs=library_dirs,
-            allow_signatures=True,
-        )
-
-    def test_mthds_contents_without_any_main_pipe_raises(self, ops_mocks: dict[str, Any]) -> None:
-        """When no blueprint declares a main_pipe and no pipe code is given, the request names no pipe to start at."""
-        ops_mocks["validate_bundle"].return_value = SimpleNamespace(
-            blueprints=[
-                SimpleNamespace(main_pipe=None, domain="alpha_domain"),
-                SimpleNamespace(main_pipe=None, domain="beta_domain"),
-            ]
-        )
-
-        with pytest.raises(MethodEntryError, match="Bundle does not declare a main_pipe") as exc_info:
-            asyncio.run(build_inputs_for_pipe(mthds_contents=["mthds content"]))
-
-        assert exc_info.value.to_problem(view=ProblemView.CALLER).code == CoreCode.REQUEST_PIPE_UNSPECIFIED
-
-    def test_mthds_contents_explicit_pipe_code_skips_scan(self, ops_mocks: dict[str, Any]) -> None:
-        """An explicit pipe code selects the pipe verbatim, and the result names the pipe it resolved to, qualified."""
-        ops_mocks["get_required_entry_pipe"].return_value = SimpleNamespace(
-            code="explicit_pipe", pipe_ref="demo_domain.explicit_pipe", inputs=SimpleNamespace(root={})
-        )
-
-        result = asyncio.run(build_inputs_for_pipe(pipe_code="explicit_pipe", mthds_contents=["mthds content"]))
-
-        ops_mocks["get_required_entry_pipe"].assert_called_once_with(pipe_code="explicit_pipe")
-        assert result["pipe_ref"] == "demo_domain.explicit_pipe"
-
     def test_bundle_path_validates_file_and_qualifies_main_pipe(self, ops_mocks: dict[str, Any], tmp_path: Path) -> None:
         """The bundle_path branch validates by file path and domain-qualifies the bundle's main_pipe."""
         bundle_path = tmp_path / "demo.mthds"

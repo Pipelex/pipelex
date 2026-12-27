@@ -12,15 +12,16 @@ from pipelex.core.concepts.concept_structure_blueprint import (
 class TestConceptStructureBlueprintConceptType:
     """Test ConceptStructureBlueprint with CONCEPT type for concept-to-concept references."""
 
-    def test_valid_concept_field_with_concept_ref(self):
-        """Test that a concept field with concept_ref is valid."""
+    @pytest.mark.parametrize("concept_ref", ["myapp.Customer", "native.Text", "domain.Concept", "my_domain.Concept"])
+    def test_valid_concept_field_with_concept_ref(self, concept_ref: str):
+        """A concept field takes a concept_ref in the domain.ConceptCode format, a native one and an underscored domain included."""
         blueprint = ConceptStructureBlueprint(
-            description="A customer reference",
+            description="A concept reference",
             type=ConceptStructureBlueprintFieldType.CONCEPT,
-            concept_ref="myapp.Customer",
+            concept_ref=concept_ref,
         )
         assert blueprint.type == ConceptStructureBlueprintFieldType.CONCEPT
-        assert blueprint.concept_ref == "myapp.Customer"
+        assert blueprint.concept_ref == concept_ref
 
     def test_concept_type_requires_concept_ref(self):
         """Test that concept type requires concept_ref to be set."""
@@ -70,24 +71,6 @@ class TestConceptStructureBlueprintConceptType:
                 item_concept_ref="myapp.SomeItem",
             )
 
-    def test_concept_ref_format_validation(self):
-        """Test that concept_ref must be in domain.ConceptCode format."""
-        # Valid format
-        valid_blueprint = ConceptStructureBlueprint(
-            description="A customer reference",
-            type=ConceptStructureBlueprintFieldType.CONCEPT,
-            concept_ref="myapp.Customer",
-        )
-        assert valid_blueprint.concept_ref == "myapp.Customer"
-
-        # Also valid: native.Text format
-        native_blueprint = ConceptStructureBlueprint(
-            description="A text reference",
-            type=ConceptStructureBlueprintFieldType.CONCEPT,
-            concept_ref="native.Text",
-        )
-        assert native_blueprint.concept_ref == "native.Text"
-
     def test_concept_field_not_required_by_default(self):
         """Test that concept fields can be optional."""
         blueprint = ConceptStructureBlueprint(
@@ -107,24 +90,6 @@ class TestConceptStructureBlueprintConceptType:
                 concept_ref="myapp.Customer",
                 default_value={"name": "Default"},
             )
-
-    def test_multiple_concept_ref_formats(self):
-        """Test various valid concept_ref formats."""
-        # Single domain
-        single_domain = ConceptStructureBlueprint(
-            description="Single domain concept",
-            type=ConceptStructureBlueprintFieldType.CONCEPT,
-            concept_ref="domain.Concept",
-        )
-        assert single_domain.concept_ref == "domain.Concept"
-
-        # Domain with underscore
-        underscore_domain = ConceptStructureBlueprint(
-            description="Domain with underscore",
-            type=ConceptStructureBlueprintFieldType.CONCEPT,
-            concept_ref="my_domain.Concept",
-        )
-        assert underscore_domain.concept_ref == "my_domain.Concept"
 
     def test_nested_domain_concept_ref_rejected(self):
         """Test that nested domain formats (more than one dot) are rejected."""

@@ -21,16 +21,8 @@ STORAGE_XLSX_URL = "pipelex-storage://org_test/uploads/0f1e2d3c4b5a69788796a5b4c
 HTTPS_CSV_URL = "https://example.com/exports/expenses.csv"
 MALFORMED_XLSX_URL = "https://[example.com/exports/expenses.xlsx"
 
-PEOPLE_CSV_CONTENT = "name\nAda Lovelace\nGrace Hopper\n"
-
 
 class TestFileConceptTableRefs:
-    @pytest.fixture
-    def people_csv(self, tmp_path: Path) -> Path:
-        csv_path = tmp_path / "people.csv"
-        csv_path.write_text(PEOPLE_CSV_CONTENT, encoding="utf-8")
-        return csv_path
-
     @pytest.mark.parametrize(
         ("topic", "concept_ref", "expected_class"),
         [

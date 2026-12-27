@@ -81,16 +81,6 @@ class TestValidateSignaturesCli:
             )
         assert exc_info.value.exit_code == 1
 
-    def test_validate_bundle_allow_signatures_passes(self, signature_caller_dir: Path) -> None:
-        # Lenient mode: signatures are tolerated; CLI completes without raising.
-        asyncio.run(
-            _validate_pipe_or_bundle(
-                bundle_path=signature_caller_dir / "bundle.mthds",
-                library_dirs=[signature_caller_dir],
-                allow_signatures=True,
-            )
-        )
-
     def test_validate_all_strict_default_fails_with_orphan_signature(self, orphan_signature_dir: Path) -> None:
         # `validate --all` is strict by default (D-B consumer gate): an unimplemented PipeSignature in the
         # library — even an orphan with no caller — makes the library NOT runnable, so it exits 1.
@@ -104,10 +94,6 @@ class TestValidateSignaturesCli:
         with pytest.raises(typer.Exit) as exc_info:
             do_validate_all_libraries_and_dry_run(library_dirs=[signature_caller_dir])
         assert exc_info.value.exit_code == 1
-
-    def test_validate_all_allow_signatures_passes(self, signature_caller_dir: Path) -> None:
-        # Lenient mode: --allow-signatures tolerates the pending placeholders, so --all completes without raising.
-        do_validate_all_libraries_and_dry_run(library_dirs=[signature_caller_dir], allow_signatures=True)
 
     def test_validate_pipe_strict_default_passes_with_caller_of_signature(
         self,

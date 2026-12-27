@@ -2432,10 +2432,6 @@ rationale = "Derivation keyed by the concept ref; single operand."
 param = "concept_ref_or_code"
 rationale = "Conversion: extracts from the ref-or-code; single operand."
 
-["pipelex/core/concepts/helpers.py::get_structure_class_name_from_blueprint"]
-param = "blueprint_or_string_description"
-rationale = "Derivation from the blueprint-or-description; single operand."
-
 ["pipelex/core/concepts/helpers.py::normalize_structure_blueprint"]
 param = "structure_dict"
 rationale = "Verb-object: normalizes the structure dict; single operand."
@@ -3071,10 +3067,6 @@ rationale = "Factory keyed by the concept; the content stays keyword."
 ["pipelex/core/stuffs/stuff_viewer.py::_get_html_tab_label"]
 param = "content_type"
 rationale = "Derivation from the content type; single operand."
-
-["pipelex/core/stuffs/stuff_viewer.py::render_stuff_content_viewer"]
-param = "stuff_data"
-rationale = "Verb-object: renders the stuff data; options stay keyword."
 
 ["pipelex/core/stuffs/stuff_viewer.py::render_stuff_viewer"]
 param = "stuff"
@@ -3759,10 +3751,6 @@ rationale = "Library getter keyed by the domain code; single operand."
 ["pipelex/libraries/library.py::Library._has_unresolved_cross_package_deps"]
 param = "pipe"
 rationale = "Predicate on the pipe; single operand."
-
-["pipelex/libraries/library.py::Library.get_dependency_library"]
-param = "alias"
-rationale = "Library getter keyed by the dependency alias; single operand."
 
 ["pipelex/libraries/library.py::Library.resolve_concept"]
 param = "concept_ref"
@@ -5360,10 +5348,6 @@ rationale = "Verb-object: imports modules under the folder path; options stay ke
 param = "file_path"
 rationale = "Verb-object: registers classes in the file; options stay keyword."
 
-["pipelex/system/registries/class_registry_utils.py::ClassRegistryUtils.register_classes_in_folder"]
-param = "folder_path"
-rationale = "Verb-object: registers classes under the folder path; options stay keyword."
-
 ["pipelex/system/registries/func_registry.py::pipe_func.decorator"]
 param = "func"
 rationale = "Positional Callable protocol: decorator applied to the function by @ syntax."
@@ -5756,15 +5740,7 @@ rationale = "Noun-named derivation: the names a statement list binds for certain
 param = "statements"
 rationale = "Noun-named derivation over one Jinja AST operand; single operand."
 
-["pipelex/tools/jinja2/jinja2_template_loader.py::TemplateLoader.is_loaded"]
-param = "name"
-rationale = "Predicate on the name; single operand."
-
 ["pipelex/tools/jinja2/jinja2_template_loader.py::TemplateLoader.load"]
-param = "name"
-rationale = "Keyed accessor by the name; single operand."
-
-["pipelex/tools/jinja2/jinja2_template_loader.py::TemplateLoader.reload"]
 param = "name"
 rationale = "Keyed accessor by the name; single operand."
 
@@ -5979,10 +5955,6 @@ rationale = "Inner recursion helper: extracts vars from the text; single operand
 ["pipelex/tools/misc/dict_utils.py::extract_vars_from_strings_recursive.traverse"]
 param = "value"
 rationale = "Inner recursion helper: traverses the value; single operand."
-
-["pipelex/tools/misc/dict_utils.py::insert_before"]
-param = "dictionary"
-rationale = "Transforms the dictionary; single operand."
 
 ["pipelex/tools/misc/dict_utils.py::substitute_nested_in_context"]
 param = "context"
@@ -6300,18 +6272,6 @@ rationale = "Parses/reads the constraint_str; single operand."
 param = "version_str"
 rationale = "Parses/reads the version_str; single operand."
 
-["pipelex/tools/misc/semver.py::parse_version_tag"]
-param = "tag"
-rationale = "Parses/reads the tag; single operand."
-
-["pipelex/tools/misc/semver.py::select_minimum_version"]
-param = "available_versions"
-rationale = "Parses/reads the available_versions; single operand."
-
-["pipelex/tools/misc/semver.py::select_minimum_version_for_multiple_constraints"]
-param = "available_versions"
-rationale = "Parses/reads the available_versions; single operand."
-
 ["pipelex/tools/misc/semver.py::version_satisfies"]
 param = "version"
 rationale = "Predicate on the version; single operand."
@@ -6319,10 +6279,6 @@ rationale = "Predicate on the version; single operand."
 ["pipelex/tools/misc/string_utils.py::camel_to_snake_case"]
 param = "name"
 rationale = "Transforms the name; single operand."
-
-["pipelex/tools/misc/string_utils.py::can_inject_text"]
-param = "value"
-rationale = "Predicate on the value; single operand."
 
 ["pipelex/tools/misc/string_utils.py::get_root_from_dotted_path"]
 param = "dotted_path"
@@ -6355,10 +6311,6 @@ rationale = "Predicate on the word; single operand."
 ["pipelex/tools/misc/string_utils.py::matches_wildcard_pattern"]
 param = "text"
 rationale = "Predicate on the text; single operand."
-
-["pipelex/tools/misc/string_utils.py::normalize_to_ascii"]
-param = "text"
-rationale = "Transforms the text; single operand."
 
 ["pipelex/tools/misc/string_utils.py::pascal_case_to_kebab"]
 param = "name"

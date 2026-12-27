@@ -65,14 +65,6 @@ def load_template(*, package: str, template_name: str) -> str:
     return template_source
 
 
-def clear_template_cache() -> None:
-    """Clear the template cache.
-
-    Useful for testing or when templates may have changed.
-    """
-    _template_cache.clear()
-
-
 # -----------------------------------------------------------------------------
 # Centralized template loader (for boot-time loading)
 # -----------------------------------------------------------------------------
@@ -152,34 +144,6 @@ class TemplateLoader:
         """
         for name in cls._TEMPLATE_SETS:
             cls.load(name)
-
-    @classmethod
-    def reload(cls, name: str | None = None) -> None:
-        """Force reload of templates from disk.
-
-        Useful for development and testing.
-
-        Args:
-            name: Specific template set to reload, or None to reload all.
-        """
-        if name is None:
-            cls._loaded.clear()
-            cls.load_all()
-        else:
-            cls._loaded.discard(name)
-            cls.load(name)
-
-    @classmethod
-    def is_loaded(cls, name: str) -> bool:
-        """Check if a template set has been loaded.
-
-        Args:
-            name: The template set name.
-
-        Returns:
-            True if the template set has been loaded.
-        """
-        return name in cls._loaded
 
     @classmethod
     def available_sets(cls) -> list[str]:

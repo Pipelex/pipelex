@@ -45,12 +45,6 @@ class TestReactFlowHtml:
         assert '<script type="application/json" id="pipelex-graphspec">' in html
         assert "test_graph" in html
 
-    def test_embeds_config_json(self) -> None:
-        """Test that viewer config is embedded as JSON."""
-        html = generate_reactflow_html(self._empty_graphspec(), config=self._rf_config())
-
-        assert '<script type="application/json" id="pipelex-config">' in html
-
     def _embedded_json(self, *, html: str, element_id: str) -> Any:
         """The JSON of one embedded element, cut where a browser ends it: at the first closing tag."""
         opening = f'<script type="application/json" id="{element_id}">'

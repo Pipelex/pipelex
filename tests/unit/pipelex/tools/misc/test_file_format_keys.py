@@ -5,7 +5,6 @@ the keys a model declares it reads. Every image type is the `image` family; any 
 type is its extension; no type, or the generic octet-stream, has no key.
 """
 
-import base64
 import io
 import zipfile
 from pathlib import Path
@@ -99,16 +98,10 @@ class TestFileFormatKeys:
         pdf_head = (DOCUMENTS_DIR / "solar_system.pdf").read_bytes()[:FILE_HEAD_NB_BYTES]
         assert identify_mime_type(head=pdf_head, declared_mime_type="image/png", file_name=None) == "application/pdf"
 
-    def test_the_declared_type_stands_when_the_sniff_fails(self):
-        assert identify_mime_type(head=b"plain words", declared_mime_type="text/markdown", file_name=None) == "text/markdown"
-
     @pytest.mark.parametrize("head", [b"plain words", None])
     def test_the_declared_type_stands_as_its_base_type(self, head: bytes | None):
         """A declared type with parameters stands without them, whether the bytes were read or not."""
         assert identify_mime_type(head=head, declared_mime_type="Text/Plain; charset=utf-8", file_name=None) == "text/plain"
-
-    def test_no_head_keeps_the_declared_type(self):
-        assert identify_mime_type(head=None, declared_mime_type="application/pdf", file_name=None) == "application/pdf"
 
     def test_nothing_known_gives_none(self):
         assert identify_mime_type(head=b"plain words", declared_mime_type=None, file_name=None) is None
@@ -149,11 +142,6 @@ class TestFileFormatKeys:
         assert sniffed is not None, "precondition: the sniffer sees a zip container"
         assert sniffed.mime == "application/zip", "precondition: the sniffer does not see the Word entry"
         assert identify_mime_type(head=zip_head, declared_mime_type=declared_mime_type, file_name=file_name) == expected
-
-    def test_a_png_data_url_holding_a_pdf_is_a_pdf(self):
-        pdf_bytes = (DOCUMENTS_DIR / "solar_system.pdf").read_bytes()
-        decoded = base64.b64decode(base64.b64encode(pdf_bytes))
-        assert identify_mime_type(head=decoded[:FILE_HEAD_NB_BYTES], declared_mime_type="image/png", file_name=None) == "application/pdf"
 
     def test_an_image_is_identified_as_one(self):
         png_head = (IMAGES_DIR / "logo-tiny.png").read_bytes()[:FILE_HEAD_NB_BYTES]

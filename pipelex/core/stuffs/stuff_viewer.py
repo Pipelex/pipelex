@@ -1,10 +1,8 @@
 """Standalone HTML viewer rendering for Stuff content.
 
-This module provides functions to render a Stuff object as a standalone HTML viewer page
+This module renders a Stuff object as a standalone HTML viewer page
 with format tabs (HTML/JSON/Pretty) and action buttons (copy, download, open external).
 """
-
-from typing import Any
 
 from kajson import dumps
 
@@ -66,52 +64,6 @@ async def render_stuff_viewer(
         templating_context={
             "title": display_title,
             "subtitle": display_subtitle,
-            "html_tab_label": html_tab_label,
-            "stuff_data_json": dumps(stuff_data),
-            "stuff_data_text_json": dumps(stuff_data_text),
-            "stuff_data_html_json": dumps(stuff_data_html),
-            "content_type_json": dumps(content_type),
-        },
-        use_registry=True,
-    )
-
-
-async def render_stuff_content_viewer(
-    stuff_data: str | dict[str, Any] | list[str] | list[dict[str, Any]],
-    *,
-    stuff_data_text: str,
-    stuff_data_html: str,
-    content_type: str | None = None,
-    title: str = "Stuff Content",
-    subtitle: str | None = None,
-) -> str:
-    """Render pre-computed stuff content as a standalone HTML viewer page.
-
-    Use this when you already have the various content representations
-    (e.g., from IOSpec objects or pre-computed data).
-
-    Args:
-        stuff_data: The JSON-serializable content data.
-        stuff_data_text: Plain text representation (pretty print).
-        stuff_data_html: HTML representation.
-        content_type: MIME type (e.g., 'application/pdf', 'image/png').
-        title: Page title.
-        subtitle: Optional subtitle.
-
-    Returns:
-        Complete HTML page as a string.
-    """
-    # Determine HTML tab label based on content type
-    html_tab_label = _get_html_tab_label(content_type)
-
-    # Get template and render
-    template_source = TemplateRegistry.get(_STUFF_VIEWER_TEMPLATE_KEY)
-    return await render_jinja2_async(
-        template_source=template_source,
-        template_category=TemplateCategory.HTML,
-        templating_context={
-            "title": title,
-            "subtitle": subtitle,
             "html_tab_label": html_tab_label,
             "stuff_data_json": dumps(stuff_data),
             "stuff_data_text_json": dumps(stuff_data_text),

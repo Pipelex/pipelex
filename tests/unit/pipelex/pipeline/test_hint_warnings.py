@@ -2,6 +2,8 @@
 with site attribution, warns without rejecting, and leaves the warned content in the crate.
 """
 
+import pytest
+
 from pipelex.base_exceptions import ValidationErrorCategory
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
@@ -74,22 +76,22 @@ class TestHintLintFindings:
         assert len(warnings) == 1
         assert warnings[0].error_type == HintLintErrorType.HINT_INAPPLICABLE_INTENT
 
-    def test_class_backed_native_text_concept_takes_text_intents(self):
-        """A `structure = "TextContent"` concept IS the native Text payload: the deriver honors a
-        `prose`/`label` hint there, so the lint must not call it inapplicable.
-        """
-        warnings = _lint(_crate({"docs.Styled": ConceptBlueprint(description="styled text", structure="TextContent", hints={"intent": "prose"})}))
-        assert warnings == []
-
-    def test_class_backed_native_number_concept_takes_number_intents(self):
-        warnings = _lint(_crate({"docs.Score": ConceptBlueprint(description="a score", structure="NumberContent", hints={"intent": "rating"})}))
-        assert warnings == []
-
-    def test_class_backed_project_class_is_not_a_hint_site(self):
-        # A registered non-native class is an object payload: intent words do not apply.
-        warnings = _lint(_crate({"docs.Custom": ConceptBlueprint(description="custom", structure="SomeProjectClass", hints={"intent": "prose"})}))
-        assert len(warnings) == 1
-        assert warnings[0].error_type == HintLintErrorType.HINT_INAPPLICABLE_INTENT
+    @pytest.mark.parametrize(
+        ("structure", "intent", "expected_error_types"),
+        [
+            # A `structure = "TextContent"` concept IS the native Text payload: the deriver honors a `prose`/`label`
+            # hint there, so the lint must not call it inapplicable.
+            pytest.param("TextContent", "prose", [], id="native_text_takes_text_intents"),
+            pytest.param("NumberContent", "rating", [], id="native_number_takes_number_intents"),
+            # A registered non-native class is an object payload: intent words do not apply.
+            pytest.param("SomeProjectClass", "prose", [HintLintErrorType.HINT_INAPPLICABLE_INTENT], id="project_class_is_not_a_hint_site"),
+        ],
+    )
+    def test_class_backed_concept_takes_the_intents_of_its_native(
+        self, structure: str, intent: str, expected_error_types: list[HintLintErrorType]
+    ) -> None:
+        warnings = _lint(_crate({"docs.Backed": ConceptBlueprint(description="class backed", structure=structure, hints={"intent": intent})}))
+        assert [warning.error_type for warning in warnings] == expected_error_types
 
     def test_inapplicable_intent_warns_on_structured_concept(self):
         # A structured concept is neither text- nor number-valued: `prose` does not apply there.

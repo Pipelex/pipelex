@@ -100,6 +100,24 @@ class TestExtractOpenAIMetadata:
 
         assert metadata.retry_after_seconds == 5.0
 
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            pytest.param({}, id="no_header"),
+            pytest.param({"retry-after": "not-a-date"}, id="neither_a_number_nor_a_date"),
+        ],
+    )
+    def test_retry_after_seconds_is_none_without_a_readable_header(self, headers: dict[str, str]) -> None:
+        exc = openai.RateLimitError(
+            "rate limited",
+            response=_make_response(429, headers=headers),
+            body=None,
+        )
+
+        metadata = extract_openai_metadata(exc)
+
+        assert metadata.retry_after_seconds is None
+
     def test_retry_after_seconds_parses_future_http_date(self) -> None:
         """``Retry-After`` may be an HTTP-date, not just a number of seconds."""
         future = format_datetime(datetime.now(UTC) + timedelta(hours=1), usegmt=True)

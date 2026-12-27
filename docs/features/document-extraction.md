@@ -1,6 +1,6 @@
 ---
 title: "Document Extraction"
-description: "Multi-provider OCR and document processing with Mistral OCR, Azure Document Intelligence, docling, and Linkup Fetch. PDF processing, web page extraction, layout analysis, and table recognition."
+description: "Multi-provider OCR and document processing with Mistral OCR, docling, pypdfium2, and Linkup Fetch. PDF processing, web page extraction, layout analysis, and table recognition."
 ---
 
 # Document Extraction
@@ -55,7 +55,7 @@ When the runtime has a document converter (`[runtime.document_conversion]`, off 
 - **Embedded image extraction** — Capture images found within documents
 - **Layout analysis** — Structured extraction of complex document layouts
 - **Table recognition** — Automatic table detection and extraction
-- **Handwriting support** — Via providers that support handwriting recognition (e.g., Azure Document Intelligence)
+- **Handwriting support** — Via Mistral OCR, which reads handwritten text
 - **Multi-page processing** — Batch processing of document pages with per-page results
 - **Web page extraction** — Fetch and extract content from web page URLs via Linkup Fetch
 

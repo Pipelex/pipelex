@@ -30,8 +30,6 @@ from pipelex.tools.secrets.env_secrets_provider import EnvSecretsProvider
 from tests.helpers.doctor_log_sink import NullLogSink, assert_the_fallback_console_sink_is_installed_on_stderr, doctor_log_config
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from pytest_mock import MockerFixture
 
     from pipelex.system.configuration.configs import PipelexConfig
@@ -100,15 +98,6 @@ def _registry() -> LogSinkRegistry:
 
 
 class TestDoctorLogSink:
-    @pytest.fixture
-    def released_log(self) -> Iterator[None]:
-        """The process-wide facade, released before and after, since the doctor command works on it and not on a fresh instance."""
-        log.reset()
-        try:
-            yield
-        finally:
-            log.reset()
-
     @pytest.mark.usefixtures("released_log")
     def test_the_doctor_releases_the_logging_it_configured_once_the_report_is_out(self, mocker: MockerFixture) -> None:
         sink = NullLogSink()

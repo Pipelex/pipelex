@@ -39,23 +39,18 @@ class TestPromptDocumentFactory:
         assert isinstance(result, PromptDocumentBinary)
         assert result.raw_bytes == raw_bytes
 
-    def test_make_from_data_url_extracts_base64(self) -> None:
-        """Test that data URLs are converted to PromptDocumentBase64."""
+    @pytest.mark.parametrize("input_name", [None, "annexes[2]"])
+    def test_make_from_data_url_extracts_base64(self, input_name: str | None) -> None:
+        """A data URL becomes a PromptDocumentBase64 keeping the input it came from, which a failed conversion names."""
         # A data URL containing PDF-like content
         data_url = "data:application/pdf;base64,JVBERi0xLjQK"
 
-        result = PromptDocumentFactory.make_prompt_document(uri=data_url)
+        result = PromptDocumentFactory.make_prompt_document(uri=data_url, input_name=input_name)
 
         # Should extract the base64 portion and return PromptDocumentBase64
         assert isinstance(result, PromptDocumentBase64)
         assert result.base64_data == "JVBERi0xLjQK"
-
-    def test_a_data_url_keeps_the_input_it_came_from(self) -> None:
-        """A conversion of the data URL that fails names that input, as a failed fetch of a URL does."""
-        result = PromptDocumentFactory.make_prompt_document(uri="data:application/pdf;base64,JVBERi0xLjQK", input_name="annexes[2]")
-
-        assert isinstance(result, PromptDocumentBase64)
-        assert result.input_name == "annexes[2]"
+        assert result.input_name == input_name
 
     def test_make_with_mime_type(self) -> None:
         """Test creating PromptDocumentUri with explicit mime_type."""

@@ -1,5 +1,25 @@
 # Changelog
 
+## [v0.148.0] - 2026-12-27
+
+### Added
+
+- **A reader of file references in the Inference SPI table**: `load_bytes_from_any_uri` (`pipelex.tools.uri.uri_bytes`) and `parse_data_url` (`pipelex.tools.uri.data_url`) are published in the table of `docs/under-the-hood/inference-backend-plugins.md`, so a backend plugin may import them to read any file reference into its bytes, whatever the file's format, and a data URL into its media type and payload.
+
+### Fixed
+
+- **A method refused for a cycle of concepts names the cycle**: when concepts refine each other, or hold each other in their structures, in a loop, the `method.cycle` item of the problem now carries its `kind` (`refines` or `structure`) and its `cycle`, the full refs of the concepts around the loop, and its sentence names them, such as `These declarations form a cycle: zoo.Animal, zoo.Mammal, zoo.Animal.`, where it read `Declarations form a cycle` with no parameters. The message of a refinement cycle also lists the concepts in the order the method declares them, where it listed them backwards.
+- **A refused or cut structured output is reported as what it is on every provider**: a structured output an OpenAI, Mistral or Gemini model refuses, a content filter stops, or that fills the model's context window, and one cut at its output limit on a Gemini model or through the Responses API, now fails at the first answer with `LLMCompletionRefusedError` (`model.content_refused`) or `LLMCompletionTruncatedError` (`model.output_truncated` or `model.context_exceeded`), HTTP 422, as an Anthropic model's already did. The model was asked again until its attempts were spent, each one billed, and the failure read as `model.output_schema_mismatch` or `runtime.unexpected`.
+- **A filtered or cut structured output is no longer returned as a result**: an output a content filter stopped on an OpenAI or Gemini model, or one cut where the entry above says, such as a Mistral model's that filled its context window, came back as the pipe's output when what the model had written happened to satisfy the concept's structure. It now fails the pipe with the same errors.
+- **A text an OpenAI model refuses reads as a refusal**: a refusal the model states in the `refusal` field of its message, or in a `refusal` part of a Responses API answer, fails with `LLMCompletionRefusedError` (`model.content_refused`), where it failed as an empty answer, `provider.response_invalid`.
+- **The error of a cut structured output names only the cut answer's tokens**: when an Anthropic answer cut after a re-ask reported no usage, the error gave the output tokens of the answers before it, and it now gives none.
+- **The error of an output a Gemini model did not finish counts its thinking tokens**: the output tokens it names, for a text and for a structured output, are now those the model spent thinking and those it wrote, which its `max_tokens` holds together. It named the written ones alone, so a limit spent on thinking read as barely used. The usage and the cost of a run do not change.
+
+### Removed
+
+- **Python functions nothing called (Breaking)**: no command, endpoint or part of the runtime reached them, and none was documented. They are `diff_files` and `diff_dirs` (`pipelex.tools.misc.diff`), `insert_before` (`pipelex.tools.misc.dict_utils`), `can_inject_text` and `normalize_to_ascii` (`pipelex.tools.misc.string_utils`), `select_minimum_version`, `select_minimum_version_for_multiple_constraints` and `parse_version_tag` (`pipelex.tools.misc.semver`), `clear_template_cache`, `TemplateLoader.reload` and `TemplateLoader.is_loaded` (`pipelex.tools.jinja2.jinja2_template_loader`), `get_structure_class_name_from_blueprint` (`pipelex.core.concepts.helpers`), `render_stuff_content_viewer` (`pipelex.core.stuffs.stuff_viewer`), `Library.get_dependency_library` and `ClassRegistryUtils.register_classes_in_folder`. Code of yours that imports one carries its own copy.
+- **The `mthds_contents` argument of `build_inputs_for_pipe` (Breaking)**: the function in `pipelex.pipeline.inputs_template` takes a bundle by its `bundle_path`, as `pipelex-agent inputs` gives it.
+
 ## [v0.147.1] - 2026-12-25
 
 ### Fixed

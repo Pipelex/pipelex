@@ -1,6 +1,6 @@
 """Secrets are scrubbed and field values made injection-safe once, before any sink renders the record.
 
-One test per shipped pattern family, each reading the scrubbed message and the scrubbed value of a
+One row or test per shipped pattern family, each reading the scrubbed message and the scrubbed value of a
 field, because a secret reaches a log agent through either. Field values are additionally stripped of
 the control characters a caller could use to forge a line or a field separator; the message keeps its
 newlines, which are the runtime's own rendering and not a caller's string.
@@ -126,88 +126,136 @@ class TestLogRedaction:
         finally:
             fresh.reset()
 
-    def test_a_bearer_token_in_an_authorization_header_is_scrubbed(self) -> None:
-        message, value = _redact(text="calling with Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.body.signature now")
-
-        assert message == f"calling with Authorization: Bearer {REDACTED_TEXT} now"
-        assert value == f"calling with Authorization: Bearer {REDACTED_TEXT} now"
-
-    def test_an_api_key_header_value_is_scrubbed(self) -> None:
-        message, value = _redact(text="x-api-key: abcd1234efgh5678ijkl")
-
-        assert message == f"x-api-key: {REDACTED_TEXT}"
-        assert value == f"x-api-key: {REDACTED_TEXT}"
-
-    def test_a_signature_header_value_is_scrubbed(self) -> None:
-        message, value = _redact(text="x-completion-signature=0123456789abcdef0123")
-
-        assert message == f"x-completion-signature={REDACTED_TEXT}"
-        assert value == f"x-completion-signature={REDACTED_TEXT}"
-
-    def test_an_oauth_code_query_parameter_is_scrubbed(self) -> None:
-        message, value = _redact(text="redirected to /callback?code=4-0AfJohXm1n2o3p4q5&state=xyz")
-
-        assert message == f"redirected to /callback?code={REDACTED_TEXT}&state=xyz"
-        assert value == f"redirected to /callback?code={REDACTED_TEXT}&state=xyz"
-
-    def test_a_cookie_header_value_is_scrubbed(self) -> None:
-        message, value = _redact(text="Set-Cookie: session=3f9a2b7c4d1e")
-
-        assert message == f"Set-Cookie: {REDACTED_TEXT}"
-        assert value == f"Set-Cookie: {REDACTED_TEXT}"
-
-    def test_every_crumb_of_a_multi_cookie_header_is_scrubbed_and_the_next_line_survives(self) -> None:
-        message, value = _redact(text="Cookie: theme=light; session=private_session_12345\nUser ada logged in")
-
-        assert message == f"Cookie: {REDACTED_TEXT}\nUser ada logged in"
-        assert value == f"Cookie: {REDACTED_TEXT}\\nUser ada logged in"
-
-    def test_a_serialised_cookie_entry_is_scrubbed_up_to_its_closing_quote(self) -> None:
-        message, _ = _redact(text='{"cookie": "a=b; session=private_session_12345", "path": "/x"}')
-
-        assert message == f'{{"cookie": "{REDACTED_TEXT}", "path": "/x"}}'
-
-    def test_prose_that_merely_mentions_a_cookie_is_left_alone(self) -> None:
-        message, _ = _redact(text="the cookie was set and the rest of this sentence survives")
-
-        assert message == "the cookie was set and the rest of this sentence survives"
-
-    def test_a_json_secret_value_holding_the_other_quote_character_is_scrubbed_whole(self) -> None:
-        message, _ = _redact(text='{"password": "prefix\'private_suffix_12345", "next": "kept"}')
-
-        assert message == f'{{"password": "{REDACTED_TEXT}", "next": "kept"}}'
-
-    def test_a_json_secret_value_holding_an_escaped_quote_is_scrubbed_whole(self) -> None:
-        message, _ = _redact(text='{"access_token": "ab\\"cd_private_12345", "next": "kept"}')
-
-        assert message == f'{{"access_token": "{REDACTED_TEXT}", "next": "kept"}}'
-
-    def test_a_json_code_entry_is_not_a_secret(self) -> None:
-        message, value = _redact(text='{"error_type": "PipeDefinitionError", "code": "PIPE_NOT_FOUND"}')
-
-        assert message == '{"error_type": "PipeDefinitionError", "code": "PIPE_NOT_FOUND"}'
-        assert value == '{"error_type": "PipeDefinitionError", "code": "PIPE_NOT_FOUND"}'
-
-    def test_a_json_secret_field_is_scrubbed_and_keeps_its_shape(self) -> None:
-        message, value = _redact(text='{"user": "ada", "password": "hunter2hunter2", "access_token": "at-9f3c"}')
-
-        assert message == f'{{"user": "ada", "password": "{REDACTED_TEXT}", "access_token": "{REDACTED_TEXT}"}}'
-        assert value == f'{{"user": "ada", "password": "{REDACTED_TEXT}", "access_token": "{REDACTED_TEXT}"}}'
-
-    def test_an_api_key_prefix_is_scrubbed_wherever_it_appears(self) -> None:
-        text = "keys sk_live_0123456789abcdef plx_sk_0123456789abcdef pk_live_0123456789abcdef bl_0123456789abcdef seen"
-        expected = f"keys sk_{REDACTED_TEXT} plx_sk_{REDACTED_TEXT} pk_{REDACTED_TEXT} bl_{REDACTED_TEXT} seen"
-
+    @pytest.mark.parametrize(
+        ("text", "expected_message", "expected_value"),
+        [
+            pytest.param(
+                "calling with Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.body.signature now",
+                f"calling with Authorization: Bearer {REDACTED_TEXT} now",
+                f"calling with Authorization: Bearer {REDACTED_TEXT} now",
+                id="a_bearer_token_in_an_authorization_header_is_scrubbed",
+            ),
+            pytest.param(
+                "x-api-key: abcd1234efgh5678ijkl",
+                f"x-api-key: {REDACTED_TEXT}",
+                f"x-api-key: {REDACTED_TEXT}",
+                id="an_api_key_header_value_is_scrubbed",
+            ),
+            pytest.param(
+                "x-completion-signature=0123456789abcdef0123",
+                f"x-completion-signature={REDACTED_TEXT}",
+                f"x-completion-signature={REDACTED_TEXT}",
+                id="a_signature_header_value_is_scrubbed",
+            ),
+            pytest.param(
+                "redirected to /callback?code=4-0AfJohXm1n2o3p4q5&state=xyz",
+                f"redirected to /callback?code={REDACTED_TEXT}&state=xyz",
+                f"redirected to /callback?code={REDACTED_TEXT}&state=xyz",
+                id="an_oauth_code_query_parameter_is_scrubbed",
+            ),
+            # A class stopping at the escape leaves the tail, and the whole code when the escape falls early
+            pytest.param(
+                "/callback?code=4%2F0AfJohXm1n2o3p4q5&state=xyz",
+                f"/callback?code={REDACTED_TEXT}&state=xyz",
+                f"/callback?code={REDACTED_TEXT}&state=xyz",
+                id="a_percent_encoded_oauth_code_is_scrubbed_rather_than_passed_through",
+            ),
+            pytest.param(
+                "Set-Cookie: session=3f9a2b7c4d1e",
+                f"Set-Cookie: {REDACTED_TEXT}",
+                f"Set-Cookie: {REDACTED_TEXT}",
+                id="a_cookie_header_value_is_scrubbed",
+            ),
+            pytest.param(
+                "Cookie: theme=light; session=private_session_12345\nUser ada logged in",
+                f"Cookie: {REDACTED_TEXT}\nUser ada logged in",
+                f"Cookie: {REDACTED_TEXT}\\nUser ada logged in",
+                id="every_crumb_of_a_multi_cookie_header_is_scrubbed_and_the_next_line_survives",
+            ),
+            pytest.param(
+                '{"error_type": "PipeDefinitionError", "code": "PIPE_NOT_FOUND"}',
+                '{"error_type": "PipeDefinitionError", "code": "PIPE_NOT_FOUND"}',
+                '{"error_type": "PipeDefinitionError", "code": "PIPE_NOT_FOUND"}',
+                id="a_json_code_entry_is_not_a_secret",
+            ),
+            pytest.param(
+                '{"user": "ada", "password": "hunter2hunter2", "access_token": "at-9f3c"}',
+                f'{{"user": "ada", "password": "{REDACTED_TEXT}", "access_token": "{REDACTED_TEXT}"}}',
+                f'{{"user": "ada", "password": "{REDACTED_TEXT}", "access_token": "{REDACTED_TEXT}"}}',
+                id="a_json_secret_field_is_scrubbed_and_keeps_its_shape",
+            ),
+            pytest.param(
+                "keys sk_live_0123456789abcdef plx_sk_0123456789abcdef pk_live_0123456789abcdef bl_0123456789abcdef seen",
+                f"keys sk_{REDACTED_TEXT} plx_sk_{REDACTED_TEXT} pk_{REDACTED_TEXT} bl_{REDACTED_TEXT} seen",
+                f"keys sk_{REDACTED_TEXT} plx_sk_{REDACTED_TEXT} pk_{REDACTED_TEXT} bl_{REDACTED_TEXT} seen",
+                id="an_api_key_prefix_is_scrubbed_wherever_it_appears",
+            ),
+            pytest.param(
+                "ok\nstatus=200\tevent=forged\x1b[31m",
+                "ok\nstatus=200\tevent=forged\x1b[31m",
+                "ok\\nstatus=200\\tevent=forged\\x1b[31m",
+                id="a_control_character_in_a_field_value_is_neutralised_and_the_message_keeps_its_newlines",
+            ),
+        ],
+    )
+    def test_the_message_and_the_field_value_are_both_cleaned(self, text: str, expected_message: str, expected_value: str) -> None:
         message, value = _redact(text=text)
 
-        assert message == expected
-        assert value == expected
+        assert message == expected_message
+        assert value == expected_value
 
-    def test_a_control_character_in_a_field_value_is_neutralised_and_the_message_keeps_its_newlines(self) -> None:
-        message, value = _redact(text="ok\nstatus=200\tevent=forged\x1b[31m")
+    @pytest.mark.parametrize(
+        ("text", "expected_message"),
+        [
+            pytest.param(
+                '{"cookie": "a=b; session=private_session_12345", "path": "/x"}',
+                f'{{"cookie": "{REDACTED_TEXT}", "path": "/x"}}',
+                id="a_serialised_cookie_entry_is_scrubbed_up_to_its_closing_quote",
+            ),
+            # A raw-header family reading through the closing quote would take the JSON punctuation with it
+            pytest.param(
+                '{"headers": "Cookie: session=abc"}',
+                f'{{"headers": "Cookie: {REDACTED_TEXT}"}}',
+                id="a_cookie_header_inside_a_serialised_string_stops_at_the_string_it_is_in",
+            ),
+            pytest.param(
+                "the cookie was set and the rest of this sentence survives",
+                "the cookie was set and the rest of this sentence survives",
+                id="prose_that_merely_mentions_a_cookie_is_left_alone",
+            ),
+            pytest.param(
+                '{"password": "prefix\'private_suffix_12345", "next": "kept"}',
+                f'{{"password": "{REDACTED_TEXT}", "next": "kept"}}',
+                id="a_json_secret_value_holding_the_other_quote_character_is_scrubbed_whole",
+            ),
+            pytest.param(
+                '{"access_token": "ab\\"cd_private_12345", "next": "kept"}',
+                f'{{"access_token": "{REDACTED_TEXT}", "next": "kept"}}',
+                id="a_json_secret_value_holding_an_escaped_quote_is_scrubbed_whole",
+            ),
+            pytest.param(
+                repr({"password": "it's hunter2", "user": "ada"}),
+                f"{{'password': \"{REDACTED_TEXT}\", 'user': 'ada'}}",
+                id="a_repr_entry_whose_value_is_quoted_differently_from_its_name_is_scrubbed_whole",
+            ),
+            # The dash-separated spellings are the ones the providers actually issue
+            pytest.param(
+                "keys sk-proj-ABCDEFGHIJKLMNOPQRST and sk-ant-api03-ABCDEFGHIJKLMNOPQRST seen",
+                f"keys sk-{REDACTED_TEXT} and sk-{REDACTED_TEXT} seen",
+                id="a_key_is_scrubbed_by_its_prefix_spelled_with_a_dash_as_with_an_underscore",
+            ),
+            # A table, a column and a partition are named this way, and the family redacted them whole
+            pytest.param(
+                "loaded pk_customer_reference_index rows from bl_run_history_partition",
+                "loaded pk_customer_reference_index rows from bl_run_history_partition",
+                id="an_ordinary_identifier_that_starts_like_a_key_prefix_is_left_alone",
+            ),
+        ],
+    )
+    def test_the_message_loses_its_secrets_and_nothing_else(self, text: str, expected_message: str) -> None:
+        message, _ = _redact(text=text)
 
-        assert message == "ok\nstatus=200\tevent=forged\x1b[31m"
-        assert value == "ok\\nstatus=200\\tevent=forged\\x1b[31m"
+        assert message == expected_message
 
     def test_a_configured_extra_pattern_is_scrubbed_beside_the_shipped_families(self) -> None:
         message, value = _redact(text="tenant tnt-40718 on sk_live_0123456789abcdef", extra_patterns=[r"tnt-[0-9]+"])
@@ -436,11 +484,6 @@ class TestLogRedaction:
             '"retries": 3, "code": "PIPE_NOT_FOUND"}'
         )
 
-    def test_a_repr_entry_whose_value_is_quoted_differently_from_its_name_is_scrubbed_whole(self) -> None:
-        message, _ = _redact(text=repr({"password": "it's hunter2", "user": "ada"}))
-
-        assert message == f"{{'password': \"{REDACTED_TEXT}\", 'user': 'ada'}}"
-
     def test_a_structured_contents_message_is_rendered_from_the_redacted_content_so_it_agrees_with_data(self, fresh_log: Log) -> None:
         """The message is the content's JSON rendering; a secret held as an object or a number is beyond what the families read back out of text."""
         log_config = _package_log_config()
@@ -527,19 +570,6 @@ class TestLogRedaction:
         assert sentence == "The cookie: consent banner was shown to the user alice"
         assert assignment == f"Reading cookie=1 and then user=alice access_token={REDACTED_TEXT}"
 
-    def test_a_cookie_header_inside_a_serialised_string_stops_at_the_string_it_is_in(self) -> None:
-        """A raw-header family reading through the closing quote would take the JSON punctuation with it."""
-        message, _ = _redact(text='{"headers": "Cookie: session=abc"}')
-
-        assert message == f'{{"headers": "Cookie: {REDACTED_TEXT}"}}'
-
-    def test_a_percent_encoded_oauth_code_is_scrubbed_rather_than_passed_through(self) -> None:
-        """A class stopping at the escape leaves the tail, and the whole code when the escape falls early."""
-        message, value = _redact(text="/callback?code=4%2F0AfJohXm1n2o3p4q5&state=xyz")
-
-        assert message == f"/callback?code={REDACTED_TEXT}&state=xyz"
-        assert value == f"/callback?code={REDACTED_TEXT}&state=xyz"
-
     def test_an_authorization_header_is_scrubbed_whichever_scheme_it_carries(self) -> None:
         """Basic credentials decode to a password in one step; requiring the word bearer left them in clear."""
         basic, _ = _redact(text="Authorization: Basic YWxhZGRpbjpvcGVuc2VzYW1l")
@@ -555,18 +585,6 @@ class TestLogRedaction:
 
         assert form == f"form body: client_secret={REDACTED_TEXT}&grant_type=x"
         assert query == f"https://example.test/x?access_token={REDACTED_TEXT}"
-
-    def test_a_key_is_scrubbed_by_its_prefix_spelled_with_a_dash_as_with_an_underscore(self) -> None:
-        """The dash-separated spellings are the ones the providers actually issue."""
-        message, _ = _redact(text="keys sk-proj-ABCDEFGHIJKLMNOPQRST and sk-ant-api03-ABCDEFGHIJKLMNOPQRST seen")
-
-        assert message == f"keys sk-{REDACTED_TEXT} and sk-{REDACTED_TEXT} seen"
-
-    def test_an_ordinary_identifier_that_starts_like_a_key_prefix_is_left_alone(self) -> None:
-        """A table, a column and a partition are named this way, and the family redacted them whole."""
-        message, _ = _redact(text="loaded pk_customer_reference_index rows from bl_run_history_partition")
-
-        assert message == "loaded pk_customer_reference_index rows from bl_run_history_partition"
 
     def test_a_field_carried_under_the_collision_prefix_is_redacted_by_the_name_the_caller_used(self) -> None:
         """A record factory that stamps ``password`` renames the caller's field, and the rename escaped the name check."""

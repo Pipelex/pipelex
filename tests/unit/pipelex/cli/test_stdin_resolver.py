@@ -450,13 +450,14 @@ class TestStdinResolver:
         result = parse_cli_inputs(inputs_arg=inputs_arg, auto_inputs_dir=tmp_path)
         assert result.pipeline_inputs == expected
 
-    def test_empty_stdin_falls_back_to_auto_inputs_path(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
-        """When stdin is non-TTY but empty and auto_inputs_dir is set, the auto-detected file is used."""
+    @pytest.mark.parametrize("is_a_tty", [False, True])
+    def test_stdin_with_no_input_falls_back_to_auto_inputs_path(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, is_a_tty: bool) -> None:
+        """When stdin is a TTY, or non-TTY but empty, and auto_inputs_dir is set, the auto-detected file is used."""
         auto_file = tmp_path / "inputs.json"
         auto_file.write_text('{"from_auto": true}')
 
         mock_stdin = io.StringIO("")
-        mock_stdin.isatty = lambda: False  # type: ignore[assignment]
+        mock_stdin.isatty = lambda: is_a_tty  # type: ignore[assignment]
         monkeypatch.setattr("sys.stdin", mock_stdin)
 
         result = parse_cli_inputs(inputs_arg=None, auto_inputs_dir=tmp_path)

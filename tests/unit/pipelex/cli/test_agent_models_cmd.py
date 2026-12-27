@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
+
+import pytest
 
 if TYPE_CHECKING:
-    import pytest
     from pytest_mock import MockerFixture
 
 from pipelex.cli.agent_cli.commands.agent_output import CliOutputFormat
@@ -120,18 +121,28 @@ def _setup_mocks(mocker: MockerFixture, *, model_deck: ModelDeck | None = None) 
 class TestAgentModelsCmd:
     """Tests for agent_models_cmd JSON output with --type and --backend filters."""
 
-    def test_no_filters_returns_all_categories(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """No filters should return all categories in every section."""
+    @pytest.mark.parametrize(
+        ("type_filter", "expected"),
+        [
+            pytest.param({}, {"llm", "img_gen", "extract"}, id="no-filter"),
+            pytest.param({"model_type": [ModelCategory.LLM]}, {"llm"}, id="llm"),
+            pytest.param({"model_type": [ModelCategory.EXTRACT]}, {"extract"}, id="extract"),
+            pytest.param({"model_type": [ModelCategory.IMG_GEN]}, {"img_gen"}, id="img-gen"),
+            pytest.param({"model_type": [ModelCategory.LLM, ModelCategory.IMG_GEN]}, {"llm", "img_gen"}, id="llm-and-img-gen"),
+        ],
+    )
+    def test_type_filter_selects_the_categories_of_every_section(
+        self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str], type_filter: dict[str, Any], expected: set[str]
+    ) -> None:
+        """--type keeps its categories alone in every section; without it every category is there."""
         _setup_mocks(mocker)
 
-        agent_models_cmd(output_format=CliOutputFormat.JSON)
+        agent_models_cmd(**type_filter, output_format=CliOutputFormat.JSON)
 
         parsed = json.loads(capsys.readouterr().out)
         assert parsed["success"] is True
         for section in ("presets", "aliases", "waterfalls"):
-            assert "llm" in parsed[section], f"llm missing from {section}"
-            assert "img_gen" in parsed[section], f"img_gen missing from {section}"
-            assert "extract" in parsed[section], f"extract missing from {section}"
+            assert {"llm", "img_gen", "extract"} & set(parsed[section]) == expected, section
 
     def test_no_talent_mappings_in_output(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
         """Output should not contain talent_mappings or usage hint."""
@@ -155,54 +166,6 @@ class TestAgentModelsCmd:
         assert "smart" in llm_preset_names
         fast_preset = next(preset for preset in parsed["presets"]["llm"] if preset["name"] == "fast")
         assert fast_preset["description"] == "Fast LLM"
-
-    def test_type_llm_only(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """--type llm should return only llm keys in all sections."""
-        _setup_mocks(mocker)
-
-        agent_models_cmd(model_type=[ModelCategory.LLM], output_format=CliOutputFormat.JSON)
-
-        parsed = json.loads(capsys.readouterr().out)
-        for section in ("presets", "aliases", "waterfalls"):
-            assert "llm" in parsed[section], f"llm missing from {section}"
-            assert "img_gen" not in parsed[section], f"img_gen should not be in {section}"
-            assert "extract" not in parsed[section], f"extract should not be in {section}"
-
-    def test_type_extract_only(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """--type extract should return only extract keys in all sections."""
-        _setup_mocks(mocker)
-
-        agent_models_cmd(model_type=[ModelCategory.EXTRACT], output_format=CliOutputFormat.JSON)
-
-        parsed = json.loads(capsys.readouterr().out)
-        for section in ("presets", "aliases", "waterfalls"):
-            assert "extract" in parsed[section], f"extract missing from {section}"
-            assert "llm" not in parsed[section], f"llm should not be in {section}"
-            assert "img_gen" not in parsed[section], f"img_gen should not be in {section}"
-
-    def test_type_img_gen_only(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """--type img_gen should return only img_gen keys in all sections."""
-        _setup_mocks(mocker)
-
-        agent_models_cmd(model_type=[ModelCategory.IMG_GEN], output_format=CliOutputFormat.JSON)
-
-        parsed = json.loads(capsys.readouterr().out)
-        for section in ("presets", "aliases", "waterfalls"):
-            assert "img_gen" in parsed[section], f"img_gen missing from {section}"
-            assert "llm" not in parsed[section], f"llm should not be in {section}"
-            assert "extract" not in parsed[section], f"extract should not be in {section}"
-
-    def test_type_llm_and_img_gen(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """--type llm --type img_gen should return both llm and img_gen, but not extract."""
-        _setup_mocks(mocker)
-
-        agent_models_cmd(model_type=[ModelCategory.LLM, ModelCategory.IMG_GEN], output_format=CliOutputFormat.JSON)
-
-        parsed = json.loads(capsys.readouterr().out)
-        for section in ("presets", "aliases", "waterfalls"):
-            assert "llm" in parsed[section], f"llm missing from {section}"
-            assert "img_gen" in parsed[section], f"img_gen missing from {section}"
-            assert "extract" not in parsed[section], f"extract should not be in {section}"
 
     def test_backend_filter_openai(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
         """--backend openai should filter presets/aliases/waterfalls to only openai-backed models."""

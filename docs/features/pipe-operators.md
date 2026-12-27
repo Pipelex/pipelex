@@ -9,7 +9,7 @@ The workers that perform the actual processing in your pipelines.
 
 ## Overview
 
-Pipe operators are the building blocks of Pipelex methods. Each operator performs a specific type of work: calling an LLM, structuring text into typed data, extracting text from documents, generating images, searching the web, judging, transcribing recordings, speaking text, composing data, or running custom code. Operators declare their input and output concepts, and the runtime validates type compatibility at definition time.
+Pipe operators are the building blocks of Pipelex methods. Each operator performs a specific type of work: calling an LLM, structuring text or a spreadsheet into typed data, extracting text from documents, generating images, searching the web, judging, transcribing recordings, speaking text, composing data, generating a document file, or running custom code. Operators declare their input and output concepts, and the runtime validates type compatibility at definition time.
 
 ## PipeLLM
 
@@ -19,13 +19,13 @@ See [PipeLLM reference](../building-methods/pipes/pipe-operators/PipeLLM.md).
 
 ## PipeStructure
 
-Turns free-form text into a structured typed concept via a single LLM call. Takes one `Text`-compatible input and produces a typed object (or list of objects) matching the output concept. Use it when the text comes from elsewhere — a PDF extraction, a search result, or an upstream step — and you need typed JSON.
+Turns a single input into structured, typed data, in one of two ways that the input's concept decides. From a `Text`-compatible input, a single LLM call produces a typed object (or list of objects) matching the output concept: use it when the text comes from elsewhere — a PDF extraction, a search result, or an upstream step — and you need typed JSON. From a `Document`-compatible input, it reads one table of a spreadsheet, an Excel workbook or a CSV file, into a list of typed records, and calls no model.
 
 See [PipeStructure reference](../building-methods/pipes/pipe-operators/PipeStructure.md).
 
 ## PipeExtract
 
-OCR and document extraction from PDFs and images. Supports multiple providers (pypdfium2, Mistral OCR, Azure Document Intelligence, docling, Deepseek-OCR), page rendering, embedded image extraction, and layout analysis. Swap providers by changing configuration, no code changes needed.
+OCR and document extraction from PDFs and images. Supports multiple providers (pypdfium2, Mistral OCR, docling, and Linkup Fetch for web pages), page rendering, embedded image extraction, and layout analysis. Swap providers by changing configuration, no code changes needed.
 
 See [PipeExtract reference](../building-methods/pipes/pipe-operators/PipeExtract.md).
 
@@ -64,6 +64,12 @@ See [PipeSpeechGen reference](../building-methods/pipes/pipe-operators/PipeSpeec
 Deterministic object construction without an LLM. Compose outputs from working memory variables, fixed values, Jinja2 templates, and nested structures. Ideal for aggregating results from previous steps or building inputs for downstream pipes.
 
 See [PipeCompose reference](../building-methods/pipes/pipe-operators/PipeCompose.md).
+
+## PipeDocGen
+
+Turns a method's result into a document file without an AI model: a PDF and, with the Pipelex document generation plugin, an Excel workbook, a Word document or a PowerPoint deck. A document engine lays out what the step's inputs already hold, or fills a template with it, and the step outputs a `Document`.
+
+See [PipeDocGen reference](../building-methods/pipes/pipe-operators/PipeDocGen.md).
 
 ## PipeFunc
 

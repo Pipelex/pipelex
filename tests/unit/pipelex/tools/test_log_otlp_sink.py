@@ -26,8 +26,6 @@ from pipelex.tools.log.otlp_log_sink import FLUSH_TIMEOUT_MILLIS, ExportPathFilt
 from pipelex.tools.misc.toml_utils import load_toml_from_path
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from opentelemetry.sdk._logs import ReadableLogRecord
     from pytest_mock import MockerFixture
 
@@ -56,21 +54,6 @@ def _attributes(log_data: ReadableLogRecord) -> dict[str, Any]:
 
 
 class TestOtlpLogSink:
-    @pytest.fixture
-    def otlp_log(self, caplog: pytest.LogCaptureFixture) -> Iterator[tuple[Log, InMemoryLogRecordExporter]]:
-        # pytest's ``log_level`` option restores the root logger's level at every phase boundary, undoing the
-        # level ``configure`` sets from inside a fixture; the module's own logger is enabled explicitly and
-        # ``caplog`` restores it at teardown.
-        caplog.set_level(logging.INFO, logger=__name__)
-        exporter = InMemoryLogRecordExporter()
-        fresh = Log()
-        fresh.configure(log_config=_package_log_config())
-        fresh.install_sink(OtlpLogSink(processor=SimpleLogRecordProcessor(exporter)))
-        try:
-            yield fresh, exporter
-        finally:
-            fresh.reset()
-
     def test_a_record_reaches_the_exporter_with_the_fields_and_the_context_as_attributes(
         self, otlp_log: tuple[Log, InMemoryLogRecordExporter]
     ) -> None:

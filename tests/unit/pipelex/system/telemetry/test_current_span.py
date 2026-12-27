@@ -16,7 +16,7 @@ import pytest
 from opentelemetry import trace
 from opentelemetry.sdk.trace import Span as SdkSpan
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.trace import StatusCode
+from opentelemetry.trace import Span, StatusCode
 from typing_extensions import override
 
 from pipelex.system.telemetry.current_span import pipelex_span_active, pipelex_span_context_for_logs, raising_span_context
@@ -91,21 +91,14 @@ class TestPipelexSpanActive:
         assert span.status.status_code is StatusCode.UNSET
         assert list(span.events) == []
 
-    def test_a_none_span_holds_nothing(self) -> None:
+    @pytest.mark.parametrize("span", [pytest.param(None, id="no-span"), pytest.param(trace.INVALID_SPAN, id="span-naming-no-trace")])
+    def test_a_span_that_names_no_trace_holds_nothing_and_hides_nothing(self, span: Span | None) -> None:
+        """What the runtime holds with no tracer, and what a no-op tracer starts, under ``OTEL_SDK_DISABLED`` for one, must not hide a valid span."""
         enclosing = _started_span(name="enclosing")
 
-        with pipelex_span_active(span=None):
+        with pipelex_span_active(span=span):
             assert pipelex_span_context_for_logs() is None
-        with pipelex_span_active(span=enclosing), pipelex_span_active(span=None):
-            assert pipelex_span_context_for_logs() == enclosing.get_span_context()
-
-    def test_a_span_naming_no_trace_does_not_hide_the_enclosing_pipelex_span(self) -> None:
-        """What a no-op tracer starts, under ``OTEL_SDK_DISABLED`` for one, must not hide a valid span."""
-        enclosing = _started_span(name="enclosing")
-
-        with pipelex_span_active(span=trace.INVALID_SPAN):
-            assert pipelex_span_context_for_logs() is None
-        with pipelex_span_active(span=enclosing), pipelex_span_active(span=trace.INVALID_SPAN):
+        with pipelex_span_active(span=enclosing), pipelex_span_active(span=span):
             assert pipelex_span_context_for_logs() == enclosing.get_span_context()
 
     def test_an_exception_leaving_the_block_is_marked_with_the_span_it_was_raised_in(self) -> None:

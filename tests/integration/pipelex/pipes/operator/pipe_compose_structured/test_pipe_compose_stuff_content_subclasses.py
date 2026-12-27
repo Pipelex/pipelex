@@ -12,7 +12,7 @@ These tests verify that PipeCompose correctly handles different StuffContent sub
 """
 
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 import pytest
 
@@ -49,57 +49,54 @@ class TestPipeComposeStuffContentSubclasses:
         """Path to the test library for these tests."""
         return [Path("tests/integration/pipelex/pipes/operator/pipe_compose_structured")]
 
-    async def test_compose_image_content_multiple(
+    @pytest.mark.parametrize(
+        ("construct", "featured_image", "expected_gallery_name"),
+        [
+            pytest.param(
+                StuffContentSubclassCases.IMAGE_GALLERY_CONSTRUCT,
+                ImageContent(url=URLs.png_example_1, caption="Featured image", source_prompt="A beautiful landscape"),
+                "Nature Gallery",
+                id="every_image_field",
+            ),
+            pytest.param(StuffContentSubclassCases.IMAGE_GALLERY_SINGLE_CONSTRUCT, None, "Simple Gallery", id="optional_image_left_out"),
+        ],
+    )
+    async def test_compose_image_content(
         self,
         job_metadata: JobMetadata,
         pipe_run_mode: PipeRunMode,
         load_test_library: Callable[[list[Path]], None],
         test_library_path: list[Path],
+        construct: dict[str, Any],
+        featured_image: ImageContent | None,
+        expected_gallery_name: str,
     ):
-        """Test composing a StructuredContent with multiple ImageContent fields."""
+        """Every ImageContent field of a construct keeps its image, and an optional one the construct leaves out is empty."""
         load_test_library(test_library_path)
 
-        cover_image = ImageContent(
-            url=URLs.jpg_example_1,
-            caption="Cover photo",
-            mime_type="image/jpeg",
-        )
-        featured_image = ImageContent(
-            url=URLs.png_example_1,
-            caption="Featured image",
-            source_prompt="A beautiful landscape",
-        )
+        images = {"cover": ImageContent(url=URLs.jpg_example_1, caption="Cover photo", mime_type="image/jpeg")}
+        if featured_image is not None:
+            images["featured"] = featured_image
 
         working_memory = WorkingMemory()
-        working_memory.add_new_stuff(
-            name="cover",
-            stuff=StuffFactory.make_stuff(
-                concept=get_native_concept(NativeConceptCode.IMAGE),
-                content=cover_image,
-                name="cover",
-            ),
-        )
-        working_memory.add_new_stuff(
-            name="featured",
-            stuff=StuffFactory.make_stuff(
-                concept=get_native_concept(NativeConceptCode.IMAGE),
-                content=featured_image,
-                name="featured",
-            ),
-        )
+        for image_name, image in images.items():
+            working_memory.add_new_stuff(
+                name=image_name,
+                stuff=StuffFactory.make_stuff(concept=get_native_concept(NativeConceptCode.IMAGE), content=image, name=image_name),
+            )
 
         pipe_compose_blueprint = PipeComposeBlueprint.model_validate(
             {
-                "description": "Compose image gallery with multiple images",
-                "inputs": {"cover": "Image", "featured": "Image"},
-                "construct": StuffContentSubclassCases.IMAGE_GALLERY_CONSTRUCT,
+                "description": "Compose image gallery",
+                "inputs": dict.fromkeys(images, "Image"),
+                "construct": construct,
                 "output": "compose_structured_test.ImageGallery",
             }
         )
 
         pipe = PipeFactory[PipeCompose].make_from_blueprint(
             domain_code="compose_structured_test",
-            pipe_code="compose_image_multiple",
+            pipe_code="compose_image_gallery",
             blueprint=pipe_compose_blueprint,
         )
 
@@ -113,15 +110,15 @@ class TestPipeComposeStuffContentSubclasses:
 
         main_stuff = pipe_output.main_stuff
         assert main_stuff is not None
+        assert type(main_stuff.content).__name__ == "ImageGallery"
 
         gallery = main_stuff.content
-        assert gallery.gallery_name == "Nature Gallery"  # type: ignore[attr-defined]
-        assert gallery.cover_image.url == URLs.jpg_example_1  # type: ignore[attr-defined]
-        assert gallery.cover_image.caption == "Cover photo"  # type: ignore[attr-defined]
-        assert gallery.featured_image.url == URLs.png_example_1  # type: ignore[attr-defined]
-        assert gallery.featured_image.source_prompt == "A beautiful landscape"  # type: ignore[attr-defined]
+        assert gallery.gallery_name == expected_gallery_name  # type: ignore[attr-defined]
+        assert isinstance(gallery.cover_image, ImageContent)  # type: ignore[attr-defined]
+        assert gallery.cover_image == images["cover"]  # type: ignore[attr-defined]
+        assert gallery.featured_image == featured_image  # type: ignore[attr-defined]
 
-        pretty_print(gallery, title="ImageGallery - Multiple ImageContent")
+        pretty_print(gallery, title="ImageGallery")
 
     async def test_compose_pdf_content(
         self,

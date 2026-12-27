@@ -137,23 +137,22 @@ class TestCodegenCli:
         )
         save.assert_not_called()
 
-    def test_inputs_no_main_pipe_is_exit_1(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        "domains",
+        [
+            pytest.param({"scoring": DomainBlueprint(code="scoring", description="d", main_pipe=None)}, id="no-main-pipe"),
+            pytest.param(
+                {
+                    "a": DomainBlueprint(code="a", description="d", main_pipe="run_a"),
+                    "b": DomainBlueprint(code="b", description="d", main_pipe="run_b"),
+                },
+                id="ambiguous-main-pipe",
+            ),
+        ],
+    )
+    def test_inputs_without_a_single_main_pipe_is_exit_1(self, mocker: MockerFixture, domains: dict[str, DomainBlueprint]) -> None:
         self._neutralize_boot(mocker, module=INPUTS)
-        crate = LibraryCrate(domains={"scoring": DomainBlueprint(code="scoring", description="d", main_pipe=None)})
-        mocker.patch(f"{INPUTS}.load_normalized_crate_or_exit", return_value=crate)
-        with pytest.raises(typer.Exit) as exc_info:
-            codegen_inputs_cmd(pipe=None, paths=None, template_format=InputsTemplateFormat.JSON, explicit=False, output=None, library_dir=None)
-        assert exc_info.value.exit_code == 1
-
-    def test_inputs_ambiguous_main_pipe_is_exit_1(self, mocker: MockerFixture) -> None:
-        self._neutralize_boot(mocker, module=INPUTS)
-        crate = LibraryCrate(
-            domains={
-                "a": DomainBlueprint(code="a", description="d", main_pipe="run_a"),
-                "b": DomainBlueprint(code="b", description="d", main_pipe="run_b"),
-            }
-        )
-        mocker.patch(f"{INPUTS}.load_normalized_crate_or_exit", return_value=crate)
+        mocker.patch(f"{INPUTS}.load_normalized_crate_or_exit", return_value=LibraryCrate(domains=domains))
         with pytest.raises(typer.Exit) as exc_info:
             codegen_inputs_cmd(pipe=None, paths=None, template_format=InputsTemplateFormat.JSON, explicit=False, output=None, library_dir=None)
         assert exc_info.value.exit_code == 1

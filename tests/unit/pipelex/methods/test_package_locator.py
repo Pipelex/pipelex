@@ -65,13 +65,21 @@ class TestPackageLocator:
 
         assert located.full_address == "github.com/pipelex/methods/documents"
 
-    def test_no_match_lists_candidates(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        "requested_address",
+        [
+            pytest.param("github.com/Pipelex/methods/nonexistent", id="unknown name"),
+            # A library repo's bare address matches no nested package.
+            pytest.param("github.com/Pipelex/methods", id="bare library repo address"),
+        ],
+    )
+    def test_no_match_lists_candidates(self, tmp_path: Path, requested_address: str) -> None:
         """A miss is a loud error naming the packages the clone does contain."""
         _write_manifest(tmp_path / "methods" / "documents", address="github.com/Pipelex/methods", name="documents")
         _write_manifest(tmp_path / "methods" / "imaging", address="github.com/Pipelex/methods", name="image_generation")
 
         with pytest.raises(MethodPackageNotFoundError) as exc_info:
-            locate_package_in_clone(clone_root=tmp_path, requested_address="github.com/Pipelex/methods/nonexistent")
+            locate_package_in_clone(clone_root=tmp_path, requested_address=requested_address)
 
         message = str(exc_info.value)
         assert "github.com/Pipelex/methods/documents" in message
@@ -89,18 +97,6 @@ class TestPackageLocator:
 
         with pytest.raises(MethodPackageAmbiguityError, match="documents"):
             locate_package_in_clone(clone_root=tmp_path, requested_address="github.com/Pipelex/methods/documents")
-
-    def test_bare_library_repo_address_lists_its_packages(self, tmp_path: Path) -> None:
-        """Requesting a library repo's bare address matches no nested package — a loud miss listing them."""
-        _write_manifest(tmp_path / "methods" / "documents", address="github.com/Pipelex/methods", name="documents")
-        _write_manifest(tmp_path / "methods" / "imaging", address="github.com/Pipelex/methods", name="image_generation")
-
-        with pytest.raises(MethodPackageNotFoundError) as exc_info:
-            locate_package_in_clone(clone_root=tmp_path, requested_address="github.com/Pipelex/methods")
-
-        message = str(exc_info.value)
-        assert "github.com/Pipelex/methods/documents" in message
-        assert "github.com/Pipelex/methods/image_generation" in message
 
     def test_single_nested_package_does_not_match_bare_repo_address(self, tmp_path: Path) -> None:
         """Address-only identity belongs to repo-root packages: one nested library package is not

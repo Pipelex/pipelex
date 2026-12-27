@@ -133,20 +133,6 @@ class TestAnthropicWorkerErrorHandling:
             assert exc_info.value.user_action is not None
             assert expected_action_substring in exc_info.value.user_action.detail.lower()
 
-    # ---- APITimeoutError test ----
-
-    async def test_timeout_is_transient(self, mocker: MockerFixture) -> None:
-        """APITimeoutError is caught and categorized as TRANSIENT."""
-        worker = _make_worker(mocker)
-        sdk_exc = _make_anthropic_timeout_error()
-        worker.anthropic_async_client.messages.stream.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
-        assert exc_info.value.__cause__ is sdk_exc
-
     # ---- BadRequestError tests with content policy detection ----
 
     @pytest.mark.parametrize(
@@ -177,18 +163,6 @@ class TestAnthropicWorkerErrorHandling:
 
     # ---- Existing exception categories ----
 
-    async def test_connection_error_is_transient(self, mocker: MockerFixture) -> None:
-        """APIConnectionError should be categorized as TRANSIENT."""
-        worker = _make_worker(mocker)
-        sdk_exc = _make_anthropic_connection_error("Connection refused")
-        worker.anthropic_async_client.messages.stream.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
-        assert exc_info.value.__cause__ is sdk_exc
-
     async def test_auth_error_is_configuration(self, mocker: MockerFixture) -> None:
         """AuthenticationError is categorized CONFIGURATION with a CHECK_CREDENTIALS action."""
         worker = _make_worker(mocker)
@@ -203,61 +177,49 @@ class TestAnthropicWorkerErrorHandling:
         assert exc_info.value.user_action.kind is UserActionKind.CHECK_CREDENTIALS
         assert exc_info.value.__cause__ is sdk_exc
 
-    # ---- PermissionDeniedError tests ----
-
-    async def test_credit_balance_bad_request_is_capacity(self, mocker: MockerFixture) -> None:
-        """Anthropic's 400 for a spent credit balance, whose sentence is its only signal, is CAPACITY."""
+    @pytest.mark.parametrize(
+        ("sdk_exc", "expected_category", "expected_status_code"),
+        [
+            pytest.param(_make_anthropic_timeout_error(), InferenceErrorCategory.TRANSIENT, None, id="timeout"),
+            pytest.param(_make_anthropic_connection_error("Connection refused"), InferenceErrorCategory.TRANSIENT, None, id="connection"),
+            pytest.param(
+                # Anthropic's 400 for a spent credit balance, whose sentence is its only signal
+                _make_anthropic_bad_request_error("Error code: 400", body=DirectProviderQuotaCases.ANTHROPIC_CREDIT_BALANCE_BODY),
+                InferenceErrorCategory.CAPACITY,
+                400,
+                id="credit_balance",
+            ),
+            pytest.param(
+                # A refused permission is CONFIGURATION even when its words name a quota
+                _make_anthropic_permission_denied_error("Your account quota has been exceeded"),
+                InferenceErrorCategory.CONFIGURATION,
+                403,
+                id="permission_denied_with_quota_wording",
+            ),
+            # The last two reach the generic APIStatusError fallback
+            pytest.param(_make_anthropic_internal_server_error("Internal server error"), InferenceErrorCategory.TRANSIENT, 500, id="server_error"),
+            pytest.param(_make_anthropic_conflict_error("Conflict"), InferenceErrorCategory.CONFIGURATION, 409, id="conflict"),
+        ],
+    )
+    async def test_sdk_error_category(
+        self,
+        mocker: MockerFixture,
+        sdk_exc: anthropic.APIError,
+        expected_category: InferenceErrorCategory,
+        expected_status_code: int | None,
+    ) -> None:
+        """Each SDK exception is caught, chained and categorized, with the status the provider answered."""
         worker = _make_worker(mocker)
-        sdk_exc = _make_anthropic_bad_request_error("Error code: 400", body=DirectProviderQuotaCases.ANTHROPIC_CREDIT_BALANCE_BODY)
         worker.anthropic_async_client.messages.stream.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
 
         with pytest.raises(LLMCompletionError) as exc_info:
             await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        assert exc_info.value.error_category is InferenceErrorCategory.CAPACITY
-
-    async def test_permission_denied_generic_is_configuration(self, mocker: MockerFixture) -> None:
-        """PermissionDeniedError is CONFIGURATION, even when its words name a quota."""
-        worker = _make_worker(mocker)
-        sdk_exc = _make_anthropic_permission_denied_error("Your account quota has been exceeded")
-        worker.anthropic_async_client.messages.stream.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
-
-    # ---- Generic APIStatusError fallback ----
-
-    async def test_server_error_is_transient(self, mocker: MockerFixture) -> None:
-        """A 5xx APIStatusError is caught and categorized TRANSIENT via the generic fallback."""
-        worker = _make_worker(mocker)
-        sdk_exc = _make_anthropic_internal_server_error("Internal server error")
-        worker.anthropic_async_client.messages.stream.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
+        assert exc_info.value.error_category is expected_category
         assert exc_info.value.__cause__ is sdk_exc
         metadata = exc_info.value.provider_metadata
         assert metadata is not None
-        assert metadata.status_code == 500
-
-    async def test_generic_status_error_is_configuration(self, mocker: MockerFixture) -> None:
-        """An unhandled 4xx APIStatusError (e.g. 409 Conflict) is caught and categorized CONFIGURATION."""
-        worker = _make_worker(mocker)
-        sdk_exc = _make_anthropic_conflict_error("Conflict")
-        worker.anthropic_async_client.messages.stream.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
-        assert exc_info.value.__cause__ is sdk_exc
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.status_code == 409
+        assert metadata.status_code == expected_status_code
 
     # ---- NotFoundError specialization ----
 

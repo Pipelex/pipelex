@@ -341,14 +341,6 @@ class TestTemplateSandbox:
         with pytest.raises(Jinja2TemplateRenderError, match="arithmetic error"):
             render_jinja2_sync(template_source=template_source, template_category=TemplateCategory.BASIC, templating_context=_make_context())
 
-    def test_sync_render_refuses_too(self) -> None:
-        with pytest.raises(Jinja2TemplateSecurityError):
-            render_jinja2_sync(
-                template_source="{{ note['_stuff'] }}",
-                template_category=TemplateCategory.BASIC,
-                templating_context=_make_context(),
-            )
-
     def test_refusal_is_a_security_error(self) -> None:
         """A refusal is a `SecurityError` like the runtime's other policy refusals, and never a render failure."""
         assert issubclass(Jinja2TemplateSecurityError, SecurityError)

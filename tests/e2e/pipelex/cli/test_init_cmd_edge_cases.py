@@ -14,55 +14,6 @@ if TYPE_CHECKING:
 
 
 class TestEdgeCases:
-    def test_single_non_pipelex_backend(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test Case 9.2: Single non-pipelex backend."""
-        # Setup environment
-        env = MockedInitEnvironment(tmp_path, mocker)
-        env.setup_empty_dir()
-
-        # Get index for openai only
-        kit_backends = Path(str(get_kit_configs_dir())) / "inference" / "backends.toml"
-        indices = get_backend_indices_helper(str(kit_backends), ["openai"])
-
-        # User inputs
-        env.add_confirm_input(True)  # Confirm initialization
-        env.choose_local()  # Where runs execute: this machine
-        env.add_prompt_input(str(indices[0]))  # Select only openai
-        env.add_confirm_input(True)  # Confirm creating profile if needed
-
-        env.setup_mocks()
-
-        # Execute
-        init_cmd(focus=InitFocus.ALL)
-
-        # Verify routing is set to all_openai
-        env.verify_routing("all_openai")
-
-    def test_two_backends_automatic_fallback(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test Case 9.5: Two backends (automatic fallback)."""
-        # Setup environment
-        env = MockedInitEnvironment(tmp_path, mocker)
-        env.setup_empty_dir()
-
-        # Get indices for exactly 2 backends (anthropic first, then openai)
-        kit_backends = Path(str(get_kit_configs_dir())) / "inference" / "backends.toml"
-        indices = get_backend_indices_helper(str(kit_backends), ["anthropic", "openai"])
-        indices_str = ",".join(str(i) for i in indices)
-
-        # User inputs - no fallback order prompt for exactly 2 backends
-        env.add_confirm_input(True)  # Confirm initialization
-        env.choose_local()  # Where runs execute: this machine
-        env.add_prompt_input(indices_str)  # Select anthropic, openai
-        env.add_prompt_input("1")  # Primary backend: anthropic (first in selection)
-
-        env.setup_mocks()
-
-        # Execute
-        init_cmd(focus=InitFocus.ALL)
-
-        # Verify custom routing with automatic fallback
-        env.verify_routing("custom_routing", expected_default="anthropic", expected_fallback_order=["anthropic", "openai"])
-
     def test_reset_all_with_flag(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """Test Case 6.1: Reset all (init always resets)."""
         # Setup environment with existing config

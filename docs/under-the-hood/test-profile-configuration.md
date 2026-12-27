@@ -57,7 +57,7 @@ fal = ["flux-pro", "flux-2", "flux-2-pro"]
 
 [collections.extract]
 from_pdf = ["pypdfium2-extract-pdf", "docling-extract-text", "mistral-ocr", ...]
-from_image = ["docling-extract-text", "mistral-ocr", "deepseek-ocr", ...]
+from_image = ["docling-extract-text", "mistral-ocr", ...]
 
 ################################################################################
 # Profiles

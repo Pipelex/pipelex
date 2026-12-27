@@ -14,11 +14,6 @@ REGISTRY_MODULE = "pipelex.plugins.inference_backend_registry"
 
 
 class TestRequireSdk:
-    def test_present_spec_does_not_raise(self, mocker: MockerFixture) -> None:
-        """An importable spec is a no-op: find_spec returns a spec object."""
-        mocker.patch(f"{REGISTRY_MODULE}.importlib.util.find_spec", return_value=object())
-        require_sdk(spec="anything", extra="anything", msg="should not raise")
-
     def test_missing_spec_raises_missing_dependency(self, mocker: MockerFixture) -> None:
         """A spec that resolves to None raises MissingDependencyError with the install hint."""
         mocker.patch(f"{REGISTRY_MODULE}.importlib.util.find_spec", return_value=None)

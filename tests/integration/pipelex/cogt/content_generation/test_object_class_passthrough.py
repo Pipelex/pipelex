@@ -139,21 +139,14 @@ def _patch_search_worker(mocker: MockerFixture, *, search_structured_result: dic
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestObjectClassPassthrough:
-    async def test_live_leaf_hands_the_provider_the_caller_class_itself(self, mocker: MockerFixture) -> None:
-        """Identity, not equality: the provider gets the very class object the caller passed."""
-        mock_worker = _patch_worker(mocker, gen_object_result=HintedName(name="PFX_ok"))
-
-        await llm_gen_object(_live_object_assignment(), object_class=HintedName)
-
-        assert mock_worker.gen_object.await_args.kwargs["schema"] is HintedName
-
     async def test_live_leaf_preserves_validator_and_schema_hints(self, mocker: MockerFixture) -> None:
-        """The class the provider receives still enforces the custom validator and carries its hints."""
+        """Identity, not equality: the provider gets the very class object the caller passed, its validator and its hints with it."""
         mock_worker = _patch_worker(mocker, gen_object_result=HintedName(name="PFX_ok"))
 
         await llm_gen_object(_live_object_assignment(), object_class=HintedName)
 
         received_class = mock_worker.gen_object.await_args.kwargs["schema"]
+        assert received_class is HintedName
         with pytest.raises(ValidationError):
             received_class.model_validate({"name": "no_prefix"})
         assert received_class.model_json_schema()["properties"]["name"]["mock_format"] == "name"
@@ -161,7 +154,7 @@ class TestObjectClassPassthrough:
     async def test_boundary_leaf_still_rebuilds_from_the_schema_and_loses_the_invariants(self, mocker: MockerFixture) -> None:
         """Without a class in hand the leaf rebuilds — unchanged behavior, and the loss is real.
 
-        This is the control for the two tests above: it shows the reconstructed class accepts data the
+        This is the control for the test above: it shows the reconstructed class accepts data the
         author's class rejects, which is exactly what passing the live class stops.
         """
         mock_worker = _patch_worker(mocker, gen_object_result=HintedName(name="PFX_ok"))

@@ -421,6 +421,15 @@ class TestCostRegistry:
             print_to_console=False,
         )
 
+        # With neither the console nor a file, the report is still accepted and stays silent.
+        CostRegistry.generate_report(
+            pipeline_run_id="test-pipeline",
+            tokens_usages=[llm_tokens_usage],
+            unit_scale=1.0,
+            cost_report_file_path=None,
+            print_to_console=False,
+        )
+
         mock_console.print.assert_not_called()
         assert csv_file.exists()
         with open(csv_file, encoding="utf-8") as file:

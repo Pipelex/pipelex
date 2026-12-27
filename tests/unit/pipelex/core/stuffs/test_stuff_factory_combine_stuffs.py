@@ -96,8 +96,9 @@ class TestStuffFactoryCombineStuffs:
         assert result.concept.code == "SentimentAndWordCount"
         assert result.concept.domain_code == DOMAIN_CODE
 
-    def test_combine_single_field(self):
-        """Test combining a single TextContent field."""
+    @pytest.mark.parametrize("name", [None, "single_field_stuff"])
+    def test_combine_single_field(self, name: str | None):
+        """A single field is combined into a valid Stuff, named even when the name is left out."""
         concept = get_concept_library().get_required_concept(concept_ref=f"{DOMAIN_CODE}.SingleFieldContent")
 
         stuff_contents: dict[str, StuffContent] = {
@@ -107,28 +108,13 @@ class TestStuffFactoryCombineStuffs:
         result = StuffFactory.combine_stuffs(
             concept=concept,
             stuff_contents=stuff_contents,
-            name="single_field_stuff",
-        )
-
-        assert isinstance(result.content, SingleFieldContent)
-        assert result.content.summary.text == "This is a summary"
-
-    def test_combine_without_name_auto_generates(self):
-        """Test that omitting the name parameter still produces a valid Stuff."""
-        concept = get_concept_library().get_required_concept(concept_ref=f"{DOMAIN_CODE}.SingleFieldContent")
-
-        stuff_contents: dict[str, StuffContent] = {
-            "summary": TextContent(text="auto-named"),
-        }
-
-        result = StuffFactory.combine_stuffs(
-            concept=concept,
-            stuff_contents=stuff_contents,
+            name=name,
         )
 
         assert result.stuff_name is not None
         assert len(result.stuff_name) > 0
         assert isinstance(result.content, SingleFieldContent)
+        assert result.content.summary.text == "This is a summary"
 
     def test_combine_with_missing_field_raises_error(self):
         """Test that missing a required field raises StuffFactoryError."""

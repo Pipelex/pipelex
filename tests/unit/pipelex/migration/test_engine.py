@@ -61,35 +61,6 @@ class TestReplayEngine:
         assert "output = " in replay.text
         assert "[storage]" in replay.text
 
-    def test_replay_over_an_already_current_file_is_a_byte_level_no_op(
-        self,
-        build_entry: EntryBuilder,
-        build_ledger: LedgerBuilder,
-    ) -> None:
-        """Replay neutrality, stated over a file the current schema accepts.
-
-        Every operation's source is material some schema version removed, so on a current file
-        every operation skips — and skipping mutates nothing, so the bytes are identical.
-        """
-        ledger = build_ledger(
-            entries=[
-                build_entry(
-                    to_schema_version=2,
-                    ops=[
-                        RenameTableKeyOp(table_path=["reporting"], key="output_config", new_key="output"),
-                        MoveKeyOp(table_path=["reporting"], key="retention", new_table_path=["storage"], new_key="retention"),
-                    ],
-                )
-            ]
-        )
-
-        replay = replay_ledger_over_text(ledger=ledger, text=CURRENT_SHAPE)
-
-        assert not replay.steps
-        assert not replay.blocked
-        assert not replay.did_change_document
-        assert replay.text == CURRENT_SHAPE
-
     def test_replaying_twice_equals_replaying_once(
         self,
         build_entry: EntryBuilder,

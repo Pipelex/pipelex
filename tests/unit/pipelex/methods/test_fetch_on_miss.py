@@ -214,26 +214,37 @@ class TestResolveAddressBasedMethod:
         assert "ship the package with the bundle under `.mthds/methods/<name>/`" in str(exc_info.value)
 
     @pytest.mark.parametrize(
-        ("manifest", "expected_display_name"),
+        ("reference", "expected_tag", "manifest", "expected_display_name"),
         [
-            pytest.param(MANIFEST_WITH_DISPLAY_NAME, "Scoring Engine", id="declared"),
-            pytest.param(MANIFEST, None, id="not-declared"),
+            pytest.param(f"{FULL_ADDRESS}@v0.1.0", "v0.1.0", MANIFEST_WITH_DISPLAY_NAME, "Scoring Engine", id="display name declared"),
+            pytest.param(f"{FULL_ADDRESS}@v0.1.0", "v0.1.0", MANIFEST, None, id="display name not declared"),
+            pytest.param(FULL_ADDRESS, None, MANIFEST, None, id="fetched by its bare address"),
         ],
     )
-    def test_installed_copy_records_the_manifest_display_name(
-        self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture, manifest: str, expected_display_name: str | None
+    def test_installed_copy_records_the_provenance_of_its_fetch(
+        self,
+        isolated_methods_dirs: Path,
+        tmp_path: Path,
+        mocker: MockerFixture,
+        reference: str,
+        expected_tag: str | None,
+        manifest: str,
+        expected_display_name: str | None,
     ) -> None:
-        """The provenance sidecar of a fetched copy keeps the manifest's display name, which the next resolve reads back."""
+        """The provenance sidecar of a fetched copy keeps the tag of the reference, none for a bare address, and the manifest's
+        display name, which the next resolve reads back.
+        """
         mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
         package_dir = _make_package_dir(tmp_path, manifest=manifest)
-        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=_make_fetched(package_dir, manifest=manifest))
+        fetched = _make_fetched(package_dir, ref_str=reference, manifest=manifest)
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=fetched)
 
-        resolved = resolve_address_based_method(full_address=f"{FULL_ADDRESS}@v0.1.0")
+        resolved = resolve_address_based_method(full_address=reference)
         resolved_again = resolve_address_based_method(full_address=FULL_ADDRESS)
 
         assert fetch_mock.call_count == 1
         assert resolved.path == (isolated_methods_dirs / "scoring").resolve()
-        expected = MethodProvenance(address=FULL_ADDRESS, tag="v0.1.0", commit_sha=COMMIT_SHA, display_name=expected_display_name)
+        expected = MethodProvenance(address=FULL_ADDRESS, tag=expected_tag, commit_sha=COMMIT_SHA, display_name=expected_display_name)
         assert resolved.provenance == expected
         assert resolved_again.provenance == expected
 
@@ -307,18 +318,6 @@ class TestResolveAddressBasedMethod:
             "structure_classes": "structures.py defines Invoice",
             USER_ACTION_FIELD: "Declare these types as MTHDS concepts with inline structures",
         }
-
-    @pytest.mark.usefixtures("isolated_methods_dirs")
-    def test_fetched_provenance_records_the_bare_address_fetch(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """A bare-address fetch records provenance with no tag."""
-        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
-        package_dir = _make_package_dir(tmp_path)
-        fetched = _make_fetched(package_dir, ref_str=FULL_ADDRESS)
-        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=fetched)
-
-        resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
-
-        assert resolved.provenance == MethodProvenance(address=FULL_ADDRESS, tag=None, commit_sha=COMMIT_SHA)
 
 
 def _make_other_fetched(tmp_path: Path, *, owner_repo: str, commit_sha: str = COMMIT_SHA) -> FetchedMethodPackage:

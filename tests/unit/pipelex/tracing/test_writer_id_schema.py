@@ -138,11 +138,10 @@ class TestWriterIdSchema:
 
         assert ndjson_files == [f"wf_{_WORKFLOW_ID}__c_{_CHAIN_DIGEST}.ndjson", f"wf_{_WORKFLOW_ID}__c_{_CHAIN_DIGEST}__w_act_pid42.ndjson"]
 
-    def test_two_writers_same_workflow_get_separate_handles(self, tmp_path: Path) -> None:
-        """Two NdjsonEventLogs with different writer_ids must not share the file-handle cache slot.
+    def test_two_writers_same_workflow_write_separate_files_read_back_together(self, tmp_path: Path) -> None:
+        """Two NdjsonEventLogs with different writer_ids each write their own file, and a reader keeps the events of both.
 
-        Pins the (pipeline_run_id, chain_key, writer_id) cache key. With a 2-tuple key,
-        the second writer would steal the first writer's file handle and corrupt routing.
+        The two events share their (workflow_id, type, sequence), so the read-side dedup tells them apart by writer_id.
         """
         log_a = NdjsonEventLog(traces_dir=str(tmp_path), writer_id="writer_a")
         log_b = NdjsonEventLog(traces_dir=str(tmp_path), writer_id="writer_b")
@@ -161,18 +160,7 @@ class TestWriterIdSchema:
         assert json.loads(a_lines[0])["writer_id"] == "writer_a"
         assert json.loads(b_lines[0])["writer_id"] == "writer_b"
 
-    def test_ndjson_dedup_uses_writer_id(self, tmp_path: Path) -> None:
-        """Read-side dedup for NDJSON keeps events with same (workflow_id, sequence) but different writer_id."""
-        log_a = NdjsonEventLog(traces_dir=str(tmp_path), writer_id="writer_a")
-        log_b = NdjsonEventLog(traces_dir=str(tmp_path), writer_id="writer_b")
-
-        log_a.emit(_make_pipe_start(sequence=0, writer_id="writer_a"))
-        log_b.emit(_make_pipe_start(sequence=0, writer_id="writer_b"))
-        log_a.close()
-        log_b.close()
-
-        reader = NdjsonEventLog(traces_dir=str(tmp_path))
-        events = reader.read_events(_PIPELINE_RUN_ID)
+        events = NdjsonEventLog(traces_dir=str(tmp_path)).read_events(_PIPELINE_RUN_ID)
 
         assert len(events) == 2
         assert {evt.writer_id for evt in events} == {"writer_a", "writer_b"}

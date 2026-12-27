@@ -200,12 +200,7 @@ except SomeSpecificError as exc:
 - Use `Annotated[T, Depends(...)]` for dependency injection
 - Return `JSONResponse` with `model_dump(mode="json", serialize_as_any=True, by_alias=True)` for complex responses
 
-```python
-@router.post("/execute", response_model=PipelexRunResult)
-async def execute(
-    run_request: Annotated[RunRequest, Depends(request_deserialization)],
-) -> PipelexRunResult: ...
-```
+The routes to copy from are `lint_mthds` in `routes/pipelex/tools.py` for a small typed body, and `start` in `routes/pipelex/pipeline.py` for a run.
 
 ## Error Responses
 
@@ -217,19 +212,7 @@ Every error is rendered as RFC 9457 `application/problem+json` by the global han
 - **Logging** — the global handlers emit one structured record per error, with the fixed message `A request ended in an error response` (the key the error stream is selected by; there is no `event` field) and the fields `url.path`, `error.code`, `error.type`, `error.chain`, `error_domain`, `retryable`, `http.response.status_code`, and `user.id` / `pipe_code` / `pipeline_run_id` when the request bound them, plus `error_category` and the diagnostics' `backend_name`, `model_handle`, `provider_status_code` and `provider_request_id` when the failure has them. `error.type` is the class of the exception that escaped, which for an exception that is not a `PipelexError` is that exception's class rather than the stand-in its problem names, and `error.chain` the classes of the exceptions it was raised from or while handling. **No record carries an exception's text or its traceback**: a foreign exception's text can quote a run's inputs or a model's answer, so an `error` record adds `error.frames`, where the deepest exception of the chain was raised, every record adds the problem's operator-only parameters as `error.params.<name>` (the `component` of a `runtime.misconfigured`), and the message rides the operator view's `diagnostics` alone, which only an operator-authenticated request reads. `AnsweredErrorBarrier`, between `RequestIdMiddleware` and the app in `main.py`, stops the exception Starlette's `ServerErrorMiddleware` raises again after the catch-all answered it, so uvicorn never logs its traceback; a failure no handler recorded once a response had started, the catch-all's own, or one sending the barrier's own answer, it records first as `A request failed after its response had started`, by class alone. The record is built from the operator view, and carries no `detail`. The fields travel as `fields=` on the runtime's log call, never interpolated into the message, and `request_id` is not among them: `RequestIdMiddleware` binds it on the runtime's log context, so every record emitted under the request already carries it. The server selects the `json` sink, so a record reaches stderr as one JSON object per line — see `docs/api-server/logging.md` at the repository root. The record's level says who has to act (`record_level_of`, from the final HTTP status and the code's domain, the registry's who-must-act): a 4xx logs at `warning` (caller mistakes, the provider-429 passthrough, and the 409 conflict); a 5xx logs at `error`, with frames, only when its domain is `runtime` or `operator`, and at `warning` without frames when it is a 501, what this deployment does not offer, which any caller can ask for again, or when its domain is the caller's; a routing 404 or 405 logs at `debug`, as scanners send them by the thousand. Decide a new level from those two facts, never from a list of codes. A security refusal also logs its security event. Routes should not log errors themselves.
 - **Documenting a failure in OpenAPI** — the shared, typed `responses=` declarations live in `pipelex_api/openapi_responses.py` (`ProblemDocument` + one constant per status, such as `PROBLEM_404_METHOD_PACKAGE`, `PROBLEM_409_DUPLICATE_RUN`, `PROBLEM_501_RUN_POLICY` and `PROBLEM_501_START`, each describing the codes it answers). Every auth-wrapped `/v1` route already documents `401`/`413`/`422`/`500` via the composite router's `responses=` (`pipelex_api/routes/__init__.py`, `COMMON_PROBLEM_RESPONSES`); a route declares on its own decorator only the statuses **it alone** can produce. A schema reachable from the standard's `ProblemItem` is published under a `Problem` prefix (`pipelex_api/openapi_schema.py`), so it never takes the name of pipelex's own model of the same name. Never hand-write an error `content` block: `pipelex_api/openapi_schema.py` re-keys the generated schema onto `application/problem+json`, because FastAPI renders a response `model` under the route's response-class media type and offers no per-response override. Adding a new status means adding a constant there and referencing it — then `make openapi-export`.
 
-Typical route:
-
-```python
-@router.post("/start", response_model=PipelexStartAck, status_code=202)
-async def start(
-    request: Request,
-    run_request: Annotated[RunRequest, Depends(request_deserialization)],
-    user: Annotated[RequestUser | None, Depends(get_optional_user)],
-) -> PipelexStartAck:
-    # Let PipelexError / EnvVarNotFoundError / etc. propagate to the global handler.
-    # `request_id_of` (pipelex_api/middleware.py) reads back what RequestIdMiddleware put on the request.
-    return await api_runner.start(run_request, user=user, request_id=request_id_of(request))
-```
+A route lets `PipelexError`, `EnvVarNotFoundError` and the rest propagate to the global handlers. `request_id_of` (`pipelex_api/middleware.py`) reads back what `RequestIdMiddleware` put on the request.
 
 For a refusal the runner authors itself:
 
@@ -241,7 +224,7 @@ if upload_size > MAX_UPLOAD_BYTES:
 
 ## Request/Response Models
 
-- Define in `pipelex_api/schemas/models.py`
+- Define a model several routes share in `pipelex_api/schemas/models.py`, and one a single route uses in that route's own module
 - Use `Field(...)` with `description` for required fields
 - Use descriptive field names
 
@@ -257,11 +240,11 @@ if upload_size > MAX_UPLOAD_BYTES:
 
 ## Middleware
 
-- CORS configured in `main.py` (permissive for all origins)
-- No custom middleware -- keep it simple
+- CORS is configured in `main.py`: every origin is allowed, without credentials, unless `CORS_ALLOW_ORIGINS` names a comma-separated allowlist, which also allows credentials
+- The server's own middleware is `request_body_size_middleware` and `RequestIdMiddleware` (`pipelex_api/middleware.py`) and `AnsweredErrorBarrier` (`pipelex_api/exception_handlers.py`). Their order matters: CORS wraps the body-size check so that a browser can read its 413, and the barrier and then `RequestIdMiddleware` wrap the whole app from outside `add_middleware`. Read the comments in `main.py` before adding or moving one
 
 ## Pipelex Integration
 
-- App initializes with `Pipelex.make(IntegrationMode.FASTAPI)`
+- The app boots in `lifespan` (`main.py`) with `Pipelex.make(integration_mode=IntegrationMode.FASTAPI, boot_orchestrator=...)`, the orchestrator coming from the deployment's `api.toml`
 - Use `ApiRunner` (extends `PipelexMTHDSProtocol`) for pipeline execution
 - Services are instantiated per-request, not as singletons

@@ -6,13 +6,11 @@ the file was never imported, which is the point of the refusal: hosted execution
 into the runner's process. A PipeFunc-only bundle passes the same load and reaches the orchestrator.
 """
 
-from collections.abc import Generator
 from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pipelex.config import get_config
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment
 from pipelex.pipe_run.pipe_job import PipeJob
@@ -86,22 +84,6 @@ class _RecordingOrchestrator:
         async with ordered_run_setup(order=order, method=method) as pipe_job:
             self.dispatches.append(pipe_job.pipe.code)
             return PipelexPipeDispatchAck(pipeline_run_id="run-1", workflow_id="wf-1")
-
-
-@pytest.fixture(name="sandbox_hosted_mode")
-def sandbox_hosted_mode_fixture() -> Generator[None, None, None]:
-    """Select a non-`direct` PipeFunc execution mode, which is what makes a deployment sandbox-hosted.
-
-    Flipping the config rather than patching a helper makes the route's gate and pipelex's loader read
-    the same answer. The token is neutral: no sandbox plugin is installed, and nothing here runs a PipeFunc.
-    """
-    pipe_func_config = get_config().interpreter.pipe_func
-    previous = pipe_func_config.execution_mode
-    pipe_func_config.execution_mode = "sandbox"
-    try:
-        yield
-    finally:
-        pipe_func_config.execution_mode = previous
 
 
 def _build_client(mocker: MockerFixture, *, orchestrator: _RecordingOrchestrator) -> TestClient:

@@ -148,17 +148,6 @@ class TestAnthropicWorkerObjectErrorHandling:
         assert metadata.status_code == 429
         assert metadata.sdk_exception_type == "RateLimitError"
 
-    async def test_wrapped_timeout_is_transient(self, mocker: MockerFixture) -> None:
-        _patch_gen_object_dependencies(mocker)
-        worker = _make_worker(mocker)
-        wrapped = wrap_in_instructor_retry(_make_anthropic_timeout_error())
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
-
     async def test_wrapped_bad_request_content_policy(self, mocker: MockerFixture) -> None:
         _patch_gen_object_dependencies(mocker)
         worker = _make_worker(mocker)
@@ -178,59 +167,49 @@ class TestAnthropicWorkerObjectErrorHandling:
         assert metadata.status_code == 400
         assert metadata.sdk_exception_type == "BadRequestError"
 
-    async def test_wrapped_connection_error_is_transient(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        ("sdk_exc", "expected_category", "expected_action_kind"),
+        [
+            pytest.param(_make_anthropic_timeout_error(), InferenceErrorCategory.TRANSIENT, UserActionKind.WAIT_AND_RETRY, id="timeout"),
+            pytest.param(_make_anthropic_connection_error(), InferenceErrorCategory.TRANSIENT, UserActionKind.WAIT_AND_RETRY, id="connection"),
+            pytest.param(
+                _make_anthropic_auth_error("Invalid API key"), InferenceErrorCategory.CONFIGURATION, UserActionKind.CHECK_CREDENTIALS, id="auth"
+            ),
+            pytest.param(
+                # The credit balance's 400, recovered with its body, is a spent credit by its sentence
+                _make_anthropic_bad_request_error("Error code: 400", body=DirectProviderQuotaCases.ANTHROPIC_CREDIT_BALANCE_BODY),
+                InferenceErrorCategory.CAPACITY,
+                UserActionKind.CHECK_BILLING,
+                id="credit_balance",
+            ),
+            pytest.param(
+                # A 403 whose words name a quota is still a refused credential: its wording decides nothing
+                _make_anthropic_permission_denied_error("Your account quota has been exceeded"),
+                InferenceErrorCategory.CONFIGURATION,
+                UserActionKind.CHECK_CREDENTIALS,
+                id="permission_denied_with_quota_wording",
+            ),
+        ],
+    )
+    async def test_wrapped_sdk_error_category(
+        self,
+        mocker: MockerFixture,
+        sdk_exc: anthropic.APIError,
+        expected_category: InferenceErrorCategory,
+        expected_action_kind: UserActionKind,
+    ) -> None:
+        """Each SDK exception, recovered from instructor's wrapper, gets its own category and user action."""
         _patch_gen_object_dependencies(mocker)
         worker = _make_worker(mocker)
-        wrapped = wrap_in_instructor_retry(_make_anthropic_connection_error())
+        wrapped = wrap_in_instructor_retry(sdk_exc)
         worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
 
         with pytest.raises(LLMCompletionError) as exc_info:
             await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
-
-    async def test_wrapped_auth_error_is_configuration(self, mocker: MockerFixture) -> None:
-        _patch_gen_object_dependencies(mocker)
-        worker = _make_worker(mocker)
-        wrapped = wrap_in_instructor_retry(_make_anthropic_auth_error("Invalid API key"))
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
+        assert exc_info.value.error_category is expected_category
         assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHECK_CREDENTIALS
-
-    async def test_wrapped_credit_balance_is_capacity(self, mocker: MockerFixture) -> None:
-        """The credit balance's 400, recovered from instructor's wrapper with its body, is a spent credit by its sentence."""
-        _patch_gen_object_dependencies(mocker)
-        worker = _make_worker(mocker)
-        wrapped = wrap_in_instructor_retry(
-            _make_anthropic_bad_request_error("Error code: 400", body=DirectProviderQuotaCases.ANTHROPIC_CREDIT_BALANCE_BODY)
-        )
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CAPACITY
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHECK_BILLING
-
-    async def test_wrapped_permission_denied_with_quota_wording_is_configuration(self, mocker: MockerFixture) -> None:
-        """A 403 whose words name a quota is still a refused credential: its wording decides nothing."""
-        _patch_gen_object_dependencies(mocker)
-        worker = _make_worker(mocker)
-        wrapped = wrap_in_instructor_retry(_make_anthropic_permission_denied_error("Your account quota has been exceeded"))
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHECK_CREDENTIALS
+        assert exc_info.value.user_action.kind is expected_action_kind
 
     async def test_wrapped_server_error_is_transient(self, mocker: MockerFixture) -> None:
         """A wrapped 5xx APIStatusError is categorized TRANSIENT via the generic fallback branch."""

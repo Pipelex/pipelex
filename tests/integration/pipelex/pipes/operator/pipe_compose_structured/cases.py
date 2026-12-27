@@ -177,6 +177,11 @@ class StuffContentSubclassCases:
         "featured_image": {"from": "featured"},
     }
 
+    IMAGE_GALLERY_SINGLE_CONSTRUCT: ClassVar[dict[str, Any]] = {
+        "gallery_name": "Simple Gallery",
+        "cover_image": {"from": "cover"},
+    }
+
     # DocumentContent composition
     DOCUMENT_ARCHIVE_CONSTRUCT: ClassVar[dict[str, Any]] = {
         "archive_name": "Legal Documents Archive",

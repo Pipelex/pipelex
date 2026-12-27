@@ -1,8 +1,8 @@
 contract = "keyword-only-convention"
-digest = "sha256:adc659a6dcca514c5e253b85b5d24206b767b5d0416618b0ee11e1e7de38b864"
+digest = "sha256:1003c38a508d50e550b4eb670f62f7465ceaeff2dfc401e12694e0ad903550a6"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-10-04T14:15:36Z"
-rationale = "clean-pass: the guard's only change is a docstring example of a qualified module path (pipelex.builder.foo becomes pipelex.cogt.foo, since pipelex.builder no longer exists); its behaviour is unchanged. Reviewed docs/contribute/keyword-only-arguments.md: its worked grant example named pipelex/builder/build.py::build_pipe, so it now names a neutral publish_bundle; nothing else names the builder."
+reviewed_at = "2026-12-26T03:00:53Z"
+rationale = "real-catch: diff_files and diff_dirs left the symmetric allowlist with their code; the doc's allowlist no longer lists them and its operating rule now takes set_env as its example. The guard's behaviour is unchanged."
 
 [trigger_files]
-"pipelex/cli/dev_cli/commands/keyword_only_guard.py" = "blob:dfa8b2eeec1bb0e7c41fe431c7a6e4514c67628a"
+"pipelex/cli/dev_cli/commands/keyword_only_guard.py" = "blob:1c84c2570b9624005e57087c30dbe6b6a9f53636"

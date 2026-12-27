@@ -144,29 +144,23 @@ class TestFileFetchSizeCap:
             raw_bytes = await fetch_file_from_url_httpx(url=SIGNED_URL, max_bytes=3000, transport=transport)
             assert len(raw_bytes) == 2000
 
-    async def test_the_configured_cap_applies_when_the_caller_names_none(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        ("max_bytes", "expected_limit", "expected_size"),
+        [
+            pytest.param(None, 1500, 2000, id="configured-cap-when-the-caller-names-none"),
+            pytest.param(2000, 1500, 2000, id="caller-s-cap-never-loosens-the-configured-one"),
+            pytest.param(500, 500, 1000, id="tighter-caller-s-cap-wins"),
+        ],
+    )
+    async def test_the_tighter_of_the_caller_s_cap_and_the_configured_one_applies(
+        self, mocker: MockerFixture, max_bytes: int | None, expected_limit: int, expected_size: int
+    ) -> None:
         mocker.patch.object(get_config().runtime.network, "max_fetch_bytes", 1500)
 
         with pytest.raises(RemoteFileTooLargeError) as exc_info:
-            await fetch_file_from_url_httpx(url=SIGNED_URL, transport=_transport_streaming(_CountingStream(chunk_count=2)))
+            await fetch_file_from_url_httpx(url=SIGNED_URL, max_bytes=max_bytes, transport=_transport_streaming(_CountingStream(chunk_count=2)))
 
-        assert (exc_info.value.limit, exc_info.value.size) == (1500, 2000)
-
-    async def test_a_caller_s_cap_never_loosens_the_configured_one(self, mocker: MockerFixture) -> None:
-        mocker.patch.object(get_config().runtime.network, "max_fetch_bytes", 1500)
-
-        with pytest.raises(RemoteFileTooLargeError) as exc_info:
-            await fetch_file_from_url_httpx(url=SIGNED_URL, max_bytes=2000, transport=_transport_streaming(_CountingStream(chunk_count=2)))
-
-        assert (exc_info.value.limit, exc_info.value.size) == (1500, 2000)
-
-    async def test_a_tighter_caller_s_cap_wins(self, mocker: MockerFixture) -> None:
-        mocker.patch.object(get_config().runtime.network, "max_fetch_bytes", 1500)
-
-        with pytest.raises(RemoteFileTooLargeError) as exc_info:
-            await fetch_file_from_url_httpx(url=SIGNED_URL, max_bytes=500, transport=_transport_streaming(_CountingStream(chunk_count=2)))
-
-        assert exc_info.value.limit == 500
+        assert (exc_info.value.limit, exc_info.value.size) == (expected_limit, expected_size)
 
     async def test_a_redirect_is_followed_without_reading_its_body(self) -> None:
         """Each hop's body would be read whole and uncapped if httpx followed the redirects itself."""

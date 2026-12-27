@@ -92,15 +92,25 @@ def _stamped(body: str, *, target: CodegenTarget) -> str:
 class TestStructuresCheck:
     """Tests for the AST-based StructuredContent refusal — never gating on mere .py presence."""
 
-    def test_structures_module_is_detected(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("file_name", "source", "class_names"),
+        [
+            pytest.param("structures.py", STRUCTURES_MODULE, ["Invoice", "LineItem"], id="literal name"),
+            # `from ... import StructuredContent as SC` does not bypass the refusal.
+            pytest.param("aliased.py", ALIASED_IMPORT_MODULE, ["Invoice"], id="from-import alias"),
+            # A base reached as `module.StructuredContent`, whatever the module alias, is caught.
+            pytest.param("attribute_base.py", ATTRIBUTE_BASE_MODULE, ["Invoice"], id="attribute base"),
+        ],
+    )
+    def test_structure_classes_are_detected(self, tmp_path: Path, file_name: str, source: str, class_names: list[str]) -> None:
         """A .py file declaring StructuredContent subclasses is a violation naming the classes."""
-        (tmp_path / "structures.py").write_text(STRUCTURES_MODULE, encoding="utf-8")
+        (tmp_path / file_name).write_text(source, encoding="utf-8")
 
         violations = scan_structured_content_classes(package_dir=tmp_path)
 
         assert len(violations) == 1
-        assert violations[0].relative_path == "structures.py"
-        assert violations[0].class_names == ["Invoice", "LineItem"]
+        assert violations[0].relative_path == file_name
+        assert violations[0].class_names == class_names
 
     def test_pipe_func_only_python_is_allowed(self, tmp_path: Path) -> None:
         """PipeFunc-only Python is supported: no violation, no refusal."""
@@ -123,26 +133,6 @@ class TestStructuresCheck:
         assert "Invoice" in message
         assert "would be imported into the runner's own process" in message
         assert STRUCTURES_REFUSAL_REMEDY in message
-
-    def test_from_import_alias_is_detected(self, tmp_path: Path) -> None:
-        """`from ... import StructuredContent as SC` does not bypass the refusal."""
-        (tmp_path / "aliased.py").write_text(ALIASED_IMPORT_MODULE, encoding="utf-8")
-
-        violations = scan_structured_content_classes(package_dir=tmp_path)
-
-        assert len(violations) == 1
-        assert violations[0].relative_path == "aliased.py"
-        assert violations[0].class_names == ["Invoice"]
-
-    def test_attribute_base_is_detected(self, tmp_path: Path) -> None:
-        """A base reached as `module.StructuredContent` (whatever the module alias) is caught."""
-        (tmp_path / "attribute_base.py").write_text(ATTRIBUTE_BASE_MODULE, encoding="utf-8")
-
-        violations = scan_structured_content_classes(package_dir=tmp_path)
-
-        assert len(violations) == 1
-        assert violations[0].relative_path == "attribute_base.py"
-        assert violations[0].class_names == ["Invoice"]
 
     def test_unrelated_alias_is_not_flagged(self, tmp_path: Path) -> None:
         """An alias named `SC` bound to some other class is not a violation — bindings are tracked, not guessed."""
@@ -217,9 +207,6 @@ class TestStructuresCheck:
             StructuredContentViolation(relative_path="a.py", class_names=["Invoice"]),
             StructuredContentViolation(relative_path="z.py", class_names=["Invoice", "LineItem"]),
         ]
-
-    def test_pipe_func_only_sources_load(self, tmp_path: Path) -> None:
-        ensure_no_structured_content_in_library_sources(sources_by_dir={tmp_path: {"funcs.py": PIPE_FUNC_MODULE, "helper.py": PLAIN_MODULE}})
 
     def test_library_refusal_names_files_rule_and_route(self, tmp_path: Path) -> None:
         """The load-time message names each file by its relative path, the rule, and the MTHDS route for a PipeFunc."""

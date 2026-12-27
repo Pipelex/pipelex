@@ -6,16 +6,8 @@ import pytest
 from pipelex.tools.typing.module_inspector import import_module_from_file_if_has_classes
 
 
+@pytest.mark.usefixtures("cleanup_sys_modules")
 class TestImportModuleFromFileIfHasClasses:
-    @pytest.fixture(autouse=True)
-    def cleanup_sys_modules(self):
-        """Clean up sys.modules entries after each test."""
-        yield
-        # Clean up sys.modules entries for test modules
-        modules_to_remove = [name for name in sys.modules if "test_module_" in name or name == "test_module"]
-        for module_name in modules_to_remove:
-            del sys.modules[module_name]
-
     def test_import_file_with_matching_classes(self, tmp_path: Path):
         """Test that file with matching classes is imported."""
         test_file_path = tmp_path / "test_module_with_class.py"

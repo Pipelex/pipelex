@@ -64,25 +64,24 @@ class TestLoadConfigLayering:
         assert merged["section"]["key_only_in_global"] == "from_global_override"
         assert merged["section"]["key_only_in_project"] == "from_project_base"
 
-    def test_project_override_wins_over_global_override(self, fake_dirs: tuple[Path, Path]) -> None:
-        """Project override is the last loaded layer for a colliding key."""
+    @pytest.mark.parametrize(
+        ("project_file", "expected"),
+        [
+            # The project override is the last loaded layer
+            pytest.param("pipelex_override.toml", "from_project_override", id="project_override"),
+            # The project base is layered after the global overrides
+            pytest.param("pipelex.toml", "from_project_base", id="project_base"),
+        ],
+    )
+    def test_a_project_layer_wins_over_the_global_override(self, fake_dirs: tuple[Path, Path], project_file: str, expected: str) -> None:
+        """On a colliding key, both project layers win over the global override."""
         global_dir, project_dir = fake_dirs
         (global_dir / "pipelex_override.toml").write_text('[section]\nshared_key = "from_global_override"\n')
-        (project_dir / "pipelex_override.toml").write_text('[section]\nshared_key = "from_project_override"\n')
+        (project_dir / project_file).write_text(f'[section]\nshared_key = "{expected}"\n')
 
         merged = ConfigLoader().load_config()
 
-        assert merged["section"]["shared_key"] == "from_project_override"
-
-    def test_project_base_wins_over_global_override(self, fake_dirs: tuple[Path, Path]) -> None:
-        """Project base is layered AFTER global overrides, so it wins on collisions."""
-        global_dir, project_dir = fake_dirs
-        (global_dir / "pipelex_override.toml").write_text('[section]\nshared_key = "from_global_override"\n')
-        (project_dir / "pipelex.toml").write_text('[section]\nshared_key = "from_project_base"\n')
-
-        merged = ConfigLoader().load_config()
-
-        assert merged["section"]["shared_key"] == "from_project_base"
+        assert merged["section"]["shared_key"] == expected
 
     def test_env_override_layered_at_both_levels(self, fake_dirs: tuple[Path, Path]) -> None:
         """Env-specific override files are picked up at both global and project layers."""

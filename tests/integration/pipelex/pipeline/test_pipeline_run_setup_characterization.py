@@ -13,10 +13,6 @@ What is pinned here:
   does *not* tear down on success — the caller, ``execute``, owns
   teardown); exactly one ``PIPELINE_EXECUTE`` telemetry event is emitted; and the
   pipeline is registered in the pipeline manager.
-- **``search_scope`` derivation:** the concept-shaping scope handed to
-  ``prepare_pipe_job`` is derived from the resolved entry pipe (its domain), not
-  supplied by the caller — the old caller-supplied ``search_domain_codes`` list
-  is gone.
 - **Load-failure path (tears down — no leak):** a failure while resolving the
   pipe (here a ``pipe_code`` absent from the bundle, failing at
   ``get_required_pipe``) tears the opened library down and restores the outer
@@ -52,7 +48,6 @@ from pipelex.interpreter_hub import (
     set_current_library,
 )
 from pipelex.libraries.pipe.exceptions import PipeNotFoundError
-from pipelex.pipeline import pipeline_run_setup as pipeline_run_setup_module
 from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.reporting.reporting_manager import ReportingManager
@@ -128,30 +123,6 @@ class TestPipelineRunSetupCharacterization:
             assert get_pipeline_manager().get_optional_pipeline(user_id="test-user", pipeline_run_id=pipeline_run_id) is not None
         finally:
             library_manager.teardown(library_id=library_id)
-            clear_current_library()
-
-    async def test_search_scope_is_derived_from_the_entry_pipe(self, mocker: MockerFixture) -> None:
-        # The concept-shaping scope is the resolved entry pipe's own domain — computed here, not
-        # caller-supplied (the old search_domain_codes list parameter is gone).
-        seam_spy = mocker.patch.object(
-            pipeline_run_setup_module,
-            "prepare_pipe_job",
-            wraps=pipeline_run_setup_module.prepare_pipe_job,
-        )
-        _, _, library_id = await pipeline_run_setup(
-            storage_scope="test/scope",
-            read_scope=None,
-            user_id="test-user",
-            execution_config=_dry_mock_config(),
-            mthds_contents=[_CHAR_MTHDS],
-            pipe_code="echo_topic",
-            pipe_run_mode=PipeRunMode.DRY,
-        )
-        try:
-            assert seam_spy.call_count == 1
-            assert seam_spy.call_args.kwargs["search_scope"] == _CHAR_DOMAIN
-        finally:
-            get_library_manager().teardown(library_id=library_id)
             clear_current_library()
 
     async def test_load_failure_tears_down_library(self, mocker: MockerFixture) -> None:

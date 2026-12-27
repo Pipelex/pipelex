@@ -45,7 +45,7 @@ class TestRenderGraphFromSpec:
             new_callable=mocker.AsyncMock,
             return_value=mocker.MagicMock(),
         )
-        mocker.patch(
+        mock_save = mocker.patch(
             f"{GRAPH_RENDERING_MODULE}.save_graph_outputs_to_dir",
             return_value={"reactflow_html": tmp_path / "graph.html"},
         )
@@ -64,17 +64,18 @@ class TestRenderGraphFromSpec:
         graphs_inclusion_update = mock_graph_config.graphs_inclusion.model_copy.call_args.kwargs["update"]
         assert graphs_inclusion_update["mermaidflow_html"] is include_mermaidflow
         assert graphs_inclusion_update["reactflow_html"] is include_reactflow
+        assert mock_save.call_args.kwargs["output_dir"] == tmp_path
 
     async def test_returns_saved_files(
         self,
         mocker: MockerFixture,
         tmp_path: Path,
     ) -> None:
-        """Should return the dict from save_graph_outputs_to_dir."""
+        """Should pass pipe_code to generate_graph_outputs and return the dict from save_graph_outputs_to_dir."""
         mock_graph_spec = mocker.MagicMock()
         mock_graph_config = mocker.MagicMock()
 
-        mocker.patch(
+        mock_generate = mocker.patch(
             f"{GRAPH_RENDERING_MODULE}.generate_graph_outputs",
             new_callable=mocker.AsyncMock,
             return_value=mocker.MagicMock(),
@@ -96,66 +97,7 @@ class TestRenderGraphFromSpec:
         )
 
         assert result == expected_result
-
-    async def test_passes_pipe_code_to_generate(
-        self,
-        mocker: MockerFixture,
-        tmp_path: Path,
-    ) -> None:
-        """Should pass pipe_code through to generate_graph_outputs."""
-        mock_graph_spec = mocker.MagicMock()
-        mock_graph_config = mocker.MagicMock()
-
-        mock_generate = mocker.patch(
-            f"{GRAPH_RENDERING_MODULE}.generate_graph_outputs",
-            new_callable=mocker.AsyncMock,
-            return_value=mocker.MagicMock(),
-        )
-        mocker.patch(
-            f"{GRAPH_RENDERING_MODULE}.save_graph_outputs_to_dir",
-            return_value={},
-        )
-
-        await render_graph_from_spec(
-            graph_spec=mock_graph_spec,
-            graph_config=mock_graph_config,
-            include_mermaidflow=False,
-            include_reactflow=True,
-            pipe_code="my_pipeline",
-            output_dir=tmp_path,
-        )
-
-        assert mock_generate.call_args.kwargs["pipe_code"] == "my_pipeline"
-
-    async def test_saves_to_correct_output_dir(
-        self,
-        mocker: MockerFixture,
-        tmp_path: Path,
-    ) -> None:
-        """Should pass output_dir to save_graph_outputs_to_dir."""
-        mock_graph_spec = mocker.MagicMock()
-        mock_graph_config = mocker.MagicMock()
-
-        mocker.patch(
-            f"{GRAPH_RENDERING_MODULE}.generate_graph_outputs",
-            new_callable=mocker.AsyncMock,
-            return_value=mocker.MagicMock(),
-        )
-        mock_save = mocker.patch(
-            f"{GRAPH_RENDERING_MODULE}.save_graph_outputs_to_dir",
-            return_value={},
-        )
-
-        await render_graph_from_spec(
-            graph_spec=mock_graph_spec,
-            graph_config=mock_graph_config,
-            include_mermaidflow=True,
-            include_reactflow=True,
-            pipe_code="test_pipe",
-            output_dir=tmp_path,
-        )
-
-        assert mock_save.call_args.kwargs["output_dir"] == tmp_path
+        assert mock_generate.call_args.kwargs["pipe_code"] == "test_pipe"
 
     async def test_passes_optional_params_to_generate(
         self,

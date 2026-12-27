@@ -4,9 +4,8 @@ The sink is built around a fake transport, a subclass of the client library's ow
 each entry is captured where the library would have batched it; production builds it on the
 ``BackgroundThreadTransport`` around a real client instead. The guards on the export path are here
 too, since what they guard is the handler. ``test_log_gcp_sink_mapping.py`` reads the severity scale
-and the trace name on their own, ``test_log_gcp_json_payload_parity.py`` holds this payload and the
-``json`` sink's line together, and ``test_log_gcp_client_library_contract.py`` pins what the sink
-assumes of ``google-cloud-logging`` itself.
+on its own, ``test_log_gcp_json_payload_parity.py`` holds this payload and the ``json`` sink's line
+together, and ``test_log_gcp_client_library_contract.py`` pins what the sink assumes of ``google-cloud-logging`` itself.
 """
 
 from __future__ import annotations

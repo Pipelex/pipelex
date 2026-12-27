@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import textwrap
 
+import pytest
+
 from pipelex.cli.dev_cli.commands.keyword_only_guard import (
     SubjectGrant,
     Violation,
@@ -47,26 +49,130 @@ class TestCheckKeywordOnly:
         )
         assert _keys(violations) == {"pipelex/sample/module.py::build_pipe"}
 
-    def test_violation_single_extra_positional(self) -> None:
-        """Subject plus exactly one more bare positional param is already a violation."""
-        violations = _violate(
-            """
-            def copy_file(source_path, target_path):
-                ...
-            """
-        )
-        assert _keys(violations) == {"pipelex/sample/module.py::copy_file"}
+    @pytest.mark.parametrize(
+        ("source", "expected_key"),
+        [
+            pytest.param(
+                """
+                def copy_file(source_path, target_path):
+                    ...
+                """,
+                "pipelex/sample/module.py::copy_file",
+                id="subject-plus-one-more-positional",
+            ),
+            pytest.param(
+                """
+                class FooBuilder:
+                    def build(self, spec, options):
+                        ...
+                """,
+                "pipelex/sample/module.py::FooBuilder.build",
+                id="self-dropped",
+            ),
+            pytest.param(
+                """
+                class Bar:
+                    @classmethod
+                    def make(cls, source, target):
+                        ...
+                """,
+                "pipelex/sample/module.py::Bar.make",
+                id="cls-dropped",
+            ),
+            pytest.param(
+                """
+                class Box:
+                    def __store(self, key, value):
+                        ...
+                """,
+                "pipelex/sample/module.py::Box.__store",
+                id="half-dunder-is-not-a-dunder",
+            ),
+            pytest.param(
+                """
+                def ____(subject, other):
+                    ...
+                """,
+                "pipelex/sample/module.py::____",
+                id="bare-underscores-are-not-a-dunder",
+            ),
+            pytest.param(
+                """
+                def safe(spec, dry_run):  # kw-only: ignore
+                    ...
 
-    def test_granted_lone_subject_compliant(self) -> None:
-        """A lone subject (single positional-or-keyword param) is compliant when granted."""
-        violations = _violate(
-            """
-            def render(node):
-                ...
-            """,
-            grants=_grant("pipelex/sample/module.py::render", param="node"),
-        )
-        assert violations == []
+                def unsafe(spec, dry_run):
+                    ...
+                """,
+                "pipelex/sample/module.py::unsafe",
+                id="escape-hatch-covers-its-own-def-only",
+            ),
+            pytest.param(
+                """
+                async def fetch(url, retries, timeout):
+                    ...
+                """,
+                "pipelex/sample/module.py::fetch",
+                id="async-def",
+            ),
+        ],
+    )
+    def test_violation_is_keyed_by_its_def(self, source: str, expected_key: str) -> None:
+        assert _keys(_violate(source)) == {expected_key}
+
+    @pytest.mark.parametrize(
+        ("source", "key", "param"),
+        [
+            pytest.param(
+                """
+                def render(node):
+                    ...
+                """,
+                "pipelex/sample/module.py::render",
+                "node",
+                id="lone-subject",
+            ),
+            pytest.param(
+                """
+                def truncate(text, *, max_length=80):
+                    ...
+                """,
+                "pipelex/sample/module.py::truncate",
+                "text",
+                id="subject-plus-keyword-only-option",
+            ),
+            pytest.param(
+                """
+                def lookup(key: int | str):
+                    ...
+                """,
+                "pipelex/sample/module.py::lookup",
+                "key",
+                id="union-with-a-non-literal-member",
+            ),
+            pytest.param(
+                """
+                class Foo:
+                    def render(self, node):
+                        ...
+                """,
+                "pipelex/sample/module.py::Foo.render",
+                "node",
+                id="self-dropped-then-subject",
+            ),
+            pytest.param(
+                """
+                def dispatch(subject, *args, **kwargs):
+                    ...
+                """,
+                "pipelex/sample/module.py::dispatch",
+                "subject",
+                id="args-and-kwargs-do-not-count",
+            ),
+        ],
+    )
+    def test_granted_shapes_are_compliant(self, source: str, key: str, param: str) -> None:
+        assert _violate(source, grants=_grant(key, param=param)) == []
 
     def test_ungranted_lone_subject_is_a_violation(self) -> None:
         """A positional subject without a grant is a violation — the generic Exception 1 is gone."""
@@ -78,17 +184,6 @@ class TestCheckKeywordOnly:
         )
         assert _keys(violations) == {"pipelex/sample/module.py::render"}
         assert _kinds(violations) == {ViolationKind.UNGRANTED_SUBJECT}
-
-    def test_granted_subject_plus_keyword_only_compliant(self) -> None:
-        """A granted subject plus a single keyword-only option is compliant."""
-        violations = _violate(
-            """
-            def truncate(text, *, max_length=80):
-                ...
-            """,
-            grants=_grant("pipelex/sample/module.py::truncate", param="text"),
-        )
-        assert violations == []
 
     def test_ungranted_subject_plus_keyword_only_is_a_violation(self) -> None:
         """The strict-all scope: subject-plus-kwonly defs need a grant just like lone-subject defs."""
@@ -193,17 +288,6 @@ class TestCheckKeywordOnly:
         assert _kinds(violations) == {ViolationKind.LITERAL_SUBJECT}
         assert len(violations) == 4
 
-    def test_non_literal_union_subject_is_grantable(self) -> None:
-        """A union carrying a non-literal member (int | str) is not literal-typed — a grant covers it."""
-        violations = _violate(
-            """
-            def lookup(key: int | str):
-                ...
-            """,
-            grants=_grant("pipelex/sample/module.py::lookup", param="key"),
-        )
-        assert violations == []
-
     def test_str_and_unannotated_subjects_stay_grantable(self) -> None:
         """Str subjects are the house style and unannotated subjects are not provably literal — both grantable."""
         source = """
@@ -219,64 +303,120 @@ class TestCheckKeywordOnly:
         }
         assert _violate(source, grants=grants) == []
 
-    def test_escape_hatch_beats_subject_rules(self) -> None:
-        """`# kw-only: ignore` short-circuits before the subject rules — no grant needed, literal or not."""
-        violations = _violate(
-            """
-            def version_callback(value: bool):  # kw-only: ignore
-                ...
-
-            def render(node):  # kw-only: ignore
-                ...
-            """
-        )
-        assert violations == []
-
-    def test_method_self_dropped_then_granted_subject_compliant(self) -> None:
-        """`self` is dropped, leaving a granted lone subject — compliant."""
-        violations = _violate(
-            """
-            class Foo:
-                def render(self, node):
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param(
+                """
+                def version_callback(value: bool):  # kw-only: ignore
                     ...
-            """,
-            grants=_grant("pipelex/sample/module.py::Foo.render", param="node"),
-        )
-        assert violations == []
 
-    def test_method_self_dropped_then_violation(self) -> None:
-        """`self` dropped, subject + one more positional => violation, qualified by class name."""
-        violations = _violate(
-            """
-            class FooBuilder:
-                def build(self, spec, options):
+                def render(node):  # kw-only: ignore
                     ...
-            """
-        )
-        assert _keys(violations) == {"pipelex/sample/module.py::FooBuilder.build"}
-
-    def test_classmethod_cls_dropped(self) -> None:
-        """`cls` is dropped like `self`."""
-        violations = _violate(
-            """
-            class Bar:
-                @classmethod
-                def make(cls, source, target):
+                """,
+                id="escape-hatch-beats-subject-rules",
+            ),
+            pytest.param(
+                """
+                def build_pipe(spec, dry_run, retries):  # kw-only: ignore
                     ...
-            """
-        )
-        assert _keys(violations) == {"pipelex/sample/module.py::Bar.make"}
-
-    def test_args_kwargs_do_not_count(self) -> None:
-        """A granted lone subject followed only by *args/**kwargs is compliant."""
-        violations = _violate(
-            """
-            def dispatch(subject, *args, **kwargs):
-                ...
-            """,
-            grants=_grant("pipelex/sample/module.py::dispatch", param="subject"),
-        )
-        assert violations == []
+                """,
+                id="escape-hatch",
+            ),
+            pytest.param(
+                """
+                class Box:
+                    def __setitem__(self, key, value):
+                        ...
+                """,
+                id="dunder",
+            ),
+            pytest.param(
+                """
+                class Model:
+                    @field_validator("name", mode="before")
+                    def normalize(cls, value, info):
+                        ...
+                """,
+                id="pydantic-field-validator",
+            ),
+            pytest.param(
+                """
+                class Model:
+                    @model_validator
+                    def check(self, value, info):
+                        ...
+                """,
+                id="pydantic-model-validator-bare",
+            ),
+            pytest.param(
+                """
+                @graph_app.command(name="show")
+                def show(path, fmt, output):
+                    ...
+                """,
+                id="typer-command-decorator-on-any-receiver",
+            ),
+            pytest.param(
+                """
+                @pytest.fixture(scope="session")
+                def my_fixture(request, config, tmp_path):
+                    ...
+                """,
+                id="pytest-fixture",
+            ),
+            pytest.param(
+                """
+                @fixture(scope="session")
+                def my_fixture(request, config, tmp_path):
+                    ...
+                """,
+                id="bare-fixture",
+            ),
+            pytest.param(
+                """
+                @pass_context
+                async def text_format(context, value, text_format=None):
+                    ...
+                """,
+                id="jinja2-pass-context",
+            ),
+            pytest.param(
+                """
+                @jinja2.pass_environment
+                def my_filter(environment, value, arg):
+                    ...
+                """,
+                id="jinja2-attributed-pass-environment",
+            ),
+            pytest.param(
+                """
+                class Impl:
+                    @override
+                    def _store(self, data, key, content_type):
+                        ...
+                """,
+                id="override",
+            ),
+            pytest.param(
+                """
+                def serve(host: Annotated[str, typer.Argument(help="host")], port: Annotated[int, typer.Option()]):
+                    ...
+                """,
+                id="typer-annotated-without-decorator",
+            ),
+            pytest.param(
+                """
+                def serve(host: Annotated[str, Argument(help="host")], port: Annotated[int, Option()]):
+                    ...
+                """,
+                id="bare-typer-annotated",
+            ),
+        ],
+    )
+    def test_carveouts_and_escape_hatch_are_skipped(self, source: str) -> None:
+        """A framework, or the base of an override, calls these defs positionally, so no parameter shape is a violation."""
+        assert _violate(source) == []
 
     def test_exception_2_allowlisted_symmetric_tuple_skipped(self) -> None:
         """An allowlisted symmetric tuple is exempt entirely."""
@@ -302,172 +442,6 @@ class TestCheckKeywordOnly:
         )
         assert _keys(violations) == {"pipelex/elsewhere.py::set_env"}
 
-    def test_carveout_dunder_skipped(self) -> None:
-        """A dunder method is skipped regardless of its parameter shape."""
-        violations = _violate(
-            """
-            class Box:
-                def __setitem__(self, key, value):
-                    ...
-            """
-        )
-        assert violations == []
-
-    def test_half_dunder_not_carved_out(self) -> None:
-        """A name-mangled half-dunder (no trailing __) is NOT carved out."""
-        violations = _violate(
-            """
-            class Box:
-                def __store(self, key, value):
-                    ...
-            """
-        )
-        assert _keys(violations) == {"pipelex/sample/module.py::Box.__store"}
-
-    def test_degenerate_underscores_not_dunder(self) -> None:
-        """`____` must not match the dunder carve-out."""
-        violations = _violate(
-            """
-            def ____(subject, other):
-                ...
-            """
-        )
-        assert _keys(violations) == {"pipelex/sample/module.py::____"}
-
-    def test_carveout_pydantic_field_validator_skipped(self) -> None:
-        """A pydantic @field_validator is skipped."""
-        violations = _violate(
-            """
-            class Model:
-                @field_validator("name", mode="before")
-                def normalize(cls, value, info):
-                    ...
-            """
-        )
-        assert violations == []
-
-    def test_carveout_pydantic_model_validator_bare_skipped(self) -> None:
-        """A bare (non-call) @model_validator is skipped."""
-        violations = _violate(
-            """
-            class Model:
-                @model_validator
-                def check(self, value, info):
-                    ...
-            """
-        )
-        assert violations == []
-
-    def test_carveout_typer_command_decorator_skipped(self) -> None:
-        """A @app.command() Typer entrypoint is skipped (attr suffix match, any receiver)."""
-        violations = _violate(
-            """
-            @graph_app.command(name="show")
-            def show(path, fmt, output):
-                ...
-            """
-        )
-        assert violations == []
-
-    def test_carveout_pytest_fixture_skipped(self) -> None:
-        """@pytest.fixture is skipped."""
-        violations = _violate(
-            """
-            @pytest.fixture(scope="session")
-            def my_fixture(request, config, tmp_path):
-                ...
-            """
-        )
-        assert violations == []
-
-    def test_carveout_bare_fixture_skipped(self) -> None:
-        """A bare @fixture (from pytest import fixture) is skipped like @pytest.fixture."""
-        violations = _violate(
-            """
-            @fixture(scope="session")
-            def my_fixture(request, config, tmp_path):
-                ...
-            """
-        )
-        assert violations == []
-
-    def test_carveout_jinja2_pass_context_skipped(self) -> None:
-        """@pass_context filters are invoked positionally by the Jinja2 engine — skipped."""
-        violations = _violate(
-            """
-            @pass_context
-            async def text_format(context, value, text_format=None):
-                ...
-            """
-        )
-        assert violations == []
-
-    def test_carveout_jinja2_attributed_pass_environment_skipped(self) -> None:
-        """The attributed @jinja2.pass_environment form is skipped like the bare form."""
-        violations = _violate(
-            """
-            @jinja2.pass_environment
-            def my_filter(environment, value, arg):
-                ...
-            """
-        )
-        assert violations == []
-
-    def test_carveout_override_skipped(self) -> None:
-        """@override defs are skipped — the convention lives on the base."""
-        violations = _violate(
-            """
-            class Impl:
-                @override
-                def _store(self, data, key, content_type):
-                    ...
-            """
-        )
-        assert violations == []
-
-    def test_carveout_typer_annotated_argument_skipped(self) -> None:
-        """A call-style Typer command (no decorator) is detected via Annotated typer.Argument/Option."""
-        violations = _violate(
-            """
-            def serve(host: Annotated[str, typer.Argument(help="host")], port: Annotated[int, typer.Option()]):
-                ...
-            """
-        )
-        assert violations == []
-
-    def test_carveout_bare_typer_annotated_skipped(self) -> None:
-        """Bare Argument/Option (from typer import Argument, Option) are detected like the qualified form."""
-        violations = _violate(
-            """
-            def serve(host: Annotated[str, Argument(help="host")], port: Annotated[int, Option()]):
-                ...
-            """
-        )
-        assert violations == []
-
-    def test_escape_hatch_suppresses(self) -> None:
-        """An inline `# kw-only: ignore` on the def line suppresses the violation."""
-        violations = _violate(
-            """
-            def build_pipe(spec, dry_run, retries):  # kw-only: ignore
-                ...
-            """
-        )
-        assert violations == []
-
-    def test_escape_hatch_does_not_suppress_other_defs(self) -> None:
-        """The escape hatch is scoped to its own def line only."""
-        violations = _violate(
-            """
-            def safe(spec, dry_run):  # kw-only: ignore
-                ...
-
-            def unsafe(spec, dry_run):
-                ...
-            """
-        )
-        assert _keys(violations) == {"pipelex/sample/module.py::unsafe"}
-
     def test_escape_hatch_survives_form_feed_earlier_in_file(self) -> None:
         r"""A form-feed before an escaped def must not shift line indexing off the marker.
 
@@ -478,16 +452,6 @@ class TestCheckKeywordOnly:
         source = 'page = "one\x0ctwo"\ndef safe(spec, dry_run):  # kw-only: ignore\n    return spec\n'
         violations = find_violations_in_source(source, module_qname="pipelex.sample.module", relative_path="pipelex/sample/module.py", grants={})
         assert violations == []
-
-    def test_async_def_supported(self) -> None:
-        """Async functions are inspected too."""
-        violations = _violate(
-            """
-            async def fetch(url, retries, timeout):
-                ...
-            """
-        )
-        assert _keys(violations) == {"pipelex/sample/module.py::fetch"}
 
     def test_nested_function_qualified_name(self) -> None:
         """Nested defs are inspected and qualified through their enclosing scope."""

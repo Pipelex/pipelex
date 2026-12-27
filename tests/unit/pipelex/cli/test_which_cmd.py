@@ -54,15 +54,24 @@ class TestWhichCmd:
         assert found is True
         assert "Source:" not in console.export_text()
 
-    def test_pipe_not_found(self, mocker: MockerFixture, console: Console, tmp_path: Path) -> None:
-        """A missing pipe returns False and prints the search tip."""
+    @pytest.mark.parametrize(
+        "pipe_code",
+        [
+            pytest.param("ghost_pipe", id="plain"),
+            # A pipe code containing Rich markup characters is printed literally, not parsed as markup.
+            pytest.param("[/foo]", id="bracketed-markup"),
+        ],
+    )
+    def test_pipe_not_found(self, mocker: MockerFixture, console: Console, tmp_path: Path, pipe_code: str) -> None:
+        """A missing pipe returns False and prints the search path and the search tip."""
         mocker.patch("pipelex.cli.commands.which_cmd.get_optional_entry_pipe", return_value=None)
 
-        found = do_which_pipe(pipe_code="ghost_pipe", library_dirs=[tmp_path], source_label="PIPELEXPATH")
+        found = do_which_pipe(pipe_code=pipe_code, library_dirs=[tmp_path], source_label="PIPELEXPATH")
 
         assert found is False
         output = console.export_text()
-        assert "Not found: ghost_pipe" in output
+        assert f"Search path for '{pipe_code}':" in output
+        assert f"Not found: {pipe_code}" in output
         assert "PIPELEXPATH or passed via --library-dir" in output
 
     def test_ambiguous_bare_code_reports_candidates(self, mocker: MockerFixture, console: Console, tmp_path: Path) -> None:
@@ -79,17 +88,6 @@ class TestWhichCmd:
         assert "Ambiguous: compute_score" in output
         assert "analytics.compute_score" in output
         assert "scoring.compute_score" in output
-
-    def test_bracketed_pipe_code_renders_literally(self, mocker: MockerFixture, console: Console, tmp_path: Path) -> None:
-        """A pipe code containing Rich markup characters is printed literally, not parsed as markup."""
-        mocker.patch("pipelex.cli.commands.which_cmd.get_optional_entry_pipe", return_value=None)
-
-        found = do_which_pipe(pipe_code="[/foo]", library_dirs=[tmp_path], source_label="PIPELEXPATH")
-
-        assert found is False
-        output = console.export_text()
-        assert "Search path for '[/foo]':" in output
-        assert "Not found: [/foo]" in output
 
     def test_empty_library_dirs(self, mocker: MockerFixture, console: Console) -> None:
         """An empty search path is reported explicitly."""

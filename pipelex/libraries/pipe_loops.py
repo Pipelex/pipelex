@@ -19,7 +19,7 @@ references, propagating from each pipe that ends to the pipes that call it.
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, NamedTuple
 
-from mthds.protocol.problem.registry import CoreCode
+from mthds.protocol.problem.registry import CoreCode, MethodCycleKind
 
 from pipelex.libraries.exceptions import LibraryLoadingError
 from pipelex.pipe_controllers.condition.special_outcome import SpecialOutcome
@@ -125,7 +125,7 @@ def check_pipe_loops_have_exits(*, pipes: Iterable["PipeAbstract"], resolve_pipe
         "can stop going round it. Give one of its conditions such an outcome, or remove the call that closes the loop."
     )
     loop_codes = [pipe.code for pipe in loop]
-    raise LibraryLoadingError(msg).with_error_code(CoreCode.METHOD_CYCLE).with_params(kind="pipe", cycle=loop_codes)
+    raise LibraryLoadingError(msg).with_error_code(CoreCode.METHOD_CYCLE).with_params(kind=MethodCycleKind.PIPE, cycle=loop_codes)
 
 
 def _pipes_that_can_end(

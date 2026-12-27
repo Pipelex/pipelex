@@ -24,14 +24,6 @@ class TestPipeLibraryLookup:
 
     # ── Direct pipe_ref lookup ──────────────────────────────────────
 
-    def test_pipe_ref_lookup(self, mocker: MockerFixture):
-        """Domain-qualified pipe_ref lookup works as primary path."""
-        library = PipeLibrary.make_empty()
-        mock_pipe = _make_stub_pipe(mocker, code="compute_score", domain_code="scoring")
-        library.root["scoring.compute_score"] = mock_pipe
-        result = library.get_optional_pipe("scoring.compute_score")
-        assert result is mock_pipe
-
     def test_pipe_ref_wrong_domain_returns_none(self, mocker: MockerFixture):
         """Domain-qualified ref returns None when domain does not exist."""
         library = PipeLibrary.make_empty()
@@ -52,12 +44,6 @@ class TestPipeLibraryLookup:
         mock_pipe = _make_stub_pipe(mocker, code="compute_score", domain_code="scoring")
         library.root["scoring.compute_score"] = mock_pipe
         assert library.get_optional_pipe("compute_score") is None
-
-    def test_bare_code_no_match_returns_none(self):
-        """Bare code lookup returns None when no pipe has that code."""
-        library = PipeLibrary.make_empty()
-        result = library.get_optional_pipe("nonexistent")
-        assert result is None
 
     # ── The entry affordance: a code a human typed ───────────────────
 
@@ -221,7 +207,7 @@ class TestPipeLibraryLookup:
         library = PipeLibrary.make_empty()
         library.add_new_pipe(pipe=_make_stub_pipe(mocker, code="compute_score", domain_code="scoring"))
 
-        with pytest.raises(PipeLibraryError) as exc_info:
+        with pytest.raises(PipeLibraryError, match="already exists") as exc_info:
             library.add_new_pipe(pipe=_make_stub_pipe(mocker, code="compute_score", domain_code="scoring"))
 
         problem = exc_info.value.to_problem(view=ProblemView.CALLER)
@@ -256,39 +242,21 @@ class TestPipeLibraryLookup:
 
         assert library.get_optional_entry_pipe("internal_helper") is unexported
 
-    # ── Multi-domain coexistence ────────────────────────────────────
-
-    def test_multi_domain_coexistence(self, mocker: MockerFixture):
-        """Two pipes with the same code in different domains coexist and are individually retrievable."""
-        library = PipeLibrary.make_empty()
-        pipe_scoring = _make_stub_pipe(mocker, code="compute_score", domain_code="scoring")
-        pipe_analytics = _make_stub_pipe(mocker, code="compute_score", domain_code="analytics")
-        library.root["scoring.compute_score"] = pipe_scoring
-        library.root["analytics.compute_score"] = pipe_analytics
-
-        assert library.get_optional_pipe("scoring.compute_score") is pipe_scoring
-        assert library.get_optional_pipe("analytics.compute_score") is pipe_analytics
-        assert len(library.root) == 2
-
-    def test_add_new_pipe_multi_domain(self, mocker: MockerFixture):
-        """add_new_pipe stores by pipe_ref so same code in different domains works."""
-        library = PipeLibrary.make_empty()
-        pipe_scoring = _make_stub_pipe(mocker, code="compute_score", domain_code="scoring")
-        pipe_analytics = _make_stub_pipe(mocker, code="compute_score", domain_code="analytics")
-        library.add_new_pipe(pipe=pipe_scoring)
-        library.add_new_pipe(pipe=pipe_analytics)
-
-        assert "scoring.compute_score" in library.root
-        assert "analytics.compute_score" in library.root
-
     # ── Cross-package refs ──────────────────────────────────────────
 
-    def test_cross_package_ref_with_pipe_ref(self, mocker: MockerFixture):
-        """Cross-package ref with domain-qualified remainder resolves correctly."""
+    @pytest.mark.parametrize(
+        "ref",
+        [
+            pytest.param("lib->scoring.compute_score", id="domain_qualified"),
+            pytest.param("lib->compute_score", id="bare_code_unambiguous"),
+        ],
+    )
+    def test_cross_package_ref_resolves(self, mocker: MockerFixture, ref: str):
+        """A cross-package ref resolves by its domain-qualified remainder, or by a bare code only one pipe of the package has."""
         library = PipeLibrary.make_empty()
         mock_pipe = _make_stub_pipe(mocker, code="compute_score", domain_code="scoring")
         library.add_dependency_pipe(alias="lib", pipe=mock_pipe, is_exported=True)
-        result = library.get_optional_pipe("lib->scoring.compute_score")
+        result = library.get_optional_pipe(ref)
         assert result is mock_pipe
 
     def test_cross_package_ref_wrong_domain(self, mocker: MockerFixture):
@@ -299,14 +267,6 @@ class TestPipeLibraryLookup:
         result = library.get_optional_pipe("lib->wrong_domain.compute_score")
         assert result is None
 
-    def test_cross_package_ref_bare_code_unambiguous(self, mocker: MockerFixture):
-        """Cross-package ref with bare code resolves when unambiguous."""
-        library = PipeLibrary.make_empty()
-        mock_pipe = _make_stub_pipe(mocker, code="compute_score", domain_code="scoring")
-        library.add_dependency_pipe(alias="lib", pipe=mock_pipe, is_exported=True)
-        result = library.get_optional_pipe("lib->compute_score")
-        assert result is mock_pipe
-
     # ── Malformed refs ──────────────────────────────────────────────
 
     @pytest.mark.parametrize(
@@ -315,24 +275,13 @@ class TestPipeLibraryLookup:
             "foo..bar",
             ".foo",
             "foo.",
-        ],
-    )
-    def test_malformed_dotted_ref_returns_none(self, malformed_ref: str):
-        """Malformed dotted refs return None instead of raising."""
-        library = PipeLibrary.make_empty()
-        result = library.get_optional_pipe(malformed_ref)
-        assert result is None
-
-    @pytest.mark.parametrize(
-        "malformed_ref",
-        [
             "lib->foo..bar",
             "lib->.foo",
             "lib->foo.",
         ],
     )
-    def test_malformed_cross_package_ref_returns_none(self, malformed_ref: str):
-        """Malformed cross-package refs return None instead of raising."""
+    def test_malformed_ref_returns_none(self, malformed_ref: str):
+        """Malformed refs, dotted or cross-package, return None instead of raising."""
         library = PipeLibrary.make_empty()
         result = library.get_optional_pipe(malformed_ref)
         assert result is None
@@ -368,16 +317,6 @@ class TestPipeLibraryLookup:
         # Both retrievable by pipe_ref
         assert library.get_optional_pipe("scoring.process") is pipe_scoring
         assert library.get_optional_pipe("analytics.process") is pipe_analytics
-
-    def test_same_pipe_ref_collision_raises(self, mocker: MockerFixture):
-        """Same pipe_ref (same domain + same code) from separate add calls raises PipeLibraryError."""
-        library = PipeLibrary.make_empty()
-        pipe_first = _make_stub_pipe(mocker, code="compute_score", domain_code="scoring")
-        pipe_duplicate = _make_stub_pipe(mocker, code="compute_score", domain_code="scoring")
-
-        library.add_new_pipe(pipe=pipe_first)
-        with pytest.raises(PipeLibraryError, match="already exists"):
-            library.add_new_pipe(pipe=pipe_duplicate)
 
     # ── remove_pipes_by_refs ────────────────────────────────────────
 

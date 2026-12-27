@@ -158,13 +158,13 @@ class TestErrorCodeResolution:
         assert recovered.code == PipelexErrorCode.CONFIG_SYNTAX
         assert recovered.to_wire() == problem.to_wire()
 
-
-class TestParseErrorCode:
-    def test_a_core_code(self) -> None:
-        assert parse_error_code("model.unknown") == CoreCode.MODEL_UNKNOWN
-
-    def test_a_pipelex_code(self) -> None:
-        assert parse_error_code("pipelex.config.invalid") == PipelexErrorCode.CONFIG_INVALID
-
-    def test_an_unregistered_string(self) -> None:
-        assert parse_error_code("not.a.code") is None
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            pytest.param("model.unknown", CoreCode.MODEL_UNKNOWN, id="core_code"),
+            pytest.param("pipelex.config.invalid", PipelexErrorCode.CONFIG_INVALID, id="pipelex_code"),
+            pytest.param("not.a.code", None, id="unregistered"),
+        ],
+    )
+    def test_a_string_is_parsed_to_the_code_registered_under_it(self, value: str, expected: CoreCode | PipelexErrorCode | None) -> None:
+        assert parse_error_code(value) == expected

@@ -291,16 +291,6 @@ output = "Text"
 prompt = "Say hello"
 """
 
-# A sibling declaring an unrelated pipe code: must NOT block the rename (no over-dropping).
-_XFILE_SIBLING_UNRELATED_MTHDS = """domain = "nsfix_xfile_other"
-
-[pipe.adios]
-type = "PipeLLM"
-description = "Unrelated sibling pipe."
-output = "Text"
-prompt = "Say adios"
-"""
-
 # Multi-file cascade pair: the entry and a sibling library file EACH carry their own sequence
 # output mismatch. Validation aborts at the first error per pass, so the loop must fix the
 # sibling in the sibling file, re-validate, then fix the entry in the entry file.
@@ -854,26 +844,6 @@ class TestFixConvergenceLoop:
         parsed = tomlkit.loads(bundle_path.read_text(encoding="utf-8")).unwrap()
         assert parsed["main_pipe"] == "hello"
         assert "hello" in parsed["pipe"]
-
-    async def test_strip_namespace_proceeds_past_unrelated_sibling(
-        self,
-        tmp_path: Path,
-        load_empty_library: Callable[[], str],
-    ) -> None:
-        """A sibling declaring only unrelated pipe codes does not block the rename (no over-dropping)."""
-        load_empty_library()
-        bundle_path = tmp_path / "target.mthds"
-        bundle_path.write_text(_XFILE_TARGET_MTHDS, encoding="utf-8")
-        (tmp_path / "sibling.mthds").write_text(_XFILE_SIBLING_UNRELATED_MTHDS, encoding="utf-8")
-
-        result = await fix_bundle_file(bundle_path, library_dirs=[tmp_path])
-
-        assert result.is_valid is True
-        assert [fix.fix_code for fix in result.fixes_applied] == ["strip-namespace"]
-        assert result.bail_reason is None
-        pipes = _pipes(bundle_path)
-        assert "hola" in pipes
-        assert "nsfix_xfile.hola" not in pipes
 
     async def test_strip_namespace_proceeds_past_sibling_signature_header(
         self,

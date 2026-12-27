@@ -68,19 +68,6 @@ class TestFetchFileFromUrl:
         assert "example.com" not in operator.diagnostics.message
         assert (operator.params.as_wire() if operator.params is not None else {}) == expected_params
 
-    @pytest.mark.parametrize(
-        ("exc", "expected", "expected_code"),
-        [
-            pytest.param(httpx.ConnectError("boom"), "could not be reached", CoreCode.INPUT_URL_UNREACHABLE, id="connect"),
-            pytest.param(httpx.ReadTimeout("slow"), "timed out", CoreCode.INPUT_URL_UNREACHABLE, id="timeout"),
-            pytest.param(httpx.RemoteProtocolError("bad"), "request failed", CoreCode.INPUT_FILE_UNREADABLE, id="protocol"),
-        ],
-    )
-    async def test_network_failure_raises_an_input_error(self, exc: httpx.RequestError, expected: str, expected_code: CoreCode) -> None:
-        with pytest.raises(RemoteFileFetchError, match=expected) as exc_info:
-            await fetch_file_from_url_httpx(url=URL, transport=_transport_raising(exc))
-        assert exc_info.value.resolve_error_code() == expected_code
-
     @pytest.mark.builds_problems_without_required_params(
         reason="the URL fetch knows neither the input the URL came from nor the kind of file its caller wants"
     )

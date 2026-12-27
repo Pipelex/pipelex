@@ -7,16 +7,8 @@ from pipelex.tools.typing.exceptions import ModuleFileError
 from pipelex.tools.typing.module_inspector import import_module_from_file
 
 
+@pytest.mark.usefixtures("cleanup_sys_modules")
 class TestImportModuleFromFile:
-    @pytest.fixture(autouse=True)
-    def cleanup_sys_modules(self):
-        """Clean up sys.modules entries after each test."""
-        yield
-        # Clean up sys.modules entries for test modules
-        modules_to_remove = [name for name in sys.modules if "test_module_" in name or name == "test_module"]
-        for module_name in modules_to_remove:
-            del sys.modules[module_name]
-
     def test_import_valid_python_file(self, tmp_path: Path):
         """Test importing a valid Python file."""
         test_file_path = tmp_path / "test_module_valid.py"

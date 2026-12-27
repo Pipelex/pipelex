@@ -103,27 +103,16 @@ def _sent_exception_values(*, capture_mock: Any) -> str:
 
 
 class TestPostHogErrorTrackerSdkContract:
-    def test_the_stream_records_one_crash(self, mocker: MockerFixture) -> None:
-        """The crash reaches the operator's stream exactly once.
-
-        A `PipelexError` is handed to each client as its own redacted stand-in,
-        so the SDK never sees one object twice on this path and its
-        deduplication has nothing to bite on. The crash with no stand-in is the
-        test below, and that is the one the clearing is there for.
-        """
-        custom_client, custom_capture = _make_stubbed_client(mocker=mocker, api_key="phc_custom")
-        capture = _make_capture(custom_client=custom_client)
-
-        _crash(capture=capture, error=ToolError(_CONFIDENTIAL_MESSAGE))
-
-        assert custom_capture.call_count == 1
-
-    def test_the_stream_records_a_crash_that_is_not_a_pipelex_error(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        ("error_class", "message"),
+        [pytest.param(ToolError, _CONFIDENTIAL_MESSAGE, id="pipelex-error"), pytest.param(ValueError, "boom", id="foreign-error")],
+    )
+    def test_the_stream_records_one_crash(self, mocker: MockerFixture, error_class: type[Exception], message: str) -> None:
         """An error of any class is sent once: PostHog stamps the redacted copy, and the stamp is carried back to the live error."""
         custom_client, custom_capture = _make_stubbed_client(mocker=mocker, api_key="phc_custom")
         capture = _make_capture(custom_client=custom_client)
 
-        _crash(capture=capture, error=ValueError("boom"))
+        _crash(capture=capture, error=error_class(message))
 
         assert custom_capture.call_count == 1
 
@@ -242,22 +231,18 @@ class TestPostHogErrorTrackerSdkContract:
         assert crash.__cause__ is pipelex_error
         assert str(pipelex_error) == _CONFIDENTIAL_MESSAGE
 
-    def test_an_error_the_host_already_captured_is_not_sent_again(self, mocker: MockerFixture) -> None:
-        """A host that captures an error and re-raises it has sent it once, and the hook must not add a second."""
+    @pytest.mark.parametrize(
+        ("error_class", "message"),
+        [pytest.param(ToolError, _CONFIDENTIAL_MESSAGE, id="pipelex-error"), pytest.param(ValueError, "boom", id="foreign-error")],
+    )
+    def test_an_error_the_host_already_captured_is_not_sent_again(self, mocker: MockerFixture, error_class: type[Exception], message: str) -> None:
+        """A host that captures an error and re-raises it has sent it once, and the hook must not add a second.
+
+        The SDK marks the redacted copy it sent, so the mark has to reach the error the host holds.
+        """
         custom_client, custom_capture = _make_stubbed_client(mocker=mocker, api_key="phc_custom")
         capture = _make_capture(custom_client=custom_client)
-        error = ValueError("boom")
-
-        custom_client.capture_exception(error)
-        _crash(capture=capture, error=error)
-
-        assert custom_capture.call_count == 1
-
-    def test_a_redacted_error_the_host_already_captured_is_not_sent_again(self, mocker: MockerFixture) -> None:
-        """The SDK marks the redacted copy it sent, so the mark has to reach the error the host holds."""
-        custom_client, custom_capture = _make_stubbed_client(mocker=mocker, api_key="phc_custom")
-        capture = _make_capture(custom_client=custom_client)
-        error = ToolError(_CONFIDENTIAL_MESSAGE)
+        error = error_class(message)
 
         custom_client.capture_exception(error)
         custom_client.capture_exception(error)

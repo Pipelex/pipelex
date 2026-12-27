@@ -46,9 +46,7 @@ class TestErrorRegistryOutputs:
         checked, errors = check_error_registry()
         assert checked is not None, errors
         assert errors == [], f"the error registry's derived files are stale: {REMEDY}:\n" + "\n".join(errors)
-
-    def test_the_check_command_passes(self) -> None:
-        """`pipelex-dev check-error-registry` exits normally on the committed registry."""
+        # So `pipelex-dev check-error-registry` exits normally on the committed registry.
         check_error_registry_cmd(quiet=True)
 
     def test_the_snapshot_carries_pipelex_version(self) -> None:

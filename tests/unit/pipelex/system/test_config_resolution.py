@@ -29,42 +29,6 @@ class TestConfigResolution:
 
         assert result == project_dir.resolve()
 
-    def test_find_project_root_with_pyproject_toml(self, tmp_path: Path) -> None:
-        """Walking up from a subdirectory finds pyproject.toml marker."""
-        project_dir = tmp_path / "project"
-        project_dir.mkdir(parents=True)
-        (project_dir / "pyproject.toml").write_text("[project]\nname = 'test'")
-        sub_dir = project_dir / "src" / "app"
-        sub_dir.mkdir(parents=True)
-
-        result = ConfigLoader.find_project_root(sub_dir)
-
-        assert result == project_dir.resolve()
-
-    def test_find_project_root_with_setup_py(self, tmp_path: Path) -> None:
-        """Walking up finds setup.py marker."""
-        project_dir = tmp_path / "project"
-        project_dir.mkdir(parents=True)
-        (project_dir / "setup.py").write_text("")
-        sub_dir = project_dir / "src"
-        sub_dir.mkdir(parents=True)
-
-        result = ConfigLoader.find_project_root(sub_dir)
-
-        assert result == project_dir.resolve()
-
-    def test_find_project_root_with_package_json(self, tmp_path: Path) -> None:
-        """Walking up finds package.json marker."""
-        project_dir = tmp_path / "project"
-        project_dir.mkdir(parents=True)
-        (project_dir / "package.json").write_text("{}")
-        sub_dir = project_dir / "src" / "components"
-        sub_dir.mkdir(parents=True)
-
-        result = ConfigLoader.find_project_root(sub_dir)
-
-        assert result == project_dir.resolve()
-
     def test_find_project_root_no_markers(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """A directory tree with no markers returns None when home is reached."""
         deep_dir = tmp_path / "no_project" / "a" / "b" / "c"
@@ -258,19 +222,23 @@ class TestConfigResolution:
         assert marker_file.read_text() == "do not delete"
 
     @pytest.mark.parametrize(
-        "marker",
-        [".pipelex", ".git", "pyproject.toml", "setup.py", "setup.cfg", "package.json", ".hg"],
+        ("marker", "marker_content", "start_dir"),
+        [
+            *[(marker, "", "src") for marker in (".pipelex", ".git", "pyproject.toml", "setup.py", "setup.cfg", "package.json", ".hg")],
+            ("pyproject.toml", "[project]\nname = 'test'", "src/app"),
+            ("package.json", "{}", "src/components"),
+        ],
     )
-    def test_find_project_root_all_markers(self, tmp_path: Path, marker: str) -> None:
-        """All supported markers are recognized."""
+    def test_find_project_root_all_markers(self, tmp_path: Path, marker: str, marker_content: str, start_dir: str) -> None:
+        """All supported markers are recognized, from the directory below or from deeper."""
         project_dir = tmp_path / "project"
         project_dir.mkdir(parents=True)
         marker_path = project_dir / marker
         if marker in {".pipelex", ".git", ".hg"}:
             marker_path.mkdir()
         else:
-            marker_path.write_text("")
-        sub_dir = project_dir / "src"
+            marker_path.write_text(marker_content)
+        sub_dir = project_dir / start_dir
         sub_dir.mkdir(parents=True)
 
         result = ConfigLoader.find_project_root(sub_dir)
@@ -292,19 +260,6 @@ class TestConfigResolution:
         loader = ConfigLoader()
 
         assert loader.project_config_dir == (project_dir / ".pipelex").resolve()
-
-    def test_cross_platform_paths(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Config paths use Path throughout, no hardcoded separators."""
-        fake_home = tmp_path / "home"
-        fake_home.mkdir(parents=True)
-        mocker.patch.object(Path, "home", return_value=fake_home)
-
-        loader = ConfigLoader()
-        global_dir = loader.global_config_dir
-
-        # Verify the path is valid and uses the correct separator for the platform
-        assert global_dir.name == ".pipelex"
-        assert global_dir.parent == fake_home
 
     def test_inference_file_paths_layer_the_overrides_over_the_resolved_base(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """Project base first, then the global override, then the project override — the last wins.

@@ -25,16 +25,8 @@ from pipelex.interpreter_hub import get_concept_library
 from pipelex.tools.tabular.exceptions import CsvCoercionError, CsvError
 from tests.unit.pipelex.core.memory.input_shaper.data import ShaperPerson, build_input_specs
 
-PEOPLE_CSV_CONTENT = "name\nAda Lovelace\nGrace Hopper\n"
-
 
 class TestInputShaperCsvBySignature:
-    @pytest.fixture
-    def people_csv(self, tmp_path: Path) -> Path:
-        csv_path = tmp_path / "people.csv"
-        csv_path.write_text(PEOPLE_CSV_CONTENT, encoding="utf-8")
-        return csv_path
-
     def _assert_people_list(self, working_memory_stuff_content: StuffContent) -> None:
         assert isinstance(working_memory_stuff_content, ListContent)
         items = cast("ListContent[StuffContent]", working_memory_stuff_content).items

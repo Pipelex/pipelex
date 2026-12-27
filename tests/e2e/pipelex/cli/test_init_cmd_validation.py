@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from pipelex.cli.commands.init.command import init_cmd
 from pipelex.cli.commands.init.ui.backends_ui import RECOMMENDED_INIT_BACKEND
 from pipelex.cli.commands.init.ui.types import InitFocus
@@ -14,16 +16,23 @@ if TYPE_CHECKING:
 
 
 class TestInputValidation:
-    def test_invalid_backend_index_then_valid(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test Case 8.1: Invalid backend index, then valid."""
+    @pytest.mark.parametrize(
+        "bad_answer",
+        [
+            pytest.param("99", id="index-out-of-range"),
+            pytest.param("abc", id="non-numeric"),
+        ],
+    )
+    def test_invalid_backend_answer_then_valid(self, tmp_path: Path, mocker: MockerFixture, bad_answer: str) -> None:
+        """Test Cases 8.1 and 8.2: an invalid answer is asked again, then the valid one is taken."""
         # Setup environment
         env = MockedInitEnvironment(tmp_path, mocker)
         env.setup_empty_dir()
 
-        # User inputs: invalid index, then valid
+        # User inputs: the invalid answer, then valid
         env.add_confirm_input(True)  # Confirm initialization
         env.choose_local()  # Where runs execute: this machine
-        env.add_prompt_input("99")  # Invalid index
+        env.add_prompt_input(bad_answer)
         env.add_prompt_input("")  # Valid: the recommended default
 
         env.setup_mocks()
@@ -32,26 +41,6 @@ class TestInputValidation:
         init_cmd(focus=InitFocus.ALL)
 
         # Verify successful completion with valid selection
-        env.verify_backends_enabled([RECOMMENDED_INIT_BACKEND])
-
-    def test_invalid_non_numeric_input_then_valid(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test Case 8.2: Non-numeric input, then valid."""
-        # Setup environment
-        env = MockedInitEnvironment(tmp_path, mocker)
-        env.setup_empty_dir()
-
-        # User inputs
-        env.add_confirm_input(True)  # Confirm initialization
-        env.choose_local()  # Where runs execute: this machine
-        env.add_prompt_input("abc")  # Invalid non-numeric
-        env.add_prompt_input("")  # Valid: the recommended default
-
-        env.setup_mocks()
-
-        # Execute
-        init_cmd(focus=InitFocus.ALL)
-
-        # Verify successful completion
         env.verify_backends_enabled([RECOMMENDED_INIT_BACKEND])
 
     def test_space_separated_backend_indices(self, tmp_path: Path, mocker: MockerFixture) -> None:
@@ -79,25 +68,6 @@ class TestInputValidation:
 
         # Verify all backends are enabled
         env.verify_backends_enabled(["openai", "anthropic", "mistral"])
-
-    def test_default_selection_press_enter(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test Case 8.4: Default selection (press Enter)."""
-        # Setup environment
-        env = MockedInitEnvironment(tmp_path, mocker)
-        env.setup_empty_dir()
-
-        # User inputs: empty string for default
-        env.add_confirm_input(True)  # Confirm initialization
-        env.choose_local()  # Where runs execute: this machine
-        env.add_prompt_input("")  # Empty = the recommended default
-
-        env.setup_mocks()
-
-        # Execute
-        init_cmd(focus=InitFocus.ALL)
-
-        # Verify default backend is selected
-        env.verify_backends_enabled([RECOMMENDED_INIT_BACKEND])
 
     def test_invalid_fallback_order_wrong_count(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """Test Case 8.7: Invalid fallback order - wrong count."""

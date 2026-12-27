@@ -24,7 +24,6 @@ The backends that generate images, each with your own key:
 - **Google Gemini** — Native Google image generation
 - **fal** — FLUX models (Black Forest Labs) and others via the fal platform
 - **Hugging Face Inference** — Open-source models like qwen-image
-- **BlackboxAI** — Via completions-based image generation
 - **Azure REST** — Azure-hosted image generation
 - **OpenRouter** — Multi-provider image generation access
 

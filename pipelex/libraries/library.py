@@ -157,17 +157,6 @@ class Library(BaseModel):
     def get_pipe_library(self) -> PipeLibrary:
         return self.pipe_library
 
-    def get_dependency_library(self, alias: str) -> "Library | None":
-        """Get a child library for a dependency by alias.
-
-        Args:
-            alias: The dependency alias
-
-        Returns:
-            The child Library, or None if not found
-        """
-        return self.dependency_libraries.get(alias)
-
     def resolve_concept(self, concept_ref: str) -> "Concept | None":
         """Resolve a concept ref, routing cross-package refs through child libraries.
 

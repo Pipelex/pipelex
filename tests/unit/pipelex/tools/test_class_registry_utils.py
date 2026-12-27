@@ -3,6 +3,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+from kajson.class_registry import ClassRegistry
 from pydantic import BaseModel
 from pytest_mock import MockerFixture
 
@@ -44,40 +46,25 @@ class TestClassRegistryUtilsUnit:
         # Verify classes were registered with the global registry
         mock_registry.register_classes.assert_called_once_with(classes=[str, int])
 
-    def test_register_classes_in_folder_unit(self, mocker: MockerFixture):
-        """Unit test for registering classes from a folder using mocks."""
-        # Mock get_config to return excluded_dirs
-        mock_config = mocker.MagicMock()
-        mock_config.interpreter.scan.excluded_dirs = ["__pycache__", ".git"]
-        mocker.patch("pipelex.system.registries.class_registry_utils.get_config", return_value=mock_config)
-
-        # Mock the file finding and registration
-        mock_files = [Path("/fake/file1.py"), Path("/fake/file2.py")]
-        mock_find_files = mocker.patch(
-            "pipelex.system.registries.class_registry_utils.find_files_in_dir",
-            return_value=mock_files,
+    @pytest.mark.parametrize(
+        ("base_class", "expected_names"),
+        [(BaseModel, {"ScannedModel"}), (None, {"ScannedModel", "ScannedPlain"})],
+    )
+    def test_the_classes_of_a_real_file_are_registered(
+        self, mocker: MockerFixture, tmp_path: Path, base_class: type[BaseModel] | None, expected_names: set[str]
+    ):
+        """The classes a file defines reach the registry, narrowed to the base class when one is given."""
+        file_path = tmp_path / "scanned_module.py"
+        file_path.write_text(
+            "from pydantic import BaseModel\n\n\nclass ScannedModel(BaseModel):\n    pass\n\n\nclass ScannedPlain:\n    pass\n",
+            encoding="utf-8",
         )
-        mock_register_file = mocker.patch.object(ClassRegistryUtils, "register_classes_in_file")
+        registry = ClassRegistry()
+        mocker.patch("pipelex.system.registries.class_registry_utils.get_class_registry", return_value=registry)
 
-        ClassRegistryUtils.register_classes_in_folder(
-            folder_path=Path("/fake/folder"),
-            base_class=BaseModel,
-            is_recursive=True,
-            is_include_imported=False,
-        )
+        ClassRegistryUtils.register_classes_in_file(file_path=file_path, base_class=base_class, is_include_imported=False)
 
-        # Verify find_files_in_dir was called correctly
-        mock_find_files.assert_called_once_with(
-            dir_path=Path("/fake/folder"),
-            pattern="*.py",
-            is_recursive=True,
-            excluded_dirs=["__pycache__", ".git"],
-        )
-
-        # Verify register_classes_in_file was called for each file
-        assert mock_register_file.call_count == 2
-        mock_register_file.assert_any_call(file_path=Path("/fake/file1.py"), base_class=BaseModel, is_include_imported=False)
-        mock_register_file.assert_any_call(file_path=Path("/fake/file2.py"), base_class=BaseModel, is_include_imported=False)
+        assert set(registry.get_classes_dict()) == expected_names
 
 
 class _ScanBase(BaseModel):

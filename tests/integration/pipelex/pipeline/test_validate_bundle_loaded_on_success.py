@@ -10,11 +10,16 @@ success would strand every one of those callers with ``No current library set`` 
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, get_required_entry_pipe
 from pipelex.pipeline.inputs_template import build_inputs_for_pipe
 from pipelex.pipeline.validate_bundle import validate_bundle
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _LOADED_DOMAIN = "loaded_on_success"
 _LOADED_MTHDS = f"""
@@ -50,10 +55,12 @@ class TestValidateBundleLoadedOnSuccess:
                 get_library_manager().teardown(library_id=library_id)
             clear_current_library()
 
-    async def test_inputs_template_resolves_pipe_after_validation(self) -> None:
+    async def test_inputs_template_resolves_pipe_after_validation(self, tmp_path: Path) -> None:
         # The inputs template engine validates the bundle, then resolves the pipe and renders its inputs
         # against the still-open library — the loaded-on-success contract in action.
-        inputs_result = await build_inputs_for_pipe(mthds_contents=[_LOADED_MTHDS], pipe_code="summarize_doc")
+        bundle_path = tmp_path / "loaded.mthds"
+        bundle_path.write_text(_LOADED_MTHDS, encoding="utf-8")
+        inputs_result = await build_inputs_for_pipe(bundle_path=bundle_path, pipe_code="summarize_doc")
         library_id = get_current_library_id_or_none()
         try:
             assert inputs_result["pipe_ref"] == f"{_LOADED_DOMAIN}.summarize_doc"

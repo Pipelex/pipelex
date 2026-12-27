@@ -25,13 +25,6 @@ def _addrinfo(host_ip: str, port: int) -> list[tuple[int, int, int, str, tuple[s
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestSsrfGuard:
-    async def test_resolve_returns_public_ip(self, mocker: MockerFixture) -> None:
-        def fake(*_args: object, **_kwargs: object) -> list[tuple[int, int, int, str, tuple[str, int]]]:
-            return _addrinfo("93.184.216.34", 443)
-
-        mocker.patch("socket.getaddrinfo", side_effect=fake)
-        assert await resolve_to_allowed_ips("example.com", port=443) == ["93.184.216.34"]
-
     async def test_resolve_returns_all_public_ips_in_order(self, mocker: MockerFixture) -> None:
         # Every vetted IP is returned (not just the first) so the caller can fall back.
         def fake(*_args: object, **_kwargs: object) -> list[tuple[int, int, int, str, tuple[str, int]]]:

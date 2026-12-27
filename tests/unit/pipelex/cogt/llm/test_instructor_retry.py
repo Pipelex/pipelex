@@ -16,7 +16,7 @@ import httpx
 import pytest
 from instructor.core import ResponseParsingError
 from pydantic import BaseModel, ValidationError
-from tenacity import RetryError, retry_if_exception_type
+from tenacity import RetryError, retry_all, retry_if_exception_type
 
 from pipelex.cogt.llm.instructor_retry import make_instructor_schema_retrying
 from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
@@ -60,14 +60,14 @@ class TestInstructorSchemaRetrying:
             return "valid"
 
         with charging_pattern_searches_to(budget=input_budget), charging_pattern_searches_to(budget=output_budget):
-            assert await make_instructor_schema_retrying(max_attempts=3)(mocker.AsyncMock(side_effect=answer)) == "valid"
+            assert await make_instructor_schema_retrying(max_attempts=3, may_reask=lambda: True)(mocker.AsyncMock(side_effect=answer)) == "valid"
         assert seen_spent == [False, False, False]
         assert math.isclose(input_budget.remaining, input_budget.seconds / 4)
 
     async def test_validation_error_is_retried_up_to_stop(self, mocker: MockerFixture) -> None:
         validation_error = _make_validation_error()
         send = mocker.AsyncMock(side_effect=[validation_error, validation_error, validation_error])
-        retrying = make_instructor_schema_retrying(max_attempts=3)
+        retrying = make_instructor_schema_retrying(max_attempts=3, may_reask=lambda: True)
 
         with pytest.raises(RetryError):
             await retrying(send)
@@ -76,7 +76,7 @@ class TestInstructorSchemaRetrying:
     async def test_json_decode_error_is_retried(self, mocker: MockerFixture) -> None:
         decode_error = json.JSONDecodeError("bad", "doc", 0)
         send = mocker.AsyncMock(side_effect=[decode_error, decode_error])
-        retrying = make_instructor_schema_retrying(max_attempts=2)
+        retrying = make_instructor_schema_retrying(max_attempts=2, may_reask=lambda: True)
 
         with pytest.raises(RetryError):
             await retrying(send)
@@ -86,7 +86,7 @@ class TestInstructorSchemaRetrying:
         # instructor raises this when a response carries no tool call or no JSON at all, and re-asks it
         parsing_error = ResponseParsingError("No tool call found in the response", mode="TOOLS", raw_response=None)
         send = mocker.AsyncMock(side_effect=[parsing_error, "ok"])
-        retrying = make_instructor_schema_retrying(max_attempts=3)
+        retrying = make_instructor_schema_retrying(max_attempts=3, may_reask=lambda: True)
 
         result: object = await retrying(send)
         assert result == "ok"
@@ -97,10 +97,12 @@ class TestInstructorSchemaRetrying:
         # It is private, and it is read here so that an instructor upgrade that changes it fails this test
         from instructor.v2.core.retry import _RETRYABLE_PARSE_ERRORS  # pyright: ignore[reportPrivateUsage]  # ruff: ignore[import-outside-top-level]
 
-        retrying = make_instructor_schema_retrying(max_attempts=2)
+        retrying = make_instructor_schema_retrying(max_attempts=2, may_reask=lambda: True)
 
-        assert isinstance(retrying.retry, retry_if_exception_type)
-        exception_types = retrying.retry.exception_types
+        assert isinstance(retrying.retry, retry_all)
+        schema_failure_retry = retrying.retry.retries[0]
+        assert isinstance(schema_failure_retry, retry_if_exception_type)
+        exception_types = schema_failure_retry.exception_types
         assert isinstance(exception_types, tuple)
         assert set(exception_types) == set(_RETRYABLE_PARSE_ERRORS)
 
@@ -113,7 +115,7 @@ class TestInstructorSchemaRetrying:
     )
     async def test_transport_error_is_not_retried(self, mocker: MockerFixture, transport_exc: Exception) -> None:
         send = mocker.AsyncMock(side_effect=transport_exc)
-        retrying = make_instructor_schema_retrying(max_attempts=3)
+        retrying = make_instructor_schema_retrying(max_attempts=3, may_reask=lambda: True)
 
         # The predicate excludes transport errors, so the call is tried exactly once and the
         # original exception propagates raw — not wrapped in RetryError, not re-asked.
@@ -124,7 +126,7 @@ class TestInstructorSchemaRetrying:
 
     async def test_validation_error_then_success_returns_value(self, mocker: MockerFixture) -> None:
         send = mocker.AsyncMock(side_effect=[_make_validation_error(), "ok"])
-        retrying = make_instructor_schema_retrying(max_attempts=3)
+        retrying = make_instructor_schema_retrying(max_attempts=3, may_reask=lambda: True)
 
         result: object = await retrying(send)
         assert result == "ok"

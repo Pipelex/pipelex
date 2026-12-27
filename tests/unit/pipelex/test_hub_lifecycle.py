@@ -43,21 +43,6 @@ class TestHubLifecycle:
         assert RuntimeHub.get_optional_instance() is pipelex.runtime_hub
         assert InterpreterHub.get_optional_instance() is pipelex.interpreter_hub
 
-    def test_installing_the_interpreter_hub_installs_the_class_registry_scoping(self) -> None:
-        """Library scoping is live exactly because a InterpreterHub was installed (the D5 resolver)."""
-        library_manager = get_library_manager()
-        library_id, library = library_manager.open_library()
-        scoped_registry = ClassRegistry()
-        scoped_registry.register_class(LifecycleScopedModel)
-        library.set_class_registry(scoped_registry)
-
-        set_current_library(library_id=library_id)
-        try:
-            assert get_class_registry() is scoped_registry
-        finally:
-            clear_current_library()
-            library_manager.teardown(library_id=library_id)
-
     def test_reset_releases_the_class_registry_scoping(self) -> None:
         """The reset primitive drops scoping, so a torn-down manager is unreachable.
 

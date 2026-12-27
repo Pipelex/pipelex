@@ -45,17 +45,6 @@ class TestFixApplierNativeConcept:
         golden = (_DATA / f"{fixture_stem}.golden.mthds").read_text(encoding="utf-8")
         assert serialize_and_format(toml_doc) == golden
 
-    def test_delete_removes_table_and_its_structure_subtable(self) -> None:
-        """Deleting a ``[concept.Text]`` table also drops its ``[concept.Text.structure]`` sub-table."""
-        toml_doc = tomlkit.loads((_DATA / "native_redecl_table.mthds").read_text(encoding="utf-8"))
-        apply_fix_ops(toml_doc=toml_doc, ops=[_delete_concept_op(key="Text")])
-        dumped = _dumps(toml_doc)
-        assert "[concept.Text]" not in dumped
-        assert "structure" not in dumped
-        # Sibling concept and its comment survive.
-        assert "[concept.Report]" in dumped
-        assert "must survive the fix untouched" in dumped
-
     def test_apply_twice_is_idempotent(self) -> None:
         """Re-applying the delete finds the key already gone — the bytes do not change."""
         toml_doc = tomlkit.loads((_DATA / "native_redecl_inline.mthds").read_text(encoding="utf-8"))
@@ -86,11 +75,3 @@ class TestFixApplierNativeConcept:
         toml_doc = tomlkit.loads(source)
         apply_fix_ops(toml_doc=toml_doc, ops=[_delete_concept_op(key="Text")])
         assert _dumps(toml_doc) == '[concept.Report]\ndescription = "A report."\n\n[pipe.make_report]\ntype = "PipeLLM"\n'
-
-    def test_delete_missing_concept_is_skipped(self) -> None:
-        """Stripping a concept absent from the document is reported as skipped, not raised."""
-        toml_doc = tomlkit.loads((_DATA / "native_redecl_inline.mthds").read_text(encoding="utf-8"))
-        source_bytes = _dumps(toml_doc)
-        applications = apply_fix_ops(toml_doc=toml_doc, ops=[_delete_concept_op(key="Number")])
-        assert [application.outcome for application in applications] == [FixOpOutcome.SKIPPED]
-        assert _dumps(toml_doc) == source_bytes

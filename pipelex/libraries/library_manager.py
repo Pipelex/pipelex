@@ -17,7 +17,7 @@ from mthds.package.exceptions import DependencyResolveError, ManifestError
 from mthds.package.manifest.parser import parse_methods_toml
 from mthds.package.manifest.schema import MTHDS_STANDARD_VERSION, MethodsManifest
 from mthds.package.visibility import VisibilityError
-from mthds.protocol.problem.registry import CoreCode, MethodNameConflictConflict
+from mthds.protocol.problem.registry import CoreCode, MethodCycleKind, MethodNameConflictConflict
 from pydantic import BaseModel, PydanticUserError, ValidationError
 from typing_extensions import override
 
@@ -1473,8 +1473,10 @@ class LibraryManager(LibraryManagerAbstract):
         try:
             sorted_refs = list(sorter.static_order())
         except CycleError as exc:
-            msg = f"Cycle detected in concept refines dependencies: {exc.args[1]}"
-            raise LibraryLoadingError(msg).with_error_code(CoreCode.METHOD_CYCLE) from exc
+            # `CycleError` lists each concept before the one refining it: reversed, each refines the next, as the method declares it.
+            cycle: list[str] = list(reversed(exc.args[1]))
+            msg = f"Cycle detected in concept refines dependencies: {' -> '.join(cycle)}"
+            raise LibraryLoadingError(msg).with_error_code(CoreCode.METHOD_CYCLE).with_params(kind=MethodCycleKind.REFINES, cycle=cycle) from exc
 
         all_concepts: list[Concept] = []
         for concept_ref in sorted_refs:
@@ -2608,7 +2610,7 @@ class LibraryManager(LibraryManagerAbstract):
             source = concept_sources.get(concept_ref)
             where = f" (declared in '{source}')" if source else ""
             msg = f"Cycle detected in concept references: {cycle_str}{where}"
-            raise LibraryLoadingError(msg).with_error_code(CoreCode.METHOD_CYCLE)
+            raise LibraryLoadingError(msg).with_error_code(CoreCode.METHOD_CYCLE).with_params(kind=MethodCycleKind.STRUCTURE, cycle=cycle)
 
         # Depth-first search with three states, iterative so a long chain cannot reach the recursion limit. A concept
         # on the current path is in `on_path`; one whose references are all proven acyclic is in `done` and is never

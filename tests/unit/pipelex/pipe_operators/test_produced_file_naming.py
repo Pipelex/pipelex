@@ -152,6 +152,19 @@ class TestProducedFileNaming:
         assert isinstance(output.content, ImageContent)
         assert output.content.filename == "abc.png"
 
+    async def test_a_stored_input_never_loaded_leaves_the_runtime_name(self) -> None:
+        """A context taken without the load holds a stored text the template cannot read, here the whole of the name."""
+        title = _text_stuff(name="title", content=_stored_text())
+        output = _image_stuff(name="cover", url="https://example.com/files/abc.png")
+        memory = WorkingMemoryFactory.make_from_multiple_stuffs([title, output], main_name="cover")
+
+        await name_produced_files(
+            output_filename="{{ title }}", main_stuff=output, naming_context=input_naming_context(memory=memory), pipe_code="draw"
+        )
+
+        assert isinstance(output.content, ImageContent)
+        assert output.content.filename == "abc.png"
+
     async def test_a_stored_input_whose_bytes_are_not_utf8_leaves_the_runtime_name(self) -> None:
         """Read for real through the content generator's leaf: a text given as bytes that are not UTF-8 names nothing."""
         title = _text_stuff(name="title", content=TextContent(url="data:text/plain;base64,//79", mime_type="text/plain", size=3, preview="?"))

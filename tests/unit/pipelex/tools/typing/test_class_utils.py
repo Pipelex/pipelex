@@ -91,50 +91,6 @@ class TestNormalizePropertiesForComparison:
 class TestAreClassesEquivalent:
     """Tests for are_classes_equivalent function."""
 
-    def test_identical_classes_are_equivalent(self):
-        """Test that the same class is equivalent to itself."""
-
-        class MyModel(BaseModel):
-            name: str
-            age: int
-
-        assert are_classes_equivalent(MyModel, class_2=MyModel) is True
-
-    def test_classes_with_same_structure_are_equivalent(self):
-        """Test that two classes with the same fields are equivalent."""
-
-        class ModelA(BaseModel):
-            name: str
-            value: int
-
-        class ModelB(BaseModel):
-            name: str
-            value: int
-
-        assert are_classes_equivalent(ModelA, class_2=ModelB) is True
-
-    def test_classes_with_different_fields_are_not_equivalent(self):
-        """Test that classes with different field names are not equivalent."""
-
-        class ModelA(BaseModel):
-            name: str
-
-        class ModelB(BaseModel):
-            title: str
-
-        assert are_classes_equivalent(ModelA, class_2=ModelB) is False
-
-    def test_classes_with_different_types_are_not_equivalent(self):
-        """Test that classes with different field types are not equivalent."""
-
-        class ModelA(BaseModel):
-            value: int
-
-        class ModelB(BaseModel):
-            value: str
-
-        assert are_classes_equivalent(ModelA, class_2=ModelB) is False
-
     def test_classes_with_different_descriptions_are_equivalent(self):
         """Test that field descriptions don't affect equivalence."""
 

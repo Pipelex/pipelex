@@ -9,7 +9,6 @@ caller's to read: a 422 naming files by their tree paths, never by the directory
 import base64
 import json
 import tempfile
-from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +17,6 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from mthds.method_tree.digest import sha256_hex
 from mthds.protocol.problem.registry import CoreCode
-from pipelex.config import get_config
 from pytest_mock import MockerFixture
 
 from pipelex_api.api_config import ApiConfig
@@ -67,18 +65,6 @@ pipes = ["greet"]
 
 _NOTES = b"Some notes \xe2\x80\x94 kept with the method"
 _ICON = b"\x89PNG\r\n\x1a\n not text"
-
-
-@pytest.fixture(name="sandbox_hosted_mode")
-def sandbox_hosted_mode_fixture() -> Generator[None, None, None]:
-    """Select a non-`direct` PipeFunc execution mode, which makes the deployment sandbox-hosted for the route and the loader alike."""
-    pipe_func_config = get_config().interpreter.pipe_func
-    previous = pipe_func_config.execution_mode
-    pipe_func_config.execution_mode = "sandbox"
-    try:
-        yield
-    finally:
-        pipe_func_config.execution_mode = previous
 
 
 def _build_client(mocker: MockerFixture, *, as_operator: bool = False) -> TestClient:

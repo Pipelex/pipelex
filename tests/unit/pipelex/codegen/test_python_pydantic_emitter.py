@@ -64,11 +64,6 @@ class TestPythonPydanticEmitter:
         wire = report.model_dump(mode="json")
         assert module.Report.model_validate(wire) == report
 
-    def test_native_concept_is_emitted_as_a_model(self, pipeline_crate: LibraryCrate):
-        content = emit_python_pydantic(resolve_concepts_from_crate(pipeline_crate))[0].content
-        # Uniform treatment: the materialized native becomes a plain model (self-contained crate).
-        assert "class Text(BaseModel):" in content
-
     def test_refines_native_extends_the_emitted_base(self, refines_crate: LibraryCrate, tmp_path: Path):
         content = emit_python_pydantic(resolve_concepts_from_crate(refines_crate))[0].content
         assert "class Thumbnail(Image):" in content

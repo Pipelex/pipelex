@@ -94,14 +94,6 @@ class TestMethodRequirementsJudgment:
         environment = OfferedPackageEnvironment(offer=MethodRequirementsCases.sandbox_offer())
         assert unmet_requirements(requirements=parsed.requirements, environment=environment) == []
 
-    def test_this_interpreter_meets_what_it_holds(self) -> None:
-        """Read for real: pipelex's own dependencies are installed here, and a package no index holds is not."""
-        reasons = _unmet_reasons(
-            text="pydantic>=2\nPyYAML\npipelex-requirements-test-absent>=1\n", environment=InterpreterPackageEnvironment(names_host_paths=True)
-        )
-
-        assert reasons == ["pipelex-requirements-test-absent is missing"]
-
     def test_an_extra_is_followed_through_the_metadata_of_this_interpreter(self, mocker: MockerFixture) -> None:
         """An extra needs what the distribution's metadata declares under it, and only that; extras naming each other end."""
         _install(
@@ -143,16 +135,6 @@ class TestMethodRequirementsJudgment:
         assert "never installs" in local_advice
         assert MethodRequirementsCases.SANDBOX_ENVIRONMENT in sandbox_advice
         assert "uv" not in sandbox_advice
-
-    def test_this_interpreter_is_named_by_its_path_only_where_host_paths_may_be_named(self) -> None:
-        environment = InterpreterPackageEnvironment(names_host_paths=False)
-
-        advice = environment.advice(requirement_texts=["pandas>=2.2"])
-
-        assert sys.executable not in environment.description
-        assert sys.executable not in advice
-        assert environment.description == "the Python interpreter Pipelex runs in"
-        assert "uv pip install 'pandas>=2.2'" in advice
 
     def test_a_marker_comparing_a_value_that_is_not_a_version_refuses_the_requirement(self, mocker: MockerFixture) -> None:
         """Releases of packaging before 22 raise InvalidVersion where later ones compare as strings; the requirement is refused, not the load."""

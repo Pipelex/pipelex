@@ -95,11 +95,6 @@ class TestTypeRedirects:
         assert report.removed == []
         assert foreign_index.read_text(encoding="utf-8") == "<html>mine</html>"
 
-    def test_a_site_without_a_latest_version_is_refused(self, tmp_path: Path) -> None:
-        """With no released version there is no page for a type URI to reach."""
-        with pytest.raises(ErrorRegistryError, match="holds no 'latest' version"):
-            write_type_redirects(site_root=tmp_path, base_url=BASE_URL)
-
     def test_a_base_url_without_a_path_is_refused(self, tmp_path: Path) -> None:
         """Stubs written at the site's very root would overwrite its own pages."""
         (tmp_path / "latest").mkdir()

@@ -177,11 +177,12 @@ class TestLoadingFromDisk:
         with pytest.raises(MigrationLedgerError, match="no ledger for surface 'absent-config'"):
             load_ledger(migration_dir=tmp_path, surface_id="absent-config")
 
-    def test_an_inconsistent_ledger_fails_the_load_rather_than_a_later_consumer(self, tmp_path: Path) -> None:
-        directory = ledgers_dir(migration_dir=tmp_path)
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / "broken-config.toml").write_text(
-            """
+    @pytest.mark.parametrize(
+        ("surface_id", "body", "match"),
+        [
+            pytest.param(
+                "broken-config",
+                """
 [surface]
 id                           = "broken-config"
 title                        = "Broken"
@@ -189,14 +190,16 @@ base_file                    = "broken.toml"
 current_schema_version       = 4
 min_supported_schema_version = 0
 """,
-            encoding="utf-8",
-        )
-        with pytest.raises(MigrationLedgerError, match="invalid ledger for surface 'broken-config'"):
-            load_ledger(migration_dir=tmp_path, surface_id="broken-config")
-
-    def test_a_ledger_that_is_not_toml_fails_as_a_ledger_error_not_a_parser_traceback(self, tmp_path: Path) -> None:
+                "invalid ledger for surface 'broken-config'",
+                id="inconsistent",
+            ),
+            pytest.param("garbled-config", "[surface\nid = = 'nope'\n", "unparseable ledger for surface 'garbled-config'", id="not TOML"),
+        ],
+    )
+    def test_a_broken_ledger_fails_the_load_as_a_ledger_error(self, tmp_path: Path, surface_id: str, body: str, match: str) -> None:
+        """The load refuses it, rather than a later consumer or a parser traceback."""
         directory = ledgers_dir(migration_dir=tmp_path)
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "garbled-config.toml").write_text("[surface\nid = = 'nope'\n", encoding="utf-8")
-        with pytest.raises(MigrationLedgerError, match="unparseable ledger for surface 'garbled-config'"):
-            load_ledger(migration_dir=tmp_path, surface_id="garbled-config")
+        (directory / f"{surface_id}.toml").write_text(body, encoding="utf-8")
+        with pytest.raises(MigrationLedgerError, match=match):
+            load_ledger(migration_dir=tmp_path, surface_id=surface_id)

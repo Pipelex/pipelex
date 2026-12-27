@@ -15,7 +15,7 @@ A Rust-based formatter and linter for TOML that supports schema-based validation
 
 - **TOML files** — Standard TOML formatting
 - **MTHDS files** — Schema-aware formatting for method definitions
-- **PLX files** — Pipelex configuration formatting
+- **PLX files** — Method definitions under their legacy extension, formatted as MTHDS files are
 - **Alignment options** — Configurable alignment for entries and comments
 - **Per-file-type rules** — Different formatting rules for different file types
 

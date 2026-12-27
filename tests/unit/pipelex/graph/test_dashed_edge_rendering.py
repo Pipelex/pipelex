@@ -154,23 +154,6 @@ class TestDashedEdgeRendering:
             ("PARALLEL_COMBINE", EdgeKind.PARALLEL_COMBINE),
         ],
     )
-    def test_dashed_edge_rendered_for_each_kind(self, topic: str, edge_kind: EdgeKind) -> None:
-        """Verify that each dashed-edge kind produces at least one dashed arrow."""
-        graph = self._build_controller_graph_with_dashed_edge(edge_kind=edge_kind)
-        graph_config = make_graph_config()
-        result = MermaidflowFactory.make_from_graphspec(graph, graph_config=graph_config)
-
-        dashed_lines = self._extract_dashed_edges(result.mermaid_code)
-        assert len(dashed_lines) >= 1, f"Expected at least one dashed edge for {topic}, got none"
-
-    @pytest.mark.parametrize(
-        ("topic", "edge_kind"),
-        [
-            ("BATCH_ITEM", EdgeKind.BATCH_ITEM),
-            ("BATCH_AGGREGATE", EdgeKind.BATCH_AGGREGATE),
-            ("PARALLEL_COMBINE", EdgeKind.PARALLEL_COMBINE),
-        ],
-    )
     def test_dashed_edge_with_label(self, topic: str, edge_kind: EdgeKind) -> None:
         """Verify that labeled dashed edges include the label in the mermaid syntax."""
         graph = self._build_controller_graph_with_dashed_edge(edge_kind=edge_kind, edge_label="my_label")

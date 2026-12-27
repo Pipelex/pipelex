@@ -19,24 +19,24 @@ if TYPE_CHECKING:
 GATEWAY_MODEL_HANDLE = "claude-5-sonnet"
 
 
-def _gateway_body(*, finish_reason: str, content: str) -> dict[str, Any]:
+def _gateway_body(*, finish_reason: str, content: str | None, refusal: str | None = None) -> dict[str, Any]:
     return {
         "id": "chatcmpl_gateway",
         "object": "chat.completion",
         "created": 0,
         "model": "claude-5-sonnet",
-        "choices": [{"index": 0, "finish_reason": finish_reason, "message": {"role": "assistant", "content": content}}],
+        "choices": [{"index": 0, "finish_reason": finish_reason, "message": {"role": "assistant", "content": content, "refusal": refusal}}],
         "usage": {"prompt_tokens": 5758, "completion_tokens": 4096, "total_tokens": 9854},
     }
 
 
-def _gateway_worker(mocker: MockerFixture, *, finish_reason: str, content: str) -> OpenAICompletionsLLMWorker:
+def _gateway_worker(mocker: MockerFixture, *, finish_reason: str, content: str | None, refusal: str | None = None) -> OpenAICompletionsLLMWorker:
     """A completions worker over a real OpenAI SDK client, whose transport answers as a gateway in non-strict mode does.
 
     The SDK parses the body itself, so the finish reason reaches the worker exactly as the SDK hands it over,
     a value outside OpenAI's own vocabulary included.
     """
-    body = _gateway_body(finish_reason=finish_reason, content=content)
+    body = _gateway_body(finish_reason=finish_reason, content=content, refusal=refusal)
 
     def answer(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=body, request=request)
@@ -93,6 +93,17 @@ class TestOpenAICompletionsGatewayStop:
 
         assert exc_info.value.stop_reason == finish_reason
         assert exc_info.value.pipe_code == STOP_TEST_PIPE_CODE
+
+    @pytest.mark.parametrize("finish_reason", ["stop", "length"])
+    async def test_a_refusal_field_raises_the_refusal_without_its_text(self, mocker: MockerFixture, finish_reason: str) -> None:
+        """OpenAI states a model's refusal in a field of its own, beside a normal finish reason, and it wins over a cut."""
+        worker = _gateway_worker(mocker, finish_reason=finish_reason, content=None, refusal="I cannot discuss the zebra clause.")
+
+        with pytest.raises(LLMCompletionRefusedError) as exc_info:
+            await worker._gen_text(llm_job=make_text_llm_job())  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert exc_info.value.stop_reason == "refusal"
+        assert "zebra" not in exc_info.value.message
 
     async def test_a_passed_through_normal_stop_returns_the_text(self, mocker: MockerFixture) -> None:
         worker = _gateway_worker(mocker, finish_reason="end_turn", content="The whole summary.")

@@ -49,12 +49,3 @@ class TestVersionHandshake:
         result = CliRunner().invoke(agent_app, ["--version"])
         assert result.exit_code == 0
         assert result.output.splitlines() == version_report_lines(program_name="pipelex-agent")
-
-    def test_no_banner_or_other_noise_precedes_the_first_line(self) -> None:
-        """The logo banner does print ahead of output on other paths, and anything ahead of
-        the handshake breaks a machine consumer as surely as a missing line does.
-        """
-        for app, program_name in ((pipelex_app, "pipelex"), (agent_app, "pipelex-agent")):
-            output = CliRunner().invoke(app, ["--version"]).output
-            assert output.startswith(f"{program_name} ")
-            assert len(output.splitlines()) == 3

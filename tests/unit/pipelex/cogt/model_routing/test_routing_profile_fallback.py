@@ -7,14 +7,20 @@ from pipelex.cogt.model_routing.routing_profile import RoutingProfile
 class TestRoutingProfileFallbackOrder:
     """Tests for the fallback_order functionality in RoutingProfile."""
 
-    def test_fallback_order_used_when_default_not_set(self):
+    @pytest.mark.parametrize(
+        ("fallback_order", "enabled_backends"),
+        [
+            pytest.param(["openai", "anthropic", "google"], ["openai", "anthropic", "google"], id="several_backends"),
+            pytest.param(["openai"], ["openai", "anthropic"], id="single_backend"),
+        ],
+    )
+    def test_fallback_order_used_when_default_not_set(self, fallback_order: list[str], enabled_backends: list[str]):
         """Test that fallback_order[0] is used as primary backend when default is not set."""
         # Arrange
         routing_profile = RoutingProfile(
             name="test_profile",
-            fallback_order=["openai", "anthropic", "google"],
+            fallback_order=fallback_order,
         )
-        enabled_backends = ["openai", "anthropic", "google"]
 
         # Act
         result = routing_profile.get_backend_match_for_model(
@@ -26,7 +32,7 @@ class TestRoutingProfileFallbackOrder:
         assert result is not None
         assert result.backend_name == "openai"
         assert result.matching_method == BackendMatchingMethod.DEFAULT
-        assert result.fallback_order == ["openai", "anthropic", "google"]
+        assert result.fallback_order == fallback_order
 
     def test_default_used_when_both_default_and_fallback_order_set(self):
         """Test that default is used as primary backend when both default and fallback_order are set."""
@@ -140,26 +146,6 @@ class TestRoutingProfileFallbackOrder:
         assert result.backend_name == "openai"
         assert result.matching_method == BackendMatchingMethod.PATTERN_MATCH
         assert result.fallback_order is None  # Not DEFAULT match, so no fallback_order
-
-    def test_fallback_order_with_single_backend(self):
-        """Test that fallback_order works with a single backend."""
-        # Arrange
-        routing_profile = RoutingProfile(
-            name="test_profile",
-            fallback_order=["openai"],
-        )
-        enabled_backends = ["openai", "anthropic"]
-
-        # Act
-        result = routing_profile.get_backend_match_for_model(
-            enabled_backends=enabled_backends,
-            model_name="test-model",
-        )
-
-        # Assert
-        assert result is not None
-        assert result.backend_name == "openai"
-        assert result.fallback_order == ["openai"]
 
     def test_default_not_in_enabled_backends_falls_back_to_fallback_order(self):
         """Test that if default is not in enabled_backends, fallback_order is used."""

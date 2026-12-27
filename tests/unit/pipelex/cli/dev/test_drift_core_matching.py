@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from pipelex.cli.dev_cli.commands.drift.core import find_dead_patterns, match_files, match_pattern
 
 TRACKED_FILES = [
@@ -19,57 +21,45 @@ TRACKED_FILES = [
 
 
 class TestDriftCoreMatching:
-    def test_exact_path_match(self) -> None:
-        """A pattern without glob characters matches exactly one path."""
-        assert match_pattern("pipelex/pipelex.toml", pattern="pipelex/pipelex.toml")
-        assert not match_pattern("pipelex/pipelex2.toml", pattern="pipelex/pipelex.toml")
-
-    def test_directory_prefix_with_trailing_slash(self) -> None:
-        """A trailing-slash pattern matches every tracked file under the directory."""
-        assert match_pattern("docs/tools/cli/index.md", pattern="docs/tools/cli/")
-        assert match_pattern("docs/tools/cli/sub/page.md", pattern="docs/tools/cli/")
-        assert not match_pattern("docs/tools/climate/index.md", pattern="docs/tools/cli/")
-
-    def test_directory_prefix_without_trailing_slash(self) -> None:
-        """Trailing slashes are normalized: with or without, the same files match."""
-        assert match_pattern("docs/tools/cli/index.md", pattern="docs/tools/cli")
-        assert not match_pattern("docs/tools/climate/index.md", pattern="docs/tools/cli")
-
-    def test_single_star_does_not_cross_slash(self) -> None:
-        """`*` matches within one path segment only."""
-        assert match_pattern("pipelex/main.py", pattern="pipelex/*.py")
-        assert not match_pattern("pipelex/cli/main.py", pattern="pipelex/*.py")
-
-    def test_double_star_matches_zero_or_more_directories(self) -> None:
-        """`**/` spans any number of directories, including none."""
-        pattern = "pipelex/system/configuration/**/*.py"
-        assert match_pattern("pipelex/system/configuration/configs.py", pattern=pattern)
-        assert match_pattern("pipelex/system/configuration/nested/deep.py", pattern=pattern)
-        assert not match_pattern("pipelex/system/other/configs.py", pattern=pattern)
-
-    def test_trailing_double_star_matches_everything_under(self) -> None:
-        """`dir/**` matches every file under dir, and nothing in sibling directories."""
-        pattern = "pipelex/cli/dev_cli/**"
-        assert match_pattern("pipelex/cli/dev_cli/commands/drift/core.py", pattern=pattern)
-        assert not match_pattern("pipelex/cli/dev_cli2/foo.py", pattern=pattern)
-        assert not match_pattern("pipelex/cli/main.py", pattern=pattern)
-
-    def test_leading_double_star_matches_at_any_depth(self) -> None:
-        """`**/NAME` matches the name at the repo root and at any depth."""
-        assert match_pattern("CLAUDE.md", pattern="**/CLAUDE.md")
-        assert match_pattern("pipelex/cli/agent_cli/CLAUDE.md", pattern="**/CLAUDE.md")
-        assert not match_pattern("docs/tools/cli/index.md", pattern="**/CLAUDE.md")
-
-    def test_question_mark_matches_single_non_slash_character(self) -> None:
-        """`?` matches exactly one character within a segment."""
-        assert match_pattern("docs/a.md", pattern="docs/?.md")
-        assert not match_pattern("docs/ab.md", pattern="docs/?.md")
-        assert not match_pattern("docs/a/b.md", pattern="docs/?.md")
-
-    def test_matching_is_case_sensitive(self) -> None:
-        """Matching is case-sensitive per POSIX."""
-        assert not match_pattern("docs/tools/cli/index.md", pattern="Docs/**")
-        assert not match_pattern("pipelex/pipelex.toml", pattern="PIPELEX/pipelex.toml")
+    @pytest.mark.parametrize(
+        ("path", "pattern", "expected"),
+        [
+            # A pattern without glob characters matches exactly one path.
+            pytest.param("pipelex/pipelex.toml", "pipelex/pipelex.toml", True, id="exact-path-same"),
+            pytest.param("pipelex/pipelex2.toml", "pipelex/pipelex.toml", False, id="exact-path-other"),
+            # A trailing-slash pattern matches every tracked file under the directory.
+            pytest.param("docs/tools/cli/index.md", "docs/tools/cli/", True, id="directory-with-slash-file"),
+            pytest.param("docs/tools/cli/sub/page.md", "docs/tools/cli/", True, id="directory-with-slash-nested-file"),
+            pytest.param("docs/tools/climate/index.md", "docs/tools/cli/", False, id="directory-with-slash-sibling-prefix"),
+            # Trailing slashes are normalized: with or without, the same files match.
+            pytest.param("docs/tools/cli/index.md", "docs/tools/cli", True, id="directory-without-slash-file"),
+            pytest.param("docs/tools/climate/index.md", "docs/tools/cli", False, id="directory-without-slash-sibling-prefix"),
+            # `*` matches within one path segment only.
+            pytest.param("pipelex/main.py", "pipelex/*.py", True, id="single-star-same-segment"),
+            pytest.param("pipelex/cli/main.py", "pipelex/*.py", False, id="single-star-crosses-slash"),
+            # `**/` spans any number of directories, including none.
+            pytest.param("pipelex/system/configuration/configs.py", "pipelex/system/configuration/**/*.py", True, id="double-star-no-directory"),
+            pytest.param("pipelex/system/configuration/nested/deep.py", "pipelex/system/configuration/**/*.py", True, id="double-star-one-directory"),
+            pytest.param("pipelex/system/other/configs.py", "pipelex/system/configuration/**/*.py", False, id="double-star-other-parent"),
+            # `dir/**` matches every file under dir, and nothing in sibling directories.
+            pytest.param("pipelex/cli/dev_cli/commands/drift/core.py", "pipelex/cli/dev_cli/**", True, id="trailing-double-star-under"),
+            pytest.param("pipelex/cli/dev_cli2/foo.py", "pipelex/cli/dev_cli/**", False, id="trailing-double-star-sibling-prefix"),
+            pytest.param("pipelex/cli/main.py", "pipelex/cli/dev_cli/**", False, id="trailing-double-star-parent"),
+            # `**/NAME` matches the name at the repo root and at any depth.
+            pytest.param("CLAUDE.md", "**/CLAUDE.md", True, id="leading-double-star-root"),
+            pytest.param("pipelex/cli/agent_cli/CLAUDE.md", "**/CLAUDE.md", True, id="leading-double-star-nested"),
+            pytest.param("docs/tools/cli/index.md", "**/CLAUDE.md", False, id="leading-double-star-other-name"),
+            # `?` matches exactly one character within a segment.
+            pytest.param("docs/a.md", "docs/?.md", True, id="question-mark-one-character"),
+            pytest.param("docs/ab.md", "docs/?.md", False, id="question-mark-two-characters"),
+            pytest.param("docs/a/b.md", "docs/?.md", False, id="question-mark-slash"),
+            # Matching is case-sensitive per POSIX.
+            pytest.param("docs/tools/cli/index.md", "Docs/**", False, id="case-sensitive-directory"),
+            pytest.param("pipelex/pipelex.toml", "PIPELEX/pipelex.toml", False, id="case-sensitive-path"),
+        ],
+    )
+    def test_match_pattern(self, path: str, pattern: str, expected: bool) -> None:
+        assert match_pattern(path, pattern=pattern) is expected
 
     def test_match_files_applies_exclude_and_sorts(self) -> None:
         """match_files unions the trigger patterns, subtracts excludes, and returns sorted paths."""

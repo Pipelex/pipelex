@@ -115,19 +115,6 @@ class TestRenderMermaidHtml:
         # Should still be valid HTML structure
         assert "<html" in result
 
-    def test_multiline_mermaid_preserved(self) -> None:
-        """Test that multiline Mermaid code is preserved."""
-        result = render_mermaid_html(self.SAMPLE_MERMAID_CODE)
-        # Check that the structure is preserved (multiple nodes on different lines)
-        assert "n_abc123" in result
-        assert "n_def456" in result
-
-    def test_html_styling_included(self) -> None:
-        """Test that some basic styling is included."""
-        result = render_mermaid_html(self.SAMPLE_MERMAID_CODE)
-        assert "<style" in result
-        assert "</style>" in result
-
     def test_html_contains_csp_nonce_on_inline_script(self) -> None:
         """Verify the inline script tag has the CSP nonce sentinel."""
         result = render_mermaid_html(self.SAMPLE_MERMAID_CODE)
@@ -140,6 +127,7 @@ class TestRenderMermaidHtml:
         result = render_mermaid_html(self.SAMPLE_MERMAID_CODE)
 
         assert f'<style nonce="{CSP_NONCE_SENTINEL}">' in result
+        assert "</style>" in result
 
     def test_html_contains_csp_nonce_on_cdn_scripts(self) -> None:
         """Verify the CDN mermaid script tag has the CSP nonce sentinel."""

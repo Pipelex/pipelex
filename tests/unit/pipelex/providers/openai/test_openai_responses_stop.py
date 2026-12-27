@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from openai.types.responses import Response, ResponseOutputMessage, ResponseOutputText, ResponseUsage
+from openai.types.responses import Response, ResponseOutputMessage, ResponseOutputRefusal, ResponseOutputText, ResponseUsage
 from openai.types.responses.response import IncompleteDetails
 from openai.types.responses.response_usage import InputTokensDetails, OutputTokensDetails
 
@@ -24,16 +24,22 @@ def _response(
     status: Literal["completed", "incomplete"],
     incomplete_reason: Literal["max_output_tokens", "content_filter"] | None,
     text: str,
+    refusal: str | None = None,
 ) -> Response:
     output: list[ResponseOutputItem] = []
+    content: list[ResponseOutputText | ResponseOutputRefusal] = []
     if text:
+        content.append(ResponseOutputText(type="output_text", text=text, annotations=[]))
+    if refusal:
+        content.append(ResponseOutputRefusal(type="refusal", refusal=refusal))
+    if content:
         output.append(
             ResponseOutputMessage(
                 id="msg_test",
                 type="message",
                 role="assistant",
                 status=status,
-                content=[ResponseOutputText(type="output_text", text=text, annotations=[])],
+                content=content,
             )
         )
     return Response(
@@ -96,6 +102,29 @@ class TestOpenAIResponsesStop:
             await worker._gen_text(llm_job=make_text_llm_job())  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         assert exc_info.value.stop_reason == "content_filter"
+
+    @pytest.mark.parametrize(
+        ("status", "incomplete_reason", "text"),
+        [("completed", None, ""), ("completed", None, STOP_TEST_PARTIAL_TEXT), ("incomplete", "max_output_tokens", "")],
+        ids=["refusal alone", "refusal after some text", "refusal cut at the output limit"],
+    )
+    async def test_a_refusal_part_raises_the_refusal_without_its_text(
+        self,
+        mocker: MockerFixture,
+        status: Literal["completed", "incomplete"],
+        incomplete_reason: Literal["max_output_tokens"] | None,
+        text: str,
+    ) -> None:
+        """The model's own refusal comes as a content part of an answer that completed, and it wins over a cut."""
+        response = _response(status=status, incomplete_reason=incomplete_reason, text=text, refusal="I cannot discuss the zebra clause.")
+        worker, _ = make_worker(mocker, thinking_mode=ThinkingMode.NONE, response=response)
+
+        with pytest.raises(LLMCompletionRefusedError) as exc_info:
+            await worker._gen_text(llm_job=make_text_llm_job())  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert exc_info.value.stop_reason == "refusal"
+        assert "zebra" not in exc_info.value.message
+        assert STOP_TEST_PARTIAL_TEXT not in exc_info.value.message
 
     async def test_a_completed_answer_returns_the_text_unchanged(self, mocker: MockerFixture) -> None:
         response = _response(status="completed", incomplete_reason=None, text=STOP_TEST_PARTIAL_TEXT)

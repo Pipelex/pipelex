@@ -102,132 +102,48 @@ class TestHubLayeringGuard:
                 f"shrinks the layer rule's domain instead of failing."
             )
 
-    def test_the_plugin_split_left_both_halves_declared(self) -> None:
-        """Splitting one declared package into two must leave two declarations, not one.
+    @pytest.mark.parametrize(
+        ("package", "why"),
+        [
+            ("pipelex.plugins", "it is the mechanism half of the plugin split, and the adapters' half does not cover it"),
+            ("pipelex.providers", "it is the adapters' half of the plugin split, the largest kernel-layer package"),
+            ("pipelex.graph", "it was measured clean, yet reached `interpreter_hub` for a whole release while it was undeclared"),
+            ("pipelex.tracing", "it was measured clean: it loads no interpreter module"),
+            ("pipelex.observer", "it was measured clean: it loads no interpreter module"),
+            ("pipelex.errors", "it was measured clean: it loads no interpreter module"),
+            ("pipelex.runtime_boot", "it is the kernel layer's composition root, the half of the boot split that stays clean"),
+            ("pipelex.migration", "a kernel-layer boot that meets a stale configuration file replays it through the migration engine"),
+            ("pipelex.fix_ops", "the migration engine applies its fixes with it, inside a kernel-layer boot"),
+            ("pipelex.kernel", "it holds the operator-execution semantics a programmatic caller invokes on a `RuntimeBoot`-only process"),
+            ("pipelex.hosted", "a hosted run boots nothing, and works with no inference configured only while it loads no interpreter module"),
+        ],
+    )
+    def test_a_kernel_layer_package_stays_declared(self, package: str, why: str) -> None:
+        """Deleting an entry is the silent regression: nothing else in the suite catches it.
 
-        `plugins/` was carved in half: the mechanism stayed, the built-in adapters became `providers/`.
-        Both halves are kernel-layer, so the split moved no boundary — but it introduced one silent
-        failure mode, and it runs the opposite way to intuition. Omitting an entry does not make the
-        guard complain; it makes the guard go *quiet*. The transitive rule iterates only modules
-        `is_kernel_layer` already accepts, so an undeclared package leaves the rule's domain rather
-        than being reported by it, and the largest kernel-layer package would stop being checked
-        while every gate stayed green. Nothing else in the suite catches that.
+        The layer rule and the transitive rule filter their candidates through `is_kernel_layer`, and the
+        `pipelex.exceptions` aggregate gate iterates this very tuple, so an undeclared package leaves their
+        domain rather than being reported by them: **an undeclared package is not neutral, it is unpoliced.**
+        The neighbouring checks iterate the tuple too, so they say nothing about a name that is simply gone.
 
-        Membership is the whole assertion, deliberately. `is_kernel_layer` matches by dotted prefix,
-        so once an entry is present it answers True for *any* string beneath it — enumerating the
-        adapters on disk would carry the same one bit as enumerating invented names, and would add a
-        second failure mode (an adapter without an `__init__.py` is importable as a namespace package
-        but would be silently skipped). See `test_core_is_declared_as_one_whole_package` above.
+        Membership is the whole assertion, deliberately. `is_kernel_layer` matches by dotted prefix, so once
+        an entry is present it answers True for *any* string beneath it, and enumerating the modules on disk
+        would carry the same one bit as enumerating invented names.
         """
-        for package in ("pipelex.plugins", "pipelex.providers"):
-            assert package in KERNEL_LAYER_PACKAGES, (
-                f"{package} is one half of the plugin mechanism/adapter split and is not declared "
-                "kernel-layer. Undeclared means unchecked, not flagged — add the covering entry."
-            )
-
-    def test_the_measured_clean_packages_stay_declared(self) -> None:
-        """The four packages that were clean but undeclared must stay declared.
-
-        `graph`, `tracing`, `observer` and `errors` load zero interpreter modules and always did —
-        yet leaving them out of the tuple is what let `graph.graph_rendering` reach `interpreter_hub`
-        through `pipeline.dry_run_pipeline` for a whole release with every gate green. Both the layer
-        rule and the transitive rule filter their candidates through `is_kernel_layer`, so an
-        undeclared package sits outside the rules' domain rather than being reported by them: **an
-        undeclared package is not neutral, it is unpoliced.**
-
-        That makes deletion the silent regression to guard, and nothing else in the suite catches it.
-        The neighbouring checks all *iterate* the tuple — every entry resolves on disk, no entry is
-        also an interpreter package — so they say nothing about a name that is simply gone. Same
-        shape and same reasoning as `test_the_plugin_split_left_both_halves_declared` above, and
-        membership is likewise the whole assertion: `is_kernel_layer` matches by dotted prefix, so
-        the entry's presence is the one bit that matters.
-        """
-        for package in ("pipelex.graph", "pipelex.tracing", "pipelex.observer", "pipelex.errors"):
-            assert package in KERNEL_LAYER_PACKAGES, (
-                f"{package} was measured clean and declared kernel-layer, and is no longer in the "
-                "declaration. Undeclared means unchecked, not flagged — restore the entry, or move "
-                "whatever made it dirty to the layer it belongs to."
-            )
-
-    def test_the_boot_split_left_the_kernel_half_declared(self) -> None:
-        """The kernel composition root must stay declared — and its interpreter half must not be.
-
-        `pipelex.py` was carved in half the way the plugin manifests were: the runtime boot became
-        `pipelex/runtime_boot.py`, and `Pipelex` became the interpreter boot that subclasses it. Only
-        the kernel half is declarable, and declaring it is the entire reason the rule reaches it:
-        both halves were undeclared before the split, which made the composition root — the one module
-        that constructs *both* layers — the single largest unpoliced surface in the tree.
-
-        The negative half of the assertion matters just as much. `pipelex.pipelex` imports
-        `interpreter_hub` by construction, so declaring it would make the layer rule fail by design;
-        a well-meaning "the boot should be kernel-layer, surely" edit is a plausible future mistake
-        and this is what catches it.
-
-        Membership is the whole assertion, for the same reason as the two tests above: `is_kernel_layer`
-        matches by dotted prefix, so presence is the one bit that matters.
-        """
-        assert "pipelex.runtime_boot" in KERNEL_LAYER_PACKAGES, (
-            "pipelex.runtime_boot is the kernel layer's composition root and is not declared "
-            "kernel-layer. Undeclared means unchecked, not flagged — restore the entry, or move "
-            "whatever made it dirty to the layer it belongs to."
+        assert package in KERNEL_LAYER_PACKAGES, (
+            f"{package} is no longer declared kernel-layer, and it must be: {why}. Undeclared means unchecked, not "
+            "flagged — restore the entry, or move whatever made it dirty to the layer it belongs to."
         )
+
+    def test_the_interpreter_half_of_the_boot_is_not_declared(self) -> None:
+        """`pipelex.pipelex` imports `interpreter_hub` by construction, so declaring it would make the layer rule fail by design.
+
+        A well-meaning "the boot should be kernel-layer, surely" edit is a plausible mistake, and this is what catches it.
+        """
         assert "pipelex.pipelex" not in KERNEL_LAYER_PACKAGES, (
             "pipelex.pipelex is the *interpreter* half of the boot — it installs the InterpreterHub "
             "and constructs the method machinery — so declaring it kernel-layer makes the layer rule "
             "fail by design. Declare pipelex.runtime_boot instead; that is the half that stays clean."
-        )
-
-    def test_the_boot_tolerance_replay_stays_declared(self) -> None:
-        """`pipelex.migration` and `pipelex.fix_ops` must stay declared — a kernel-layer boot runs them.
-
-        A configuration file that fails validation is replayed through the migration engine before the
-        boot gives up, so the engine and the applier it uses are part of the kernel layer's boot on any
-        machine with a stale file. Both used to be interpreter-side: the applier lived under
-        `pipelex.pipeline`, which the engine imported without ever reaching `interpreter_hub`, so every
-        static gate stayed green while a stale file loaded interpreter modules into a kernel-only
-        process. Membership is the whole assertion, for the reason the neighbouring tests give.
-        """
-        for package in ("pipelex.migration", "pipelex.fix_ops"):
-            assert package in KERNEL_LAYER_PACKAGES, (
-                f"{package} runs inside a kernel-layer boot that meets a stale configuration file, and it "
-                "is no longer declared kernel-layer. Undeclared means unchecked, not flagged — restore the "
-                "entry, or move whatever made it dirty to the layer it belongs to."
-            )
-
-    def test_the_pipelex_kernel_stays_declared(self) -> None:
-        """`pipelex.kernel` must stay declared — it is the package the whole extraction exists to keep clean.
-
-        The kernel holds the operator-execution semantics the interpreter's operator classes call
-        into, and its contract is that a programmatic caller can invoke them on a `RuntimeBoot`-only
-        process. One `interpreter_hub` reach anywhere inside it breaks that contract for every
-        caller at once — so this is the package where the "undeclared is unpoliced" failure would
-        cost the most, and it was declared in the same commit that created it rather than after a
-        breach, unlike the four above.
-
-        Deleting the entry is the silent regression: the layer rule and the transitive rule both
-        filter through `is_kernel_layer`, and the `pipelex.exceptions` aggregate gate iterates this
-        very tuple — so removing the entry takes the kernel out of *three* checks at once while
-        every one of them keeps reporting PASSED. Membership is the whole assertion, for the reason
-        the neighbouring tests give.
-        """
-        assert "pipelex.kernel" in KERNEL_LAYER_PACKAGES, (
-            "pipelex.kernel holds the operator-execution semantics that must stay callable on a "
-            "kernel-only boot, and it is no longer declared kernel-layer. Undeclared means "
-            "unchecked, not flagged — restore the entry, or move whatever made it dirty to the "
-            "layer it belongs to."
-        )
-
-    def test_the_hosted_run_package_stays_declared(self) -> None:
-        """`pipelex.hosted` must stay declared: a hosted run boots nothing and must load no interpreter module.
-
-        Its contract is that `pipelex run --hosted` works on a machine with no inference configured, which
-        holds only while nothing in it reaches the interpreter. Deleting the entry takes it out of the layer
-        rule, the transitive rule and the exceptions aggregate gate at once, with every one still passing.
-        """
-        assert "pipelex.hosted" in KERNEL_LAYER_PACKAGES, (
-            "pipelex.hosted runs methods on the hosted API without booting, and it is no longer declared "
-            "kernel-layer. Undeclared means unchecked, not flagged — restore the entry, or move whatever "
-            "made it dirty to the layer it belongs to."
         )
 
     def test_kernel_layer_may_import_runtime_hub(self) -> None:

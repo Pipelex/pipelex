@@ -117,6 +117,8 @@ def _assert_graphs_equivalent(direct_spec: GraphSpec, assembled_spec: GraphSpec)
     assert direct_edges == assembled_edges, (
         f"Edge mismatch.\nDirect only: {direct_edges - assembled_edges}\nAssembled only: {assembled_edges - direct_edges}"
     )
+    # A set hides an edge drawn twice
+    assert len(direct_spec.edges) == len(assembled_spec.edges)
 
     assert direct_spec.stuff_data == assembled_spec.stuff_data
 

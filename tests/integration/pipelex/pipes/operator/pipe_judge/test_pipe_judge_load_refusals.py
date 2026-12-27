@@ -150,6 +150,25 @@ class TestPipeJudgeLoadRefusals:
         assert "note" in report
 
     @pytest.mark.parametrize(
+        ("bundle", "says"),
+        [
+            pytest.param(
+                # Before MTHDS 5.0.0 `prompt` was a synonym of `question`, so a bundle written then holds its question there.
+                PipeJudgeLoadCases.bundle(prompt="Is the message urgent?\n@message", question=None, step_fields=_MODEL),
+                "`prompt` holds the evidence the question is asked over, and the question is written in `question`",
+                id="a_question_written_in_the_prompt",
+            ),
+            pytest.param(
+                PipeJudgeLoadCases.bundle(inputs='{ message = "Text", ticket = "Ticket" }', step_fields=_MODEL),
+                "Input 'ticket' is declared but never read by the prompt or question",
+                id="an_input_neither_template_reads",
+            ),
+        ],
+    )
+    async def test_the_verdict_keeps_the_words_of_the_refusal(self, bundle: str, says: str) -> None:
+        assert says in await _refusal_report(bundle)
+
+    @pytest.mark.parametrize(
         ("output", "step_fields", "asks"),
         [
             pytest.param(

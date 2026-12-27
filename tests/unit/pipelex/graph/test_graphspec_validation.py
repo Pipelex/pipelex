@@ -1,5 +1,7 @@
 """Unit tests for GraphSpec validation."""
 
+from typing import Any
+
 import pytest
 from mthds.protocol.problem.registry import CoreCode
 from pydantic import ValidationError
@@ -23,8 +25,15 @@ from tests.unit.pipelex.graph.cases import ValidGraphData
 class TestGraphSpecValidation:
     """Tests for GraphSpec validation rules."""
 
-    def test_reject_edge_with_missing_source_node(self) -> None:
-        """Test that edges referencing non-existent source nodes are rejected."""
+    @pytest.mark.parametrize(
+        ("source", "target", "missing_id", "side"),
+        [
+            pytest.param("non_existent_source", "node_001", "non_existent_source", "source", id="source"),
+            pytest.param("node_001", "non_existent_target", "non_existent_target", "target", id="target"),
+        ],
+    )
+    def test_reject_edge_with_missing_node(self, source: str, target: str, missing_id: str, side: str) -> None:
+        """Test that edges referencing a non-existent node, at either end, are rejected."""
         node = NodeSpec(
             node_id="node_001",
             kind=NodeKind.OPERATOR,
@@ -35,8 +44,8 @@ class TestGraphSpecValidation:
 
         edge = EdgeSpec(
             edge_id="edge_001",
-            source="non_existent_source",  # This node doesn't exist
-            target="node_001",
+            source=source,
+            target=target,
             kind=EdgeKind.CONTROL,
         )
 
@@ -48,42 +57,8 @@ class TestGraphSpecValidation:
             edges=[edge],
         )
 
-        with pytest.raises(GraphSpecValidationError) as exc_info:
+        with pytest.raises(GraphSpecValidationError, match=f"non-existent {side} node: '{missing_id}'"):
             validate_graphspec(graph)
-
-        assert "non_existent_source" in str(exc_info.value)
-        assert "source" in str(exc_info.value).lower()
-
-    def test_reject_edge_with_missing_target_node(self) -> None:
-        """Test that edges referencing non-existent target nodes are rejected."""
-        node = NodeSpec(
-            node_id="node_001",
-            kind=NodeKind.OPERATOR,
-            pipe_code="test_pipe",
-            pipe_type="PipeLLM",
-            status=NodeStatus.SUCCEEDED,
-        )
-
-        edge = EdgeSpec(
-            edge_id="edge_001",
-            source="node_001",
-            target="non_existent_target",  # This node doesn't exist
-            kind=EdgeKind.CONTROL,
-        )
-
-        graph = GraphSpec(
-            graph_id="test_graph",
-            created_at=ValidGraphData.CREATED_AT,
-            pipeline_ref=PipelineRef(),
-            nodes=[node],
-            edges=[edge],
-        )
-
-        with pytest.raises(GraphSpecValidationError) as exc_info:
-            validate_graphspec(graph)
-
-        assert "non_existent_target" in str(exc_info.value)
-        assert "target" in str(exc_info.value).lower()
 
     def test_reject_duplicate_node_ids(self) -> None:
         """Test that duplicate node IDs are rejected."""
@@ -352,37 +327,23 @@ class TestGraphSpecValidation:
     def test_only_a_dry_run_s_graph_is_dry(self, mode: GraphSpecMode, is_dry: bool) -> None:
         assert mode.is_dry is is_dry
 
-    def test_meta_mode_rejected_when_wrong(self) -> None:
-        with pytest.raises(ValidationError):
+    @pytest.mark.parametrize(
+        ("meta", "refusal"),
+        [
+            pytest.param({"format": "mthds", "mode": "wrong"}, r"meta\['mode'\] must be one of: .*; got 'wrong'", id="mode_wrong"),
+            pytest.param({"format": "mthds", "mode": None}, r"meta\['mode'\] must be one of: .*; got 'None'", id="mode_none"),
+            pytest.param({"format": "other"}, r"meta\['format'\] must be 'mthds', got 'other'", id="format_wrong"),
+        ],
+    )
+    def test_meta_contract_rejected(self, meta: dict[str, Any], refusal: str) -> None:
+        with pytest.raises(ValidationError, match=refusal):
             GraphSpec(
                 graph_id="test_graph",
                 created_at=ValidGraphData.CREATED_AT,
                 pipeline_ref=PipelineRef(),
                 nodes=[],
                 edges=[],
-                meta={"format": "mthds", "mode": "wrong"},
-            )
-
-    def test_meta_mode_rejected_when_none(self) -> None:
-        with pytest.raises(ValidationError):
-            GraphSpec(
-                graph_id="test_graph",
-                created_at=ValidGraphData.CREATED_AT,
-                pipeline_ref=PipelineRef(),
-                nodes=[],
-                edges=[],
-                meta={"format": "mthds", "mode": None},
-            )
-
-    def test_meta_format_rejected_when_wrong(self) -> None:
-        with pytest.raises(ValidationError):
-            GraphSpec(
-                graph_id="test_graph",
-                created_at=ValidGraphData.CREATED_AT,
-                pipeline_ref=PipelineRef(),
-                nodes=[],
-                edges=[],
-                meta={"format": "other"},
+                meta=meta,
             )
 
     def test_reject_extra_fields_on_load(self) -> None:

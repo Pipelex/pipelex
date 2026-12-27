@@ -12,128 +12,48 @@ from pipelex.cogt.models.model_reference import (
 class TestModelReferenceParse:
     """Tests for ModelReference.parse() method."""
 
-    # --- Sigil prefix parsing ---
+    @pytest.mark.parametrize(
+        ("value", "expected_kind", "expected_name", "expected_raw"),
+        [
+            pytest.param("$llm_for_creativity", ModelReferenceKind.PRESET, "llm_for_creativity", "$llm_for_creativity", id="preset_sigil"),
+            pytest.param("@best-claude", ModelReferenceKind.ALIAS, "best-claude", "@best-claude", id="alias_sigil"),
+            pytest.param("~small-llm", ModelReferenceKind.WATERFALL, "small-llm", "~small-llm", id="waterfall_sigil"),
+            pytest.param(
+                "preset:llm_for_creativity", ModelReferenceKind.PRESET, "llm_for_creativity", "preset:llm_for_creativity", id="preset_namespace"
+            ),
+            pytest.param("alias:best-claude", ModelReferenceKind.ALIAS, "best-claude", "alias:best-claude", id="alias_namespace"),
+            pytest.param("waterfall:small-llm", ModelReferenceKind.WATERFALL, "small-llm", "waterfall:small-llm", id="waterfall_namespace"),
+            pytest.param("handle:gpt-4o-mini", ModelReferenceKind.HANDLE, "gpt-4o-mini", "handle:gpt-4o-mini", id="handle_namespace"),
+            pytest.param("gpt-4o-mini", ModelReferenceKind.HANDLE, "gpt-4o-mini", "gpt-4o-mini", id="bare_handle"),
+            pytest.param("claude_3_haiku", ModelReferenceKind.HANDLE, "claude_3_haiku", "claude_3_haiku", id="bare_handle_with_underscores"),
+            pytest.param("gpt-4.5-turbo", ModelReferenceKind.HANDLE, "gpt-4.5-turbo", "gpt-4.5-turbo", id="bare_handle_with_dots"),
+            pytest.param("  $llm_preset  ", ModelReferenceKind.PRESET, "llm_preset", "$llm_preset", id="surrounding_whitespace"),
+        ],
+    )
+    def test_parse(self, value: str, expected_kind: ModelReferenceKind, expected_name: str, expected_raw: str):
+        """A sigil or a namespace names the kind, a bare string is a handle, and surrounding whitespace is stripped."""
+        ref = ModelReference.parse(value)
+        assert ref.kind == expected_kind
+        assert ref.name == expected_name
+        assert ref.raw == expected_raw
 
-    def test_parse_preset_with_sigil(self):
-        """Test parsing preset reference with $ sigil."""
-        ref = ModelReference.parse("$llm_for_creativity")
-        assert ref.kind == ModelReferenceKind.PRESET
-        assert ref.name == "llm_for_creativity"
-        assert ref.raw == "$llm_for_creativity"
-
-    def test_parse_alias_with_sigil(self):
-        """Test parsing alias reference with @ sigil."""
-        ref = ModelReference.parse("@best-claude")
-        assert ref.kind == ModelReferenceKind.ALIAS
-        assert ref.name == "best-claude"
-        assert ref.raw == "@best-claude"
-
-    def test_parse_waterfall_with_sigil(self):
-        """Test parsing waterfall reference with ~ sigil."""
-        ref = ModelReference.parse("~small-llm")
-        assert ref.kind == ModelReferenceKind.WATERFALL
-        assert ref.name == "small-llm"
-        assert ref.raw == "~small-llm"
-
-    # --- Namespace prefix parsing ---
-
-    def test_parse_preset_with_namespace(self):
-        """Test parsing preset reference with preset: namespace."""
-        ref = ModelReference.parse("preset:llm_for_creativity")
-        assert ref.kind == ModelReferenceKind.PRESET
-        assert ref.name == "llm_for_creativity"
-        assert ref.raw == "preset:llm_for_creativity"
-
-    def test_parse_alias_with_namespace(self):
-        """Test parsing alias reference with alias: namespace."""
-        ref = ModelReference.parse("alias:best-claude")
-        assert ref.kind == ModelReferenceKind.ALIAS
-        assert ref.name == "best-claude"
-        assert ref.raw == "alias:best-claude"
-
-    def test_parse_waterfall_with_namespace(self):
-        """Test parsing waterfall reference with waterfall: namespace."""
-        ref = ModelReference.parse("waterfall:small-llm")
-        assert ref.kind == ModelReferenceKind.WATERFALL
-        assert ref.name == "small-llm"
-        assert ref.raw == "waterfall:small-llm"
-
-    def test_parse_handle_with_namespace(self):
-        """Test parsing handle reference with handle: namespace."""
-        ref = ModelReference.parse("handle:gpt-4o-mini")
-        assert ref.kind == ModelReferenceKind.HANDLE
-        assert ref.name == "gpt-4o-mini"
-        assert ref.raw == "handle:gpt-4o-mini"
-
-    # --- Bare string (defaults to HANDLE) ---
-
-    def test_parse_bare_string_as_handle(self):
-        """Test that bare strings are parsed as HANDLE type."""
-        ref = ModelReference.parse("gpt-4o-mini")
-        assert ref.kind == ModelReferenceKind.HANDLE
-        assert ref.name == "gpt-4o-mini"
-        assert ref.raw == "gpt-4o-mini"
-
-    def test_parse_bare_string_with_underscores(self):
-        """Test bare string with underscores is parsed as HANDLE."""
-        ref = ModelReference.parse("claude_3_haiku")
-        assert ref.kind == ModelReferenceKind.HANDLE
-        assert ref.name == "claude_3_haiku"
-
-    def test_parse_bare_string_with_dots(self):
-        """Test bare string with dots is parsed as HANDLE."""
-        ref = ModelReference.parse("gpt-4.5-turbo")
-        assert ref.kind == ModelReferenceKind.HANDLE
-        assert ref.name == "gpt-4.5-turbo"
-
-    # --- Whitespace handling ---
-
-    def test_parse_strips_whitespace(self):
-        """Test that leading/trailing whitespace is stripped."""
-        ref = ModelReference.parse("  $llm_preset  ")
-        assert ref.kind == ModelReferenceKind.PRESET
-        assert ref.name == "llm_preset"
-        assert ref.raw == "$llm_preset"
-
-    # --- Error cases ---
-
-    def test_parse_empty_string_raises(self):
-        """Test that empty string raises ModelReferenceParseError."""
+    @pytest.mark.parametrize(
+        ("value", "message_fragment"),
+        [
+            pytest.param("", "cannot be empty", id="empty"),
+            pytest.param("   ", "cannot be empty", id="whitespace_only"),
+            pytest.param("$", "no name after", id="preset_sigil"),
+            pytest.param("@", "no name after", id="alias_sigil"),
+            pytest.param("~", "no name after", id="waterfall_sigil"),
+            pytest.param("preset:", "no name after", id="preset_namespace"),
+        ],
+    )
+    def test_parse_refuses_a_reference_without_a_name(self, value: str, message_fragment: str):
+        """An empty reference, or a prefix with no name after it, is refused, and the error carries the value as given."""
         with pytest.raises(ModelReferenceParseError) as exc_info:
-            ModelReference.parse("")
-        assert "cannot be empty" in str(exc_info.value)
-        assert exc_info.value.raw_value == ""
-
-    def test_parse_whitespace_only_raises(self):
-        """Test that whitespace-only string raises ModelReferenceParseError."""
-        with pytest.raises(ModelReferenceParseError) as exc_info:
-            ModelReference.parse("   ")
-        assert "cannot be empty" in str(exc_info.value)
-
-    def test_parse_sigil_without_name_raises(self):
-        """Test that sigil without name raises ModelReferenceParseError."""
-        with pytest.raises(ModelReferenceParseError) as exc_info:
-            ModelReference.parse("$")
-        assert "no name after" in str(exc_info.value)
-        assert exc_info.value.raw_value == "$"
-
-    def test_parse_alias_sigil_without_name_raises(self):
-        """Test that @ sigil without name raises ModelReferenceParseError."""
-        with pytest.raises(ModelReferenceParseError) as exc_info:
-            ModelReference.parse("@")
-        assert "no name after" in str(exc_info.value)
-
-    def test_parse_waterfall_sigil_without_name_raises(self):
-        """Test that ~ sigil without name raises ModelReferenceParseError."""
-        with pytest.raises(ModelReferenceParseError) as exc_info:
-            ModelReference.parse("~")
-        assert "no name after" in str(exc_info.value)
-
-    def test_parse_namespace_without_name_raises(self):
-        """Test that namespace prefix without name raises ModelReferenceParseError."""
-        with pytest.raises(ModelReferenceParseError) as exc_info:
-            ModelReference.parse("preset:")
-        assert "no name after" in str(exc_info.value)
+            ModelReference.parse(value)
+        assert message_fragment in str(exc_info.value)
+        assert exc_info.value.raw_value == value
 
     def test_error_includes_syntax_help(self):
         """Test that parse errors include syntax help."""

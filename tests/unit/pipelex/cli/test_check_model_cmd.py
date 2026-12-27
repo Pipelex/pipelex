@@ -107,35 +107,23 @@ def _run_check(
 class TestCheckModelCmd:
     """Tests for agent_check_model_cmd validation and fuzzy matching."""
 
-    def test_valid_preset(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """A known preset name with $ sigil should be valid."""
-        result = _run_check(mocker, capsys, "$writing-creative")
+    @pytest.mark.parametrize(
+        ("name", "expected_kind"),
+        [
+            pytest.param("$writing-creative", "preset", id="preset"),
+            pytest.param("@best-claude", "alias", id="alias"),
+            pytest.param("claude-4.5-sonnet", "handle", id="handle"),
+            pytest.param("~robust-llm", "waterfall", id="waterfall"),
+            pytest.param("best-claude", "handle", id="bare-alias-name"),
+        ],
+    )
+    def test_a_known_reference_is_valid_with_its_kind(
+        self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str], name: str, expected_kind: str
+    ) -> None:
+        """Each sigil names its kind, and a bare name the type's aliases hold is a handle a pipe resolves, valid as a validation accepts it."""
+        result = _run_check(mocker, capsys, name)
         assert result["valid"] is True
-        assert result["kind"] == "preset"
-
-    def test_valid_alias(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """A known alias name with @ sigil should be valid."""
-        result = _run_check(mocker, capsys, "@best-claude")
-        assert result["valid"] is True
-        assert result["kind"] == "alias"
-
-    def test_valid_handle(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """A known bare model handle should be valid."""
-        result = _run_check(mocker, capsys, "claude-4.5-sonnet")
-        assert result["valid"] is True
-        assert result["kind"] == "handle"
-
-    def test_valid_waterfall(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """A known waterfall name with ~ sigil should be valid."""
-        result = _run_check(mocker, capsys, "~robust-llm")
-        assert result["valid"] is True
-        assert result["kind"] == "waterfall"
-
-    def test_bare_alias_name_is_a_valid_handle(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """A bare name the type's aliases hold is a handle a pipe resolves, so it is valid, as a validation accepts it."""
-        result = _run_check(mocker, capsys, "best-claude")
-        assert result["valid"] is True
-        assert result["kind"] == "handle"
+        assert result["kind"] == expected_kind
 
     @pytest.mark.parametrize(
         ("is_model_fallback_enabled", "expected_valid"),

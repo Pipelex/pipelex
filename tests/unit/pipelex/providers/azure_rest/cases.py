@@ -59,21 +59,3 @@ class AzureErrorHandlingCases:
             UserActionKind.WAIT_AND_RETRY,
         ),
     ]
-
-    CONNECT_ERROR_CASES: ClassVar[list[tuple[str, InferenceErrorCategory, UserActionKind]]] = [
-        (
-            "connection_refused",
-            InferenceErrorCategory.TRANSIENT,
-            UserActionKind.WAIT_AND_RETRY,
-        ),
-    ]
-
-    TIMEOUT_ERROR_CASES: ClassVar[list[tuple[str, InferenceErrorCategory, UserActionKind]]] = [
-        (
-            # A ReadTimeout fires after the request reached Azure — the outcome is ambiguous on a
-            # non-idempotent image submit, so it is categorized AMBIGUOUS (non-retryable).
-            "read_timeout",
-            InferenceErrorCategory.AMBIGUOUS,
-            UserActionKind.WAIT_AND_RETRY,
-        ),
-    ]

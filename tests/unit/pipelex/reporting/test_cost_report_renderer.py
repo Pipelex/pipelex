@@ -5,6 +5,7 @@ usage assembled onto ``pipe_output.tokens_usages`` and renders it through the tw
 (console + CSV), each gated by the reporting config and the resolved ``--costs`` switch.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.cogt.usage.token_category import TokenCategory
 from pipelex.config import get_config
 from pipelex.reporting.cost_report_renderer import render_run_cost_report
+from pipelex.reporting.reporting_types import AnyTokensUsage
 from pipelex.system.job_metadata import JobMetadata
 
 _RUN_ID = "test-run"
@@ -61,36 +63,30 @@ class TestRenderRunCostReport:
         if csv_dir is not None:
             mocker.patch.object(reporting_config, "cost_report_dir_path", str(csv_dir))
 
-    def test_no_op_when_costs_off(self, mocker: MockerFixture, job_metadata: JobMetadata) -> None:
+    @pytest.mark.parametrize(
+        ("usage_makers", "is_generate_costs", "is_channel_on"),
+        [
+            pytest.param([_usage], False, True, id="costs off"),
+            pytest.param(None, True, True, id="tokens None"),
+            pytest.param([], True, True, id="tokens empty"),
+            # A dry-run-shaped usage (zero tokens, zero cost) does no reportable work: no report, channels on.
+            pytest.param([_zero_cost_usage], True, True, id="no reportable usage"),
+            pytest.param([_usage], True, False, id="both channels off"),
+        ],
+    )
+    def test_no_op(
+        self,
+        mocker: MockerFixture,
+        job_metadata: JobMetadata,
+        usage_makers: list[Callable[[JobMetadata], AnyTokensUsage]] | None,
+        is_generate_costs: bool,
+        is_channel_on: bool,
+    ) -> None:
         spy = mocker.patch("pipelex.reporting.cost_report_renderer.CostRegistry.render_report")
-        self._set_channels(mocker, console=True, csv=True)
+        self._set_channels(mocker, console=is_channel_on, csv=is_channel_on)
+        tokens_usages = None if usage_makers is None else [make_usage(job_metadata) for make_usage in usage_makers]
 
-        render_run_cost_report(pipeline_run_id=_RUN_ID, tokens_usages=[_usage(job_metadata)], is_generate_costs=False)
-
-        spy.assert_not_called()
-
-    def test_no_op_when_tokens_none(self, mocker: MockerFixture) -> None:
-        spy = mocker.patch("pipelex.reporting.cost_report_renderer.CostRegistry.render_report")
-        self._set_channels(mocker, console=True, csv=True)
-
-        render_run_cost_report(pipeline_run_id=_RUN_ID, tokens_usages=None, is_generate_costs=True)
-
-        spy.assert_not_called()
-
-    def test_no_op_when_tokens_empty(self, mocker: MockerFixture) -> None:
-        spy = mocker.patch("pipelex.reporting.cost_report_renderer.CostRegistry.render_report")
-        self._set_channels(mocker, console=True, csv=True)
-
-        render_run_cost_report(pipeline_run_id=_RUN_ID, tokens_usages=[], is_generate_costs=True)
-
-        spy.assert_not_called()
-
-    def test_no_op_when_no_reportable_usage(self, mocker: MockerFixture, job_metadata: JobMetadata) -> None:
-        """A dry-run-shaped usage (zero tokens, zero cost) does no reportable work -> no report, channels on."""
-        spy = mocker.patch("pipelex.reporting.cost_report_renderer.CostRegistry.render_report")
-        self._set_channels(mocker, console=True, csv=True)
-
-        render_run_cost_report(pipeline_run_id=_RUN_ID, tokens_usages=[_zero_cost_usage(job_metadata)], is_generate_costs=True)
+        render_run_cost_report(pipeline_run_id=_RUN_ID, tokens_usages=tokens_usages, is_generate_costs=is_generate_costs)
 
         spy.assert_not_called()
 
@@ -105,14 +101,6 @@ class TestRenderRunCostReport:
         aggregated = spy.call_args.args[0]
         assert aggregated.total_cost == 0.0
         assert aggregated.total_nb_tokens == 150
-
-    def test_no_op_when_both_channels_off(self, mocker: MockerFixture, job_metadata: JobMetadata) -> None:
-        spy = mocker.patch("pipelex.reporting.cost_report_renderer.CostRegistry.render_report")
-        self._set_channels(mocker, console=False, csv=False)
-
-        render_run_cost_report(pipeline_run_id=_RUN_ID, tokens_usages=[_usage(job_metadata)], is_generate_costs=True)
-
-        spy.assert_not_called()
 
     def test_console_channel_only(self, mocker: MockerFixture, job_metadata: JobMetadata) -> None:
         spy = mocker.patch("pipelex.reporting.cost_report_renderer.CostRegistry.render_report")

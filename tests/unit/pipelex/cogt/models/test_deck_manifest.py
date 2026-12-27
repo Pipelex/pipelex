@@ -94,33 +94,20 @@ class TestDeckManifest:
         kit_files = list_managed_kit_files(area=KitManagedArea.DECK)
         assert set(kit_files.keys()) == {"1_llm_deck.toml", "2_img_gen_deck.toml"}
 
-    def test_list_managed_installed_files_filters_same_way(self, tmp_path: Path) -> None:
-        deck_dir = tmp_path / "deck"
-        self._seed_installed(
-            deck_dir,
-            {
-                "1_llm_deck.toml": "a",
-                "x_custom_llm_deck.toml": "b",
-                "cookbook.toml": "c",
-            },
-        )
-        installed = list_managed_installed_files(deck_dir, area=KitManagedArea.DECK)
-        assert set(installed.keys()) == {"1_llm_deck.toml"}
-
-    def test_list_managed_installed_files_ignores_non_numbered_user_tomls(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        "user_filenames",
+        [
+            pytest.param(["x_custom_llm_deck.toml", "cookbook.toml"], id="override-and-cookbook"),
+            pytest.param(["my_overrides.toml", "notes.toml"], id="non-numbered-user-tomls"),
+        ],
+    )
+    def test_list_managed_installed_files_ignores_user_tomls(self, tmp_path: Path, user_filenames: list[str]) -> None:
         """Only numbered ``<digits>_*.toml`` files are kit-managed. A user TOML without the
-        numbered prefix and without the ``x_custom_`` prefix must be left alone so it isn't
+        numbered prefix, with or without the ``x_custom_`` prefix, must be left alone so it isn't
         reported / overwritten as if it were a kit file.
         """
         deck_dir = tmp_path / "deck"
-        self._seed_installed(
-            deck_dir,
-            {
-                "1_llm_deck.toml": "managed",
-                "my_overrides.toml": "user-authored",
-                "notes.toml": "user-authored",
-            },
-        )
+        self._seed_installed(deck_dir, {"1_llm_deck.toml": "managed", **dict.fromkeys(user_filenames, "user-authored")})
         installed = list_managed_installed_files(deck_dir, area=KitManagedArea.DECK)
         assert set(installed.keys()) == {"1_llm_deck.toml"}
 

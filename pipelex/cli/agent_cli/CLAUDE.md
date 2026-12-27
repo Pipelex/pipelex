@@ -41,6 +41,7 @@ _agent_cli.py                  # Typer app setup, version callback, PipelexAgent
 commands/
   agent_output.py              # agent_success(), agent_error() and the refusals, agent_error_problem() for a problem built elsewhere, the problem's Markdown
   agent_cli_factory.py         # make_pipelex_for_agent_cli() — init, a failure reported as its problem
+  bundle_path_resolver.py      # Resolves the path given to `validate bundle` and `fix bundle` into what they judge
   run/                         # run — execute pipeline (pipe|bundle|method subcommands)
     app.py                     # run_app Typer, subcommand registration
     pipe_cmd.py                # run pipe — execute by pipe code
@@ -76,6 +77,7 @@ commands/
   models_cmd.py                # models — list presets, aliases, waterfalls
   check_model_cmd.py           # check-model — validate model reference with fuzzy suggestions
   init_cmd.py                  # init — non-interactive config setup (--global/-g, --config/-c)
+  migrate_cmd.py               # migrate — bring this machine's configuration files to the current schema (--dry-run, --yes)
   doctor_cmd.py                # doctor — config health check (--global/-g)
 ```
 

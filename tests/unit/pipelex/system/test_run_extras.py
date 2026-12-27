@@ -16,9 +16,7 @@ from pydantic import ValidationError
 
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.run_extras import (
-    RUN_EXTRAS_KEY_PATTERN,
     RUN_EXTRAS_MAX_ENTRIES,
-    RUN_EXTRAS_VALUE_PATTERN,
     validate_run_extras,
 )
 
@@ -139,18 +137,7 @@ class TestRunExtras:
         child.run_metadata.extras["organization"] = "org_other"
         assert parent.run_metadata.extras == {"organization": "org_acme"}
 
-    def test_the_helper_returns_the_mapping_it_was_given(self) -> None:
-        extras = {"organization": "org_acme"}
-        assert validate_run_extras(value=extras) == extras
-
     def test_the_helper_raises_value_error_rather_than_a_pydantic_error(self) -> None:
         """It is shared by the field validator and the wire payload, so it speaks stdlib."""
         with pytest.raises(ValueError, match="extras"):
             validate_run_extras(value={"Organization": "org_acme"})
-
-    def test_the_patterns_are_anchored_by_fullmatch_not_by_the_dollar_sign(self) -> None:
-        """`re.match` with a trailing `$` accepts one final newline; `fullmatch` does not."""
-        assert RUN_EXTRAS_KEY_PATTERN.match("organization\n") is not None
-        assert RUN_EXTRAS_KEY_PATTERN.fullmatch("organization\n") is None
-        assert RUN_EXTRAS_VALUE_PATTERN.match("org_acme\n") is not None
-        assert RUN_EXTRAS_VALUE_PATTERN.fullmatch("org_acme\n") is None

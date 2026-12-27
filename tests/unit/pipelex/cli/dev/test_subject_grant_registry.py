@@ -72,46 +72,24 @@ class TestSubjectGrantRegistry:
         with pytest.raises(SubjectGrantRegistryError, match="not found"):
             load_subject_grants(root=tmp_path)
 
-    def test_invalid_toml_raises(self, tmp_path: Path) -> None:
-        _write_registry(tmp_path, content="version = [broken\n")
-        with pytest.raises(SubjectGrantRegistryError, match="not valid TOML"):
-            load_subject_grants(root=tmp_path)
-
-    def test_missing_version_raises(self, tmp_path: Path) -> None:
-        _write_registry(tmp_path, content='["pipelex/a.py::f"]\nparam = "x"\nrationale = "y"\n')
-        with pytest.raises(SubjectGrantRegistryError, match="version = 1"):
-            load_subject_grants(root=tmp_path)
-
-    def test_wrong_version_raises(self, tmp_path: Path) -> None:
-        _write_registry(tmp_path, content="version = 2\n")
-        with pytest.raises(SubjectGrantRegistryError, match="version = 1"):
-            load_subject_grants(root=tmp_path)
-
-    def test_malformed_key_raises(self, tmp_path: Path) -> None:
-        """An entry key must be '<relative_path>::<qualified_name>' — typos fail the check, they don't rot."""
-        _write_registry(tmp_path, content='version = 1\n["pipelex/a.py"]\nparam = "x"\nrationale = "y"\n')
-        with pytest.raises(SubjectGrantRegistryError, match="not of the form"):
-            load_subject_grants(root=tmp_path)
-
-    def test_unknown_entry_key_raises(self, tmp_path: Path) -> None:
-        _write_registry(tmp_path, content='version = 1\n["pipelex/a.py::f"]\nparam = "x"\nrationale = "y"\nreviewer = "me"\n')
-        with pytest.raises(SubjectGrantRegistryError, match="unknown key"):
-            load_subject_grants(root=tmp_path)
-
-    def test_empty_param_raises(self, tmp_path: Path) -> None:
-        _write_registry(tmp_path, content='version = 1\n["pipelex/a.py::f"]\nparam = ""\nrationale = "y"\n')
-        with pytest.raises(SubjectGrantRegistryError, match="non-empty string `param`"):
-            load_subject_grants(root=tmp_path)
-
-    def test_blank_rationale_raises(self, tmp_path: Path) -> None:
-        _write_registry(tmp_path, content='version = 1\n["pipelex/a.py::f"]\nparam = "x"\nrationale = "   "\n')
-        with pytest.raises(SubjectGrantRegistryError, match="non-empty `rationale`"):
-            load_subject_grants(root=tmp_path)
-
-    def test_transitional_seeded_key_rejected(self, tmp_path: Path) -> None:
-        """The transitional `seeded` field is gone from the schema — any surviving entry fails the load."""
-        _write_registry(tmp_path, content='version = 1\n["pipelex/a.py::f"]\nparam = "x"\nrationale = "y"\nseeded = true\n')
-        with pytest.raises(SubjectGrantRegistryError, match="unknown key"):
+    @pytest.mark.parametrize(
+        ("content", "match"),
+        [
+            pytest.param("version = [broken\n", "not valid TOML", id="invalid-toml"),
+            pytest.param('["pipelex/a.py::f"]\nparam = "x"\nrationale = "y"\n', "version = 1", id="missing-version"),
+            pytest.param("version = 2\n", "version = 1", id="wrong-version"),
+            # An entry key must be '<relative_path>::<qualified_name>': a typo fails the check, it doesn't rot.
+            pytest.param('version = 1\n["pipelex/a.py"]\nparam = "x"\nrationale = "y"\n', "not of the form", id="malformed-key"),
+            pytest.param('version = 1\n["pipelex/a.py::f"]\nparam = "x"\nrationale = "y"\nreviewer = "me"\n', "unknown key", id="unknown-entry-key"),
+            pytest.param('version = 1\n["pipelex/a.py::f"]\nparam = ""\nrationale = "y"\n', "non-empty string `param`", id="empty-param"),
+            pytest.param('version = 1\n["pipelex/a.py::f"]\nparam = "x"\nrationale = "   "\n', "non-empty `rationale`", id="blank-rationale"),
+            # The transitional `seeded` field is gone from the schema: any surviving entry fails the load.
+            pytest.param('version = 1\n["pipelex/a.py::f"]\nparam = "x"\nrationale = "y"\nseeded = true\n', "unknown key", id="retired-seeded-key"),
+        ],
+    )
+    def test_malformed_registry_raises(self, tmp_path: Path, content: str, match: str) -> None:
+        _write_registry(tmp_path, content=content)
+        with pytest.raises(SubjectGrantRegistryError, match=match):
             load_subject_grants(root=tmp_path)
 
     def test_dead_grant_for_deleted_def_flagged(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
