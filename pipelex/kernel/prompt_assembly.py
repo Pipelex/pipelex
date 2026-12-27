@@ -22,8 +22,10 @@ the caller lists them, and the templates render in that same order, so the neste
 names a list of them (`album`, whose token is every item's token joined), and a dotted reference
 reaches a file through a structure (`page.page_view`). A direct or list image is substituted as a
 template parameter; a dotted image cannot be, since it lives inside an immutable artefact, so the
-registry's `finalize` hook turns it into its token as Jinja2 prints it. A document is always
-substituted as a parameter, a dotted path included.
+registry's `finalize` hook turns it into its token as Jinja2 prints it. A document reached by a dotted
+path (`claim.form`, or the list `claim.annexes`) is printed as its token the same way, through the
+render's `DocumentTokens`. A field that holds no document, being optional in its structure, is no file:
+it takes no number, and the template prints it as it prints any field holding nothing.
 
 **An LLM prompt registers in its operator and renders in its leaf.** Registering reads only URLs out of
 working memory, while rendering reads the texts, which may live in storage; on a host runtime the
@@ -48,8 +50,10 @@ from pipelex.cogt.templating.template_blueprint import TemplateBlueprint
 from pipelex.cogt.templating.template_rendering import render_template
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
+from pipelex.core.stuffs.list_content import ListContent
 from pipelex.kernel.exceptions import PromptContentError
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
+from pipelex.tools.jinja2.document_tokens import DocumentTokens
 from pipelex.tools.jinja2.image_registry import ImageRegistry
 from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
 from pipelex.tools.jinja2.template_owner import TemplateOwner
@@ -202,10 +206,10 @@ class PromptFiles:
         )
 
     def template_params(self, *, extra_params: dict[str, Any] | None) -> dict[str, Any]:
-        """The caller's parameters, plus the token each direct, list and dotted-document reference renders as.
+        """The caller's parameters, plus the token each direct and list reference to an input renders as.
 
-        The caller's dict is copied, never written to. A dotted image path gets no parameter: its
-        token comes from the registry's `finalize` hook as the template prints it.
+        The caller's dict is copied, never written to. A dotted path gets no parameter: its token is
+        printed where the template prints the value, by the image registry or the render's document tokens.
         """
         params = dict(extra_params) if extra_params else {}
         for image_path, registry_index in self._image_registry_indices.items():
@@ -222,14 +226,35 @@ class PromptFiles:
             if list_tokens:
                 params[list_path] = ", ".join(list_tokens)
 
-        document_paths = list(self._documents)
-        for document_index, document_path in enumerate(document_paths, start=1):
-            params[document_path] = f"[Document {document_index}]"
-        for list_path in self._list_document_paths:
-            list_tokens = [params[document_path] for document_path in document_paths if document_path.startswith(f"{list_path}[")]
-            if list_tokens:
-                params[list_path] = "\n".join(list_tokens)
+        for document_path, document_token in self._document_tokens_by_path().items():
+            if "." not in document_path:
+                params[document_path] = document_token
         return params
+
+    def _document_tokens_by_path(self) -> dict[str, str]:
+        """The token of each referenced document, and of each referenced list of them, its items' tokens joined."""
+        tokens_by_path = {document_path: f"[Document {document_index}]" for document_index, document_path in enumerate(self._documents, start=1)}
+        for list_path in self._list_document_paths:
+            list_tokens = [document_token for document_path, document_token in tokens_by_path.items() if document_path.startswith(f"{list_path}[")]
+            if list_tokens:
+                tokens_by_path[list_path] = "\n".join(list_tokens)
+        return tokens_by_path
+
+    def _document_field_tokens(self, *, context_provider: ContextProviderAbstract) -> DocumentTokens:
+        """The tokens of the documents read through a dotted path, each found by the value the context holds there."""
+        document_tokens = DocumentTokens()
+        tokens_by_path = self._document_tokens_by_path()
+        for list_path in self._list_document_paths:
+            if "." not in list_path or list_path not in tokens_by_path:
+                continue
+            list_value = context_provider.get_typed_object_or_attribute(name=list_path, accept_list=True)
+            document_tokens.add(value=list_value, token=tokens_by_path[list_path])
+            for list_position, document_item in enumerate(_items_of_list(list_value=list_value), start=1):
+                document_tokens.add(value=document_item, token=tokens_by_path[f"{list_path}[{list_position}]"])
+        for document_path in self._documents:
+            if "." in document_path and "[" not in document_path:
+                document_tokens.add(value=context_provider.get_typed_object_or_attribute(name=document_path), token=tokens_by_path[document_path])
+        return document_tokens
 
     async def render(
         self,
@@ -255,10 +280,14 @@ class PromptFiles:
             context = substitute_nested_in_context(context=context, extra_params=extra_params)
         if template_blueprint.extra_context:
             context.update(**template_blueprint.extra_context)
-        # The registry rides in the context for the `with_images` and `format` filters.
+        # The registry rides in the context for the `with_images`, `format` and `tag` filters.
         context[Jinja2ContextKey.IMAGE_REGISTRY] = self._image_registry
 
         finalize = self._image_registry.make_finalize() if self._image_registry.images else None
+        document_tokens = self._document_field_tokens(context_provider=context_provider)
+        if document_tokens:
+            context[Jinja2ContextKey.DOCUMENT_TOKENS] = document_tokens
+            finalize = document_tokens.make_finalize(next_finalize=finalize)
 
         return await render_template(
             template=template_blueprint.template,
@@ -333,6 +362,8 @@ class PromptFiles:
 
     def _register_direct_document(self, *, document_reference: DocumentReference, context_provider: ContextProviderAbstract) -> None:
         try:
+            if _is_field_holding_nothing(variable_path=document_reference.variable_path, context_provider=context_provider):
+                return
             document_content = context_provider.get_typed_object_or_attribute(
                 name=document_reference.variable_path,
                 wanted_type=DocumentContent,
@@ -351,12 +382,18 @@ class PromptFiles:
         )
 
     def _register_direct_list_documents(self, *, document_reference: DocumentReference, context_provider: ContextProviderAbstract) -> None:
+        is_field = "." in document_reference.variable_path
         try:
+            if _is_field_holding_nothing(variable_path=document_reference.variable_path, context_provider=context_provider):
+                return
             document_items = context_provider.get_typed_object_or_attribute(
                 name=document_reference.variable_path,
-                wanted_type=DocumentContent,
+                # A field is checked against the type given as a whole, so a list held in one is asked for untyped: its items are checked below.
+                wanted_type=None if is_field else DocumentContent,
                 accept_list=True,
             )
+            if is_field:
+                document_items = _items_of_list(list_value=document_items)
         except ContextProviderError as exc:
             msg = f"Could not find document list '{document_reference.variable_path}' in context: {exc}"
             raise PromptContentError(msg).with_error_code(CoreCode.RUNTIME_UNEXPECTED) from exc
@@ -380,6 +417,20 @@ class PromptFiles:
 
 def _image_token(*, registry_index: int) -> str:
     return f"[Image {registry_index + 1}]"
+
+
+def _items_of_list(*, list_value: Any) -> Any:
+    """The items of a list held in a field, as a plain list whether the field holds one or a `ListContent`."""
+    return cast("ListContent[Any]", list_value).items if isinstance(list_value, ListContent) else list_value
+
+
+def _is_field_holding_nothing(*, variable_path: str, context_provider: ContextProviderAbstract) -> bool:
+    """Whether a dotted path reads a field that holds no value, or crosses one on its way: a structure's fields may be optional."""
+    segments = variable_path.split(".")
+    return any(
+        context_provider.get_typed_object_or_attribute(name=".".join(segments[:depth]), accept_list=True) is None
+        for depth in range(2, len(segments) + 1)
+    )
 
 
 def _is_absent_optional(*, variable_path: str, is_optional: bool, context_provider: ContextProviderAbstract) -> bool:

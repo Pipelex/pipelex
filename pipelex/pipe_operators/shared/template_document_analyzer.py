@@ -3,15 +3,26 @@
 This module provides the TemplateDocumentAnalyzer class which examines Jinja2 templates
 to determine which variables reference documents (directly or as lists) and how they
 should be extracted at runtime.
+
+A dotted reference (`$claim.form`) is followed through the concept's structure to the field it names, as the
+image analyzer follows one. It references a document only where the template prints the field: asking whether
+the field is there, counting it or looping over it prints no document, and the loop's body reads each item as
+text, so a prompt listing the titles of a search's sources does not send the sources.
 """
+
+from typing import Any, cast, get_args, get_origin
 
 from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
+from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.core.stuffs.image_field_search import list_content_item_types, types_reached
+from pipelex.core.stuffs.list_content import ListContent
 from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_required_concept
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind
+from pipelex.pipe_operators.shared.template_audio_analyzer import find_file_variable_paths
 from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_variable_references
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
@@ -57,6 +68,8 @@ class TemplateDocumentAnalyzer:
         )
 
         document_references: list[DocumentReference] = []
+        # The paths the template prints a document through, found once a dotted reference needs them.
+        printed_document_paths: list[str] | None = None
 
         for var_ref in variable_refs:
             # Get the root variable name (for dotted paths like "submission.pdf")
@@ -70,6 +83,22 @@ class TemplateDocumentAnalyzer:
             input_spec = input_specs[root_var]
             parsed_input = parse_concept_with_multiplicity(input_spec)
             has_multiplicity = parsed_input.multiplicity is not None and parsed_input.multiplicity is not False
+
+            if var_ref.path != root_var:
+                if has_multiplicity:
+                    # A template reads no field of a list, only of its items
+                    continue
+                if printed_document_paths is None:
+                    printed_document_paths = find_file_variable_paths(
+                        template_source=template_source,
+                        input_specs=input_specs,
+                        domain_code=domain_code,
+                        template_category=template_category,
+                        native_concept_code=NativeConceptCode.DOCUMENT,
+                        content_class=DocumentContent,
+                    )
+                if var_ref.path not in printed_document_paths:
+                    continue
 
             # Resolve the concept for this variable
             concept = cls._resolve_concept(input_spec, domain_code=domain_code)
@@ -167,5 +196,28 @@ class TemplateDocumentAnalyzer:
             # Document doesn't have nested documents concept, so no nested checking needed
             return None
 
-        # For dotted paths, documents are terminal so we don't support nested paths
+        # For dotted paths (e.g., "claim.form"), follow the path through the structure to the types its field may hold.
+        reached_types = types_reached(
+            content_class=get_concept_library().get_structure_class(concept=root_concept),
+            field_names=var_path[len(root_var) + 1 :].split("."),
+        )
+        if any(_is_document_type(field_type=reached_type) for reached_type in reached_types):
+            return (True, False)
+        if any(_is_document_list_type(field_type=reached_type) for reached_type in reached_types):
+            return (False, True)
         return None
+
+
+def _is_document_type(*, field_type: Any) -> bool:
+    return isinstance(field_type, type) and issubclass(field_type, DocumentContent)
+
+
+def _is_document_list_type(*, field_type: Any) -> bool:
+    """Whether a field holding `field_type` holds a list of documents: `list[DocumentContent]` or a `ListContent` of them."""
+    if get_origin(field_type) in {list, tuple}:
+        item_types = get_args(field_type)
+    elif isinstance(field_type, type) and issubclass(field_type, ListContent):
+        item_types = list_content_item_types(list_content_type=cast("type[Any]", field_type))
+    else:
+        return False
+    return any(_is_document_type(field_type=item_type) for item_type in item_types)

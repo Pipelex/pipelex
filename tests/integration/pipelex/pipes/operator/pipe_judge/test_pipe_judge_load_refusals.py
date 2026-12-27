@@ -120,11 +120,12 @@ class TestPipeJudgeLoadRefusals:
         assert "'input_stuff_spec_mismatch'" in report
 
     @pytest.mark.usefixtures("judgment_model_reading_files")
-    async def test_a_question_reading_a_file_field_names_the_input_and_its_concept(self) -> None:
+    @pytest.mark.parametrize("question", ["Is $claim.photo damaged?", "Is $claim.form signed?"])
+    async def test_a_question_reading_a_file_field_names_the_input_and_its_concept(self, question: str) -> None:
         """The code's `input` is the step's input, the root of the path the question reads, with the concept it declares."""
         bundle = PipeJudgeLoadCases.bundle(
             inputs='{ message = "Text", claim = "Claim" }',
-            question="Is $claim.photo damaged?",
+            question=question,
             step_fields=_MODEL,
             concept_tables=PipeJudgeLoadCases.CLAIM_CONCEPT_TABLES,
         )

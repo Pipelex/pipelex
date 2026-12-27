@@ -1,0 +1,138 @@
+"""The document analyzer follows a dotted reference through the structure of the input it starts from."""
+
+from collections.abc import Callable
+
+import pytest
+
+from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.structured_content import StructuredContent
+from pipelex.interpreter_hub import get_library_manager
+from pipelex.kernel.prompt_references import DocumentReferenceKind
+from pipelex.mthds_parsing.parser import MthdsParser
+from pipelex.pipe_operators.shared.template_document_analyzer import TemplateDocumentAnalyzer
+from pipelex.runtime_hub import get_class_registry
+from pipelex.tools.jinja2.template_category import TemplateCategory
+
+_DOMAIN = "claim_fields"
+
+_BUNDLE = """
+domain = "claim_fields"
+description = "Claims whose files are fields of a structure"
+
+[concept.SignedForm]
+description = "A form somebody signed"
+refines = "native.Document"
+
+[concept.Visit]
+description = "An inspector's visit"
+[concept.Visit.structure]
+report = { type = "concept", concept_ref = "native.Document", description = "The inspector's report" }
+
+[concept.Inspection]
+description = "An inspection"
+[concept.Inspection.structure]
+visit = { type = "concept", concept_ref = "claim_fields.Visit", description = "The visit" }
+
+[concept.Claim]
+description = "A parcel claim"
+[concept.Claim.structure]
+title = { type = "text", description = "The claim's title", required = true }
+form = { type = "concept", concept_ref = "native.Document", description = "The claim form", required = true }
+signed_form = { type = "concept", concept_ref = "claim_fields.SignedForm", description = "The signed form" }
+photo = { type = "concept", concept_ref = "native.Image", description = "The damage" }
+annexes = { type = "list", item_type = "concept", item_concept_ref = "native.Document", description = "The annexes" }
+visits = { type = "list", item_type = "concept", item_concept_ref = "claim_fields.Visit", description = "Every visit" }
+inspection = { type = "concept", concept_ref = "claim_fields.Inspection", description = "The inspection" }
+"""
+
+
+class DocumentAnalyzerBinder(StructuredContent):
+    sheets: ListContent[DocumentContent]
+
+
+_CLASS_BACKED_CONCEPT = """
+[concept.Binder]
+description = "A binder of sheets"
+structure = "DocumentAnalyzerBinder"
+"""
+
+
+class TestTemplateDocumentAnalyzerFields:
+    def _references(
+        self,
+        load_empty_library: Callable[[], str],
+        *,
+        template_source: str,
+        input_specs: dict[str, str],
+        bundle: str = _BUNDLE,
+        template_category: TemplateCategory = TemplateCategory.LLM_PROMPT,
+    ) -> list[tuple[str, DocumentReferenceKind]]:
+        blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=bundle, mthds_source="claims.mthds")
+        get_library_manager().load_from_blueprints(library_id=load_empty_library(), blueprints=[blueprint])
+        references = TemplateDocumentAnalyzer.analyze_template_for_documents(
+            template_source=template_source, input_specs=input_specs, domain_code=_DOMAIN, template_category=template_category
+        )
+        return [(reference.variable_path, reference.kind) for reference in references]
+
+    @pytest.mark.parametrize(
+        ("template_source", "expected_path", "expected_kind"),
+        [
+            pytest.param("Form: $claim.form", "claim.form", DocumentReferenceKind.DIRECT, id="inline"),
+            pytest.param("@claim.form", "claim.form", DocumentReferenceKind.DIRECT, id="block"),
+            pytest.param("{{ claim.form }}", "claim.form", DocumentReferenceKind.DIRECT, id="jinja2"),
+            pytest.param("$claim.signed_form", "claim.signed_form", DocumentReferenceKind.DIRECT, id="refined_document_that_is_optional"),
+            pytest.param("$claim.annexes", "claim.annexes", DocumentReferenceKind.DIRECT_LIST, id="list"),
+            pytest.param("$claim.inspection.visit.report", "claim.inspection.visit.report", DocumentReferenceKind.DIRECT, id="three_levels_down"),
+            pytest.param(
+                "{% if claim.annexes %}$claim.annexes{% endif %}", "claim.annexes", DocumentReferenceKind.DIRECT_LIST, id="printed_under_its_guard"
+            ),
+        ],
+    )
+    def test_a_printed_document_field_is_a_reference(
+        self, load_empty_library: Callable[[], str], template_source: str, expected_path: str, expected_kind: DocumentReferenceKind
+    ) -> None:
+        assert self._references(load_empty_library, template_source=template_source, input_specs={"claim": "Claim"}) == [
+            (expected_path, expected_kind)
+        ]
+
+    @pytest.mark.parametrize(
+        ("template_source", "input_spec"),
+        [
+            pytest.param("$claim.title", "Claim", id="text_field"),
+            pytest.param("$claim.photo", "Claim", id="image_field"),
+            pytest.param("$claim.inspection", "Claim", id="structure_holding_a_document"),
+            pytest.param("$claim.missing.form", "Claim", id="unknown_field"),
+            pytest.param("$claim.form.title", "Claim", id="field_of_the_document"),
+            pytest.param("$claim.visits.report", "Claim", id="field_of_a_list"),
+            pytest.param("$claim.form", "Claim[]", id="field_of_a_list_input"),
+            pytest.param("$claim.form", "Dynamic", id="dynamic"),
+            pytest.param("$claim.form", "Anything", id="anything"),
+            pytest.param("$claim.url", "Document", id="field_of_a_document_input"),
+            pytest.param("{% if claim.form %}yes{% endif %}", "Claim", id="presence_check"),
+            pytest.param("{{ claim.annexes|length }}", "Claim", id="count"),
+            pytest.param("{% for annex in claim.annexes %}{{ annex }}{% endfor %}", "Claim", id="loop"),
+        ],
+    )
+    def test_any_other_read_is_no_reference(self, load_empty_library: Callable[[], str], template_source: str, input_spec: str) -> None:
+        assert self._references(load_empty_library, template_source=template_source, input_specs={"claim": input_spec}) == []
+
+    def test_the_sources_of_a_search_are_a_list_of_documents(self, load_empty_library: Callable[[], str]) -> None:
+        """A native structure's fields are followed as a method's own are: printed they are sent, looped over they are read as text."""
+        input_specs = {"search": "SearchResult"}
+        assert self._references(load_empty_library, template_source="$search.sources", input_specs=input_specs) == [
+            ("search.sources", DocumentReferenceKind.DIRECT_LIST)
+        ]
+        looped = "{% for source in search.sources %}{{ source.title }}: {{ source.url }}{% endfor %}"
+        assert self._references(load_empty_library, template_source=looped, input_specs=input_specs) == []
+
+    def test_a_list_content_field_is_a_list(self, load_empty_library: Callable[[], str]) -> None:
+        """A structure class written in Python may hold its documents in a `ListContent`."""
+        library_id = load_empty_library()
+        get_class_registry().register_class(DocumentAnalyzerBinder)
+
+        references = self._references(
+            lambda: library_id, template_source="$binder.sheets", input_specs={"binder": "Binder"}, bundle=_BUNDLE + _CLASS_BACKED_CONCEPT
+        )
+
+        assert references == [("binder.sheets", DocumentReferenceKind.DIRECT_LIST)]

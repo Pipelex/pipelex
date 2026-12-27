@@ -21,6 +21,7 @@ from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.page_content import PageContent
+from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_and_images_content import TextAndImagesContent
@@ -42,6 +43,19 @@ _PAGE_VIEW = "pipelex-storage://org/page-view.png"
 _CLAIM = "pipelex-storage://org/claim.pdf"
 _ANNEX_FIRST = "pipelex-storage://org/annex-1.pdf"
 _ANNEX_SECOND = "pipelex-storage://org/annex-2.pdf"
+
+
+class _Inspection(StructuredContent):
+    report: DocumentContent | None = None
+
+
+class _Case(StructuredContent):
+    """A structure holding documents in its fields, as a method's concept does, each of them optional."""
+
+    form: DocumentContent | None = None
+    annexes: list[DocumentContent] | None = None
+    exhibits: ListContent[DocumentContent] | None = None
+    inspection: _Inspection | None = None
 
 
 def _memory(contents: dict[str, StuffContent]) -> WorkingMemory:
@@ -95,6 +109,78 @@ class TestPromptAssembly:
             _ANNEX_FIRST,
             _ANNEX_SECOND,
         ]
+
+    async def test_documents_held_in_fields_are_attached_under_their_own_numbers(self) -> None:
+        """A field, a list field of either kind and a field two levels down each print the token of the document handed over."""
+        case = _Case(
+            form=DocumentContent(url=_CLAIM, mime_type="application/pdf"),
+            annexes=[DocumentContent(url=_ANNEX_FIRST), DocumentContent(url=_ANNEX_SECOND)],
+            exhibits=ListContent[DocumentContent](items=[DocumentContent(url=_ANNEX_SECOND)]),
+            inspection=_Inspection(report=DocumentContent(url=_ANNEX_FIRST)),
+        )
+        content = UserPromptContent(
+            template=_template(
+                "Form: $case.form or {{ case.form }} at {{ case.form.url }} Annexes: $case.annexes Exhibits: {{ case.exhibits }} "
+                "Report: $case.inspection.report Each: {% for annex in case.annexes %}{{ annex }}{% endfor %}"
+            ),
+            document_references=[
+                DocumentReference(variable_path="case.form", kind=DocumentReferenceKind.DIRECT),
+                DocumentReference(variable_path="case.annexes", kind=DocumentReferenceKind.DIRECT_LIST),
+                DocumentReference(variable_path="case.exhibits", kind=DocumentReferenceKind.DIRECT_LIST),
+                DocumentReference(variable_path="case.inspection.report", kind=DocumentReferenceKind.DIRECT),
+            ],
+        )
+
+        assembled = await assemble_user_prompt(prompt_content=content, context_provider=_memory({"case": case}), templating_style=_STYLE)
+
+        assert assembled.text == (
+            f"Form: [Document 1] or [Document 1] at {_CLAIM} Annexes: [Document 2]\n[Document 3] Exhibits: [Document 4] "
+            "Report: [Document 5] Each: [Document 2][Document 3]"
+        )
+        documents = [document for document in assembled.documents if isinstance(document, PromptDocumentUri)]
+        # Each document takes its own number, a file two fields hold included, as when two inputs hold one file.
+        assert [(document.uri, document.input_name) for document in documents] == [
+            (_CLAIM, "case.form"),
+            (_ANNEX_FIRST, "case.annexes[1]"),
+            (_ANNEX_SECOND, "case.annexes[2]"),
+            (_ANNEX_SECOND, "case.exhibits[1]"),
+            (_ANNEX_FIRST, "case.inspection.report"),
+        ]
+
+    async def test_a_field_holding_no_document_takes_no_number(self) -> None:
+        """A present structure's optional field may be empty, or lie under one that is: only the documents that are there are numbered."""
+        content = UserPromptContent(
+            template=_template("{% if case.form %}$case.form{% endif %}{% if case.annexes %}$case.annexes{% endif %}Claim: $claim"),
+            document_references=[
+                DocumentReference(variable_path="case.form", kind=DocumentReferenceKind.DIRECT),
+                DocumentReference(variable_path="case.annexes", kind=DocumentReferenceKind.DIRECT_LIST),
+                DocumentReference(variable_path="case.inspection.report", kind=DocumentReferenceKind.DIRECT),
+                DocumentReference(variable_path="claim", kind=DocumentReferenceKind.DIRECT),
+            ],
+        )
+
+        assembled = await assemble_user_prompt(
+            prompt_content=content,
+            context_provider=_memory({"case": _Case(), "claim": DocumentContent(url=_CLAIM)}),
+            templating_style=_STYLE,
+        )
+
+        assert assembled.text == "Claim: [Document 1]"
+        assert [document.uri for document in assembled.documents if isinstance(document, PromptDocumentUri)] == [_CLAIM]
+
+    @pytest.mark.parametrize(
+        ("variable_path", "kind"),
+        [
+            pytest.param("page.page_view", DocumentReferenceKind.DIRECT, id="an_image"),
+            pytest.param("page.page_view", DocumentReferenceKind.DIRECT_LIST, id="no_list"),
+            pytest.param("page.missing", DocumentReferenceKind.DIRECT, id="no_such_field"),
+        ],
+    )
+    async def test_a_field_that_holds_no_document_of_the_kind_is_refused(self, variable_path: str, kind: DocumentReferenceKind) -> None:
+        content = UserPromptContent(template=_template("$note"), document_references=[DocumentReference(variable_path=variable_path, kind=kind)])
+
+        with pytest.raises(PromptContentError, match=variable_path):
+            await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
 
     async def test_each_file_keeps_the_format_its_content_established(self) -> None:
         content = UserPromptContent(

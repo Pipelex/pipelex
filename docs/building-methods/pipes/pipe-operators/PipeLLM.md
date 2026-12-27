@@ -192,6 +192,41 @@ Combine the information from all these documents into a single coherent summary:
 """
 ```
 
+### Documents Inside a Structured Input
+
+A document held in a field of a structured input is sent the same way: write the dotted path to the field, at any depth, for a single document or a list of them.
+
+```toml
+[concept.Claim]
+description = "An insurance claim"
+
+[concept.Claim.structure]
+summary = { type = "text", description = "What happened", required = true }
+form = { type = "concept", concept_ref = "native.Document", description = "The signed claim form", required = true }
+annexes = { type = "list", item_type = "concept", item_concept_ref = "native.Document", description = "The annexes" }
+
+[pipe.review_claim]
+type = "PipeLLM"
+description = "Check a claim against its files"
+inputs = { claim = "Claim" }
+output = "Text"
+prompt = """
+Does the claim "$claim.summary" agree with its form, $claim.form?
+
+{% if claim.annexes %}
+Its annexes: $claim.annexes
+{% endif %}
+"""
+```
+
+A document field is sent where the prompt prints the field itself. These reads print something else, so they send nothing:
+
+- a field of the document, such as `$claim.form.title`, which is text;
+- a check that the field is there (`{% if claim.annexes %}`) or a count (`{{ claim.annexes|length }}`);
+- a loop over a list field, whose body reads each document as text: `{% for source in search.sources %}{{ source.title }}: {{ source.url }}{% endfor %}` lists the sources a [`PipeSearch`](PipeSearch.md) found, while `$search.sources` sends every one of them as a document.
+
+A field that holds no document sends nothing either, so guard an optional field with an `{% if %}` as above to leave the words around it out.
+
 ### Combining Text, Images, and Documents
 
 You can mix text, image, and document inputs in the same pipe:

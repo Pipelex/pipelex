@@ -5496,6 +5496,10 @@ rationale = "Predicate inspecting the pytest request; single operand."
 param = "parser"
 rationale = "Framework-owned pytest hook signature; pluggy binds by parameter name."
 
+["pipelex/tools/jinja2/document_tokens.py::DocumentTokens.make_finalize.finalize"]
+param = "value"
+rationale = "Positional-Callable jinja2 finalize hook: value is the single operand jinja passes."
+
 ["pipelex/tools/jinja2/image_registry.py::ImageRegistry.get_image_placeholder"]
 param = "image"
 rationale = "Extracts/derives from the image; single operand."
