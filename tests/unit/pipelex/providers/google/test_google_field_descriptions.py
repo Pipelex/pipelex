@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
 from pydantic import BaseModel, Field, RootModel
@@ -50,6 +50,10 @@ class _Shelf(RootModel[_Documented]):
 
 class _HoldsShelf(BaseModel):
     shelf: _Shelf = Field(description="The top shelf")
+
+
+class _DescribedTwice(BaseModel):
+    held: Annotated[_Documented, Field(description="The book in hand")] | None = Field(default=None, description="The book borrowed")
 
 
 class _Person(BaseModel):
@@ -110,6 +114,29 @@ class TestGoogleFieldDescriptions:
         shelf = _definition(json_schema=json_schema, node=json_schema["properties"]["shelf"])
         assert shelf["description"] == "The top shelf\nThe only book of a shelf.\nA book of the library."
         assert shelf["properties"].keys() == {"title"}
+
+    def test_an_optional_field_described_on_both_levels_states_both(self) -> None:
+        json_schema = merge_reference_descriptions(json_schema=_DescribedTwice.model_json_schema())
+
+        expected = "The book borrowed\nThe book in hand\nA book of the library."
+        node = json_schema["properties"]["held"]
+        assert node["description"] == expected
+        assert _definition(json_schema=json_schema, node=node["anyOf"][0])["description"] == expected
+
+    def test_an_optional_field_is_read_with_null_first(self) -> None:
+        """pydantic writes null last for `None | Book`, but a class can state its schema in the other order."""
+
+        def put_null_first(json_schema: dict[str, Any]) -> None:
+            json_schema["anyOf"].reverse()
+
+        class NullFirst(BaseModel):
+            held: _Plain | None = Field(default=None, description="The book borrowed", json_schema_extra=put_null_first)
+
+        json_schema = merge_reference_descriptions(json_schema=NullFirst.model_json_schema())
+
+        null, reference = json_schema["properties"]["held"]["anyOf"]
+        assert null == {"type": "null"}
+        assert _definition(json_schema=json_schema, node=reference)["description"] == "The book borrowed"
 
     def test_a_class_that_refers_to_itself_is_walked_once(self) -> None:
         json_schema = merge_reference_descriptions(json_schema=_Person.model_json_schema())

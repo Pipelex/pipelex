@@ -7,7 +7,7 @@ a fake standing in for that method would not see it missing.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 import pytest
 from pydantic import BaseModel, Field, create_model
@@ -65,6 +65,18 @@ class _HoldsOptional(BaseModel):
 
 class _HoldsLoan(BaseModel):
     held: _Loan = Field(description="What Bob did")
+
+
+class _DescribedTwice(BaseModel):
+    held: Annotated[_Documented, Field(description="The book in hand")] | None = Field(default=None, description="The book borrowed")
+
+
+class _HoldsDescribedTwice(BaseModel):
+    desk: _DescribedTwice
+
+
+class _HoldsDescribedItems(BaseModel):
+    held: list[Annotated[_Documented, Field(description="A book borrowed")]]
 
 
 class _Flat(BaseModel):
@@ -133,6 +145,17 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
             pytest.param(_HoldsOptional, {"held": _BOOK}, ["held"], "The book borrowed\nA book of the library.", id="optional"),
             pytest.param(_HoldsLoan, {"held": {"returned": _BOOK}}, ["held"], "What Bob did\nWhat one reader did.", id="outer"),
             pytest.param(_HoldsLoan, {"held": {"returned": _BOOK}}, ["held", "returned"], "The book given back\nA book of the library.", id="inner"),
+            pytest.param(
+                _DescribedTwice, {"held": _BOOK}, ["held"], "The book borrowed\nThe book in hand\nA book of the library.", id="described-twice"
+            ),
+            pytest.param(
+                _HoldsDescribedTwice,
+                {"desk": {"held": _BOOK}},
+                ["desk", "held"],
+                "The book borrowed\nThe book in hand\nA book of the library.",
+                id="described-twice-in-another-class",
+            ),
+            pytest.param(_HoldsDescribedItems, {"held": [_BOOK]}, ["held", "items"], "A book borrowed\nA book of the library.", id="list-items"),
         ],
     )
     async def test_the_description_is_sent_and_nothing_else_changes(
@@ -149,7 +172,7 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
         node, newer_field = google_schema_in_body(body=body, structure_method=structure_method)
         assert newer_field is None
         for name in path:
-            node = node["properties"][name]
+            node = node["items"] if name == "items" else node["properties"][name]
         assert node["description"] == expected
         assert _without_descriptions(body) == _without_descriptions(plain_body)
 

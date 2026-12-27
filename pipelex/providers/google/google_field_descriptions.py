@@ -52,7 +52,12 @@ def _describe_references(*, schema_node: dict[str, Any], definitions: dict[str, 
     if description := schema_node.get("description"):
         reference_node = _reference_node(schema_node=schema_node)
         if reference_node is not None:
-            described_copy = _described_copy(reference=reference_node["$ref"], description=description, definitions=definitions)
+            descriptions = [description]
+            # An optional field can state a second description, beside the `$ref` itself. It is taken out of there, so that
+            # the walk does not come back to a `$ref` already pointed at its copy
+            if reference_node is not schema_node and (inner_description := reference_node.pop("description", None)):
+                descriptions.append(inner_description)
+            described_copy = _described_copy(reference=reference_node["$ref"], descriptions=descriptions, definitions=definitions)
             copy_name = f"described_{len(definitions) + len(copies)}"
             while copy_name in definitions:
                 copy_name = f"{copy_name}_copy"
@@ -75,19 +80,19 @@ def _reference_node(*, schema_node: dict[str, Any]) -> dict[str, Any] | None:
             return None
 
 
-def _described_copy(*, reference: str, description: str, definitions: dict[str, Any]) -> _DescribedCopy:
-    """The definition a `$ref` leads to, and the field's description followed by those met on the way, each written once.
+def _described_copy(*, reference: str, descriptions: list[str], definitions: dict[str, Any]) -> _DescribedCopy:
+    """The definition a `$ref` leads to, and the field's descriptions followed by those met on the way, each written once.
 
     A definition may be a `$ref` itself, as pydantic writes a root model of another class.
     """
-    descriptions = [description]
+    stated_descriptions = list(dict.fromkeys(descriptions))
     while True:
         definition_name = reference.removeprefix(_DEFINITION_PREFIX)
         definition: dict[str, Any] = definitions[definition_name]
-        if (own_description := definition.get("description")) and own_description not in descriptions:
-            descriptions.append(own_description)
+        if (own_description := definition.get("description")) and own_description not in stated_descriptions:
+            stated_descriptions.append(own_description)
         if "$ref" not in definition:
-            return _DescribedCopy(definition_name=definition_name, description="\n".join(descriptions))
+            return _DescribedCopy(definition_name=definition_name, description="\n".join(stated_descriptions))
         reference = definition["$ref"]
 
 
