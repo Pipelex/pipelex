@@ -61,6 +61,7 @@ class UndeclaredFileGuard(PrintGuard):
         self._presented_files = presented_files
         self._files_by_identity: dict[int, _HeldFile] = {}
         self._held_concept_refs: dict[str, str] = {}
+        self._mixed_list_names: set[str] = set()
 
     @classmethod
     def make_for_inputs(
@@ -75,6 +76,9 @@ class UndeclaredFileGuard(PrintGuard):
                 guard._held_concept_refs[input_name] = stuff.concept.concept_ref
                 value = stuff.content
             guard._index_files(input_name=input_name, root=value)
+            items = _items_of(value=value) or []
+            if not (all(isinstance(item, ImageContent) for item in items) or all(isinstance(item, DocumentContent) for item in items)):
+                guard._mixed_list_names.add(input_name)
         return guard if guard._files_by_identity else None
 
     def _index_files(self, *, input_name: str, root: Any) -> None:
@@ -100,49 +104,78 @@ class UndeclaredFileGuard(PrintGuard):
 
     @override
     def check(self, *, value: Any) -> None:
-        printed = stuff_of_artefact(artefact=value).content if isinstance(value, StuffArtefact) else value
-        items = _items_of(value=printed)
-        for candidate in [printed] if items is None else items:
-            held_file = self._files_by_identity.get(id(candidate))
+        checked: set[int] = set()
+        pending: list[Any] = [value]
+        while pending:
+            candidate = pending.pop(0)
+            if id(candidate) in checked:
+                continue
+            checked.add(id(candidate))
+            printed = stuff_of_artefact(artefact=candidate).content if isinstance(candidate, StuffArtefact) else candidate
+            held_file = self._files_by_identity.get(id(printed))
             if held_file is not None:
                 raise self._make_refusal(held_file=held_file)
+            # A list or a mapping writes what it holds; a structure is written as text whatever its input is declared as
+            if (items := _items_of(value=printed)) is not None:
+                pending.extend(items)
+            elif isinstance(printed, dict):
+                pending.extend(cast("dict[Any, Any]", printed).values())
 
     def _make_refusal(self, *, held_file: _HeldFile) -> UndeclaredPromptFileError:
-        file_concept = NativeConceptCode.IMAGE if isinstance(held_file.content, ImageContent) else NativeConceptCode.DOCUMENT
-        file_noun = "an image" if isinstance(held_file.content, ImageContent) else "a document"
+        is_image = isinstance(held_file.content, ImageContent)
+        file_concept = NativeConceptCode.IMAGE if is_image else NativeConceptCode.DOCUMENT
         input_name = held_file.input_name
         where = "" if held_file.path == input_name else f", at '{held_file.path}'"
-        finding = f"The input '{input_name}' is declared `Dynamic` and holds {file_noun} in this run{where}, which the prompt would write as text"
+        finding = (
+            f"The input '{input_name}' is declared `Dynamic` and holds {'an image' if is_image else 'a document'} in this run{where}, "
+            "which the prompt would write as text"
+        )
 
-        if self._presented_files is PresentedFiles.IMAGES and file_concept is NativeConceptCode.DOCUMENT:
+        if self._presented_files is PresentedFiles.IMAGES and not is_image:
             msg = (
                 f"{finding}. An image generation model receives images only, so no declaration sends it a document: "
                 "print a text field of the document instead, such as its title, or give the input an image or a text."
             )
             return UndeclaredPromptFileError(msg, input_name=input_name, expected=None)
 
-        declared: str
-        expected: str | None
-        if "." not in held_file.path:
-            list_suffix = "" if held_file.path == input_name else "[]"
-            declared = f"as `{file_concept}{list_suffix}`, or as {'a list of ' if list_suffix else ''}a concept refining `{file_concept}`"
-            expected = file_concept.concept_ref
-        else:
-            expected = self._held_concept_refs.get(input_name)
-            if expected in _CONCEPTS_WITHOUT_FIELDS:
-                expected = None
-            declared = (
-                f"as `{expected}`, the concept it holds, or as another whose structure declares that field as `{file_concept}`"
-                if expected
-                else f"as a concept whose structure declares that field as `{file_concept}`"
-            )
-        remedy = f"declare '{input_name}' {declared}"
+        remedy, expected = self._remedy_for(held_file=held_file, file_concept=file_concept)
         match self._presented_files:
             case PresentedFiles.IMAGES_AND_DOCUMENTS | PresentedFiles.IMAGES:
                 msg = f"{finding} instead of sending it to the model as a file: {remedy}."
             case PresentedFiles.NONE:
-                msg = f"{finding}. Only the pipe's `prompt` presents files, never a question: {remedy}, and read it in `prompt`."
+                msg = f"{finding}. Only the pipe's `prompt` presents files, never a question, so read it in `prompt`: {remedy}."
         return UndeclaredPromptFileError(msg, input_name=input_name, expected=expected)
+
+    def _remedy_for(self, *, held_file: _HeldFile, file_concept: NativeConceptCode) -> tuple[str, str | None]:
+        """What makes the prompt send the file, and the concept to declare the input as when that alone does it."""
+        input_name = held_file.input_name
+        if held_file.path == input_name:
+            return f"declare '{input_name}' as `{file_concept}`, or as a concept refining `{file_concept}`", file_concept.concept_ref
+
+        if "." not in held_file.path:
+            if input_name in self._mixed_list_names:
+                file_nouns = "images" if file_concept is NativeConceptCode.IMAGE else "documents"
+                return f"a declared list holds one kind of value, so give its {file_nouns} an input of their own, declared `{file_concept}[]`", None
+            return f"declare '{input_name}' as `{file_concept}[]`, or as a list of a concept refining `{file_concept}`", file_concept.concept_ref
+
+        held_concept_ref = self._held_concept_refs.get(input_name)
+        if held_concept_ref in _CONCEPTS_WITHOUT_FIELDS:
+            held_concept_ref = None
+        field_path, _, path_in_item = held_file.path.partition("[")
+        if "." in path_in_item:
+            # Declaring the list would not do: a prompt sends no file read from an item of a list of structures
+            item_concept = f"`{held_concept_ref}`" if held_concept_ref and field_path == input_name else "the concept of one item"
+            return (
+                f"a prompt sends no file read from an item of a list, so run a pipe on each item of '{field_path}', declared as {item_concept}",
+                None,
+            )
+
+        declared = (
+            f"`{held_concept_ref}`, the concept it holds, or as another whose structure declares that field as `{file_concept}`"
+            if held_concept_ref
+            else f"a concept whose structure declares that field as `{file_concept}`"
+        )
+        return f"declare '{input_name}' as {declared}, and print the field itself, `${field_path}`", held_concept_ref
 
 
 def _items_of(*, value: Any) -> list[Any] | None:

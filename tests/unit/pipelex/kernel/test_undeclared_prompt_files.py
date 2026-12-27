@@ -36,6 +36,7 @@ _PAGE = PageContent(
     text_and_images=TextAndImagesContent(text=TextContent(text="page text"), images=[ImageContent(url="pipelex-storage://org/figure.png")]),
     page_view=ImageContent(url=_PHOTO),
 )
+_PAGES = ListContent[PageContent](items=[_PAGE])
 _SEARCH = SearchResultContent(answer="It rained.", sources=[DocumentContent(url="https://weather.example.com", title="Weather")])
 
 
@@ -64,42 +65,76 @@ class TestUndeclaredPromptFiles:
     @pytest.mark.parametrize(
         ("template", "evidence", "concept_code", "expected_finding", "expected_remedy"),
         [
-            pytest.param("@evidence", _IMAGE, NativeConceptCode.IMAGE, "holds an image in this run,", "as `Image`, or", id="block"),
-            pytest.param("$evidence", _IMAGE, NativeConceptCode.IMAGE, "holds an image in this run,", "as `Image`, or", id="inline"),
-            pytest.param("{{ evidence }}", _IMAGE, NativeConceptCode.IMAGE, "holds an image in this run,", "as `Image`, or", id="jinja2"),
+            pytest.param(
+                "@evidence", _IMAGE, NativeConceptCode.IMAGE, "holds an image in this run,", "declare 'evidence' as `Image`, or", id="block"
+            ),
+            pytest.param(
+                "$evidence", _IMAGE, NativeConceptCode.IMAGE, "holds an image in this run,", "declare 'evidence' as `Image`, or", id="inline"
+            ),
+            pytest.param(
+                "{{ evidence }}", _IMAGE, NativeConceptCode.IMAGE, "holds an image in this run,", "declare 'evidence' as `Image`, or", id="jinja2"
+            ),
             pytest.param(
                 "{% set shown = evidence %}{{ shown or 'nothing' }}",
                 _IMAGE,
                 NativeConceptCode.IMAGE,
                 "holds an image",
-                "as `Image`, or",
+                "declare 'evidence' as `Image`, or",
                 id="renamed",
             ),
-            pytest.param("$evidence", _IMAGES, NativeConceptCode.IMAGE, "at 'evidence[1]'", "as `Image[]`, or", id="list"),
-            pytest.param("{{ evidence[1:] }}", _IMAGES, NativeConceptCode.IMAGE, "at 'evidence[2]'", "as `Image[]`, or", id="slice"),
+            pytest.param("$evidence", _IMAGES, NativeConceptCode.IMAGE, "at 'evidence[1]'", "declare 'evidence' as `Image[]`, or", id="list"),
+            pytest.param(
+                "{{ evidence[1:] }}", _IMAGES, NativeConceptCode.IMAGE, "at 'evidence[2]'", "declare 'evidence' as `Image[]`, or", id="slice"
+            ),
             pytest.param(
                 "{% for item in evidence %}{{ item }}{% endfor %}",
                 _MIXED,
                 NativeConceptCode.ANYTHING,
                 "at 'evidence[2]'",
-                "as `Document[]`",
-                id="loop",
+                "give its documents an input of their own, declared `Document[]`.",
+                id="loop_over_a_mixed_list",
             ),
-            pytest.param("$evidence.page_view", _PAGE, NativeConceptCode.PAGE, "at 'evidence.page_view'", "as `native.Page`", id="field"),
+            pytest.param(
+                "$evidence.page_view", _PAGE, NativeConceptCode.PAGE, "at 'evidence.page_view'", "declare 'evidence' as `native.Page`", id="field"
+            ),
             pytest.param(
                 "$evidence.text_and_images.images",
                 _PAGE,
                 NativeConceptCode.PAGE,
                 "at 'evidence.text_and_images.images[1]'",
-                "as `native.Page`",
+                "and print the field itself, `$evidence.text_and_images.images`.",
                 id="list_field",
+            ),
+            pytest.param(
+                "{% for page in evidence %}{{ page.page_view }}{% endfor %}",
+                _PAGES,
+                NativeConceptCode.PAGE,
+                "at 'evidence[1].page_view'",
+                "run a pipe on each item of 'evidence', declared as `native.Page`.",
+                id="field_of_a_list_item",
+            ),
+            pytest.param(
+                "{{ [evidence[1:]] }}",
+                _IMAGES,
+                NativeConceptCode.IMAGE,
+                "at 'evidence[2]'",
+                "declare 'evidence' as `Image[]`, or",
+                id="inside_a_list_the_template_writes",
+            ),
+            pytest.param(
+                "{{ {'file': evidence} }}",
+                _IMAGE,
+                NativeConceptCode.IMAGE,
+                "holds an image in this run,",
+                "declare 'evidence' as `Image`, or",
+                id="inside_a_mapping_the_template_writes",
             ),
             pytest.param(
                 "$evidence.page_view",
                 _PAGE,
                 NativeConceptCode.ANYTHING,
                 "at 'evidence.page_view'",
-                "as a concept whose structure declares that field as `Image`",
+                "declare 'evidence' as a concept whose structure declares that field as `Image`",
                 id="field_of_an_unnamed_structure",
             ),
         ],
@@ -113,7 +148,7 @@ class TestUndeclaredPromptFiles:
         message = str(exc_info.value)
         assert message.startswith("The input 'evidence' is declared `Dynamic` and holds")
         assert expected_finding in message
-        assert f"declare 'evidence' {expected_remedy}" in message
+        assert expected_remedy in message
         assert "pipelex-storage://" not in message
 
     @pytest.mark.parametrize(

@@ -1,7 +1,7 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:4703f22e6da49197f3f080228ce1096b10262c0e77131dbdbf1aef902ea2ae9f"
+digest = "sha256:4cad161271f2aa23601b2cab78e191e5dcf6e8d96413b812881c7beec4c3d120"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-27T20:15:01Z"
+reviewed_at = "2026-12-27T20:26:45Z"
 rationale = "real-catch: the page now says how a file held by an input declared Dynamic is refused where a template prints it, and lists the new module"
 
 [trigger_files]
@@ -36,5 +36,5 @@ rationale = "real-catch: the page now says how a file held by an input declared 
 "pipelex/kernel/templating_style_ops.py" = "blob:395473806d600dfc4f124c07f2afebb951fc086b"
 "pipelex/kernel/transcription_ops.py" = "blob:27368197ef586a2fe03a5d48f30ef748af0c0956"
 "pipelex/kernel/transcription_results.py" = "blob:ce31ede20c259357331173f381e9435822c5ab96"
-"pipelex/kernel/undeclared_prompt_files.py" = "blob:7bf2035da40fe4989074e5289b54182d3654143f"
+"pipelex/kernel/undeclared_prompt_files.py" = "blob:0fed82da73d8fd7a1b2105180adbbd6321f5b173"
 "tests/unit/pipelex/kernel/test_kernel_boot_contract.py" = "blob:6af2aa565663e65ac23854b5c8eb08251fdf5900"

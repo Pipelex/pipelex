@@ -129,6 +129,12 @@ class TestDynamicInputFiles:
         [
             pytest.param(_llm(prompt="$evidence"), _DOCUMENT, "declare 'evidence' as `Document`", id="PipeLLM"),
             pytest.param(_judge(prompt="$evidence"), _DOCUMENT, "declare 'evidence' as `Document`", id="PipeJudge"),
+            pytest.param(
+                _judge(prompt="A parcel.", question="Is $evidence signed?"),
+                _DOCUMENT,
+                "never a question, so read it in `prompt`",
+                id="PipeJudge_question",
+            ),
             pytest.param(_img_gen(prompt="$evidence"), _DOCUMENT, "receives images only", id="PipeImgGen"),
             pytest.param(_llm(prompt="$evidence.form"), _CLAIM, "declare 'evidence' as `dynamic_files.Claim`", id="field_of_a_structure"),
         ],

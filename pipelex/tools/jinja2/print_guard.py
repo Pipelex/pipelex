@@ -2,8 +2,9 @@
 
 A value reaches the text of a render through a plain `{{ value }}`, which the render's `finalize` sees, or through the
 `format` and `tag` filters that `$value` and `@value` are written with, which turn it into text before `finalize` sees
-it. A guard is asked at both, so a value is refused only where the template really prints it: a condition, a field read
-from the value or a branch that does not run never asks.
+it. A guard is asked at both, so a condition on the value, a field read from it or a branch that does not run never
+asks. The two filters ask wherever they are applied, a condition such as `{% if value|format %}` included, since their
+text no longer says what it was made from. A value turned into text any other way, by another filter or by `~`, is not seen.
 """
 
 from abc import ABC, abstractmethod

@@ -263,13 +263,15 @@ The step fails with the code `method.input_concept_mismatch`, and the message na
 The input 'evidence' is declared `Dynamic` and holds an image in this run, which the prompt would write as text instead of sending it to the model as a file: declare 'evidence' as `Image`, or as a concept refining `Image`.
 ```
 
-What to declare depends on what the input holds:
+What to do depends on what the input holds:
 
-| The `Dynamic` input holds | Declare it as |
+| The `Dynamic` input holds | What sends the file |
 | --- | --- |
-| an image or a document | `Image` or `Document`, or a concept refining one |
-| a list with an image or a document in it | `Image[]` or `Document[]`, or a list of a concept refining one |
-| a structure whose field holds the file the prompt prints (`$claim.form`) | the concept of that structure, so that the field is read as a file |
+| an image or a document | declare the input `Image` or `Document`, or a concept refining one |
+| a list of images, or a list of documents | declare it `Image[]` or `Document[]`, or a list of a concept refining one |
+| a list mixing files with other values | give the files an input of their own, declared `Image[]` or `Document[]` |
+| a structure whose field holds the file, or a list of files | declare it as the concept of that structure, and print the field itself (`$claim.form`) |
+| a list of structures, each holding a file | run a pipe on each item, with a [`PipeBatch`](../pipe-controllers/PipeBatch.md), its input declared as the concept of one item |
 
 Only a prompt that prints the file is refused. These reads work whatever the input holds:
 
@@ -278,7 +280,7 @@ Only a prompt that prints the file is refused. These reads work whatever the inp
 - a file printed in a branch of the template that the run does not take;
 - a structure printed whole (`@claim`), which is written as text whatever its input is declared as, and the `sources` of a `SearchResult`, which cite web pages.
 
-A filter that turns the value into another text before it is printed, such as `{{ evidence|join(", ") }}` or `{{ evidence|trim }}`, is not checked: it writes the file's URL.
+A template that turns the value into another text itself, with a filter such as `{{ evidence|join(", ") }}` or `{{ evidence|trim }}`, or with `~`, is not checked: it writes the file's URL. The `format` and `tag` filters, which `$evidence` and `@evidence` stand for, are checked wherever they are written, a condition included.
 
 `| with_images` on a `Dynamic` variable is refused when the method loads, since nothing says the value holds images.
 
