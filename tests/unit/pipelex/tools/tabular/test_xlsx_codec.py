@@ -1,10 +1,13 @@
+from __future__ import annotations
+
 import io
-import time
 import zipfile
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
+from openpyxl.worksheet.worksheet import Worksheet
 
 from pipelex.config import TABLE_READING_FALLBACK
 from pipelex.tools.tabular.exceptions import CsvReadError, TableSelectionError, TableTooLargeError
@@ -22,6 +25,9 @@ from tests.helpers.xlsx_workbooks import (
     with_table_ref,
     workbook_bytes,
 )
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
 
 SUBJECT = "the workbook given for input 'budget'"
 
@@ -148,42 +154,43 @@ class TestXlsxCodec:
                 subject=SUBJECT,
             )
 
-    def test_a_table_declaring_the_whole_sheet_is_refused_without_reading_it(self) -> None:
-        """A tiny workbook declaring a Table over the whole sheet is refused in moments, not read cell by cell."""
+    def test_a_table_declaring_the_whole_sheet_is_refused_without_reading_it(self, mocker: MockerFixture) -> None:
+        """A tiny workbook declaring a Table over the whole sheet is refused before any of its cells is read."""
         raw_bytes = with_table_ref(xlsx_bytes=single_table_workbook(header=["item", "amount"], rows=[["Paper", 2]]), ref="A1:XFD1048576")
 
-        started_at = time.monotonic()
+        read_cell = mocker.spy(Worksheet, "cell")
         with pytest.raises(TableTooLargeError, match=r"spans 2097152 cells, more than the 2000000 a table is read with") as exc_info:
             read_xlsx_raw_table(
                 binding=TableBinding.STEP, raw_bytes=raw_bytes, table_selector=TableSelector(), limits=TABLE_READING_FALLBACK, subject=SUBJECT
             )
 
-        assert time.monotonic() - started_at < 2
+        assert read_cell.call_count == 0
         assert exc_info.value.error_code == CoreCode.INPUT_TOO_LARGE
         # The region is refused for its cells, counted as its header and data rows times its columns.
         assert exc_info.value.problem_params() == {"input": None, "limit": 2_000_000, "size": 2_097_152, "unit": InputTooLargeUnit.CELLS}
 
-    def test_a_table_declaring_rows_past_its_sheet_reads_them_without_touching_the_sheet(self) -> None:
+    def test_a_table_declaring_rows_past_its_sheet_reads_them_without_touching_the_sheet(self, mocker: MockerFixture) -> None:
         """The declared rows past the sheet are empty data rows, made without creating a cell for each."""
         raw_bytes = with_table_ref(xlsx_bytes=single_table_workbook(header=["item", "amount"], rows=[["Paper", 2]]), ref="A1:J100000")
 
-        started_at = time.monotonic()
+        read_cell = mocker.spy(Worksheet, "cell")
         raw_table = read_xlsx_raw_table(
             binding=TableBinding.STEP, raw_bytes=raw_bytes, table_selector=TableSelector(), limits=TABLE_READING_FALLBACK, subject=SUBJECT
         )
 
-        assert time.monotonic() - started_at < 2
+        # The sheet's own cells and no other: the rows declared past it would be a million more.
+        assert read_cell.call_count < 100
         assert raw_table.header == ["item", "amount"]
         assert len(raw_table.rows) == 99_999
         assert raw_table.rows[0].cells == ["Paper", 2]
         assert raw_table.rows[-1].cells == [None, None]
 
-    def test_a_table_declared_past_the_sheet_columns_counts_its_rows_and_is_refused(self) -> None:
+    def test_a_table_declared_past_the_sheet_columns_counts_its_rows_and_is_refused(self, mocker: MockerFixture) -> None:
         """A Table declared over a column holding no cell counts every declared row, one cell wide, and has no header."""
         raw_bytes = with_table_ref(xlsx_bytes=single_table_workbook(header=["item"], rows=[]), ref="ZZ1:ZZ1048576")
         limits = TableReadingConfig(max_workbook_uncompressed_bytes=10_000_000, max_table_cells=1000)
 
-        started_at = time.monotonic()
+        read_cell = mocker.spy(Worksheet, "cell")
         with pytest.raises(TableTooLargeError, match=r"spans 1048576 cells, more than the 1000 a table is read with"):
             read_xlsx_raw_table(binding=TableBinding.STEP, raw_bytes=raw_bytes, table_selector=TableSelector(), limits=limits, subject=SUBJECT)
         # Under the cap, a Table with no column within the sheet is refused, since no header cell names a column.
@@ -192,7 +199,7 @@ class TestXlsxCodec:
                 binding=TableBinding.STEP, raw_bytes=raw_bytes, table_selector=TableSelector(), limits=TABLE_READING_FALLBACK, subject=SUBJECT
             )
 
-        assert time.monotonic() - started_at < 2
+        assert read_cell.call_count == 0
 
     def test_rows_past_the_sheet_are_empty_data_rows_and_columns_past_it_are_dropped(self) -> None:
         raw_bytes = with_table_ref(xlsx_bytes=single_table_workbook(header=["item", "amount"], rows=[["Paper", 2]]), ref="A1:J4")
