@@ -352,6 +352,8 @@ A worker implements the provider half of a call, `_gen_text` or `_extract_pages`
 | `prep_prompt_documents` | `pipelex.cogt.document.prompt_document_utils` | prompt documents, prepared for a request |
 | `PreparedFileBase64`, `PreparedFileHttpUrl`, `PreparedFileStorageUri`, `PreparedFileLocalPath` | `pipelex.tools.uri.prepared_file` | the forms a prepared file takes |
 | `make_base64_url_from_any_uri` | `pipelex.tools.uri.uri_base64` | a file reference, inlined as a data URL |
+| `load_bytes_from_any_uri` | `pipelex.tools.uri.uri_bytes` | a file reference, read into its bytes whatever its format, and under `max_bytes` when a plugin gives one |
+| `parse_data_url` | `pipelex.tools.uri.data_url` | a data URL, read into its media type, whether it is base64, and its payload |
 
 **Errors: distilling, classifying and rendering a failure**
 
