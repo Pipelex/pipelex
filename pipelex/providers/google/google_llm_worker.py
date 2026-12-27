@@ -30,6 +30,7 @@ from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCateg
 from pipelex.config import get_config
 from pipelex.providers.google.google_exceptions import GoogleLLMWorkerError
 from pipelex.providers.google.google_factory import GOOGLE_SDK_ERRORS, GoogleFactory
+from pipelex.providers.google.google_field_descriptions import described_fields_class
 from pipelex.providers.google.google_json_schema import JsonSchemaPlacement, mapping_json_schema
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.tools.log.error_fields import error_fields
@@ -359,7 +360,11 @@ class GoogleLLMWorker(LLMWorkerAbstract):
 
         sent_class = provider_schema_class(schema=schema)
         json_schema = mapping_json_schema(schema=sent_class)
-        placement = JsonSchemaPlacement(json_schema=json_schema) if json_schema is not None else None
+        placement: JsonSchemaPlacement | None = None
+        if json_schema is not None:
+            placement = JsonSchemaPlacement(json_schema=json_schema)
+        else:
+            sent_class = described_fields_class(schema=sent_class)
         attempts = InstructorAttempts(
             read_nb_tokens=self._read_answer_nb_tokens,
             read_stop=self._read_answer_stop,

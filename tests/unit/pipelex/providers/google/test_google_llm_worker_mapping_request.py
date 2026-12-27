@@ -19,7 +19,7 @@ from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIEL
 from pipelex.providers.google.google_exceptions import GoogleLLMWorkerError
 from tests.helpers.google_structured_request import GENAI_STRUCTURE_METHODS, make_structured_worker
 from tests.helpers.instructor_test_utils import DummySchema, make_llm_job
-from tests.helpers.structured_transport import generate_with_google_over_http
+from tests.helpers.structured_transport import generate_with_google_over_http, google_schema_in_body
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -57,18 +57,6 @@ def _sent_schemas(*, config: Any, structure_method: StructureMethod) -> tuple[An
 
 def _has_open_node(json_schema: Any) -> bool:
     return "additionalProperties" in str(json_schema)
-
-
-def _schema_in_body(*, body: dict[str, Any], structure_method: StructureMethod) -> tuple[Any, Any]:
-    """What the HTTP body states in the older schema field and in the newer one."""
-    match structure_method:
-        case StructureMethod.INSTRUCTOR_GENAI_TOOLS:
-            declaration = body["tools"][0]["functionDeclarations"][0]
-            # The SDK writes this one under its Python name, which the API reads as well as the camel-case one
-            return declaration.get("parameters"), declaration.get("parametersJsonSchema") or declaration.get("parameters_json_schema")
-        case _:
-            generation_config = body["generationConfig"]
-            return generation_config.get("responseSchema"), generation_config.get("responseJsonSchema")
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -136,7 +124,7 @@ class TestGoogleLLMWorkerMappingRequest:
         assert generated.model_dump() == {"counts": {"pear": 2}}
         assert len(bodies) == 2
         for body in bodies:
-            older_field, newer_field = _schema_in_body(body=body, structure_method=structure_method)
+            older_field, newer_field = google_schema_in_body(body=body, structure_method=structure_method)
             assert older_field is None
             assert newer_field["properties"]["counts"]["additionalProperties"] == {"type": "integer"}
 
