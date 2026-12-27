@@ -129,7 +129,7 @@ class NestedImageSearch:
                 return True
             if issubclass(member_type, ListContent):
                 list_content_type = cast("type[Any]", member_type)
-                item_types = _list_content_item_types(list_content_type=list_content_type)
+                item_types = list_content_item_types(list_content_type=list_content_type)
                 return any(self._item_type_holds_image(item_type=item_type) for item_type in item_types)
         except TypeError:
             # Some generic aliases pass isinstance(type) but fail issubclass()
@@ -186,7 +186,34 @@ def structure_class_of(*, member_type: Any) -> type[StuffContent] | None:
     return None
 
 
-def _list_content_item_types(*, list_content_type: type[Any]) -> tuple[Any, ...]:
+def types_reached(*, content_class: type[StuffContent], field_names: list[str]) -> list[Any]:
+    """The types the field at the end of `field_names` may hold, following each field through the structures it nests.
+
+    A union field is followed through each of its members, and a path stops at a list or an image, whose image fields a
+    template reads as a whole: no path continues past one. The image and document analyzers of a template both follow a
+    dotted reference through here, so they agree on the field it names.
+    """
+    current_classes: list[type[StuffContent]] = [content_class]
+    reached_types: list[Any] = []
+    for index_field, field_name in enumerate(field_names):
+        is_last_field = index_field == len(field_names) - 1
+        next_classes: list[type[StuffContent]] = []
+        for current_class in current_classes:
+            field_info = current_class.model_fields.get(field_name)
+            if field_info is None:
+                continue
+            for member_type in field_member_types(field_type=field_info.annotation):
+                if is_last_field:
+                    reached_types.append(member_type)
+                    continue
+                nested_class = structure_class_of(member_type=member_type)
+                if nested_class is not None:
+                    next_classes.append(nested_class)
+        current_classes = next_classes
+    return reached_types
+
+
+def list_content_item_types(*, list_content_type: type[Any]) -> tuple[Any, ...]:
     """The item types of a `ListContent` subclass, from the generic metadata pydantic gives its parametrized classes."""
     generic_metadata = getattr(list_content_type, "__pydantic_generic_metadata__", None)
     if generic_metadata is not None:

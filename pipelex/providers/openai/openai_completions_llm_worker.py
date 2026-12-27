@@ -258,8 +258,8 @@ class OpenAICompletionsLLMWorker(LLMWorkerAbstract):
             inference_model=self.inference_model, inference_job=llm_job, output_desc=schema.__name__
         )
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens, read_stop=self._read_answer_stop)
-        # instructor's JSON_SCHEMA mode sends the schema as the response format, strict from 1.18 unless told otherwise, and
-        # a strict schema takes no mapping field, such as a `dict[str, str]`. So `strict=False` asks for the schema 1.17 sends.
+        # instructor's JSON_SCHEMA mode sends the schema as the response format, strict unless told otherwise, and
+        # a strict schema takes no mapping field, such as a `dict[str, str]`. So `strict=False` asks for one that is not strict.
         # instructor passes it on to pydantic too, which would then read `"2"` as an integer: the class handed over keeps the
         # validation strict. It also writes its schema without the keywords a provider behind this worker may refuse there,
         # such as a `Decimal`'s pattern. The tool and JSON modes are left as they are.
@@ -269,6 +269,8 @@ class OpenAICompletionsLLMWorker(LLMWorkerAbstract):
             sent_schema = strictly_validated_class(schema=openai_strict_schema_class(schema=schema))
             strictness = {"strict": False}
         sent_schema = provider_schema_class(schema=sent_schema)
+        # instructor types the object it returns as Any
+        result_object: BaseModelTypeVar
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 model=self.inference_model.model_id,

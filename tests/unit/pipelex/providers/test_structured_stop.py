@@ -4,8 +4,8 @@ instructor reads most of these answers as ones that fail the schema, and would a
 hands back one that happens to satisfy it. Each worker's structured call is driven through the real instructor loop over
 the provider's real SDK client, on a stubbed transport, so what is read is the answer as the SDK parses it. The Anthropic
 worker's stops are in `anthropic/test_anthropic_structured_stop.py`, and the cuts instructor reads itself in
-`test_instructor_incomplete_output.py`. From 1.18 instructor also reads an incomplete Responses API answer and a Gemini
-one cut at its limit, and raises for them: whichever version is installed, one test here raises as 1.18 does.
+`test_instructor_incomplete_output.py`. instructor also reads an incomplete Responses API answer and a Gemini
+one cut at its limit, and raises for them: one test here raises as it does, without its loop.
 """
 
 from __future__ import annotations
@@ -320,7 +320,7 @@ class TestStructuredStop:
     async def test_a_stop_instructor_raises_for_itself_is_raised_as_what_it_is(
         self, mocker: MockerFixture, mode_id: str, stop: str, expected_code: CoreCode
     ) -> None:
-        """Instructor 1.18 raises its own exception for these answers, after its hooks have seen them."""
+        """Instructor raises its own exception for these answers, after its hooks have seen them."""
         mode = (_RESPONSES_MODES | _GEMINI_MODES)[mode_id]
         body = mode.make_answer(output=_UNFINISHED, calls_tool=mode.calls_tool, stop=stop)
         # Built without validation, as the OpenAI SDK builds an answer

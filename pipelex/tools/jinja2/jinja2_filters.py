@@ -6,6 +6,7 @@ from jinja2.runtime import Context, Undefined
 from markupsafe import Markup
 from mthds.protocol.problem.registry import CoreCode
 
+from pipelex.tools.jinja2.document_tokens import DocumentTokens
 from pipelex.tools.jinja2.exceptions import Jinja2ContextError
 from pipelex.tools.jinja2.html_renderable import HtmlRenderable
 from pipelex.tools.jinja2.image_registry import ImageRegistry
@@ -51,16 +52,29 @@ def require_templating_style_value(*, context: Context, jinja2_context_key: Jinj
     return str(value)
 
 
+def _file_token(*, context: Context, value: Any) -> str | None:
+    """The numbered token of a file the prompt sends beside its text (`[Image 1]`, `[Document 1]`), None for any other value.
+
+    It is what a filter prints for an image or a document held in a field (`$page.page_view`, `$claim.form`), which no
+    variable of the render replaces, since the input holding it is immutable: the filter would print the file's URL.
+    """
+    document_tokens = context.get(Jinja2ContextKey.DOCUMENT_TOKENS)
+    if isinstance(document_tokens, DocumentTokens):
+        document_token = document_tokens.token_of(value=value)
+        if document_token is not None:
+            return document_token
+    registry = context.get(Jinja2ContextKey.IMAGE_REGISTRY)
+    if isinstance(registry, ImageRegistry) and hasattr(value, "url"):
+        return registry.get_image_placeholder(value)
+    return None
+
+
 # Filter to format some Stuff or any object with the appropriate text formatting methods
 @pass_context
 async def text_format(context: Context, value: Any, text_format: TextFormat | str | None = None) -> Any:
-    # Check if this is a registered image - use placeholder instead of rendering as text
-    # This handles $page.page_view syntax where the format filter would otherwise call rendered_plain() → URL
-    registry = context.get(Jinja2ContextKey.IMAGE_REGISTRY)
-    if isinstance(registry, ImageRegistry) and hasattr(value, "url"):
-        placeholder = registry.get_image_placeholder(value)
-        if placeholder is not None:
-            return placeholder
+    file_token = _file_token(context=context, value=value)
+    if file_token is not None:
+        return file_token
 
     named_text_format: TextFormat | None
     if text_format:
@@ -134,23 +148,10 @@ async def tag(context: Context, value: Any, tag_name: str | None = None) -> str:
     rendered_value: str
     final_tag_name: str | None = tag_name
 
-    # Check if this is a registered image - use placeholder as content
-    # This handles nested image paths like page.page_view where extra_params
-    # substitution cannot reach due to immutable StuffArtefacts
-    registry = context.get(Jinja2ContextKey.IMAGE_REGISTRY)
-    if isinstance(registry, ImageRegistry) and hasattr(value, "url"):
-        placeholder = registry.get_image_placeholder(value)
-        if placeholder is not None:
-            rendered_value = placeholder
-            # For registered images, use tag_name if provided, otherwise no default
-            # (the placeholder already identifies the image)
-        elif isinstance(value, TagRenderable) and type_implements(value=value, protocol=TagRenderable):
-            charge_data_conversion(value=value)
-            rendered_value = await value.render_for_tag_async()
-            if final_tag_name is None:
-                final_tag_name = value.default_tag_name
-        else:
-            rendered_value = _converted_text(value=value)
+    file_token = _file_token(context=context, value=value)
+    if file_token is not None:
+        # A file keeps the tag name it was given and gets no default one: its token already identifies it
+        rendered_value = file_token
     elif isinstance(value, TagRenderable) and type_implements(value=value, protocol=TagRenderable):
         charge_data_conversion(value=value)
         rendered_value = await value.render_for_tag_async()

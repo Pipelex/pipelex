@@ -355,7 +355,7 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
                 api_name="OpenAI Responses", schema=schema, instructor_exc=instructor_exc
             ) from instructor_exc
         except IncompleteOutputException as incomplete_exc:
-            # From 1.18 instructor finds an answer whose status is `incomplete` itself, one a content filter stopped included
+            # instructor finds an answer whose status is `incomplete` itself, one a content filter stopped included
             self._check_structured_stop(llm_job=llm_job, attempts=attempts, max_tokens=job_params.max_tokens)
             raise self._incomplete_output_error(
                 llm_job=llm_job,

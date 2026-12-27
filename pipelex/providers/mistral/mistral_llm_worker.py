@@ -319,6 +319,8 @@ class MistralLLMWorker(LLMWorkerAbstract):
         if self.instructor_for_objects.mode == InstructorMode.JSON_SCHEMA:
             sent_schema = accepted_schema_class(schema=schema, accepted_formats=None)
         sent_schema = provider_schema_class(schema=sent_schema)
+        # instructor types the object it returns as Any
+        result_object: BaseModelTypeVar
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 response_model=sent_schema,
