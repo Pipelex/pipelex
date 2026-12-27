@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from pathlib import Path
 from typing import ClassVar
 
 
@@ -68,8 +69,7 @@ prompt      = "Find the notes about $query."
 """
 
     #: The consumer's `Digest` has a field typed by the dependency's `Note`, and a field with choices, whose strings name
-    #: no class. Its sequence steps into the dependency's pipe, which is what makes the loader discover the package: a
-    #: concept ref alone does not (L-260929-9c8eac).
+    #: no class. Its sequence steps into the dependency's pipe too.
     CONSUMER_BUNDLE: ClassVar[str] = """domain      = "invented_consumer"
 description = "A consumer of the invented notes library"
 
@@ -822,3 +822,52 @@ next = { type = "concept", concept_ref = "testapp.D", description = "Back to D" 
         ("through_list_field", THROUGH_LIST_FIELD),
         ("partial_cycle_in_graph", PARTIAL_CYCLE_IN_GRAPH),
     ]
+
+
+class AddressRefinesCases:
+    """The invoicing package of `tests/data/packages/shipped_methods/`, and consumers naming its concepts by address."""
+
+    PACKAGES_DIR: ClassVar[Path] = Path("tests/data/packages")
+    #: Laid out like `.mthds/methods/`.
+    SHIPPED_METHODS_DIR: ClassVar[Path] = PACKAGES_DIR / "shipped_methods"
+
+    DEP_ALIAS: ClassVar[str] = "github.com/mthds/invoicing-lib/invoicing"
+    INVOICE_REF: ClassVar[str] = f"{DEP_ALIAS}->pkg_test_invoicing.PkgTestInvoice"
+    #: The label a consumer's text is loaded under, which every refusal of it names.
+    CONSUMER_SOURCE: ClassVar[str] = "taxes.mthds"
+
+    _FIELD_CONSUMER: ClassVar[str] = """domain      = "pkg_test_taxes"
+description = "A consumer whose only mention of the invoicing library is a structure field"
+
+[concept.PkgTestTaxFile]
+description = "What a tax office keeps"
+
+[concept.PkgTestTaxFile.structure]
+invoice = { FIELD, description = "What it keeps", required = true }
+"""
+
+    STRUCTURE_FIELD_ONLY: ClassVar[str] = _FIELD_CONSUMER.replace("FIELD", f'type = "concept", concept_ref = "{INVOICE_REF}"')
+    STRUCTURE_LIST_ITEM_ONLY: ClassVar[str] = _FIELD_CONSUMER.replace(
+        "FIELD", f'type = "list", item_type = "concept", item_concept_ref = "{INVOICE_REF}"'
+    )
+
+    @classmethod
+    def refining_only(cls) -> str:
+        """The consumer whose only mention of the package is what its concepts refine."""
+        return (cls.PACKAGES_DIR / "refining_by_address" / "taxes.mthds").read_text(encoding="utf-8")
+
+    @classmethod
+    def refining_and_calling(cls) -> str:
+        """The consumer that also calls the package's pipe, then reads an inherited field by a binding step and by a template."""
+        return (cls.PACKAGES_DIR / "refining_and_calling_by_address" / "taxes.mthds").read_text(encoding="utf-8")
+
+    @classmethod
+    def consumer_refining(cls, *, refines: str) -> str:
+        """A consumer with one concept, refining `refines`."""
+        return f"""domain      = "pkg_test_taxes"
+description = "A consumer refining one concept of another package"
+
+[concept.PkgTestTaxedInvoice]
+description = "An invoice with its tax worked out"
+refines     = "{refines}"
+"""
