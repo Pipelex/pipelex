@@ -25,8 +25,10 @@ _DEFINITION_PREFIX = "#/$defs/"
 
 
 class _DescribedCopy(NamedTuple):
-    # The definitions met from the `$ref` on, each but the last a `$ref` itself
+    # The definitions met from the `$ref` on, each but the last a `$ref` itself, or a choice between a `$ref` and null
     definition_names: list[str]
+    # Whether one of them is such a choice
+    is_nullable: bool
     description: str
 
 
@@ -84,35 +86,47 @@ def _reference_node(*, schema_node: dict[str, Any]) -> dict[str, Any] | None:
 def _described_copy(*, description: str, reference_node: dict[str, Any], definitions: dict[str, Any]) -> _DescribedCopy | None:
     """The definitions a `$ref` leads to, and the field's descriptions followed by those of the definitions, each written once.
 
-    A definition may be a `$ref` itself, as pydantic writes a root model of another class. None when a `$ref` met on the
-    way leads to no definition, as one a class states by hand can, or back to a definition already met: such a field is
-    sent, or refused, as it is written.
+    A definition may be a `$ref` itself, as pydantic writes a root model of another class, or a choice between a `$ref`
+    and null, as it writes one of an optional class. None when a `$ref` met on the way leads to no definition, as one a
+    class states by hand can, or back to a definition already met: such a field is sent, or refused, as it is written.
     """
     # A dict, for its keys: each description once, in order
     descriptions: dict[str, None] = {description: None}
     definition_names: list[str] = []
-    schema_node = reference_node
-    while True:
-        if stated_description := schema_node.get("description"):
-            descriptions[stated_description] = None
-        reference = schema_node.get("$ref")
-        if reference is None:
-            return _DescribedCopy(definition_names=definition_names, description="\n".join(descriptions))
+    is_nullable = False
+    next_node: dict[str, Any] | None = reference_node
+    while next_node is not None:
+        if inner_description := next_node.get("description"):
+            descriptions[inner_description] = None
+        reference = next_node["$ref"]
         definition_name = reference.removeprefix(_DEFINITION_PREFIX)
         if definition_name == reference or definition_name not in definitions or definition_name in definition_names:
             return None
         definition_names.append(definition_name)
-        schema_node = definitions[definition_name]
+        definition = definitions[definition_name]
+        if own_description := definition.get("description"):
+            descriptions[own_description] = None
+        next_node = _reference_node(schema_node=definition)
+        is_nullable = is_nullable or (next_node is not None and next_node is not definition)
+    return _DescribedCopy(definition_names=definition_names, is_nullable=is_nullable, description="\n".join(descriptions))
 
 
 def _merged_definition(*, described_copy: _DescribedCopy, definitions: dict[str, Any]) -> dict[str, Any]:
     """The definition a copy states: the keywords of those met on the way, the last one's winning, as the SDK resolves them."""
     merged_definition: dict[str, Any] = {}
     for definition_name in described_copy.definition_names:
-        merged_definition.update(copy.deepcopy(definitions[definition_name]))
+        definition = copy.deepcopy(definitions[definition_name])
+        reference_node = _reference_node(schema_node=definition)
+        if reference_node is not None and reference_node is not definition:
+            del definition["anyOf"]
+            definition.update(reference_node)
+        merged_definition.update(definition)
     # Only the definitions met on the way state one: the last holds the schema itself
     merged_definition.pop("$ref", None)
     merged_definition["description"] = described_copy.description
+    if described_copy.is_nullable:
+        # Stated on both levels, as for an optional field
+        return {"anyOf": [merged_definition, {"type": "null"}], "description": described_copy.description}
     return merged_definition
 
 

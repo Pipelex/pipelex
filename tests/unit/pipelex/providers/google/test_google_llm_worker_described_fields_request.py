@@ -16,6 +16,7 @@ from typing_extensions import TypeAliasType, override
 from pipelex.cogt.exceptions import LLMCompletionError
 from pipelex.cogt.llm.provider_schema_name import provider_schema_name
 from pipelex.cogt.llm.structured_output import StructureMethod
+from pipelex.providers.google.google_field_descriptions import described_fields_class
 from tests.helpers.google_structured_request import GENAI_STRUCTURE_METHODS
 from tests.helpers.structured_transport import generate_with_google_over_http, google_schema_in_body
 
@@ -109,6 +110,32 @@ class _HoldsOptionalTeam(BaseModel):
     held: _Team | None = Field(default=None, description="The team")
 
 
+class _MaybeBook(RootModel[_Documented | None]):
+    """A book, or none."""
+
+
+_MaybeNamed = TypeAliasType("_MaybeNamed", Annotated[_Documented, Field(description="A named book")] | None)
+
+
+class _MaybeMood(RootModel[_Mood | None]):
+    pass
+
+
+class _HoldsMaybes(BaseModel):
+    held: _MaybeBook = Field(title="Held here", description="The book borrowed")
+    optional: _MaybeBook | None = Field(default=None, description="The book returned")
+    named: _MaybeNamed = Field(description="The book lost")
+    mood: _MaybeMood = Field(description="The mood on leaving")
+
+
+class _Endless(RootModel["_Endless | None"]):
+    """A root model of nothing but itself."""
+
+
+class _HoldsEndless(BaseModel):
+    held: _Endless = Field(description="The end")
+
+
 class _Flat(BaseModel):
     title: str = Field(description="A title")
     kind: Literal["novel", "essay"] = Field(description="A kind")
@@ -152,6 +179,7 @@ class _HoldsMapping(BaseModel):
 
 
 _BOOK: dict[str, Any] = {"title": "Dune", "support": "paper", "pages": 412}
+_MAYBES: dict[str, Any] = {"held": _BOOK, "optional": _BOOK, "named": _BOOK, "mood": "sad"}
 
 
 def _without_descriptions(node: Any) -> Any:
@@ -211,6 +239,16 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
             pytest.param(_Shelf, _BOOK, [], "The only book of a shelf.\nA book of the library.", id="root"),
             pytest.param(_HoldsTeam, {"held": ["Ann", "Bob"]}, ["held"], "The team", id="definition-followed"),
             pytest.param(_HoldsOptionalTeam, {"held": ["Ann", "Bob"]}, ["held"], "The team", id="optional-definition-followed"),
+            pytest.param(_HoldsMaybes, _MAYBES, ["held"], "The book borrowed\nA book, or none.\nA book of the library.", id="optional-root-model"),
+            pytest.param(
+                _HoldsMaybes,
+                _MAYBES,
+                ["optional"],
+                "The book returned\nA book, or none.\nA book of the library.",
+                id="optional-of-optional-root-model",
+            ),
+            pytest.param(_HoldsMaybes, _MAYBES, ["named"], "The book lost\nA named book\nA book of the library.", id="optional-named-type"),
+            pytest.param(_HoldsMaybes, _MAYBES, ["mood"], "The mood on leaving", id="optional-root-model-of-an-enum"),
         ],
     )
     async def test_the_description_is_sent_and_nothing_else_changes(
@@ -264,6 +302,14 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
         assert body == plain_body
         older_field, _ = google_schema_in_body(body=body, structure_method=structure_method)
         assert older_field["properties"]["held"]["properties"] == {"title": {"type": "STRING"}}
+
+    @pytest.mark.timeout(10)
+    async def test_a_root_model_of_nothing_but_itself_fails_as_without_the_change(
+        self, mocker: MockerFixture, structure_method: StructureMethod
+    ) -> None:
+        assert described_fields_class(schema=_HoldsEndless) is _HoldsEndless
+        with pytest.raises(RecursionError):
+            await generate_with_google_over_http(mocker, structure_method=structure_method, schema=_HoldsEndless, answers=[{"held": None}])
 
     async def test_a_described_field_beside_a_mapping_goes_to_the_field_that_takes_mappings(
         self, mocker: MockerFixture, structure_method: StructureMethod
