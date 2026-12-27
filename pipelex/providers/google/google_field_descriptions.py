@@ -33,7 +33,8 @@ class _DescribedCopy(NamedTuple):
 def merge_reference_descriptions(*, json_schema: dict[str, Any]) -> dict[str, Any]:
     """A copy of a JSON schema where the description beside each `$ref` is also in the definition the `$ref` points to.
 
-    Only schema nodes are read, so a property named `description`, or a `default` holding the word, is left as it is.
+    A `$ref` that leads to no definition, such as a URL, stays as it is, its description beside it. Only schema nodes are
+    read, so a property named `description`, or a `default` holding the word, is left as it is.
     """
     merged_schema = copy.deepcopy(json_schema)
     definitions: dict[str, Any] = merged_schema.get("$defs", {})
@@ -51,18 +52,18 @@ def merge_reference_descriptions(*, json_schema: dict[str, Any]) -> dict[str, An
 def _describe_references(*, schema_node: dict[str, Any], definitions: dict[str, Any], copies: dict[str, _DescribedCopy]) -> None:
     if description := schema_node.get("description"):
         reference_node = _reference_node(schema_node=schema_node)
+        described_copy: _DescribedCopy | None = None
         if reference_node is not None:
-            descriptions = [description]
-            # An optional field can state a second description, beside the `$ref` itself. It is taken out of there, so that
-            # the walk does not come back to a `$ref` already pointed at its copy
-            if reference_node is not schema_node and (inner_description := reference_node.pop("description", None)):
-                descriptions.append(inner_description)
-            described_copy = _described_copy(reference=reference_node["$ref"], descriptions=descriptions, definitions=definitions)
+            described_copy = _described_copy(description=description, reference_node=reference_node, definitions=definitions)
+        if reference_node is not None and described_copy is not None:
             copy_name = f"described_{len(definitions) + len(copies)}"
             while copy_name in definitions:
                 copy_name = f"{copy_name}_copy"
             copies[copy_name] = described_copy
             reference_node["$ref"] = f"{_DEFINITION_PREFIX}{copy_name}"
+            # An optional field can state a second description, beside the `$ref` itself. It is taken out of there, so that
+            # the walk does not come back to a `$ref` already pointed at its copy
+            reference_node.pop("description", None)
             # Read here by instructor for an optional field, and in the definition by the SDK
             schema_node["description"] = described_copy.description
     for subschema in direct_subschemas(schema_node=schema_node):
@@ -80,22 +81,28 @@ def _reference_node(*, schema_node: dict[str, Any]) -> dict[str, Any] | None:
             return None
 
 
-def _described_copy(*, reference: str, descriptions: list[str], definitions: dict[str, Any]) -> _DescribedCopy:
+def _described_copy(*, description: str, reference_node: dict[str, Any], definitions: dict[str, Any]) -> _DescribedCopy | None:
     """The definitions a `$ref` leads to, and the field's descriptions followed by those of the definitions, each written once.
 
-    A definition may be a `$ref` itself, as pydantic writes a root model of another class.
+    A definition may be a `$ref` itself, as pydantic writes a root model of another class. None when a `$ref` met on the
+    way leads to no definition, as one a class states by hand can, or back to a definition already met: such a field is
+    sent, or refused, as it is written.
     """
-    stated_descriptions = list(dict.fromkeys(descriptions))
+    # A dict, for its keys: each description once, in order
+    descriptions: dict[str, None] = {description: None}
     definition_names: list[str] = []
+    schema_node = reference_node
     while True:
+        if stated_description := schema_node.get("description"):
+            descriptions[stated_description] = None
+        reference = schema_node.get("$ref")
+        if reference is None:
+            return _DescribedCopy(definition_names=definition_names, description="\n".join(descriptions))
         definition_name = reference.removeprefix(_DEFINITION_PREFIX)
+        if definition_name == reference or definition_name not in definitions or definition_name in definition_names:
+            return None
         definition_names.append(definition_name)
-        definition: dict[str, Any] = definitions[definition_name]
-        if (own_description := definition.get("description")) and own_description not in stated_descriptions:
-            stated_descriptions.append(own_description)
-        if "$ref" not in definition:
-            return _DescribedCopy(definition_names=definition_names, description="\n".join(stated_descriptions))
-        reference = definition["$ref"]
+        schema_node = definitions[definition_name]
 
 
 def _merged_definition(*, described_copy: _DescribedCopy, definitions: dict[str, Any]) -> dict[str, Any]:

@@ -11,17 +11,19 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 import pytest
 from pydantic import BaseModel, ConfigDict, Field, RootModel, create_model
-from typing_extensions import TypeAliasType
+from typing_extensions import TypeAliasType, override
 
+from pipelex.cogt.exceptions import LLMCompletionError
 from pipelex.cogt.llm.provider_schema_name import provider_schema_name
+from pipelex.cogt.llm.structured_output import StructureMethod
 from tests.helpers.google_structured_request import GENAI_STRUCTURE_METHODS
 from tests.helpers.structured_transport import generate_with_google_over_http, google_schema_in_body
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
-    from pipelex.cogt.llm.structured_output import StructureMethod
-
+# The structure methods where a reference to another place than a definition is refused
+_REFUSING_METHODS = {StructureMethod.INSTRUCTOR_GENAI_STRUCTURED_OUTPUTS}
 _DESCRIBED_FIELDS_CLASS = "pipelex.providers.google.google_llm_worker.described_fields_class"
 
 
@@ -76,8 +78,20 @@ class _HoldsDescribedTwice(BaseModel):
     desk: _DescribedTwice
 
 
+class _DescribedTwiceAlike(BaseModel):
+    held: Annotated[_Documented, Field(description="The book borrowed")] | None = Field(default=None, description="The book borrowed")
+
+
 class _HoldsDescribedItems(BaseModel):
     held: list[Annotated[_Documented, Field(description="A book borrowed")]]
+
+
+class _HoldsOptionalDescribedItems(BaseModel):
+    held: list[Annotated[_Documented, Field(description="A book borrowed")]] | None = None
+
+
+class _Shelf(RootModel[_Documented]):
+    """The only book of a shelf."""
 
 
 _Names = TypeAliasType("_Names", list[str])
@@ -114,6 +128,20 @@ class _HoldsOptionalPlain(BaseModel):
 
 class _HoldsUndescribed(BaseModel):
     held: _Documented
+
+
+class _PointsElsewhere(BaseModel):
+    """A class stating its schema with a reference to another place than a definition."""
+
+    lent: _Plain
+    held: _Plain = Field(description="The book borrowed")
+
+    @classmethod
+    @override
+    def model_json_schema(cls, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        json_schema = super().model_json_schema(*args, **kwargs)
+        json_schema["properties"]["held"]["$ref"] = "#/properties/lent"
+        return json_schema
 
 
 class _HoldsMapping(BaseModel):
@@ -172,6 +200,15 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
                 id="described-twice-in-another-class",
             ),
             pytest.param(_HoldsDescribedItems, {"held": [_BOOK]}, ["held", "items"], "A book borrowed\nA book of the library.", id="list-items"),
+            pytest.param(
+                _HoldsOptionalDescribedItems,
+                {"held": [_BOOK]},
+                ["held", "items"],
+                "A book borrowed\nA book of the library.",
+                id="optional-list-items",
+            ),
+            pytest.param(_DescribedTwiceAlike, {"held": _BOOK}, ["held"], "The book borrowed\nA book of the library.", id="described-twice-alike"),
+            pytest.param(_Shelf, _BOOK, [], "The only book of a shelf.\nA book of the library.", id="root"),
             pytest.param(_HoldsTeam, {"held": ["Ann", "Bob"]}, ["held"], "The team", id="definition-followed"),
             pytest.param(_HoldsOptionalTeam, {"held": ["Ann", "Bob"]}, ["held"], "The team", id="optional-definition-followed"),
         ],
@@ -211,6 +248,22 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
         body, plain_body = await _sent_with_and_without_the_change(mocker, structure_method=structure_method, schema=schema, payload=payload)
 
         assert body == plain_body
+
+    async def test_a_reference_leading_to_no_definition_is_sent_or_refused_as_without_the_change(
+        self, mocker: MockerFixture, structure_method: StructureMethod
+    ) -> None:
+        """Instructor follows such a reference in the tools mode, and the SDK refuses it in the JSON mode."""
+        payload = {"lent": {"title": "Dune"}, "held": {"title": "Dune"}}
+        sending = _sent_with_and_without_the_change(mocker, structure_method=structure_method, schema=_PointsElsewhere, payload=payload)
+        if structure_method in _REFUSING_METHODS:
+            with pytest.raises(LLMCompletionError, match="KeyError"):
+                await sending
+            return
+
+        body, plain_body = await sending
+        assert body == plain_body
+        older_field, _ = google_schema_in_body(body=body, structure_method=structure_method)
+        assert older_field["properties"]["held"]["properties"] == {"title": {"type": "STRING"}}
 
     async def test_a_described_field_beside_a_mapping_goes_to_the_field_that_takes_mappings(
         self, mocker: MockerFixture, structure_method: StructureMethod

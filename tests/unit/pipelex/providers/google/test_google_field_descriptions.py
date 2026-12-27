@@ -159,6 +159,31 @@ class TestGoogleFieldDescriptions:
         assert null == {"type": "null"}
         assert _definition(json_schema=json_schema, node=reference)["description"] == "The book borrowed"
 
+    @pytest.mark.parametrize(
+        ("reference", "definitions"),
+        [
+            pytest.param("#/properties/other", {}, id="pointer-elsewhere"),
+            pytest.param("https://example.com/book.json", {}, id="url"),
+            pytest.param("#/definitions/Book", {}, id="definitions-under-another-keyword"),
+            pytest.param("Book", {"Book": {"type": "string"}}, id="name-alone"),
+            pytest.param("#/$defs/Book", {"Book": {"$ref": "https://example.com/book.json"}}, id="definition-that-is-an-outside-reference"),
+            pytest.param("#/$defs/Book", {"Book": {"$ref": "#/$defs/Same"}, "Same": {"$ref": "#/$defs/Book"}}, id="definitions-in-a-circle"),
+        ],
+    )
+    @pytest.mark.timeout(10)
+    def test_a_reference_leading_to_no_definition_is_left_as_it_is(self, reference: str, definitions: dict[str, Any]) -> None:
+        json_schema: dict[str, Any] = {
+            "$defs": definitions,
+            "type": "object",
+            "properties": {
+                "other": {"type": "string"},
+                "required": {"$ref": reference, "description": "A book"},
+                "optional": {"anyOf": [{"$ref": reference, "description": "The book in hand"}, {"type": "null"}], "description": "The book borrowed"},
+            },
+        }
+
+        assert merge_reference_descriptions(json_schema=json_schema) == json_schema
+
     def test_a_class_that_refers_to_itself_is_walked_once(self) -> None:
         json_schema = merge_reference_descriptions(json_schema=_Person.model_json_schema())
 
