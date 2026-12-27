@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **A `dict` field or a `JSON` output generates on OpenAI models**: a structured output holding a mapping, such as a required `type = "dict"` field, or the native `JSON` concept, no longer fails with OpenAI's HTTP 400 `invalid_json_schema` on the OpenAI and Azure OpenAI models called through the Responses API, which is most of them. OpenAI generates such a structure without its strict constraint, and the answer is validated as strictly as any other. A structure without a mapping is still generated under a strict schema.
 - **An error of a `pipelex` command prints its message, not a traceback**: on `typer` 0.26, which a fresh install picks, an error such as an unreadable backend file reached the terminal under a long Python traceback. It is again a panel with its message, on stderr, with exit code 1, and `--traceback` now prints the stack trace before it. The usage statistics of that command, when they are on, now carry the error's code.
 - **Usage statistics name the command on `typer` 0.26**: every command was counted as `other`, and `pipelex --version` and the `usage-stats` commands, which are never counted, were.
 - **A prompt written to a `.mthds` file reads back as it was given**: with `tomlkit` 0.15.1 and later, which a fresh install picks, a prompt gained a blank line at its start each time it was written, and with an earlier `tomlkit` a prompt starting with a blank line lost it.

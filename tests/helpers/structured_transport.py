@@ -18,6 +18,7 @@ from mistralai.client import Mistral
 from openai import AsyncOpenAI
 
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
+from pipelex.providers.openai.openai_responses_llm_worker import make_responses_instructor
 from tests.helpers import (
     anthropic_structured_request,
     google_structured_request,
@@ -87,7 +88,7 @@ def make_openai_responses_worker(mocker: MockerFixture, structure_method: Struct
         mocker, thinking_mode=ThinkingMode.NONE, response=openai_responses_request.function_call_response()
     )
     sdk_client = AsyncOpenAI(api_key="test-key", max_retries=0, http_client=http_clients.httpx_client)
-    worker.instructor_for_objects = from_openai(client=sdk_client, mode=structure_method.as_instructor_mode())
+    worker.instructor_for_objects = make_responses_instructor(sdk_client=sdk_client, mode=structure_method.as_instructor_mode())
     return worker
 
 

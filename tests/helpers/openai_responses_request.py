@@ -17,7 +17,7 @@ from openai.types.responses import Response, ResponseFunctionToolCall, ResponseO
 from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.providers.openai.openai_config import OpenAIConfig, OpenAIReasoningLevel
 from pipelex.providers.openai.openai_responses_factory import OpenAIResponsesFactory
-from pipelex.providers.openai.openai_responses_llm_worker import OpenAIResponsesLLMWorker
+from pipelex.providers.openai.openai_responses_llm_worker import OpenAIResponsesLLMWorker, make_responses_instructor
 
 if TYPE_CHECKING:
     from unittest.mock import AsyncMock
@@ -76,8 +76,6 @@ def make_worker(
     accepts_temperature: bool = True,
 ) -> tuple[OpenAIResponsesLLMWorker, AsyncMock]:
     """A worker whose text client and instructor client share one SDK client, whose call records the request."""
-    from instructor import from_openai  # ruff: ignore[import-outside-top-level]
-
     sdk_client = AsyncOpenAI(api_key="test-key")
     create = mocker.AsyncMock(return_value=response)
     mocker.patch.object(sdk_client.responses, "create", new=create)
@@ -96,7 +94,9 @@ def make_worker(
     mocker.patch.object(factory, "make_input_items", new_callable=mocker.AsyncMock, return_value=[{"role": "user", "content": "Generate."}])
     worker.openai_responses_factory = factory
     worker.openai_client_for_responses = sdk_client
-    worker.instructor_for_objects = from_openai(client=sdk_client, mode=StructureMethod.INSTRUCTOR_OPENAI_RESPONSES_TOOLS.as_instructor_mode())
+    worker.instructor_for_objects = make_responses_instructor(
+        sdk_client=sdk_client, mode=StructureMethod.INSTRUCTOR_OPENAI_RESPONSES_TOOLS.as_instructor_mode()
+    )
 
     config = mocker.MagicMock()
     config.inference.llm.openai = OpenAIConfig(
