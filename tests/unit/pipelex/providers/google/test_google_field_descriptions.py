@@ -7,8 +7,7 @@ from enum import StrEnum
 from typing import Annotated, Any
 
 import pytest
-from pydantic import BaseModel, ConfigDict, Field, RootModel
-from typing_extensions import TypeAliasType
+from pydantic import BaseModel, Field, RootModel
 
 from pipelex.providers.google.google_field_descriptions import described_fields_class, merge_reference_descriptions
 
@@ -51,18 +50,6 @@ class _Shelf(RootModel[_Documented]):
 
 class _HoldsShelf(BaseModel):
     shelf: _Shelf = Field(description="The top shelf")
-
-
-_Names = TypeAliasType("_Names", Annotated[list[str], Field(max_length=5)])
-
-
-class _Team(RootModel[_Names]):
-    model_config = ConfigDict(json_schema_extra={"minItems": 2, "maxItems": 9})
-
-
-class _HoldsTeam(BaseModel):
-    required: _Team = Field(description="The team")
-    optional: _Team | None = Field(default=None, description="The team")
 
 
 class _DescribedTwice(BaseModel):
@@ -121,20 +108,14 @@ class TestGoogleFieldDescriptions:
         assert _definition(json_schema=json_schema, node=reference)["description"] == expected
 
     def test_a_definition_that_is_itself_a_reference_is_followed(self) -> None:
-        """A copy holding a `$ref` would lose the merged description in turn."""
+        """Each copy states every description, because only the last one is sent."""
         json_schema = merge_reference_descriptions(json_schema=_HoldsShelf.model_json_schema())
 
+        expected = "The top shelf\nThe only book of a shelf.\nA book of the library."
         shelf = _definition(json_schema=json_schema, node=json_schema["properties"]["shelf"])
-        assert shelf["description"] == "The top shelf\nThe only book of a shelf.\nA book of the library."
-        assert shelf["properties"].keys() == {"title"}
-
-    @pytest.mark.parametrize("field_name", ["required", "optional"])
-    def test_the_keywords_of_a_definition_followed_are_kept_under_those_of_the_last(self, field_name: str) -> None:
-        json_schema = merge_reference_descriptions(json_schema=_HoldsTeam.model_json_schema())
-
-        node = json_schema["properties"][field_name]
-        team = _definition(json_schema=json_schema, node=node if "$ref" in node else node["anyOf"][0])
-        assert team == {"description": "The team", "title": "_Team", "type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 5}
+        book = _definition(json_schema=json_schema, node=shelf)
+        assert shelf["description"] == expected
+        assert book == {**_Documented.model_json_schema(), "description": expected}
 
     def test_an_optional_field_described_on_both_levels_states_both(self) -> None:
         json_schema = merge_reference_descriptions(json_schema=_DescribedTwice.model_json_schema())
@@ -166,6 +147,7 @@ class TestGoogleFieldDescriptions:
             pytest.param("https://example.com/book.json", {}, id="url"),
             pytest.param("#/definitions/Book", {}, id="definitions-under-another-keyword"),
             pytest.param("Book", {"Book": {"type": "string"}}, id="name-alone"),
+            pytest.param("#/$defs/Book/properties/title", {"Book": {"type": "object"}}, id="pointer-into-a-definition"),
             pytest.param("#/$defs/Book", {"Book": {"$ref": "https://example.com/book.json"}}, id="definition-that-is-an-outside-reference"),
             pytest.param("#/$defs/Book", {"Book": {"$ref": "#/$defs/Same"}, "Same": {"$ref": "#/$defs/Book"}}, id="definitions-in-a-circle"),
         ],

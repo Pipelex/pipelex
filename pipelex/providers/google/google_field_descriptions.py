@@ -8,9 +8,13 @@ the `$ref` and null, lost one of two descriptions when its class has a docstring
 in the tools mode.
 
 Each described `$ref` is therefore pointed at a copy of its definition, whose description is the field's followed by the
-definition's own. The copy goes through both conversions, and nothing else in the request changes. Definitions are
-copied, rather than written in place of each `$ref`, so that this walk ends on a class that refers to itself. Such a class
-still generates nothing: instructor, which replaces every `$ref` by what it names, fails on it before any request.
+definition's own. A definition can lead to another, as pydantic writes a root model of a class: each one met is copied,
+and every copy states all the descriptions. A copy is written as its original in every other way, so that both
+conversions read it as they read the original, and nothing else in the request changes.
+
+Definitions are copied, rather than written in place of each `$ref`, so that this walk ends on a class that refers to
+itself. Such a class still generates nothing: instructor, which replaces every `$ref` by what it names, fails on it
+before any request.
 
 A class holding a mapping is sent as a standard JSON Schema instead, where `google_json_schema` keeps these descriptions.
 """
@@ -25,11 +29,10 @@ _DEFINITION_PREFIX = "#/$defs/"
 
 
 class _DescribedCopy(NamedTuple):
-    # The definitions met from the `$ref` on, each but the last a `$ref` itself, or a choice between a `$ref` and null
-    definition_names: list[str]
-    # Whether one of them is such a choice
-    is_nullable: bool
+    definition_name: str
     description: str
+    # The copy to point the definition's own `$ref` at, when it leads to another definition
+    next_copy_name: str | None
 
 
 def merge_reference_descriptions(*, json_schema: dict[str, Any]) -> dict[str, Any]:
@@ -44,90 +47,73 @@ def merge_reference_descriptions(*, json_schema: dict[str, Any]) -> dict[str, An
     # The definitions are read from the schema given, since those of the copy are being rewritten
     _describe_references(schema_node=merged_schema, definitions=json_schema.get("$defs", {}), copies=copies)
     # Made once every definition is rewritten, so that a copy holds the rewritten fields of its original
-    described = {
-        copy_name: _merged_definition(described_copy=described_copy, definitions=definitions) for copy_name, described_copy in copies.items()
-    }
+    described: dict[str, Any] = {}
+    for copy_name, (definition_name, description, next_copy_name) in copies.items():
+        described[copy_name] = copy.deepcopy(definitions[definition_name])
+        _describe(schema_node=described[copy_name], description=description, copy_name=next_copy_name)
     definitions.update(described)
     return merged_schema
 
 
 def _describe_references(*, schema_node: dict[str, Any], definitions: dict[str, Any], copies: dict[str, _DescribedCopy]) -> None:
-    if description := schema_node.get("description"):
-        reference_node = _reference_node(schema_node=schema_node)
-        described_copy: _DescribedCopy | None = None
-        if reference_node is not None:
-            described_copy = _described_copy(description=description, reference_node=reference_node, definitions=definitions)
-        if reference_node is not None and described_copy is not None:
+    if schema_node.get("description"):
+        definition_names, description = _followed_definitions(schema_node=schema_node, definitions=definitions)
+        copy_name: str | None = None
+        # From the last definition met, so that each copy knows the name of the one it leads to
+        for definition_name in reversed(definition_names):
+            next_copy_name = copy_name
             copy_name = f"described_{len(definitions) + len(copies)}"
             while copy_name in definitions:
                 copy_name = f"{copy_name}_copy"
-            copies[copy_name] = described_copy
-            reference_node["$ref"] = f"{_DEFINITION_PREFIX}{copy_name}"
-            # An optional field can state a second description, beside the `$ref` itself. It is taken out of there, so that
-            # the walk does not come back to a `$ref` already pointed at its copy
-            reference_node.pop("description", None)
-            # Read here by instructor for an optional field, and in the definition by the SDK
-            schema_node["description"] = described_copy.description
+            copies[copy_name] = _DescribedCopy(definition_name=definition_name, description=description, next_copy_name=next_copy_name)
+        if copy_name is not None:
+            _describe(schema_node=schema_node, description=description, copy_name=copy_name)
     for subschema in direct_subschemas(schema_node=schema_node):
         _describe_references(schema_node=subschema, definitions=definitions, copies=copies)
 
 
-def _reference_node(*, schema_node: dict[str, Any]) -> dict[str, Any] | None:
-    """The node holding the `$ref` a field's description applies to: the field's own, or the one choice of an optional field."""
-    if "$ref" in schema_node:
-        return schema_node
+def _non_null_node(*, schema_node: dict[str, Any]) -> dict[str, Any]:
+    """The choice that is not null of an optional node, or the node itself."""
     match schema_node.get("anyOf"):
-        case [{"$ref": _} as reference_node, {"type": "null"}] | [{"type": "null"}, {"$ref": _} as reference_node]:
-            return cast("dict[str, Any]", reference_node)
+        case [{"type": "null"}, {} as choice] | [{} as choice, {"type": "null"}]:
+            return cast("dict[str, Any]", choice)
         case _:
-            return None
+            return schema_node
 
 
-def _described_copy(*, description: str, reference_node: dict[str, Any], definitions: dict[str, Any]) -> _DescribedCopy | None:
-    """The definitions a `$ref` leads to, and the field's descriptions followed by those of the definitions, each written once.
+def _followed_definitions(*, schema_node: dict[str, Any], definitions: dict[str, Any]) -> tuple[list[str], str]:
+    """The definitions a node leads to, one after the other, and the descriptions met from the node on, each written once.
 
-    A definition may be a `$ref` itself, as pydantic writes a root model of another class, or a choice between a `$ref`
-    and null, as it writes one of an optional class. None when a `$ref` met on the way leads to no definition, as one a
-    class states by hand can, or back to a definition already met: such a field is sent, or refused, as it is written.
+    No definition when a `$ref` met on the way leads to none, as one a class states by hand can, or back to a definition
+    already met: such a field is sent, or refused, as it is written.
     """
-    # A dict, for its keys: each description once, in order
-    descriptions: dict[str, None] = {description: None}
     definition_names: list[str] = []
-    is_nullable = False
-    next_node: dict[str, Any] | None = reference_node
-    while next_node is not None:
-        if inner_description := next_node.get("description"):
-            descriptions[inner_description] = None
-        reference = next_node["$ref"]
+    # A dict, for its keys: each description once, in order
+    descriptions: dict[str, None] = {}
+    while True:
+        non_null_node = _non_null_node(schema_node=schema_node)
+        for node in (schema_node, non_null_node):
+            if description := node.get("description"):
+                descriptions[description] = None
+        reference = non_null_node.get("$ref")
+        if reference is None:
+            return definition_names, "\n".join(descriptions)
         definition_name = reference.removeprefix(_DEFINITION_PREFIX)
         if definition_name == reference or definition_name not in definitions or definition_name in definition_names:
-            return None
+            return [], ""
         definition_names.append(definition_name)
-        definition = definitions[definition_name]
-        if own_description := definition.get("description"):
-            descriptions[own_description] = None
-        next_node = _reference_node(schema_node=definition)
-        is_nullable = is_nullable or (next_node is not None and next_node is not definition)
-    return _DescribedCopy(definition_names=definition_names, is_nullable=is_nullable, description="\n".join(descriptions))
+        schema_node = definitions[definition_name]
 
 
-def _merged_definition(*, described_copy: _DescribedCopy, definitions: dict[str, Any]) -> dict[str, Any]:
-    """The definition a copy states: the keywords of those met on the way, the last one's winning, as the SDK resolves them."""
-    merged_definition: dict[str, Any] = {}
-    for definition_name in described_copy.definition_names:
-        definition = copy.deepcopy(definitions[definition_name])
-        reference_node = _reference_node(schema_node=definition)
-        if reference_node is not None and reference_node is not definition:
-            del definition["anyOf"]
-            definition.update(reference_node)
-        merged_definition.update(definition)
-    # Only the definitions met on the way state one: the last holds the schema itself
-    merged_definition.pop("$ref", None)
-    merged_definition["description"] = described_copy.description
-    if described_copy.is_nullable:
-        # Stated on both levels, as for an optional field
-        return {"anyOf": [merged_definition, {"type": "null"}], "description": described_copy.description}
-    return merged_definition
+def _describe(*, schema_node: dict[str, Any], description: str, copy_name: str | None) -> None:
+    """Write a description on a node, and point its `$ref`, when it leads to a definition, at a copy stating the same one."""
+    non_null_node = _non_null_node(schema_node=schema_node)
+    # The description given holds this one, which the SDK would send in its place. Without it, the walk does not come back
+    # to a `$ref` already pointed at a copy either
+    non_null_node.pop("description", None)
+    if copy_name is not None:
+        non_null_node["$ref"] = f"{_DEFINITION_PREFIX}{copy_name}"
+    schema_node["description"] = description
 
 
 def described_fields_class(*, schema: type[BaseModelTypeVar]) -> type[BaseModelTypeVar]:

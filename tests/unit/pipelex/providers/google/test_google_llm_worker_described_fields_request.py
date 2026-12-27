@@ -21,6 +21,8 @@ from tests.helpers.google_structured_request import GENAI_STRUCTURE_METHODS
 from tests.helpers.structured_transport import generate_with_google_over_http, google_schema_in_body
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pytest_mock import MockerFixture
 
 # The structure methods where a reference to another place than a definition is refused
@@ -35,6 +37,10 @@ class _Mood(StrEnum):
 
 class _Plain(BaseModel):
     title: str
+
+
+class _Pen(BaseModel):
+    ink: str
 
 
 class _Documented(BaseModel):
@@ -126,6 +132,28 @@ class _HoldsMaybes(BaseModel):
     optional: _MaybeBook | None = Field(default=None, description="The book returned")
     named: _MaybeNamed = Field(description="The book lost")
     mood: _MaybeMood = Field(description="The mood on leaving")
+    undescribed: _MaybeBook
+
+
+_Choice = TypeAliasType("_Choice", _Plain | _Pen)
+_MaybeChoice = TypeAliasType("_MaybeChoice", _Choice | None)
+_MaybeWord = TypeAliasType("_MaybeWord", Annotated[str, Field(description="A word")] | None)
+
+
+class _ExampleBook(RootModel[_Documented]):
+    model_config = ConfigDict(json_schema_extra={"example": "Dune"})
+
+
+class _HoldsMaybeChoice(BaseModel):
+    held: _MaybeChoice = Field(description="The book or the pen")
+
+
+class _HoldsMaybeWord(BaseModel):
+    held: _MaybeWord = Field(description="The password")
+
+
+class _HoldsExampleBook(BaseModel):
+    held: _ExampleBook = Field(description="The book borrowed")
 
 
 class _Endless(RootModel[Any]):
@@ -182,7 +210,34 @@ class _HoldsMapping(BaseModel):
 
 
 _BOOK: dict[str, Any] = {"title": "Dune", "support": "paper", "pages": 412}
-_MAYBES: dict[str, Any] = {"held": _BOOK, "optional": _BOOK, "named": _BOOK, "mood": "sad"}
+_MAYBES: dict[str, Any] = {"held": _BOOK, "optional": _BOOK, "named": _BOOK, "mood": "sad", "undescribed": _BOOK}
+
+
+def _composed_types() -> list[Any]:
+    """Every content below under every wrapper, with an answer each accepts."""
+    # Read as values, since a type checker takes none of these with a type held by a variable
+    annotated: Any = Annotated
+    root_model: Any = RootModel
+    named: Any = TypeAliasType
+    contents: dict[str, tuple[Any, Any]] = {
+        "structure": (_Documented, _BOOK),
+        "enum": (_Mood, "sad"),
+        "union": (_Choice, {"ink": "blue"}),
+        "described-text": (annotated[str, Field(description="A word")], "tea"),
+    }
+    wrappers: dict[str, Callable[[Any], Any]] = {
+        "itself": lambda content: content,
+        "optional": lambda content: content | None,
+        "root-model": lambda content: root_model[content],
+        "optional-root-model": lambda content: root_model[content | None],
+        "named-with-an-example": lambda content: named("Named", annotated[content, Field(json_schema_extra={"example": "tea"})] | None),
+        "root-model-of-an-optional-named-type": lambda content: root_model[named("Named", content | None)],
+    }
+    return [
+        pytest.param(wrap(content), answer, id=f"{wrapper_id}-{content_id}")
+        for wrapper_id, wrap in wrappers.items()
+        for content_id, (content, answer) in contents.items()
+    ]
 
 
 def _without_descriptions(node: Any) -> Any:
@@ -252,6 +307,10 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
             ),
             pytest.param(_HoldsMaybes, _MAYBES, ["named"], "The book lost\nA named book\nA book of the library.", id="optional-named-type"),
             pytest.param(_HoldsMaybes, _MAYBES, ["mood"], "The mood on leaving", id="optional-root-model-of-an-enum"),
+            pytest.param(_HoldsMaybes, _MAYBES, ["undescribed"], "A book, or none.\nA book of the library.", id="undescribed-optional-root-model"),
+            pytest.param(_HoldsMaybeChoice, {"held": {"ink": "blue"}}, ["held"], "The book or the pen", id="optional-named-union"),
+            pytest.param(_HoldsMaybeWord, {"held": "tea"}, ["held"], "The password\nA word", id="optional-named-text"),
+            pytest.param(_HoldsExampleBook, {"held": _BOOK}, ["held"], "The book borrowed\nA book of the library.", id="example-beside-a-reference"),
         ],
     )
     async def test_the_description_is_sent_and_nothing_else_changes(
@@ -270,6 +329,15 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
         for name in path:
             node = node["items"] if name == "items" else node["properties"][name]
         assert node["description"] == expected
+        assert _without_descriptions(body) == _without_descriptions(plain_body)
+
+    @pytest.mark.parametrize(("held_type", "answer"), _composed_types())
+    async def test_only_descriptions_change_whatever_the_field_holds(
+        self, mocker: MockerFixture, structure_method: StructureMethod, held_type: Any, answer: Any
+    ) -> None:
+        schema = create_model("Holder", held=(held_type, Field(title="Held here", description="The thing held")))
+        body, plain_body = await _sent_with_and_without_the_change(mocker, structure_method=structure_method, schema=schema, payload={"held": answer})
+
         assert _without_descriptions(body) == _without_descriptions(plain_body)
 
     @pytest.mark.parametrize(
