@@ -78,6 +78,9 @@ def make_responses_instructor(*, sdk_client: openai.AsyncOpenAI, mode: Instructo
     is sent with no `strict` of its own: OpenAI makes it strict when the schema allows it, whatever `text.format` says. So
     a class with no mapping is still generated under a strict schema.
 
+    The second copy is billed as input tokens and still kept: without it, some models give a value to an optional field
+    the document leaves empty, instead of null (`docs/features/llm-integration.md`).
+
     Args:
         sdk_client: The OpenAI client the requests go through.
         mode: The instructor mode of the model's structure method, or None for instructor's default.
