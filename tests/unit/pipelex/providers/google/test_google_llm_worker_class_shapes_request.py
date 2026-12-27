@@ -49,6 +49,15 @@ class _RatedTree(BaseModel):
     children: list[_RatedTree]
 
 
+class _Versioned(BaseModel):
+    version: Literal[7]
+
+
+class _Node(BaseModel):
+    value: int
+    following: _Node | None
+
+
 _TREE: dict[str, Any] = {"label": "animals", "children": [{"label": "dogs", "children": []}]}
 _RATED_TREE: dict[str, Any] = {"rating": 1, "notes": {"fr": "animaux"}, "children": [{"rating": 2, "notes": {}, "children": []}]}
 
@@ -60,6 +69,7 @@ class TestGoogleLLMWorkerClassShapesRequest:
         ("schema", "payload"),
         [
             pytest.param(_Rated, {"rating": 2, "level": 1}, id="integer-choices"),
+            pytest.param(_Versioned, {"version": 7}, id="one-integer-choice"),
             pytest.param(_Tree, _TREE, id="refers-to-itself"),
             pytest.param(_HoldsTree, {"root": _TREE}, id="holds-one-that-refers-to-itself"),
             pytest.param(_RatedTree, _RATED_TREE, id="every-shape"),
@@ -97,6 +107,18 @@ class TestGoogleLLMWorkerClassShapesRequest:
         first, second = (google_schema_in_body(body=body, structure_method=structure_method) for body in bodies)
         assert first == second
         assert first[1]["$defs"]["_Tree"]["properties"]["children"]["items"] == {"$ref": "#/$defs/_Tree"}
+
+    async def test_a_property_sent_as_optional_is_still_required_of_the_answer(
+        self, mocker: MockerFixture, structure_method: StructureMethod
+    ) -> None:
+        generated, bodies = await generate_with_google_over_http(
+            mocker, structure_method=structure_method, schema=_Node, answers=[{"value": 1}, {"value": 1, "following": None}]
+        )
+
+        assert generated.model_dump() == {"value": 1, "following": None}
+        assert len(bodies) == 2
+        _, newer_field = google_schema_in_body(body=bodies[0], structure_method=structure_method)
+        assert newer_field["$defs"]["_Node"]["required"] == ["value"]
 
     async def test_a_class_sent_under_a_shortened_name_takes_its_own_back(self, mocker: MockerFixture, structure_method: StructureMethod) -> None:
         long_name = "animal_kingdom__" + "Classified" * 8
