@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A reader of file references in the Inference SPI table**: `load_bytes_from_any_uri` (`pipelex.tools.uri.uri_bytes`) and `parse_data_url` (`pipelex.tools.uri.data_url`) are published in the table of `docs/under-the-hood/inference-backend-plugins.md`, so a backend plugin may import them to read any file reference into its bytes, whatever the file's format, and a data URL into its media type and payload.
+
 ### Removed
 
 - **Python functions nothing called (Breaking)**: no command, endpoint or part of the runtime reached them, and none was documented. They are `diff_files` and `diff_dirs` (`pipelex.tools.misc.diff`), `insert_before` (`pipelex.tools.misc.dict_utils`), `can_inject_text` and `normalize_to_ascii` (`pipelex.tools.misc.string_utils`), `select_minimum_version`, `select_minimum_version_for_multiple_constraints` and `parse_version_tag` (`pipelex.tools.misc.semver`), `clear_template_cache`, `TemplateLoader.reload` and `TemplateLoader.is_loaded` (`pipelex.tools.jinja2.jinja2_template_loader`), `get_structure_class_name_from_blueprint` (`pipelex.core.concepts.helpers`), `render_stuff_content_viewer` (`pipelex.core.stuffs.stuff_viewer`), `Library.get_dependency_library` and `ClassRegistryUtils.register_classes_in_folder`. Code of yours that imports one carries its own copy.
