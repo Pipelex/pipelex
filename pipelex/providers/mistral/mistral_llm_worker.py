@@ -25,6 +25,7 @@ from pipelex.cogt.llm.instructor_retry import make_instructor_schema_retrying
 from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.llm.llm_job_components import LLMJobParams
 from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
+from pipelex.cogt.llm.provider_schema_keywords import accepted_schema_class
 from pipelex.cogt.llm.provider_schema_name import provider_schema_class, restore_schema_class_name
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.constraints import ListedConstraint
@@ -304,15 +305,23 @@ class MistralLLMWorker(LLMWorkerAbstract):
         reasoning_effort = self._resolve_reasoning_effort(inference_model=self.inference_model, job_params=job_params)
         self._log_reasoning_sent(api_name="Mistral", settings={"reasoning_effort": None if reasoning_effort is UNSET else reasoning_effort})
         # Deferred import: avoid pulling heavy SDK at module-load time
+        from instructor import Mode as InstructorMode  # ruff: ignore[import-outside-top-level]
         from instructor.core import IncompleteOutputException, InstructorRetryException  # ruff: ignore[import-outside-top-level]
 
         messages = await self.mistral_factory.make_simple_messages_for_instructor(llm_job=llm_job)
         max_tokens = job_params.max_tokens or self.default_max_tokens
 
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens, read_stop=self._read_answer_stop)
+        # Mistral refuses the whole request for a JSON schema holding a pattern it cannot read, such as a `Decimal`'s, and takes
+        # every format: the class handed over writes its schema without such a pattern, while its validators still check the
+        # value written. A function tool takes every pattern, so its schema is sent as it is.
+        sent_schema = schema
+        if self.instructor_for_objects.mode == InstructorMode.JSON_SCHEMA:
+            sent_schema = accepted_schema_class(schema=schema, accepted_formats=None)
+        sent_schema = provider_schema_class(schema=sent_schema)
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
-                response_model=provider_schema_class(schema=schema),
+                response_model=sent_schema,
                 # instructor declares OpenAI's message type but hands Mistral's dicts to `chat.complete_async` unchanged,
                 # which a `document_url` part needs: OpenAI's type has no such part
                 messages=cast("list[ChatCompletionMessageParam]", messages),
