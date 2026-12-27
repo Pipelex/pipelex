@@ -30,11 +30,13 @@ from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCateg
 from pipelex.config import get_config
 from pipelex.providers.google.google_exceptions import GoogleLLMWorkerError
 from pipelex.providers.google.google_factory import GOOGLE_SDK_ERRORS, GoogleFactory
+from pipelex.providers.google.google_json_schema import JsonSchemaPlacement, mapping_json_schema
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
 
 if TYPE_CHECKING:
+    from instructor.core import Hooks
     from openai.types.chat import ChatCompletionMessageParam
 
 
@@ -65,14 +67,6 @@ class GoogleLLMWorker(LLMWorkerAbstract):
             self.instructor_for_objects = from_genai(client=sdk_instance, mode=instructor_mode, use_async=True)
         else:
             self.instructor_for_objects = from_genai(client=sdk_instance, use_async=True)
-
-        instructor_config = get_config().inference.llm.instructor
-        if instructor_config.is_dump_kwargs_enabled:
-            self.instructor_for_objects.on(hook_name="completion:kwargs", handler=dump_kwargs)
-        if instructor_config.is_dump_response_enabled:
-            self.instructor_for_objects.on(hook_name="completion:response", handler=dump_response_from_structured_gen)
-        if instructor_config.is_dump_error_enabled:
-            self.instructor_for_objects.on(hook_name="completion:error", handler=dump_error)
 
         # Capture the event loop at creation time if one is running
         self._event_loop: asyncio.AbstractEventLoop | None
@@ -324,6 +318,26 @@ class GoogleLLMWorker(LLMWorkerAbstract):
             return AnswerStop(outcome=outcome, stop_reason=stop_signal.block_reason)
         return read_answer_stop(stop_reason=stop_signal.finish_reason, model_handle=self.inference_model.name)
 
+    def _make_request_hooks(self, *, placement: JsonSchemaPlacement | None) -> "Hooks":
+        """The per-call hooks that change the request, then the debugging dumps, which so show the request as it is sent.
+
+        The dumps are passed with the call for that reason: instructor runs the hooks of its client before those of a call.
+        """
+        # Deferred import: avoid pulling heavy SDK at module-load time
+        from instructor.core import HookName, Hooks  # ruff: ignore[import-outside-top-level]
+
+        hooks = Hooks()
+        if placement is not None:
+            hooks.on(HookName.COMPLETION_KWARGS, placement.place)
+        instructor_config = get_config().inference.llm.instructor
+        if instructor_config.is_dump_kwargs_enabled:
+            hooks.on(HookName.COMPLETION_KWARGS, dump_kwargs)
+        if instructor_config.is_dump_response_enabled:
+            hooks.on(HookName.COMPLETION_RESPONSE, dump_response_from_structured_gen)
+        if instructor_config.is_dump_error_enabled:
+            hooks.on(HookName.COMPLETION_ERROR, dump_error)
+        return hooks
+
     @override
     async def _gen_object(
         self,
@@ -343,6 +357,9 @@ class GoogleLLMWorker(LLMWorkerAbstract):
         # Deferred import: avoid pulling heavy SDK at module-load time
         from instructor.core import IncompleteOutputException, InstructorRetryException  # ruff: ignore[import-outside-top-level]
 
+        sent_class = provider_schema_class(schema=schema)
+        json_schema = mapping_json_schema(schema=sent_class)
+        placement = JsonSchemaPlacement(json_schema=json_schema) if json_schema is not None else None
         attempts = InstructorAttempts(
             read_nb_tokens=self._read_answer_nb_tokens,
             read_stop=self._read_answer_stop,
@@ -351,7 +368,7 @@ class GoogleLLMWorker(LLMWorkerAbstract):
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 messages=[cast("ChatCompletionMessageParam", contents)],
-                response_model=provider_schema_class(schema=schema),
+                response_model=sent_class,
                 # instructor's retry is confined to schema re-ask: this validation-only AsyncRetrying
                 # re-asks on a malformed/invalid output but never retries a transport error, which ends the
                 # loop and comes out wrapped, for the except clause below to unwrap — transport retry is the
@@ -360,8 +377,9 @@ class GoogleLLMWorker(LLMWorkerAbstract):
                 max_retries=make_instructor_schema_retrying(
                     max_attempts=llm_job.job_config.schema_reask_max_attempts, may_reask=lambda: attempts.may_reask
                 ),
-                # Counts each request and reads the usage of each answer, so the re-asks' spend is summed whichever way the call ends
-                hooks=attempts.make_hooks(),
+                # The placement moves a schema holding a mapping to the field that takes it. The attempts count each request and
+                # read the usage of each answer, so the re-asks' spend is summed whichever way the call ends
+                hooks=self._make_request_hooks(placement=placement) + attempts.make_hooks(),
                 model=self.inference_model.model_id,
                 # instructor's genai handlers build the Google config themselves and read these as
                 # top-level OpenAI-style kwargs: a `GenerateContentConfig` passed as `generation_config`
@@ -417,6 +435,13 @@ class GoogleLLMWorker(LLMWorkerAbstract):
 
         # What the model wrote before it was stopped can satisfy the schema and still be unfinished, as a text can
         self._check_structured_stop(llm_job=llm_job, attempts=attempts, max_tokens=job_params.max_tokens)
+
+        if placement is not None and not placement.is_placed:
+            msg = (
+                f"The mappings of '{schema.__name__}' were not described to Gemini, so its answer is not returned: "
+                "instructor sent the request without the JSON schema pipelex writes for them"
+            )
+            raise GoogleLLMWorkerError(msg)
 
         if not isinstance(result_object, schema):
             msg = f"Google Gemini API returned an object that is not of type {schema}: a {type(result_object).__name__}"
