@@ -15,6 +15,7 @@
 - **A text an OpenAI model refuses reads as a refusal**: a refusal the model states in the `refusal` field of its message, or in a `refusal` part of a Responses API answer, fails with `LLMCompletionRefusedError` (`model.content_refused`), where it failed as an empty answer, `provider.response_invalid`.
 - **The error of a cut structured output names only the cut answer's tokens**: when an Anthropic answer cut after a re-ask reported no usage, the error gave the output tokens of the answers before it, and it now gives none.
 - **The error of an output a Gemini model did not finish counts its thinking tokens**: the output tokens it names, for a text and for a structured output, are now those the model spent thinking and those it wrote, which its `max_tokens` holds together. It named the written ones alone, so a limit spent on thinking read as barely used. The usage and the cost of a run do not change.
+- **A fresh install no longer picks provider SDKs Pipelex does not support**: `pipelex` now requires `openai` under 3.0, `posthog` under 8.0 and `pydantic` under 2.14, and its `anthropic` extra requires `anthropic` under 1.0. A new install of `pipelex[anthropic]` took `anthropic` 2.x, on which every call to a Claude model failed, and `pydantic` 2.14, on which a worker that rebuilds an output's class from its schema loses the type and the limits of a `Decimal` field. An application that needs one of those later releases cannot install this version beside it.
 
 ## [v0.147.1] - 2026-12-25
 

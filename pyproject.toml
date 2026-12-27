@@ -25,14 +25,16 @@ dependencies = [
   "filetype>=1.2.0",
   "httpx>=0.23.0,<1.0.0",
   "idna>=3.15",
-  "instructor>=1.17.0,<2.0.0",                      # 1.16+ reads the client layout of mistralai 2.x and 3.x; 2.0 is a planned major we have not assessed
+  "instructor>=1.17.0,<2.0.0",      # 1.16+ reads the client layout of mistralai 2.x and 3.x; 2.0 is a planned major we have not assessed
   "jinja2>=3.1.6,<3.2",
   "json2html>=1.3.0",
   "kajson==0.10.0",
-  "markdown-it-py[linkify]>=3.0.0",                 # the Markdown concept, the `markdown` filter and the built-in PDF engine
+  "markdown-it-py[linkify]>=3.0.0", # the Markdown concept, the `markdown` filter and the built-in PDF engine
   "mthds==0.34.0",
   "networkx>=3.4.2",
-  "openai>=2.0.0",
+  # Capped: version 3 has not been assessed against the OpenAI workers. Raising it takes live text,
+  # structured, image and Responses calls on version 3 (L-261227-169003).
+  "openai>=2.0.0,<3.0.0",
   "packaging>=24.0",                                # reads a method's requirements.txt: PEP 508 requirements, markers and versions
   "opentelemetry-api>=1.39.0",
   "opentelemetry-exporter-otlp-proto-http>=1.38.0",
@@ -45,14 +47,19 @@ dependencies = [
   # same mthds as this file, and the two pins move together (the bump-mthds skill says so).
   "pipelex-sdk==0.94.0",
   "polyfactory>=2.21.0",
-  "posthog>=6.7.0",
+  # Capped: on version 8 the test proving that customers' source lines are stripped from what is sent can no
+  # longer observe what the client sends. Raising it takes that proof on version 8 (L-261227-7c25ea).
+  "posthog>=6.7.0,<8.0.0",
   "protobuf>=6.33.5",
   "pypdfium2>=4.30.0,!=4.30.1,<5.0.0",
-  "pydantic>=2.12.0,<3.0.0",
+  # Capped: from 2.14 the JSON schema of a `Decimal` is the one of `float | str`, so the class a worker rebuilds
+  # from a schema takes any text there and loses the field's limits. Raising it takes carrying the type in the
+  # schema some other way (L-261227-1b3bb5).
+  "pydantic>=2.12.0,<2.14.0",
   "python-dotenv>=1.2.2",
   "PyYAML>=6.0.2",
-  "regex>=2024.11.6",                  # matches an authored contract-fact `pattern` with a time limit, which `re` lacks
-  "reportlab>=4.0,<5",                 # the built-in PDF engine of PipeDocGen, and synthetic PDFs in tests
+  "regex>=2024.11.6",         # matches an authored contract-fact `pattern` with a time limit, which `re` lacks
+  "reportlab>=4.0,<5",        # the built-in PDF engine of PipeDocGen, and synthetic PDFs in tests
   "requests>=2.33.0",
   "semantic-version>=2.10.0",
   "shortuuid>=1.0.13",
@@ -76,7 +83,10 @@ Changelog = "https://docs.pipelex.com/changelog/"
 "MTHDS Standard" = "https://mthds.ai/latest/"
 
 [project.optional-dependencies]
-anthropic = ["anthropic>=0.78.0"]
+# Capped: from 2.0 `messages.create` and `messages.stream` take no `temperature`, which the Claude worker always
+# passes, so every call fails; 1.0 already breaks the worker's tests. Raising it takes moving the worker to the
+# 2026-10-21 Messages API (L-261115-1755cf).
+anthropic = ["anthropic>=0.78.0,<1.0.0"]
 bedrock = ["boto3>=1.42.42", "aiobotocore>=3.0.0"]
 # Rich renders the terminal: the `pipelex` and `pipelex-agent` CLIs, the console log sink and the
 # pretty-print mode "rich". Nothing the runtime does on the way to running a method needs it, so a
