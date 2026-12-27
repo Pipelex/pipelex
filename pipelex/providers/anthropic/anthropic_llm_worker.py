@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import httpx
 from anthropic import (
     APIConnectionError,
     APIStatusError,
@@ -401,6 +402,7 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
                 **self._request_extras_kwargs(llm_job=llm_job, output_desc=InferenceOutputType.TEXT),
             ) as stream:
                 final_message: Message = await stream.get_final_message()
+                self._refuse_unfinished_stream(final_message=final_message, request=stream.response.request)
         except _SDK_ERRORS as sdk_exc:
             metadata = extract_anthropic_metadata(sdk_exc)
             classification = classify_inference_error(metadata, family=InferenceErrorFamily.LLM)
@@ -454,6 +456,22 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
             ).with_error_code(CoreCode.PROVIDER_RESPONSE_INVALID)
 
         return "\n\n".join(text_parts)
+
+    def _refuse_unfinished_stream(self, *, final_message: "Message", request: httpx.Request) -> None:
+        """Raise when a stream ended before the answer did, which the SDK does not notice: it hands back what had arrived.
+
+        Every finished answer gives its stop reason, in the stream's last events, so a message without one is a partial
+        answer. The stream's connection was closed early, which is raised as the SDK's own error for a lost connection,
+        so that it is classified as one: a transient failure, repeated within the run. The check is the stream's alone:
+        the stop classifier the workers share reads a missing stop reason as a normal finish, for the providers that
+        may leave it out.
+
+        Raises:
+            APIConnectionError: When the message carries no stop reason.
+        """
+        if final_message.stop_reason is None:
+            msg = "The answer's stream ended without a stop reason, before the answer was complete"
+            raise APIConnectionError(message=msg, request=request)
 
     def _request_extras_kwargs(self, *, llm_job: LLMJob, output_desc: str) -> dict[str, Any]:
         """The per-request headers and body additions this call sends, as SDK keyword arguments.
