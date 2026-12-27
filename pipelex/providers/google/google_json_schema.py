@@ -13,6 +13,8 @@ error, so each such part is rewritten:
 - `const` is sent as an `enum` of one value;
 - `patternProperties` is sent as `additionalProperties`. The answer is still validated by the caller's class, so the
   pattern of a mapping's keys is checked all the same;
+- `propertyNames` listing the only keys a mapping takes, as pydantic writes a `dict` keyed by an enum or by a `Literal`,
+  is sent as one optional property per key, and no other;
 - what stands beside a `$ref`, such as the description of a field holding another class, is sent beside an `anyOf` whose
   one choice is that `$ref`.
 
@@ -20,7 +22,7 @@ Only a class holding a mapping is sent in the newer field. The request of any ot
 """
 
 import copy
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel
 
@@ -40,11 +42,11 @@ def rewrite_ignored_keywords(*, json_schema: dict[str, Any]) -> dict[str, Any]:
     Only schema nodes are read, so a property named `const`, or a `default` holding the word, is left as it is.
     """
     rewritten_schema = copy.deepcopy(json_schema)
-    _rewrite_node(schema_node=rewritten_schema)
+    _rewrite_node(schema_node=rewritten_schema, definitions=rewritten_schema.get("$defs", {}))
     return rewritten_schema
 
 
-def _rewrite_node(*, schema_node: dict[str, Any]) -> None:
+def _rewrite_node(*, schema_node: dict[str, Any], definitions: dict[str, Any]) -> None:
     # A keyword opening with `$`, such as the `$defs` of a root node, is read beside a `$ref`
     if "$ref" in schema_node and "anyOf" not in schema_node and any(not keyword.startswith("$") for keyword in schema_node):
         schema_node["anyOf"] = [{"$ref": schema_node.pop("$ref")}]
@@ -55,8 +57,28 @@ def _rewrite_node(*, schema_node: dict[str, Any]) -> None:
             pattern_properties=schema_node.pop("patternProperties"),
             additional_properties=schema_node.get("additionalProperties", False),
         )
+    listed_keys = _listed_keys(schema_node=schema_node, definitions=definitions)
+    if listed_keys and "properties" not in schema_node:
+        value_schema = schema_node["additionalProperties"]
+        # `{}` takes any value: a property is described by a schema, never by `True`
+        schema_node["properties"] = {key: {} if value_schema is True else copy.deepcopy(value_schema) for key in listed_keys}
+        schema_node["additionalProperties"] = False
+        del schema_node["propertyNames"]
     for subschema in direct_subschemas(schema_node=schema_node):
-        _rewrite_node(schema_node=subschema)
+        _rewrite_node(schema_node=subschema, definitions=definitions)
+
+
+def _listed_keys(*, schema_node: dict[str, Any], definitions: dict[str, Any]) -> list[str]:
+    """The only keys a mapping takes, when its schema lists them, and otherwise none."""
+    names_schema = schema_node.get("propertyNames")
+    if not isinstance(names_schema, dict) or schema_node.get("additionalProperties", False) is False:
+        return []
+    names_node = cast("dict[str, Any]", names_schema)
+    if isinstance(reference := names_node.get("$ref"), str):
+        names_node = definitions.get(reference.removeprefix("#/$defs/"), {})
+    listed_names: list[Any] = [names_node["const"]] if "const" in names_node else names_node.get("enum", [])
+    # A key is a text in JSON, whatever the type of the enum's values
+    return [str(name) for name in listed_names]
 
 
 def _merged_value_schema(*, pattern_properties: dict[str, Any], additional_properties: Any) -> Any:

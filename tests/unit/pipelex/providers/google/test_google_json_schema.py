@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 import pytest
@@ -17,6 +18,17 @@ from pipelex.providers.google.google_json_schema import (
 )
 
 _ShortCode = Annotated[str, StringConstraints(pattern="^[a-z]{2}$")]
+
+
+class _Outcome(StrEnum):
+    SUCCESS = "success"
+    ERROR = "error"
+
+
+class _Checks(BaseModel):
+    by_literal: dict[Literal["success", "error"], int]
+    by_enum: dict[_Outcome, int]
+    by_single: dict[Literal["success"], Any]
 
 
 class _Fruit(BaseModel):
@@ -93,6 +105,21 @@ class TestGoogleJsonSchema:
         kind_schema = json_schema["$defs"]["_Labels"]["properties"]["kind"]
         assert kind_schema["enum"] == ["labels"]
         assert "const" not in kind_schema
+
+    def test_a_mapping_with_listed_keys_is_sent_with_a_property_per_key(self) -> None:
+        json_schema = mapping_json_schema(schema=_Checks)
+
+        assert json_schema is not None
+        for field_name, properties in {
+            "by_literal": {"success": {"type": "integer"}, "error": {"type": "integer"}},
+            "by_enum": {"success": {"type": "integer"}, "error": {"type": "integer"}},
+            "by_single": {"success": {}},
+        }.items():
+            field_schema = json_schema["properties"][field_name]
+            assert field_schema["properties"] == properties
+            assert field_schema["additionalProperties"] is False
+            assert "propertyNames" not in field_schema
+            assert "required" not in field_schema
 
     def test_what_stands_beside_a_ref_is_sent_beside_a_choice_of_that_ref(self) -> None:
         json_schema = mapping_json_schema(schema=_HoldsDescribedLabels)
