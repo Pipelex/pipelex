@@ -128,8 +128,11 @@ class _HoldsMaybes(BaseModel):
     mood: _MaybeMood = Field(description="The mood on leaving")
 
 
-class _Endless(RootModel["_Endless | None"]):
+class _Endless(RootModel[Any]):
     """A root model of nothing but itself."""
+
+    # Annotated here because mypy crashes on `RootModel["_Endless | None"]`
+    root: _Endless | None
 
 
 class _HoldsEndless(BaseModel):
