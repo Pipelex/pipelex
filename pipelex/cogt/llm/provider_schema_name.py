@@ -113,8 +113,8 @@ def restore_schema_class_name(*, answer: BaseModelTypeVar, schema: type[BaseMode
     """Give the answer's class back the name, the JSON schema and the JSON validation of `schema`, which the request may have changed.
 
     The answer's class, when it is not `schema` itself, was made for this one call, by `provider_schema_class`, by
-    `strictly_validated_class`, by `openai_strict_schema_class` or by instructor over them, so changing it reaches
-    nothing else.
+    `strictly_validated_class`, by `accepted_schema_class` (`provider_schema_keywords.py`), which OpenAI's
+    `openai_strict_schema_class` calls, or by instructor over them, so changing it reaches nothing else.
     """
     answer_class: Any = type(answer)
     if answer_class is not schema:
