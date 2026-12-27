@@ -296,7 +296,7 @@ One method keeps a behaviour of its own on the `anthropic` and `bedrock_anthropi
 
 On the `mistral` SDK, a reasoning setting on a structured output needs `instructor/mistral_tools`: a reasoning reply carries its answer beside a thinking chunk, which `instructor/mistral_structured_outputs` cannot parse, so that method refuses one.
 
-The `google` backend uses `instructor/genai_structured_outputs`, Gemini's native JSON output. `instructor/genai_tools` works on it too: Gemini returns the function-call arguments as plain values, so pipelex validates them in pydantic's lax mode, where a string reaches an enum field as its member.
+The `google` backend uses `instructor/genai_structured_outputs`, Gemini's native JSON output. `instructor/genai_tools` works on it too: Gemini returns the function-call arguments as plain values, so pipelex validates them in pydantic's lax mode, where a string reaches an enum field as its member. Both fill a field holding a mapping, such as a `dict[str, str]`, and a `JSON` output.
 
 #### Temperature constraints
 

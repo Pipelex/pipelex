@@ -98,6 +98,10 @@ def make_structured_worker(
     worker.instructor_for_objects = from_genai(client=client, mode=structure_method.as_instructor_mode(), use_async=True)
 
     config = mocker.MagicMock()
+    # A mock attribute reads as on, and the dumps print every request
+    config.inference.llm.instructor.is_dump_kwargs_enabled = False
+    config.inference.llm.instructor.is_dump_response_enabled = False
+    config.inference.llm.instructor.is_dump_error_enabled = False
     config.inference.llm.google = GoogleConfig(
         effort_to_level_map=GOOGLE_LEVEL_MAP,
         default_reasoning_levels=[GoogleThinkingLevel.MINIMAL, GoogleThinkingLevel.LOW, GoogleThinkingLevel.MEDIUM, GoogleThinkingLevel.HIGH],
