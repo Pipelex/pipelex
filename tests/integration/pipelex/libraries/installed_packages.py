@@ -1,5 +1,6 @@
 """Helpers that install invented method packages under a temporary `.mthds/methods/` and write a consumer beside them."""
 
+import shutil
 from pathlib import Path
 
 from pytest_mock import MockerFixture
@@ -8,7 +9,7 @@ from pipelex.libraries.exceptions import LibraryLoadingError
 from pipelex.libraries.library import Library
 from pipelex.pipe_controllers.sequence.pipe_sequence import PipeSequence
 from pipelex.validation_error_types import PipeValidationErrorType
-from tests.integration.pipelex.libraries.cases import ProbePackageCases
+from tests.integration.pipelex.libraries.cases import AddressRefinesCases, ProbePackageCases
 
 
 def isolate_installed_methods(*, mocker: MockerFixture, root: Path) -> None:
@@ -52,6 +53,12 @@ def vendor_probe(
 def install_probe_globally(*, root: Path, bundle: str = ProbePackageCases.DEP_BUNDLE) -> None:
     """Install the probe package into the global store `isolate_installed_methods` points at under `root`."""
     vendor_probe(methods_dir=root / "global-methods", bundle=bundle)
+
+
+def install_shipped_packages(*, root: Path, mocker: MockerFixture) -> None:
+    """Make the fixtures' packages the only ones installed on this host, with fetching off."""
+    isolate_installed_methods(mocker=mocker, root=root)
+    shutil.copytree(AddressRefinesCases.SHIPPED_METHODS_DIR, root / "global-methods")
 
 
 def write_consumer(*, root: Path, bundles: dict[str, str]) -> list[Path]:

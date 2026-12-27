@@ -311,7 +311,7 @@ A `refines` that names nothing refuses the bundle, and the error is located on `
 - **The package itself cannot be found or fetched**: the error is `method.dependency_missing`, as for a pipe that calls it.
 
 !!! note "A package's own dependencies"
-    Pipelex loads the packages your bundles name, not those a package names in turn. When the concept you refine itself refines a concept of a third package, your concept does not get the fields of that third one.
+    Pipelex loads the packages your bundles name, not those a package names in turn. When the concept you refine itself refines a concept of a third package, your concept does not get the fields of that third one. When it holds one in a field, your concept inherits that field, and fails when it is first used. Naming the third package in your bundle too, in a field of one of your concepts for example, loads it.
 
 !!! warning "Runs on Temporal workers"
     A Temporal worker receives the method without the packages it names, so there a concept refining a package's concept still has none of the inherited fields.

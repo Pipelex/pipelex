@@ -436,6 +436,11 @@ def _forward_refs_missing_from(*, annotation: object, namespace: "Mapping[str, t
     return [name for arg in get_args(annotation) for name in _forward_refs_missing_from(annotation=arg, namespace=namespace)]
 
 
+def _is_inherited_field(*, structure_class: type[BaseModel], field_name: str) -> bool:
+    """Whether a structure class takes a field from a class it extends, as every field of a concept that only refines another."""
+    return any(issubclass(base_class, BaseModel) and field_name in base_class.model_fields for base_class in structure_class.__bases__)
+
+
 def _authored_model_field(*, step_role: StepRole) -> str:
     """The field of the authored ``preliminary_text`` PipeLLM whose model a synthetic helper was given."""
     match step_role:
@@ -1528,7 +1533,8 @@ class LibraryManager(LibraryManagerAbstract):
             if not QualifiedRef.has_cross_package_prefix(refines):
                 continue
             refined_concept = library.resolve_concept(refines)
-            if refined_concept is not None:
+            # A package's library is seeded with the native concepts, which the package does not declare.
+            if refined_concept is not None and not SpecialDomain.is_native(domain_code=refined_concept.domain_code):
                 base_class_names[concept_ref] = refined_concept.structure_class_name
                 continue
             if not refuses_unresolved_refines:
@@ -2606,7 +2612,8 @@ class LibraryManager(LibraryManagerAbstract):
         it, instead of loading and failing at first use. A class whose own fields all resolve can still be incomplete,
         because pydantic builds a held class that is incomplete inline, and the held class is the one to blame: the
         load of a dependency's class or of a Python class chose not to refuse it, so the holder is left for first use
-        too, and a generated class of this batch is refused on its own. Only generated classes are checked, and a
+        too, and a generated class of this batch is refused on its own. A class refining one of those inherits its
+        fields, and is left for first use the same way. Only generated classes are checked, and a
         generated class is recognised by its name: the concept factory names every class it generates
         `make_qualified_structure_class_name(domain, code)`, while a class registered from Python for a concept keeps
         its own name. Such a class, like a native one, is left to its own module's resolution: its rebuild failing is
@@ -2640,7 +2647,8 @@ class LibraryManager(LibraryManagerAbstract):
             missing_names = sorted(
                 {
                     name
-                    for field_info in structure_class.model_fields.values()
+                    for field_name, field_info in structure_class.model_fields.items()
+                    if not _is_inherited_field(structure_class=structure_class, field_name=field_name)
                     for name in _forward_refs_missing_from(annotation=field_info.annotation, namespace=namespace)
                 }
             )
