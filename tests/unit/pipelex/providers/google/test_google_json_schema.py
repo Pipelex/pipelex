@@ -109,12 +109,13 @@ class TestGoogleJsonSchema:
     def test_a_mapping_with_listed_keys_is_sent_with_a_property_per_key(self) -> None:
         json_schema = mapping_json_schema(schema=_Checks)
 
-        assert json_schema is not None
-        for field_name, properties in {
+        expected_properties: dict[str, dict[str, Any]] = {
             "by_literal": {"success": {"type": "integer"}, "error": {"type": "integer"}},
             "by_enum": {"success": {"type": "integer"}, "error": {"type": "integer"}},
             "by_single": {"success": {}},
-        }.items():
+        }
+        assert json_schema is not None
+        for field_name, properties in expected_properties.items():
             field_schema = json_schema["properties"][field_name]
             assert field_schema["properties"] == properties
             assert field_schema["additionalProperties"] is False
