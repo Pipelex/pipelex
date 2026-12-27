@@ -121,7 +121,7 @@ class MethodTreeListing:
         """This machine's limits, read from the configuration once for the whole listing.
 
         Raises:
-            PipelexConfigError: Nothing booted and the configuration files do not validate.
+            PipelexConfigError: Nothing booted and the configuration files do not parse or do not validate.
         """
         with self._key_lock(key="limits"):
             if self._limits is None:
@@ -168,7 +168,7 @@ class MethodTreeListing:
         Raises:
             EmptyMethodTreeError: The membership rule keeps every file of the directory out of its tree.
             MethodTreeLoadError: The standard refused the tree otherwise, it passed a limit, or it could not be read.
-            PipelexConfigError: Nothing booted and the configuration files, read for the limits, do not validate.
+            PipelexConfigError: Nothing booted and the configuration files, read for the limits, do not parse or validate.
         """
         location = locate_handed_over(handed_over=handed_over)
         if location is not None and location.lone_file is not None:
@@ -239,7 +239,7 @@ class MethodTreeListing:
 
         Raises:
             MethodTreeLoadError: The tree could not be listed, or the membership rule keeps the file out of it.
-            PipelexConfigError: Nothing booted and the configuration files, read for the limits, do not validate.
+            PipelexConfigError: Nothing booted and the configuration files, read for the limits, do not parse or validate.
         """
         return lone_file_member(tree=self.method_tree(handed_over=bundle_file), bundle_file=bundle_file)
 
@@ -251,7 +251,7 @@ class MethodTreeListing:
 
         Raises:
             MethodTreeLoadError: A tree could not be listed.
-            PipelexConfigError: Nothing booted and the configuration files, read for the limits, do not validate.
+            PipelexConfigError: Nothing booted and the configuration files, read for the limits, do not parse or validate.
         """
         key = _resolved_or_absolute(path=library_dir)
         with self._key_lock(key=("library", key)):
@@ -279,7 +279,7 @@ class MethodTreeListing:
 
         Raises:
             MethodTreeLoadError: A tree could not be listed.
-            PipelexConfigError: Nothing booted and the configuration files, read for the limits, do not validate.
+            PipelexConfigError: Nothing booted and the configuration files, read for the limits, do not parse or validate.
         """
         return list_library_dir_trees(library_dirs=library_dirs, limits=self.limits, trees_of=self._library_trees_of)
 
@@ -292,7 +292,7 @@ class MethodTreeListing:
         Raises:
             MethodTreeLoadError: The standard refused the tree, it passed a limit, or it could not be read, named by the
                 package's address.
-            PipelexConfigError: Nothing booted and the configuration files, read for the limits, do not validate.
+            PipelexConfigError: Nothing booted and the configuration files, read for the limits, do not parse or validate.
         """
         key = _resolved_or_absolute(path=root)
         with self._key_lock(key=("package", key)):

@@ -5,10 +5,12 @@ from typing import Annotated
 
 import typer
 
+from pipelex.base_exceptions import PipelexConfigError
 from pipelex.cli.commands.run._hosted_sources import WORKSPACE_OPTION_HELP, resolve_hosted_method_target
 from pipelex.cli.commands.run._inputs_file_loader import resolve_inputs_arg_against_dir
 from pipelex.cli.commands.run._run_core import COMMAND, execute_run, validate_run_flag_combination
 from pipelex.cli.commands.run._run_hosted import execute_hosted_run, refuse_local_only_flags, resolve_cli_run_execution
+from pipelex.cli.error_handlers import handle_pre_boot_config_error
 from pipelex.cli.method_resolver import method_output_base_dir, resolve_method_target
 from pipelex.hosted.exceptions import HostedRunSourceError
 from pipelex.methods.exceptions import MethodRefError
@@ -171,6 +173,9 @@ def run_method_cmd(
         except (HostedRunSourceError, MethodRefError) as exc:
             typer.secho(f"Failed to run: {exc.message}", fg=typer.colors.RED, err=True)
             raise typer.Exit(1) from exc
+        except PipelexConfigError as exc:
+            # Listing a local method's tree reads its limits from the configuration, which nothing has read before it.
+            handle_pre_boot_config_error(exc=exc, command=COMMAND, exit_code=1)
         execute_hosted_run(
             contents=target.contents,
             method_ref=target.method_ref,
