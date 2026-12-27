@@ -18,10 +18,11 @@ on:
         type: boolean
         default: false
 
-# One run at a time per branch, never a running one cancelled: a dispatch must not end the
-# scheduled run before its verdict, since a cancelled run tells nobody.
+# One run at a time per branch and per trigger, never a running one cancelled. GitHub keeps one
+# waiting run per group and cancels the one before it, so a dispatch sharing the schedule's group
+# could end a waiting scheduled run, and a cancelled run tells nobody.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 
 # No pipelex process a job starts reports anonymous usage statistics (docs/setup/usage-statistics.md).
