@@ -119,11 +119,13 @@ def _rewrite_node(*, schema_node: dict[str, Any], definitions: dict[str, Any]) -
 
 
 def _relax_refused_loops(*, definitions: dict[str, Any]) -> None:
-    """Make optional the fewest properties that leave no loop Gemini refuses, saying in each one's description that it is required.
+    """Make a property optional in each loop Gemini refuses, saying in its description that it is required.
 
     A loop of required values alone is refused, even through a property that takes null, a choice or a mapping. One that
     goes through an optional property, or through a list that may be empty, is accepted. The caller's class still requires
     the property, so an answer leaving it out is asked again.
+
+    A loop that goes through no property, such as a root model of a mapping of itself, stays, and Gemini refuses it by name.
     """
     for definition_name, definition in definitions.items():
         for property_name in list(definition.get("required", [])):
