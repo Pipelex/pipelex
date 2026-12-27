@@ -119,12 +119,27 @@ class TestPipeJudgeLoadRefusals:
         assert "only the prompt presents files" in report
         assert "'input_stuff_spec_mismatch'" in report
 
+    @pytest.mark.usefixtures("text_only_judgment_model")
+    @pytest.mark.parametrize(
+        ("prompt", "question"),
+        [
+            pytest.param("$search.sources", "Is it good news?", id="in_the_prompt"),
+            pytest.param("$search.answer", "Is it good news, given $search.sources?", id="in_the_question"),
+        ],
+    )
+    async def test_the_sources_of_a_search_are_text_a_text_only_model_judges(self, prompt: str, question: str) -> None:
+        """They cite web pages and are printed as text, so neither template presents a file by reading them."""
+        await validate_bundle(
+            mthds_contents=[PipeJudgeLoadCases.bundle(inputs='{ search = "SearchResult" }', prompt=prompt, question=question, step_fields=_MODEL)]
+        )
+
     @pytest.mark.usefixtures("judgment_model_reading_files")
-    async def test_a_question_reading_a_file_field_names_the_input_and_its_concept(self) -> None:
+    @pytest.mark.parametrize("question", ["Is $claim.photo damaged?", "Is $claim.form signed?"])
+    async def test_a_question_reading_a_file_field_names_the_input_and_its_concept(self, question: str) -> None:
         """The code's `input` is the step's input, the root of the path the question reads, with the concept it declares."""
         bundle = PipeJudgeLoadCases.bundle(
             inputs='{ message = "Text", claim = "Claim" }',
-            question="Is $claim.photo damaged?",
+            question=question,
             step_fields=_MODEL,
             concept_tables=PipeJudgeLoadCases.CLAIM_CONCEPT_TABLES,
         )
