@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 import pytest
 from google.genai import types as genai_types
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from pipelex.providers.google.google_json_schema import (
     JsonSchemaPlacement,
@@ -49,6 +49,15 @@ class _HoldsLabels(BaseModel):
     held: list[_Labels]
 
 
+class _HoldsDescribedLabels(BaseModel):
+    plain: _Labels
+    described: _Labels = Field(description="The labels to print")
+
+
+class _LabelsList(BaseModel):
+    labels: list[dict[str, str]]
+
+
 class _Countries(BaseModel):
     names: dict[_ShortCode, str]
     details: dict[_ShortCode, Any]
@@ -59,7 +68,7 @@ class TestGoogleJsonSchema:
     def test_a_class_with_no_mapping_has_no_schema_to_send(self, schema: type[BaseModel]) -> None:
         assert mapping_json_schema(schema=schema) is None
 
-    @pytest.mark.parametrize("schema", [_Labels, _OptionalLabels, _HoldsLabels, _Countries, _Open])
+    @pytest.mark.parametrize("schema", [_Labels, _OptionalLabels, _HoldsLabels, _LabelsList, _Countries, _Open])
     def test_a_class_holding_a_mapping_has_one(self, schema: type[BaseModel]) -> None:
         json_schema = mapping_json_schema(schema=schema)
 
@@ -84,6 +93,20 @@ class TestGoogleJsonSchema:
         kind_schema = json_schema["$defs"]["_Labels"]["properties"]["kind"]
         assert kind_schema["enum"] == ["labels"]
         assert "const" not in kind_schema
+
+    def test_what_stands_beside_a_ref_is_sent_beside_a_choice_of_that_ref(self) -> None:
+        json_schema = mapping_json_schema(schema=_HoldsDescribedLabels)
+
+        assert json_schema is not None
+        assert json_schema["properties"] == {
+            "plain": {"$ref": "#/$defs/_Labels"},
+            "described": {"anyOf": [{"$ref": "#/$defs/_Labels"}], "description": "The labels to print"},
+        }
+
+    def test_a_root_ref_beside_its_definitions_is_left_as_it_is(self) -> None:
+        json_schema = {"$ref": "#/$defs/Node", "$defs": {"Node": {"type": "object", "additionalProperties": True}}}
+
+        assert rewrite_ignored_keywords(json_schema=json_schema) == json_schema
 
     def test_only_schema_nodes_are_rewritten(self) -> None:
         json_schema: dict[str, Any] = {

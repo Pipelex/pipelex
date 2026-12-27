@@ -7,9 +7,14 @@ that is optional. In the tools mode instructor drops what describes the mapping,
 one, with no error.
 
 The newer field, `response_json_schema`, or `parameters_json_schema` for a function declaration, takes a standard JSON
-Schema, and every Gemini model pipelex ships fills a mapping stated there. It ignores two keywords pydantic writes, which
-are rewritten: `const`, sent as an `enum` of one value, and `patternProperties`, sent as `additionalProperties`. The
-answer is still validated by the caller's class, so the pattern of a mapping's keys is checked all the same.
+Schema, and every Gemini model pipelex ships fills a mapping stated there. It ignores part of what pydantic writes, with no
+error, so each such part is rewritten:
+
+- `const` is sent as an `enum` of one value;
+- `patternProperties` is sent as `additionalProperties`. The answer is still validated by the caller's class, so the
+  pattern of a mapping's keys is checked all the same;
+- what stands beside a `$ref`, such as the description of a field holding another class, is sent beside an `anyOf` whose
+  one choice is that `$ref`.
 
 Only a class holding a mapping is sent in the newer field. The request of any other class is the one instructor builds.
 """
@@ -30,7 +35,7 @@ def holds_mapping(*, json_schema: dict[str, Any]) -> bool:
 
 
 def rewrite_ignored_keywords(*, json_schema: dict[str, Any]) -> dict[str, Any]:
-    """A copy of a JSON schema where each keyword Gemini ignores is written as one it follows.
+    """A copy of a JSON schema where each part Gemini ignores is written in a form it follows.
 
     Only schema nodes are read, so a property named `const`, or a `default` holding the word, is left as it is.
     """
@@ -40,6 +45,9 @@ def rewrite_ignored_keywords(*, json_schema: dict[str, Any]) -> dict[str, Any]:
 
 
 def _rewrite_node(*, schema_node: dict[str, Any]) -> None:
+    # A keyword opening with `$`, such as the `$defs` of a root node, is read beside a `$ref`
+    if "$ref" in schema_node and "anyOf" not in schema_node and any(not keyword.startswith("$") for keyword in schema_node):
+        schema_node["anyOf"] = [{"$ref": schema_node.pop("$ref")}]
     if "const" in schema_node:
         schema_node["enum"] = [schema_node.pop("const")]
     if "patternProperties" in schema_node:
