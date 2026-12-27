@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
     from pipelex.providers.linkup.linkup_search_worker import LinkupSearchWorker
 
+FAVICON_URL = "https://example.com/favicon.ico"
 ALPHA_URL = "https://alpha.example.com/report"
 BETA_URL = "https://beta.example.org/article"
 ANSWER = "Alpha says so [1], Beta agrees [2], and Alpha's methods confirm it [3]."
@@ -31,9 +32,9 @@ def _linkup_worker(mocker: MockerFixture) -> LinkupSearchWorker:
         response=LinkupSourcedAnswer(
             answer=ANSWER,
             sources=[
-                LinkupSource(name="Alpha", url=ALPHA_URL, snippet="Alpha's finding"),
-                LinkupSource(name="Beta", url=BETA_URL, snippet="Beta's agreement"),
-                LinkupSource(name="Alpha", url="http://www.alpha.example.com/report/#methods", snippet="Alpha's methods"),
+                LinkupSource(name="Alpha", url=ALPHA_URL, snippet="Alpha's finding", favicon=FAVICON_URL),
+                LinkupSource(name="Beta", url=BETA_URL, snippet="Beta's agreement", favicon=FAVICON_URL),
+                LinkupSource(name="Alpha", url="http://www.alpha.example.com/report/#methods", snippet="Alpha's methods", favicon=FAVICON_URL),
             ],
         ),
     )

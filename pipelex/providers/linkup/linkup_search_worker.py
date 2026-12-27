@@ -16,6 +16,7 @@ from linkup import (
     LinkupTooManyRequestsError,
     LinkupUnknownError,
 )
+from pydantic import ValidationError
 from typing_extensions import override
 
 from pipelex.cogt.exceptions import InferenceErrorCategory
@@ -33,7 +34,7 @@ from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.search_result_content import SearchResultContent
 from pipelex.providers.linkup.linkup_exceptions import LinkupSearchEmptyResultError, LinkupSearchResponseError
 from pipelex.reporting.reporting_protocol import ReportingProtocol
-from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
+from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar, format_validation_error_without_input
 
 # A complete HTML character reference, ending in `;`: named (`&amp;`), decimal (`&#39;`) or hexadecimal (`&#x27;`)
 _CHARACTER_REFERENCE = re.compile(r"&(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+);")
@@ -73,6 +74,11 @@ class LinkupSearchWorker(SearchWorkerAbstract):
         if date_str is None:
             return None
         return date.fromisoformat(date_str)
+
+    def _record_request(self, *, search_job: SearchJob) -> None:
+        """Linkup bills by the request, which the usage records as one request priced at the model's rate."""
+        if search_tokens_usage := search_job.job_report.search_tokens_usage:
+            record_unit_priced_usage(tokens_usage=search_tokens_usage, pricing_unit=PricingUnit.REQUEST, nb_units=1)
 
     @override
     async def _search_sourced_answer(
@@ -114,10 +120,21 @@ class LinkupSearchWorker(SearchWorkerAbstract):
                 model_desc=self.inference_model.desc,
                 model_handle=self.inference_model.name,
             ) from sdk_exc
+        except ValidationError as validation_error:
+            # The SDK read an answer without the fields its response type requires, on a request Linkup served and billed
+            self._record_request(search_job=search_job)
+            reason = format_validation_error_without_input(validation_error=validation_error, validated_type=LinkupSourcedAnswer)
+            msg = f"Linkup search returned a malformed response: {reason}"
+            raise LinkupSearchResponseError(
+                msg,
+                error_category=InferenceErrorCategory.UNKNOWN,
+                user_action=UserAction(
+                    kind=UserActionKind.CHANGE_MODEL, detail="Linkup returned a malformed search response — try a different model"
+                ),
+                provider_metadata=None,
+            ) from validation_error
 
-        # Linkup bills by the request, which the usage records as one request priced at the model's rate
-        if search_tokens_usage := search_job.job_report.search_tokens_usage:
-            record_unit_priced_usage(tokens_usage=search_tokens_usage, pricing_unit=PricingUnit.REQUEST, nb_units=1)
+        self._record_request(search_job=search_job)
 
         sources: list[DocumentContent] = []
         for source in response.sources:
@@ -192,9 +209,7 @@ class LinkupSearchWorker(SearchWorkerAbstract):
                 model_handle=self.inference_model.name,
             ) from sdk_exc
 
-        # Linkup bills by the request, which the usage records as one request priced at the model's rate
-        if search_tokens_usage := search_job.job_report.search_tokens_usage:
-            record_unit_priced_usage(tokens_usage=search_tokens_usage, pricing_unit=PricingUnit.REQUEST, nb_units=1)
+        self._record_request(search_job=search_job)
 
         # The contract of a structured search is the structured payload itself — it is validated against
         # the caller's output structure class, which has nowhere to put sources. Asking for them wraps the
