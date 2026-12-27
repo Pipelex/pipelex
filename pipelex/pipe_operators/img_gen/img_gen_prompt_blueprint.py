@@ -9,7 +9,7 @@ error about the model the pipe chose.
 
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from pipelex.cogt.img_gen.img_gen_prompt import ImgGenPrompt
 from pipelex.cogt.templating.template_blueprint import TemplateBlueprint
@@ -30,7 +30,8 @@ class ImgGenPromptBlueprint(BaseModel):
     `pipelex.kernel.img_gen_prompt.assemble_img_gen_prompt`, so a caller with no interpreter can
     build an `ImgGenPrompt` too. What stays here is what is genuinely blueprint-shaped:
 
-    - the authored fields (`prompt_blueprint`, `negative_prompt_blueprint`, `image_references`)
+    - the authored fields (`prompt_blueprint`, `negative_prompt_blueprint`, `image_references`,
+      `dynamic_input_names`)
     - the input variables they declare (`required_variables`)
     - the `max_prompt_images` limit, whose breach is an interpreter-layer error about the model
       the pipe chose, and which is therefore applied here rather than in the kernel
@@ -41,6 +42,7 @@ class ImgGenPromptBlueprint(BaseModel):
     prompt_blueprint: TemplateBlueprint | None = None
     negative_prompt_blueprint: TemplateBlueprint | None = None
     image_references: list[ImageReference] | None = None
+    dynamic_input_names: list[str] = Field(default_factory=list)
 
     @property
     def template_read_paths(self) -> frozenset[str]:
@@ -77,7 +79,8 @@ class ImgGenPromptBlueprint(BaseModel):
     ) -> ImgGenPrompt:
         """Build an `ImgGenPrompt` from the blueprint, delegating the assembly to the kernel.
 
-        Raises `PromptContentError` (from the kernel) if an image reference cannot be resolved, and
+        Raises `PromptContentError` (from the kernel) if an image reference cannot be resolved,
+        `UndeclaredPromptFileError` (also from the kernel) if a prompt prints a file a `Dynamic` input holds, and
         `PipeImgGenFactoryError` if more images were collected than the chosen model accepts.
         """
         img_gen_prompt = await assemble_img_gen_prompt(
@@ -86,6 +89,7 @@ class ImgGenPromptBlueprint(BaseModel):
             prompt_blueprint=self.prompt_blueprint,
             negative_prompt_blueprint=self.negative_prompt_blueprint,
             image_references=self.image_references,
+            dynamic_input_names=self.dynamic_input_names,
             extra_params=extra_params,
         )
 

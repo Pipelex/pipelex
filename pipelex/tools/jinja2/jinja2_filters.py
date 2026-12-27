@@ -18,6 +18,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     charge_data_conversion,
     is_data_object,
 )
+from pipelex.tools.jinja2.print_guard import PrintGuard
 from pipelex.tools.jinja2.renderable_dispatch import type_implements
 from pipelex.tools.jinja2.tag_renderable import TagRenderable
 from pipelex.tools.jinja2.text_format_renderable import TextFormatRenderable
@@ -57,6 +58,7 @@ def _file_token(*, context: Context, value: Any) -> str | None:
 
     It is what a filter prints for an image or a document held in a field (`$page.page_view`, `$claim.form`), which no
     variable of the render replaces, since the input holding it is immutable: the filter would print the file's URL.
+    A value with no token is about to be printed as text, so the render's guard, if it has one, may refuse it here.
     """
     document_tokens = context.get(Jinja2ContextKey.DOCUMENT_TOKENS)
     if isinstance(document_tokens, DocumentTokens):
@@ -65,7 +67,12 @@ def _file_token(*, context: Context, value: Any) -> str | None:
             return document_token
     registry = context.get(Jinja2ContextKey.IMAGE_REGISTRY)
     if isinstance(registry, ImageRegistry) and hasattr(value, "url"):
-        return registry.get_image_placeholder(value)
+        image_token = registry.get_image_placeholder(value)
+        if image_token is not None:
+            return image_token
+    print_guard = context.get(Jinja2ContextKey.PRINT_GUARD)
+    if isinstance(print_guard, PrintGuard):
+        print_guard.check(value=value)
     return None
 
 

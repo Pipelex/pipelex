@@ -54,7 +54,7 @@ Three natives hold data whose shape your method does not describe, and each take
 1. **Data you already have as JSON objects: name it.** Declare a concept that refines `JSON`, with a plain-language description. It takes the object exactly as you have it, with no data model to write, and its name and description tell an agent or a reader what the object means, which a bare `JSON` does not. When you later want the fields validated, turn it into a concept with a structure.
 2. **`JSON` or `JSON[]`** when the data has no name worth giving it. `JSON` is a JSON object, not any JSON value; a list of objects is `JSON[]`.
 3. **`Anything`** when the pipe is generic over its input: it passes a value along or renders it, whatever it is. It is not the place to put JSON data.
-4. **`Dynamic`** is not recommended for inputs for now: what a `Dynamic` input holds is still being settled.
+4. **`Dynamic`** is not recommended for inputs for now: what a `Dynamic` input holds is still being settled. Never use it for a file: a prompt that prints an image or a document held by a `Dynamic` input is refused at run time (see [Files held by a Dynamic input](../pipes/pipe-operators/PipeLLM.md#files-held-by-a-dynamic-input)).
 
 For example, a pipe summarizing orders from a shop's API names them:
 

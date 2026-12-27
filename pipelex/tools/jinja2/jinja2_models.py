@@ -15,3 +15,4 @@ class Jinja2ContextKey(StrEnum):
     IMAGE_REGISTRY = "image_registry"
     # Starts with an underscore, which no input name may, so it never shadows an input
     DOCUMENT_TOKENS = "_document_tokens"
+    PRINT_GUARD = "_print_guard"

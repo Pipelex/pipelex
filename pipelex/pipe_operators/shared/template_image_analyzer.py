@@ -193,7 +193,8 @@ class TemplateImageAnalyzer:
         # A dynamic concept gets no static classification: the question here is "is this
         # definitely an image", and Dynamic's universal compatibility answers a different
         # question — `is_compatible` short-circuits to True on it before any structural tier.
-        # It renders as text through the template; an author who wants image attachment
+        # Its text renders through the template, and a file it holds is refused when the prompt
+        # is rendered (`pipelex.kernel.undeclared_prompt_files`): an author who wants image attachment
         # declares Image (or a refining concept).
         if NativeConceptCode.is_dynamic_concept(concept_code=root_concept.code):
             return (False, False, False, None)

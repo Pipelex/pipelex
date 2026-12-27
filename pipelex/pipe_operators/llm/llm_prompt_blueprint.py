@@ -1,6 +1,6 @@
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from pipelex import log
 from pipelex.cogt.llm.llm_prompt import LLMPrompt
@@ -27,6 +27,7 @@ class LLMPromptBlueprint(BaseModel):
     user_document_references: list[DocumentReference] | None = None
     system_image_references: list[ImageReference] | None = None
     system_document_references: list[DocumentReference] | None = None
+    dynamic_input_names: list[str] = Field(default_factory=list)
 
     @property
     def template_read_paths(self) -> frozenset[str]:
@@ -65,6 +66,7 @@ class LLMPromptBlueprint(BaseModel):
             user_document_references=self.user_document_references,
             system_image_references=self.system_image_references,
             system_document_references=self.system_document_references,
+            dynamic_input_names=self.dynamic_input_names,
             read_paths=self.template_read_paths,
         )
 

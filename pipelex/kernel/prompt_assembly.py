@@ -28,6 +28,10 @@ render's `DocumentTokens`. A field that holds no document in this run, being opt
 structure or typed by a union whose other member it holds, is no file: it takes no number, and the template
 prints it as it prints any other value.
 
+**A file no reference names is refused, never printed.** An input declared `Dynamic` may hold an image or a document in a
+run, and nothing declared it, so no reference was made for it. A template printing it would write its URL as text, so the
+render refuses it (`pipelex.kernel.undeclared_prompt_files`), naming the input and what to declare it as.
+
 **An LLM prompt registers in its operator and renders in its leaf.** Registering reads only URLs out of
 working memory, while rendering reads the texts, which may live in storage; on a host runtime the
 operator is workflow code, which reads no storage. So an LLM operator registers, snapshots the
@@ -40,7 +44,7 @@ from collections.abc import Sequence
 from typing import Any, Self, cast
 
 from mthds.protocol.problem.registry import CoreCode
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from pipelex.cogt.document.prompt_document import PromptDocument
 from pipelex.cogt.document.prompt_document_factory import PromptDocumentFactory
@@ -54,6 +58,7 @@ from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.kernel.exceptions import PromptContentError
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
+from pipelex.kernel.undeclared_prompt_files import PresentedFiles, UndeclaredFileGuard
 from pipelex.tools.jinja2.document_tokens import DocumentTokens
 from pipelex.tools.jinja2.image_registry import ImageRegistry
 from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
@@ -71,6 +76,10 @@ class UserPromptContent(BaseModel):
     template: TemplateBlueprint
     image_references: list[ImageReference] | None = None
     document_references: list[DocumentReference] | None = None
+    dynamic_input_names: list[str] = Field(
+        default_factory=list,
+        description="The step's inputs declared `Dynamic`, whose images and documents no template of the step may print.",
+    )
 
 
 class AssembledUserPrompt(BaseModel):
@@ -95,11 +104,13 @@ async def assemble_user_prompt(
     Raises:
         PromptContentError: when a reference names something the context does not hold, or holds as
             the wrong type.
+        UndeclaredPromptFileError: when the template prints a file an input declared `Dynamic` holds.
     """
     prompt_files = PromptFiles.make_from_references(
         context_provider=context_provider,
         image_references=prompt_content.image_references or [],
         document_references=prompt_content.document_references or [],
+        dynamic_input_names=prompt_content.dynamic_input_names,
     )
     text = await prompt_files.render(
         template_blueprint=prompt_content.template,
@@ -118,7 +129,10 @@ class PromptFiles:
     template rendered, since rendering registers the images a `with_images` filter reaches.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, dynamic_input_names: Sequence[str] = (), presented_files: PresentedFiles = PresentedFiles.IMAGES_AND_DOCUMENTS) -> None:
+        # The inputs whose files no reference names, since `Dynamic` declares none: a template printing one is refused.
+        self._dynamic_input_names = list(dynamic_input_names)
+        self._presented_files = presented_files
         self._image_registry = ImageRegistry()
         # Each directly referenced image's 0-based registry index, keyed by its variable path, a list's
         # items keyed `album[1]`, `album[2]`, so the placeholders are numbered from the registry.
@@ -136,6 +150,8 @@ class PromptFiles:
         context_provider: ContextProviderAbstract,
         image_references: Sequence[ImageReference],
         document_references: Sequence[DocumentReference],
+        dynamic_input_names: Sequence[str] = (),
+        presented_files: PresentedFiles = PresentedFiles.IMAGES_AND_DOCUMENTS,
     ) -> Self:
         """Fetch every referenced file out of the context and register it, in the order given.
 
@@ -147,7 +163,7 @@ class PromptFiles:
             PromptContentError: when a reference names something the context does not hold, unless its
                 root input is optional and absent, or holds it as the wrong type.
         """
-        prompt_files = cls()
+        prompt_files = cls(dynamic_input_names=dynamic_input_names, presented_files=presented_files)
         for image_reference in image_references:
             if _is_absent_optional(
                 variable_path=image_reference.variable_path, is_optional=image_reference.is_optional, context_provider=context_provider
@@ -183,7 +199,7 @@ class PromptFiles:
         The images are registered again in their registry order, so each takes back the index it had, and the
         documents keep the order their tokens number them.
         """
-        prompt_files = cls()
+        prompt_files = cls(dynamic_input_names=registrations.dynamic_input_names)
         for image_content in registrations.images:
             prompt_files._image_registry.register_image(image_content)
         prompt_files._image_registry_indices = dict(registrations.image_registry_indices)
@@ -204,6 +220,7 @@ class PromptFiles:
             list_image_paths=list(self._list_image_paths),
             documents=dict(self._documents),
             list_document_paths=list(self._list_document_paths),
+            dynamic_input_names=list(self._dynamic_input_names),
         )
 
     def template_params(self, *, extra_params: dict[str, Any] | None) -> dict[str, Any]:
@@ -273,6 +290,9 @@ class PromptFiles:
 
         A style declared on the blueprint wins over the resolved one, and is kept as a local: writing it
         onto the blueprint would mutate an object the pipe library holds and hands out.
+
+        Raises:
+            UndeclaredPromptFileError: when the template prints a file an input declared `Dynamic` holds.
         """
         effective_style = template_blueprint.templating_style or templating_style
 
@@ -289,6 +309,12 @@ class PromptFiles:
         if document_tokens:
             context[Jinja2ContextKey.DOCUMENT_TOKENS] = document_tokens
             finalize = document_tokens.make_finalize(next_finalize=finalize)
+        undeclared_file_guard = UndeclaredFileGuard.make_for_inputs(
+            context=context, dynamic_input_names=self._dynamic_input_names, presented_files=self._presented_files
+        )
+        if undeclared_file_guard is not None:
+            context[Jinja2ContextKey.PRINT_GUARD] = undeclared_file_guard
+            finalize = undeclared_file_guard.make_finalize(next_finalize=finalize)
 
         return await render_template(
             template=template_blueprint.template,

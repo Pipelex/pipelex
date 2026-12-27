@@ -5756,6 +5756,10 @@ rationale = "Predicate on the key; single operand."
 param = "sequence"
 rationale = "Jinja op on the sequence; single operand (context keyword-only)."
 
+["pipelex/tools/jinja2/print_guard.py::PrintGuard.make_finalize.finalize"]
+param = "value"
+rationale = "Jinja2 calls finalize with the printed value positionally"
+
 ["pipelex/tools/jinja2/template_surface.py::get_template_surface"]
 param = "obj"
 rationale = "Reads as get the template surface of this value; the value is the single obvious operand."
