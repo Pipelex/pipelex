@@ -1,6 +1,5 @@
 from typing import ClassVar
 
-from click import ClickException
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.base_exceptions import PipelexError
@@ -8,9 +7,10 @@ from pipelex.errors.error_code_declaration import ErrorCodeDeclaration, Inherits
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
 
-# click 8.5 types `message` as final, and each base sets it to the same text
-class PipelexCLIError(PipelexError, ClickException):  # type: ignore[misc]
+class PipelexCLIError(PipelexError):
     """Raised when there's an error in CLI usage or operation.
+
+    A CLI's root group (`pipelex.cli.root_group`) prints its message in a panel on stderr and exits 1.
 
     Most raise sites wrap the error that decides the code, so the class takes its cause's code. A raise site
     that names a misconfiguration itself chooses ``pipelex.config.invalid``, and the model-listing wrappers

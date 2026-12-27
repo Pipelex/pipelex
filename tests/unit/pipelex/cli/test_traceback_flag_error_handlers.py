@@ -8,12 +8,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import click
 import pytest
 import typer
 from rich.traceback import Traceback
 
-from pipelex.cli.error_handlers import ErrorContext, handle_model_deck_preset_error
+from pipelex.cli.error_handlers import ErrorContext, handle_model_deck_preset_error, set_traceback_requested
 from pipelex.cogt.exceptions import ModelDeckPresetValidationError
 from pipelex.cogt.model_backends.model_type import ModelType
 
@@ -40,13 +39,12 @@ class TestTracebackFlagInErrorHandlers:
         mocker.patch("pipelex.cli.error_handlers.get_error_console", return_value=mock_console)
 
         exc = _deck_preset_error()
-        ctx = click.Context(click.Command("test"), obj={"traceback": True})
-        with ctx:
-            try:
-                raise exc
-            except ModelDeckPresetValidationError:
-                with pytest.raises(typer.Exit):
-                    handle_model_deck_preset_error(exc, context=ErrorContext.VALIDATION)
+        set_traceback_requested(value=True)
+        try:
+            raise exc
+        except ModelDeckPresetValidationError:
+            with pytest.raises(typer.Exit):
+                handle_model_deck_preset_error(exc, context=ErrorContext.VALIDATION)
 
         # The first call to console.print should be the Traceback
         first_call_arg = mock_console.print.call_args_list[0][0][0]
@@ -58,13 +56,12 @@ class TestTracebackFlagInErrorHandlers:
         mocker.patch("pipelex.cli.error_handlers.get_error_console", return_value=mock_console)
 
         exc = _deck_preset_error()
-        ctx = click.Context(click.Command("test"), obj={"traceback": False})
-        with ctx:
-            try:
-                raise exc
-            except ModelDeckPresetValidationError:
-                with pytest.raises(typer.Exit):
-                    handle_model_deck_preset_error(exc, context=ErrorContext.VALIDATION)
+        set_traceback_requested(value=False)
+        try:
+            raise exc
+        except ModelDeckPresetValidationError:
+            with pytest.raises(typer.Exit):
+                handle_model_deck_preset_error(exc, context=ErrorContext.VALIDATION)
 
         # No call should have a Traceback argument
         for call in mock_console.print.call_args_list:

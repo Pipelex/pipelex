@@ -1,6 +1,6 @@
 from collections.abc import Sequence
+from typing import Any
 
-import click
 import typer
 import typer.core
 from typing_extensions import override
@@ -38,7 +38,7 @@ class _ValidateGroup(typer.core.TyperGroup):
         return None
 
     @override
-    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
         default_command = self.default_command_for(args=args)
         if default_command is not None:
             args = [default_command, *args]

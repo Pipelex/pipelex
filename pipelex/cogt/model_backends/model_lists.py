@@ -24,7 +24,7 @@ class ModelLister:
         try:
             backend = get_models_manager().get_required_inference_backend(backend_name)
         except ModelManagerError as exc:
-            # CLI boundary: convert the domain error to a ClickException so Typer renders it cleanly (no traceback).
+            # CLI boundary: convert the domain error to one the CLI prints as its message, without a traceback.
             raise PipelexCLIError(str(exc)) from exc
 
         # A backend with no model specs is a valid config state — there is simply nothing to list.

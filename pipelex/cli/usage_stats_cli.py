@@ -1,7 +1,7 @@
 """The usage statistics of a `pipelex` or `pipelex-agent` command: read before it runs, reported once it ends.
 
 Both CLIs' root groups run every invocation through `run_with_usage_stats`, which, before the command does any work,
-finds the command's path in the click tree (never its arguments), reads every switch and prints the notice; and once
+finds the command's path in the command tree (never its arguments), reads every switch and prints the notice; and once
 the command ends, whatever its outcome, records one `command_completed` and delivers what the command recorded. The
 contract is `conformance/specs/usage-statistics.md`, "`command_completed`" and "Notice".
 
@@ -11,9 +11,10 @@ commands never send, queue or print the notice.
 
 import time
 from collections.abc import Callable, Sequence
-from typing import Any, NamedTuple, Protocol, TypeVar, runtime_checkable
+from typing import Any, NamedTuple, Protocol, TypeAlias, TypeVar, cast, runtime_checkable
 
-import click
+import typer
+from typer.core import TyperArgument, TyperCommand, TyperGroup, TyperOption
 
 from pipelex import log
 from pipelex.base_exceptions import PipelexError
@@ -44,6 +45,10 @@ _ERROR_FORMATS = frozenset({"json", "markdown"})
 
 ResultT = TypeVar("ResultT")
 
+# typer's own base classes of these are private.
+CliCommand: TypeAlias = TyperCommand | TyperGroup
+CliParameter: TypeAlias = TyperOption | TyperArgument
+
 
 @runtime_checkable
 class RoutesToDefaultCommand(Protocol):
@@ -62,15 +67,15 @@ class CliInvocation(NamedTuple):
     is_machine_read: bool
 
 
-def _find_param(*, command: click.Command, token: str) -> click.Parameter | None:
-    for param in command.params:
+def _find_param(*, command: CliCommand, token: str) -> CliParameter | None:
+    for param in cast("list[CliParameter]", command.params):
         if token in param.opts or token in param.secondary_opts:
             return param
     return None
 
 
-def _takes_value(*, param: click.Parameter) -> bool:
-    if isinstance(param, click.Option):
+def _takes_value(*, param: CliParameter) -> bool:
+    if isinstance(param, TyperOption):
         return not param.is_flag and not param.count
     return True
 
@@ -93,27 +98,26 @@ def _option_value(*, args: Sequence[str], option: str) -> str | None:
     return value
 
 
-def _default_of(*, command: click.Command, option: str) -> str | None:
+def _default_of(*, command: CliCommand, option: str) -> str | None:
     param = _find_param(command=command, token=option)
     if param is None or param.default is None or callable(param.default):
         return None
     return str(param.default)
 
 
-def _format_feeds_errors(*, param: click.Parameter | None) -> bool:
+def _format_feeds_errors(*, param: CliParameter | None) -> bool:
     """Whether a command's `--format` decides its errors when nothing else does: a presentation format, markdown or json.
 
     `inputs`' `--format` chooses a template's serialization, json or toml, and its errors never follow it.
     """
     if param is None:
         return False
-    if not isinstance(param.type, click.Choice):
-        return False
-    choices = param.type.choices
+    # Only the type of a parameter that takes one of a closed list has choices, and typer keeps its class private.
+    choices: Sequence[object] = getattr(param.type, "choices", ())
     return frozenset(str(choice) for choice in choices) == _ERROR_FORMATS
 
 
-def _errors_are_json(*, command: click.Command, args: Sequence[str], root_error_format: str | None) -> bool:
+def _errors_are_json(*, command: CliCommand, args: Sequence[str], root_error_format: str | None) -> bool:
     """Whether a `pipelex-agent` command's errors are JSON, with the precedence the command itself settles them by.
 
     The command's own `--error-format`, else the program's (`root_error_format`, given before the command), else the
@@ -148,8 +152,8 @@ def _is_machine_read_surface(*, surface: UsageStatsSurface) -> bool:
             return False
 
 
-def resolve_invocation(*, root: click.Group, args: Sequence[str], surface: UsageStatsSurface) -> CliInvocation:
-    """Find the command an invocation runs by walking its arguments down the click tree, reading no argument's value.
+def resolve_invocation(*, root: TyperGroup, args: Sequence[str], surface: UsageStatsSurface) -> CliInvocation:
+    """Find the command an invocation runs by walking its arguments down the command tree, reading no argument's value.
 
     The command is its path of names in the tree, aliases and a group's default routing resolved, `other` when the schema
     does not list it (or no command has that name), and `None` when nothing is counted: help, the version, no command at
@@ -158,19 +162,19 @@ def resolve_invocation(*, root: click.Group, args: Sequence[str], surface: Usage
     """
     not_counted = CliInvocation(command=None, is_statistics_group=False, is_machine_read=False)
     help_names = {"--help"}
-    current: click.Command = root
+    current: CliCommand = root
     path: list[str] = []
     # The program's own `--error-format`, given before the command, which the command's errors follow unless it has its own.
     root_error_format: str | None = None
     index_arg = 0
-    while isinstance(current, click.Group):
+    while isinstance(current, TyperGroup):
         if isinstance(current, RoutesToDefaultCommand):
             default_name = current.default_command_for(args=args[index_arg:])
             default_command = current.commands.get(default_name) if default_name is not None else None
             if default_name is not None and default_command is not None:
                 # The group routes the arguments to its default command, whose path is what ran: no argument is consumed.
                 path.append(default_name)
-                current = default_command
+                current = cast("CliCommand", default_command)
                 continue
         if index_arg >= len(args):
             # A group with no command under it: its help, or a usage error, but no command was run.
@@ -180,7 +184,7 @@ def resolve_invocation(*, root: click.Group, args: Sequence[str], surface: Usage
             return not_counted
         if token.startswith("-"):
             param = _find_param(command=current, token=token.split("=", 1)[0])
-            if param is not None and isinstance(param, click.Option) and param.is_eager:
+            if param is not None and isinstance(param, TyperOption) and param.is_eager:
                 # `--version` and `-V`: they print and exit before any command runs.
                 return not_counted
             consumed = 2 if param is not None and "=" not in token and _takes_value(param=param) else 1
@@ -196,7 +200,7 @@ def resolve_invocation(*, root: click.Group, args: Sequence[str], surface: Usage
             is_unknown_machine_read = _is_machine_read_surface(surface=surface) and (root_error_format or _JSON).strip().lower() == _JSON
             return CliInvocation(command=OTHER_COMMAND, is_statistics_group=False, is_machine_read=is_unknown_machine_read)
         path.append(token)
-        current = subcommand
+        current = cast("CliCommand", subcommand)
         index_arg += 1
 
     leaf_args = list(args[index_arg:])
@@ -220,10 +224,10 @@ def outcome_for_exit_code(*, code: object) -> UsageStatsOutcome:
     return UsageStatsOutcome.FAILED
 
 
-def is_stopped_by_the_person(*, abort: click.exceptions.Abort) -> bool:
-    """Whether Click's `Abort` means the person stopped the command: Ctrl-C at a prompt, or a confirmation declined.
+def is_stopped_by_the_person(*, abort: typer.Abort) -> bool:
+    """Whether Typer's `Abort` means the person stopped the command: Ctrl-C at a prompt, or a confirmation declined.
 
-    Click raises it from a prompt interrupted by Ctrl-C and from a `confirm(abort=True)` answered no; it also raises it
+    Typer raises it from a prompt interrupted by Ctrl-C and from a `confirm(abort=True)` answered no; it also raises it
     when a prompt finds its input ended, which is a failure, not a choice.
     """
     reason = abort.__cause__ or abort.__context__
@@ -233,19 +237,19 @@ def is_stopped_by_the_person(*, abort: click.exceptions.Abort) -> bool:
 def outcome_for_exit(*, exit_signal: SystemExit) -> UsageStatsOutcome:
     """A command's outcome by how it exited.
 
-    Typer turns Click's `Abort` into exit code 1, the code of a failure, from within its handler of the `Abort`, so the
+    Typer turns its `Abort` into exit code 1, the code of a failure, from within its handler of the `Abort`, so the
     exit's context still names it: a command the person stopped that way is `cancelled`, as one stopped by Ctrl-C
     anywhere else, exiting 130, is.
     """
     reason = exit_signal.__context__
-    if isinstance(reason, click.exceptions.Abort) and is_stopped_by_the_person(abort=reason):
+    if isinstance(reason, typer.Abort) and is_stopped_by_the_person(abort=reason):
         return UsageStatsOutcome.CANCELLED
     return outcome_for_exit_code(code=exit_signal.code)
 
 
 def run_with_usage_stats(
     *,
-    root: click.Group,
+    root: TyperGroup,
     args: Sequence[str],
     surface: UsageStatsSurface,
     strip_flags: frozenset[str],
@@ -258,7 +262,7 @@ def run_with_usage_stats(
         args: The invocation's arguments, without the program name.
         surface: Which CLI this is.
         strip_flags: Global flags the root group removes wherever they appear, so they are no command's argument.
-        invoke: Runs the invocation, as click's `main` does, standalone mode included.
+        invoke: Runs the invocation, as the root group's `main` does, standalone mode included.
     """
     invocation = resolve_invocation(root=root, args=[arg for arg in args if arg not in strip_flags], surface=surface)
     if invocation.command is None:
@@ -280,8 +284,8 @@ def run_with_usage_stats(
     except KeyboardInterrupt:
         outcome = UsageStatsOutcome.CANCELLED
         raise
-    except click.exceptions.Abort as abort:
-        # Outside standalone mode Click's `Abort` reaches the caller as it is.
+    except typer.Abort as abort:
+        # Outside standalone mode Typer's `Abort` reaches the caller as it is.
         if is_stopped_by_the_person(abort=abort):
             outcome = UsageStatsOutcome.CANCELLED
         raise

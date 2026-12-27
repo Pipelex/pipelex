@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Callable
+from typing import Callable
 
-import click
 import pytest
 import typer
 
@@ -14,6 +13,7 @@ from pipelex.cli.error_handlers import (
     handle_model_deck_preset_error,
     handle_telemetry_config_validation_error,
     handle_validate_bundle_error,
+    set_traceback_requested,
 )
 from pipelex.cogt.exceptions import ModelDeckPresetValidationError
 from pipelex.cogt.model_backends.model_type import ModelType
@@ -23,9 +23,6 @@ from pipelex.pipe_operators.exceptions import PipeOperatorModelAvailabilityError
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.telemetry.exceptions import TelemetryConfigValidationError
-
-if TYPE_CHECKING:
-    from pytest_mock import MockerFixture
 
 
 def _model_choice() -> None:
@@ -116,17 +113,15 @@ class TestFailurePanelsOnStderr:
     )
     def test_a_dedicated_panel_and_its_traceback_go_to_stderr(
         self,
-        mocker: MockerFixture,
         capsys: pytest.CaptureFixture[str],
         render: Callable[[], None],
         heading: str,
         traceback_requested: bool,
     ) -> None:
         """A failure's panel is the failure's report, so stdout keeps only what the command produced, under --traceback too."""
-        mocker.patch("pipelex.cli.error_handlers.is_traceback_requested", return_value=traceback_requested)
-        ctx = click.Context(click.Command("test"), obj={"traceback": traceback_requested})
+        set_traceback_requested(value=traceback_requested)
 
-        with ctx, pytest.raises(typer.Exit) as exit_info:
+        with pytest.raises(typer.Exit) as exit_info:
             render()
 
         assert exit_info.value.exit_code == 1

@@ -5,9 +5,7 @@ from collections.abc import Sequence
 from typing import Annotated, Any
 
 import typer
-from click import Command, Context
 from mthds.protocol.problem.registry import CoreCode
-from typer.core import TyperGroup
 from typing_extensions import override
 
 from pipelex.cli.agent_cli.commands.agent_cli_factory import silence_logging_for_agent_cli
@@ -24,12 +22,13 @@ from pipelex.cli.agent_cli.commands.migrate_cmd import agent_migrate_cmd
 from pipelex.cli.agent_cli.commands.models_cmd import agent_models_cmd
 from pipelex.cli.agent_cli.commands.run.app import run_app
 from pipelex.cli.agent_cli.commands.validate.app import validate_app
+from pipelex.cli.root_group import PipelexRootGroup
 from pipelex.cli.usage_stats_cli import run_with_usage_stats
 from pipelex.cli.version_report import version_report_lines
 from pipelex.system.usage_stats.usage_stats_contract import UsageStatsSurface
 
 
-class PipelexAgentCLI(TyperGroup):
+class PipelexAgentCLI(PipelexRootGroup):
     """Custom Typer group for pipelex-agent CLI."""
 
     @override
@@ -59,7 +58,7 @@ class PipelexAgentCLI(TyperGroup):
         )
 
     @override
-    def list_commands(self, ctx: Context) -> list[str]:
+    def list_commands(self, ctx: Any) -> list[str]:
         """List commands in proper order."""
         return [
             "init",
@@ -77,13 +76,13 @@ class PipelexAgentCLI(TyperGroup):
         ]
 
     @override
-    def get_command(self, ctx: Context, cmd_name: str) -> Command | None:
+    def get_command(self, ctx: Any, cmd_name: str) -> Any:
         """Get command by name."""
         cmd = super().get_command(ctx, cmd_name)
         if cmd is None:
             from pipelex.cli.agent_cli.commands.agent_output import agent_error  # ruff: ignore[import-outside-top-level]
 
-            # Click resolves the command before it runs the app callback, so the program's own --error-format, already
+            # Typer resolves the command before it runs the app callback, so the program's own --error-format, already
             # parsed, is read here.
             root_error_format = ctx.params.get("error_format")
             start_agent_cli_error_format(root_error_format=CliOutputFormat(root_error_format) if root_error_format else None)
@@ -105,7 +104,7 @@ app = typer.Typer(
 )
 
 
-def version_callback(value: bool) -> None:  # kw-only: ignore — click invokes Option callbacks positionally
+def version_callback(value: bool) -> None:  # kw-only: ignore — Typer invokes Option callbacks positionally
     """Print the version handshake and exit when --version is passed."""
     if value:
         for line in version_report_lines(program_name="pipelex-agent"):

@@ -1,12 +1,14 @@
+import io
 import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import click
 import pytest
 import typer
 from pytest_mock import MockerFixture
+from typer.core import TyperGroup
+from typing_extensions import override
 
 from pipelex.cli._cli import app as pipelex_app
 from pipelex.cli.agent_cli._agent_cli import app as agent_app
@@ -35,15 +37,15 @@ from pipelex.system.usage_stats.usage_stats_core import UsageStatsState
 from tests.helpers.usage_stats_process import make_project_dir, usage_stats_switched_on
 from tests.helpers.usage_stats_schema import assert_envelope_is_valid
 
-_ROOTS: dict[UsageStatsSurface, click.Command] = {
+_ROOTS: dict[UsageStatsSurface, object] = {
     UsageStatsSurface.PIPELEX: typer.main.get_command(pipelex_app),
     UsageStatsSurface.PIPELEX_AGENT: typer.main.get_command(agent_app),
 }
 
 
-def _root_of(surface: UsageStatsSurface) -> click.Group:
+def _root_of(surface: UsageStatsSurface) -> TyperGroup:
     root = _ROOTS[surface]
-    assert isinstance(root, click.Group)
+    assert isinstance(root, TyperGroup)
     return root
 
 
@@ -93,11 +95,21 @@ def _confirm() -> None:
     typer.confirm("Proceed?", abort=True)
 
 
-def _prompting_app() -> click.Command:
+def _prompting_app() -> TyperGroup:
     prompting = typer.Typer()
     prompting.command(name="ask")(_ask)
     prompting.command(name="confirm")(_confirm)
-    return typer.main.get_command(prompting)
+    group = typer.main.get_command(prompting)
+    assert isinstance(group, TyperGroup)
+    return group
+
+
+class _Keyboard(io.StringIO):
+    """A stdin at which the person presses Ctrl-C."""
+
+    @override
+    def readline(self, size: int | None = -1, /) -> str:
+        raise KeyboardInterrupt
 
 
 def _off_by_do_not_track(*, state: UsageStatsState, monkeypatch: pytest.MonkeyPatch) -> None:  # ruff: ignore[unused-function-argument]
@@ -273,11 +285,11 @@ class TestUsageStatsCli:
         assert ("hosted" in properties) is ("hosted" in expected)
 
     @pytest.mark.parametrize(
-        ("command", "prompt_answer", "outcome"),
+        ("command", "stdin", "outcome"),
         [
-            ("ask", KeyboardInterrupt(), "cancelled"),
-            ("confirm", "n", "cancelled"),
-            ("ask", EOFError(), "failed"),
+            ("ask", _Keyboard(), "cancelled"),
+            ("confirm", io.StringIO("n\n"), "cancelled"),
+            ("ask", io.StringIO(), "failed"),
         ],
     )
     def test_a_command_stopped_at_a_prompt_is_cancelled(
@@ -285,13 +297,12 @@ class TestUsageStatsCli:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
-        mocker: MockerFixture,
         command: str,
-        prompt_answer: BaseException | str,
+        stdin: io.StringIO,
         outcome: str,
     ) -> None:
-        """Ctrl-C at a prompt, or a confirmation declined, reaches Typer as Click's `Abort` and exits 1, yet the person stopped it."""
-        mocker.patch("click.termui.visible_prompt_func", side_effect=[prompt_answer])
+        """Ctrl-C at a prompt, or a confirmation declined, reaches Typer as its `Abort` and exits 1, yet the person stopped it."""
+        monkeypatch.setattr("sys.stdin", stdin)
         prompting = _prompting_app()
         with usage_stats_switched_on(monkeypatch=monkeypatch, home=tmp_path / "home", cwd=make_project_dir(parent=tmp_path), is_debug=True):
             with pytest.raises(SystemExit) as exit_info:

@@ -3,8 +3,6 @@ from collections.abc import Sequence
 from typing import Annotated, Any
 
 import typer
-from click import Command, Context
-from typer.core import TyperGroup
 from typing_extensions import override
 
 from pipelex.cli.commands.build.app import build_app
@@ -27,6 +25,7 @@ from pipelex.cli.commands.which_cmd import which_cmd
 from pipelex.cli.deck_notice import warn_if_deck_stale
 from pipelex.cli.error_handlers import set_traceback_requested
 from pipelex.cli.readiness import check_readiness
+from pipelex.cli.root_group import PipelexRootGroup
 from pipelex.cli.usage_stats_cli import STATISTICS_GROUP_NAME, run_with_usage_stats
 from pipelex.cli.version_report import version_report_lines
 from pipelex.runtime_hub import get_console
@@ -60,7 +59,7 @@ _GLOBAL_FLAGS: frozenset[str] = frozenset({"--no-logo", "--traceback"})
 _COMMANDS_WITHOUT_READINESS_CHECKS: frozenset[str] = frozenset({"init", "login", "doctor", "update", "migrate", "which", STATISTICS_GROUP_NAME})
 
 
-class PipelexCLI(TyperGroup):
+class PipelexCLI(PipelexRootGroup):
     """Custom CLI group that handles global options like --no-logo."""
 
     @override
@@ -90,11 +89,11 @@ class PipelexCLI(TyperGroup):
         )
 
     @override
-    def list_commands(self, ctx: Context) -> list[str]:
+    def list_commands(self, ctx: Any) -> list[str]:
         return list(_CORE_COMMAND_ORDER)
 
     @override
-    def get_command(self, ctx: Context, cmd_name: str) -> Command | None:
+    def get_command(self, ctx: Any, cmd_name: str) -> Any:
         cmd = super().get_command(ctx, cmd_name)
         if cmd is None:
             typer.echo(f"Unknown command: {cmd_name}")
@@ -107,10 +106,10 @@ class PipelexCLI(TyperGroup):
         self,
         info_name: str | None,
         args: list[str],
-        parent: Context | None = None,
-        **extra: object,
-    ) -> Context:
-        """Intercept global flags from args before Click/Typer processes them.
+        parent: Any = None,
+        **extra: Any,
+    ) -> Any:
+        """Intercept global flags from args before Typer processes them.
 
         This allows --no-logo and --traceback to be placed anywhere in the
         command line (before or after subcommands) while keeping the CLI
@@ -128,8 +127,7 @@ class PipelexCLI(TyperGroup):
         ctx.ensure_object(dict)
         ctx.obj["no_logo"] = no_logo
         ctx.obj["traceback"] = traceback
-        # Record at parse time so error handlers honor --traceback without relying on
-        # an active global Click context (absent under typer >= 0.26 / click >= 8.4).
+        # Record at parse time, for the error handlers, which are handed no context.
         set_traceback_requested(value=traceback)
         return ctx
 
@@ -142,7 +140,7 @@ app = typer.Typer(
 )
 
 
-def version_callback(value: bool) -> None:  # kw-only: ignore — click invokes Option callbacks positionally
+def version_callback(value: bool) -> None:  # kw-only: ignore — Typer invokes Option callbacks positionally
     """Print the version handshake and exit when --version is passed."""
     if value:
         for line in version_report_lines(program_name="pipelex"):
@@ -171,10 +169,7 @@ def app_callback(
     console = get_console()
     package_version = get_package_version()
 
-    # Get no_logo flag from context (set by PipelexCLI.make_context). Use the
-    # ctx parameter Typer injects rather than click.get_current_context(): the
-    # global context stack is not populated when a subcommand is dispatched
-    # under typer >= 0.26 / click >= 8.4, which made every subcommand crash.
+    # Get no_logo flag from context (set by PipelexCLI.make_context).
     no_logo = ctx.obj.get("no_logo", False) if ctx.obj else False
 
     if no_logo:
