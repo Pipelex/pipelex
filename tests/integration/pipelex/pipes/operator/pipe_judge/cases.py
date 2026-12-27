@@ -22,6 +22,7 @@ description = "An insurance claim"
 [concept.Claim.structure]
 summary = { type = "text", description = "What happened" }
 photo = { type = "concept", concept_ref = "native.Image", description = "The damage" }
+form = { type = "concept", concept_ref = "native.Document", description = "The claim form" }
 """
 
     @classmethod
@@ -174,6 +175,7 @@ class PipeJudgeOptionalFileCases:
     PIPE_CODE = "judge_damage"
     NOTE = "The parcel arrived with one corner crushed."
     PHOTO_URL = "https://example.com/parcel-corner.png"
+    LETTER_URLS: ClassVar[list[str]] = ["https://example.com/letter-1.pdf", "https://example.com/letter-2.pdf"]
 
     # (topic, the optional input's declaration, the evidence prompt reading it behind a guard)
     ABSENT_CASES: ClassVar[list[tuple[str, str, str]]] = [
@@ -193,6 +195,12 @@ description = "Photos taken when a parcel was delivered"
 
 [concept.Album.structure]
 photos = {{ type = "list", item_type = "concept", item_concept_ref = "native.Image", description = "The photos", required = true }}
+
+[concept.Mail]
+description = "Letters about a parcel"
+
+[concept.Mail.structure]
+letters = {{ type = "list", item_type = "concept", item_concept_ref = "native.Document", description = "The letters", required = true }}
 
 [pipe.{cls.PIPE_CODE}]
 type = "PipeJudge"

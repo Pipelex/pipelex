@@ -1,0 +1,45 @@
+"""The tokens a prompt prints for the documents its templates read through a field of an input.
+
+A document that is an input itself is replaced by its token in the render's variables. A document held in a field
+(`claim.form`) cannot be, since the input holding it is immutable, so the value stays where it is and its token is
+looked up when the template prints it: by the `format` and `tag` filters, and by the render's `finalize` for a plain
+`{{ claim.form }}`. Everything else the template asks of the value, a field of it, whether it is there or the items of
+a list, still reads the value.
+"""
+
+from collections.abc import Callable
+from typing import Any
+
+
+class DocumentTokens:
+    """The token of each document, or list of documents, one render may print, found by the value itself.
+
+    A value is matched by identity, never by its URL, since a prompt numbers each document it references even when two
+    of them name one file.
+    """
+
+    def __init__(self) -> None:
+        # The value is kept beside its token, so its identity cannot be reused while the tokens live.
+        self._tokens_by_identity: dict[int, tuple[Any, str]] = {}
+
+    def add(self, *, value: Any, token: str) -> None:
+        """Give a value its token, unless it has one already: a value two paths reach prints the first path's."""
+        self._tokens_by_identity.setdefault(id(value), (value, token))
+
+    def token_of(self, *, value: Any) -> str | None:
+        entry = self._tokens_by_identity.get(id(value))
+        return entry[1] if entry is not None else None
+
+    def make_finalize(self, *, next_finalize: Callable[[Any], Any] | None) -> Callable[[Any], Any]:
+        """A Jinja2 `finalize` printing the token of each value that has one, and handing any other to `next_finalize`."""
+
+        def finalize(value: Any) -> Any:
+            token = self.token_of(value=value)
+            if token is not None:
+                return token
+            return next_finalize(value) if next_finalize is not None else value
+
+        return finalize
+
+    def __len__(self) -> int:
+        return len(self._tokens_by_identity)
