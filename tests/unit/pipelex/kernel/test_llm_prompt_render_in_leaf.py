@@ -61,6 +61,11 @@ class _Doc(StructuredContent):
     a: _Inner
 
 
+class _Folder(StructuredContent):
+    form: DocumentContent
+    annexes: list[DocumentContent]
+
+
 def _template(source: str) -> TemplateBlueprint:
     return TemplateBlueprint(template=source, category=TemplateCategory.LLM_PROMPT)
 
@@ -150,6 +155,36 @@ class TestLlmPromptRenderInLeaf:
             _ANNEX_FIRST,
             _ANNEX_SECOND,
         ]
+
+    async def test_the_leaf_prints_the_tokens_of_documents_held_in_fields(self) -> None:
+        """The registrations carry a field's path, and the leaf finds the document there in the memory it was handed.
+
+        The documents are replaced on the way, as the ones converted to PDF are, so the token cannot be found by URL.
+        """
+        folder = _Folder(form=DocumentContent(url=_CLAIM), annexes=[DocumentContent(url=_ANNEX_FIRST), DocumentContent(url=_ANNEX_SECOND)])
+        anything = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.ANYTHING)
+        memory = WorkingMemoryFactory.make_from_multiple_stuffs(stuff_list=[StuffFactory.make_stuff(concept=anything, content=folder, name="folder")])
+        unrendered_prompt = prepare_llm_prompt(
+            prompt_content=LlmPromptContent(
+                user_template=_template("Form: $folder.form Annexes: $folder.annexes"),
+                user_document_references=[
+                    DocumentReference(variable_path="folder.form", kind=DocumentReferenceKind.DIRECT),
+                    DocumentReference(variable_path="folder.annexes", kind=DocumentReferenceKind.DIRECT_LIST),
+                ],
+            ),
+            memory=memory,
+            templating_style=_STYLE,
+        )
+        crossed_files = PromptFileRegistrations.model_validate_json(unrendered_prompt.files.model_dump_json())
+        converted_uris = [f"pipelex-storage://org/converted-{index}.pdf" for index in range(3)]
+        converted_files = crossed_files.with_documents(documents=[PromptDocumentUri(uri=uri) for uri in converted_uris])
+
+        rendered = await render_llm_prompt(
+            unrendered_prompt=unrendered_prompt.model_copy(update={"files": converted_files}), read_scope=None, storage_provider=None
+        )
+
+        assert rendered.user_text == "Form: [Document 1] Annexes: [Document 2]\n[Document 3]"
+        assert [document.uri for document in rendered.user_documents if isinstance(document, PromptDocumentUri)] == converted_uris
 
     async def test_the_registrations_are_taken_before_anything_renders(self) -> None:
         """The figure a filter reaches is registered by the leaf's render, never by the operator's preparation."""
