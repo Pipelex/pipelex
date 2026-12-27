@@ -31,7 +31,7 @@ from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.llm.llm_job_components import LLMJobParams
 from pipelex.cogt.llm.llm_utils import dump_error, dump_kwargs, dump_response_from_structured_gen
 from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
-from pipelex.cogt.llm.provider_schema_name import provider_schema_class, restore_schema_class_name
+from pipelex.cogt.llm.provider_schema_name import provider_schema_class, restore_schema_class_name, strictly_validated_class
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict
@@ -258,11 +258,17 @@ class OpenAICompletionsLLMWorker(LLMWorkerAbstract):
             inference_model=self.inference_model, inference_job=llm_job, output_desc=schema.__name__
         )
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens, read_stop=self._read_answer_stop)
-        # instructor's JSON_SCHEMA mode sends the schema as the response format, strict from 1.18, and OpenAI refuses some
-        # keywords there, such as a `Decimal`'s pattern: the class handed over writes its schema without them, while its
-        # validators still check the value written. The tool and JSON modes send no strict schema.
-        is_schema_response_format = self.instructor_for_objects.mode == InstructorMode.JSON_SCHEMA
-        sent_schema = provider_schema_class(schema=openai_strict_schema_class(schema=schema) if is_schema_response_format else schema)
+        # instructor's JSON_SCHEMA mode sends the schema as the response format, strict from 1.18 unless told otherwise, and
+        # a strict schema takes no mapping field, such as a `dict[str, str]`. So `strict=False` asks for the schema 1.17 sends.
+        # instructor passes it on to pydantic too, which would then read `"2"` as an integer: the class handed over keeps the
+        # validation strict. It also writes its schema without the keywords a provider behind this worker may refuse there,
+        # such as a `Decimal`'s pattern. The tool and JSON modes are left as they are.
+        sent_schema = schema
+        strictness: dict[str, Any] = {}
+        if self.instructor_for_objects.mode == InstructorMode.JSON_SCHEMA:
+            sent_schema = strictly_validated_class(schema=openai_strict_schema_class(schema=schema))
+            strictness = {"strict": False}
+        sent_schema = provider_schema_class(schema=sent_schema)
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 model=self.inference_model.model_id,
@@ -272,6 +278,7 @@ class OpenAICompletionsLLMWorker(LLMWorkerAbstract):
                 messages=messages,
                 reasoning_effort=openai_reasoning_effort if openai_reasoning_effort is not None else omit,
                 response_model=sent_schema,
+                **strictness,
                 # instructor's retry is confined to schema re-ask: this validation-only AsyncRetrying
                 # re-asks on a malformed/invalid output but never retries a transport error, which ends the
                 # loop and comes out wrapped, for the except clause below to unwrap — transport retry is the

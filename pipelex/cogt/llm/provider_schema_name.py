@@ -80,14 +80,45 @@ def provider_schema_class(*, schema: type[BaseModelTypeVar]) -> type[BaseModelTy
     return named_class
 
 
+def strictly_validated_class(*, schema: type[BaseModelTypeVar]) -> type[BaseModelTypeVar]:
+    """A subclass of `schema` whose JSON is validated strictly, whatever `strict` the validation is called with.
+
+    instructor takes one `strict` for two things: whether the request asks the provider for a strict schema, and whether
+    pydantic validates the answer strictly, which refuses the text `"2"` for an integer. A worker asking for a schema
+    that is not strict hands this class over, so the answer is still validated as strictly as every other one.
+    The answer must go through `restore_schema_class_name` before it leaves the worker.
+    """
+
+    def model_validate_json(  # kw-only: ignore (pydantic's own classmethod, called positionally by its callers)
+        cls: type[BaseModelTypeVar],
+        json_data: str | bytes | bytearray,
+        **kwargs: Any,
+    ) -> BaseModelTypeVar:
+        parent_validator: Any = super(strict_class, cls)
+        return cast("BaseModelTypeVar", parent_validator.model_validate_json(json_data, **(kwargs | {"strict": True})))
+
+    namespace: dict[str, Any] = {
+        "__module__": schema.__module__,
+        "__qualname__": schema.__qualname__,
+        "__doc__": schema.__doc__,
+        "model_validate_json": classmethod(model_validate_json),
+    }
+    # Built through the class's own metaclass, as any subclass of it is
+    model_metaclass: Any = cast("Any", type(schema))
+    strict_class = cast("type[BaseModelTypeVar]", model_metaclass(schema.__name__, (schema,), namespace))
+    return strict_class
+
+
 def restore_schema_class_name(*, answer: BaseModelTypeVar, schema: type[BaseModelTypeVar]) -> BaseModelTypeVar:
-    """Give the answer's class the name and the JSON schema of `schema` back, which the request may have changed.
+    """Give the answer's class back the name, the JSON schema and the JSON validation of `schema`, which the request may have changed.
 
     The answer's class, when it is not `schema` itself, was made for this one call, by `provider_schema_class`, by
-    `openai_strict_schema_class` or by instructor over them, so changing it reaches nothing else.
+    `strictly_validated_class`, by `openai_strict_schema_class` or by instructor over them, so changing it reaches
+    nothing else.
     """
     answer_class: Any = type(answer)
     if answer_class is not schema:
         answer_class.__name__ = schema.__name__
         answer_class.model_json_schema = schema.model_json_schema
+        answer_class.model_validate_json = schema.model_validate_json
     return answer

@@ -9,18 +9,20 @@ A strict schema holding a keyword OpenAI does not take is refused with the whole
   for the text form of every `Decimal`, and the author of a method may state one.
 
 A strict schema is sent by instructor's `RESPONSES_TOOLS` mode, the Responses worker's, which writes the class's schema
-into `text.format`, and, from instructor 1.18, by its `JSON_SCHEMA` mode, which the Chat Completions worker uses for a
-model whose structure method names it. Before 1.18 that mode's schema is not strict, which OpenAI accepts and Claude,
-behind a gateway, refuses for the same patterns. The class handed to instructor there writes its schema without what
-OpenAI refuses, naming each in its node's description so the model still reads it, while every validator stays the
-caller's: a text field stating `uri` keeps asserting it on the value the model writes, a `Decimal` its digits and its
-bounds, and a value breaking one is re-asked or refused as any other validation failure.
+into `text.format`. The class handed to instructor there writes its schema without what OpenAI refuses, naming each in
+its node's description so the model still reads it, while every validator stays the caller's: a text field stating `uri`
+keeps asserting it on the value the model writes, a `Decimal` its digits and its bounds, and a value breaking one is
+re-asked or refused as any other validation failure.
+
+The Chat Completions worker sends the schema as the response format for a model whose structure method names
+instructor's `JSON_SCHEMA` mode. It asks for one that is not strict, since a strict one takes no mapping field, such as
+a `dict[str, str]`. OpenAI then takes a lookaround, but Claude, behind a gateway, refuses it all the same, so the class
+sent in that mode leaves out the same keywords.
 
 The other structured-output providers pipelex drives keep every format and every pattern in the modes their models are
 configured with: Gemini's schema allows any format value and any pattern, and the tool and JSON modes of the others send
-no strict schema. A JSON-schema response format is another matter, whichever provider answers it: Anthropic's and
-Mistral's accept `uri` and refuse a lookaround as OpenAI's does. The Chat Completions worker writes the same schema for
-every provider behind it, and no model pipelex ships asks the Mistral or the Anthropic worker for that format.
+no strict schema. A JSON-schema response format is another matter: Anthropic's and Mistral's accept `uri` and refuse a
+lookaround as OpenAI's strict one does. No model pipelex ships asks the Mistral or the Anthropic worker for that format.
 """
 
 import re
