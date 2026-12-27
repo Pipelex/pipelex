@@ -1,19 +1,21 @@
-"""The schema sent to Gemini for a class holding a mapping, and the refusal to report a placement that did not happen."""
+"""The schema sent to Gemini for a class the usual field cannot state, and the refusal to report a placement that did not happen."""
 
 from __future__ import annotations
 
 import copy
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from typing import Annotated, Any, Literal
 
 import pytest
 from google.genai import types as genai_types
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from pipelex.providers.google.google_json_schema import (
     JsonSchemaPlacement,
     holds_mapping,
-    mapping_json_schema,
+    placed_json_schema,
+    placeholder_schema_class,
+    refers_to_itself,
     rewrite_ignored_keywords,
 )
 
@@ -79,17 +81,138 @@ class _Countries(BaseModel):
     details: dict[_ShortCode, Any]
 
 
+class _Level(IntEnum):
+    LOW = 1
+    HIGH = 2
+
+
+class _Rated(BaseModel):
+    rating: Literal[1, 2]
+
+
+class _Levelled(BaseModel):
+    levels: list[_Level]
+
+
+class _WordOrNumber(BaseModel):
+    value: Literal["auto", 5]
+
+
+class _Versioned(BaseModel):
+    version: Literal[7]
+
+
+class _Tree(BaseModel):
+    label: str
+    children: list[_Tree]
+
+
+class _HoldsTree(BaseModel):
+    root: _Tree
+
+
+class _Person(BaseModel):
+    name: str
+    employer: _Company | None = None
+
+
+class _Company(BaseModel):
+    staff: list[_Person]
+
+
+class _Basket(BaseModel):
+    fruits: list[_Fruit]
+
+
+class _SharesFruit(BaseModel):
+    first: _Fruit
+    second: _Fruit
+    basket: _Basket
+
+
+class _Node(BaseModel):
+    value: int
+    following: _Node | None = Field(description="The next one")
+
+
+class _Group(BaseModel):
+    members: list[_Fruit | _Group] = Field(min_length=1)
+
+
+class _Kids(BaseModel):
+    by_name: dict[str, _Kids]
+
+
+class _Owner(BaseModel):
+    name: str
+    pet: _Pet
+
+
+class _Pet(BaseModel):
+    name: str
+    former_owner: _Owner | None
+
+
 class TestGoogleJsonSchema:
-    @pytest.mark.parametrize("schema", [_Fruit, _Closed])
-    def test_a_class_with_no_mapping_has_no_schema_to_send(self, schema: type[BaseModel]) -> None:
-        assert mapping_json_schema(schema=schema) is None
+    @pytest.mark.parametrize("schema", [_Fruit, _Closed, _SharesFruit])
+    def test_a_class_the_usual_field_can_state_has_no_schema_to_send(self, schema: type[BaseModel]) -> None:
+        assert placed_json_schema(schema=schema) is None
 
     @pytest.mark.parametrize("schema", [_Labels, _OptionalLabels, _HoldsLabels, _LabelsList, _Countries, _Open])
     def test_a_class_holding_a_mapping_has_one(self, schema: type[BaseModel]) -> None:
-        json_schema = mapping_json_schema(schema=schema)
+        json_schema = placed_json_schema(schema=schema)
 
         assert json_schema is not None
         assert holds_mapping(json_schema=json_schema)
+
+    @pytest.mark.parametrize("schema", [_Rated, _Levelled, _WordOrNumber, _Versioned])
+    def test_a_class_holding_a_choice_that_is_not_a_text_has_one(self, schema: type[BaseModel]) -> None:
+        assert placed_json_schema(schema=schema) == rewrite_ignored_keywords(json_schema=schema.model_json_schema())
+
+    @pytest.mark.parametrize(
+        ("schema", "expected"), [(_Tree, True), (_HoldsTree, True), (_Person, True), (_Company, True), (_SharesFruit, False), (_Fruit, False)]
+    )
+    def test_a_class_that_refers_to_itself_has_one(self, schema: type[BaseModel], expected: bool) -> None:
+        assert refers_to_itself(json_schema=schema.model_json_schema()) is expected
+        assert (placed_json_schema(schema=schema) is not None) is expected
+
+    @pytest.mark.parametrize(
+        ("schema", "required"),
+        [
+            pytest.param(_Node, {"_Node": ["value"]}, id="nullable"),
+            pytest.param(_Group, {"_Group": [], "_Fruit": ["kind", "name"]}, id="list-that-cannot-be-empty"),
+            pytest.param(_Kids, {"_Kids": []}, id="mapping"),
+            pytest.param(_Owner, {"_Owner": ["name"], "_Pet": ["name", "former_owner"]}, id="one-property-of-a-loop-of-two-classes"),
+            pytest.param(_HoldsTree, {"_Tree": ["label", "children"]}, id="list-that-may-be-empty"),
+            pytest.param(_Person, {"_Person": ["name"], "_Company": ["staff"]}, id="already-optional"),
+        ],
+    )
+    def test_a_loop_of_required_values_has_one_property_made_optional(self, schema: type[BaseModel], required: dict[str, list[str]]) -> None:
+        """Gemini answers a schema holding such a loop with a 400."""
+        json_schema = placed_json_schema(schema=schema)
+
+        assert json_schema is not None
+        assert {name: definition["required"] for name, definition in json_schema["$defs"].items()} == required
+
+    def test_a_property_made_optional_is_described_as_required(self) -> None:
+        node_schema = placed_json_schema(schema=_Node)
+        owner_schema = placed_json_schema(schema=_Owner)
+
+        assert node_schema is not None
+        assert node_schema["$defs"]["_Node"]["properties"]["following"]["description"] == "The next one (required, never left out)"
+        assert owner_schema is not None
+        assert owner_schema["$defs"]["_Owner"]["properties"]["pet"] == {
+            "anyOf": [{"$ref": "#/$defs/_Pet"}],
+            "description": "required, never left out",
+        }
+
+    def test_the_class_handed_to_instructor_states_a_placeholder_and_validates_as_the_callers(self) -> None:
+        placeholder_class = placeholder_schema_class(schema=_Tree)
+
+        assert placeholder_class.model_json_schema() == {"title": "_Tree", "type": "object", "properties": {}}
+        assert isinstance(placeholder_class.model_validate({"label": "root", "children": []}), _Tree)
+        with pytest.raises(ValidationError):
+            placeholder_class.model_validate({"label": "root"})
 
     def test_a_property_or_a_default_named_as_a_keyword_is_no_mapping(self) -> None:
         json_schema = {
@@ -103,7 +226,7 @@ class TestGoogleJsonSchema:
         assert not holds_mapping(json_schema=json_schema)
 
     def test_a_const_is_sent_as_an_enum_of_one_value(self) -> None:
-        json_schema = mapping_json_schema(schema=_HoldsLabels)
+        json_schema = placed_json_schema(schema=_HoldsLabels)
 
         assert json_schema is not None
         kind_schema = json_schema["$defs"]["_Labels"]["properties"]["kind"]
@@ -111,7 +234,7 @@ class TestGoogleJsonSchema:
         assert "const" not in kind_schema
 
     def test_a_mapping_with_listed_keys_is_sent_with_a_property_per_key(self) -> None:
-        json_schema = mapping_json_schema(schema=_Checks)
+        json_schema = placed_json_schema(schema=_Checks)
 
         expected_properties: dict[str, dict[str, Any]] = {
             "by_literal": {"success": {"type": "integer"}, "error": {"type": "integer"}},
@@ -127,7 +250,7 @@ class TestGoogleJsonSchema:
             assert "required" not in field_schema
 
     def test_the_values_of_listed_keys_are_described_once(self) -> None:
-        json_schema = mapping_json_schema(schema=_NestedChecks)
+        json_schema = placed_json_schema(schema=_NestedChecks)
 
         assert json_schema is not None
         by_outcome = json_schema["properties"]["by_both"]["properties"]
@@ -143,7 +266,7 @@ class TestGoogleJsonSchema:
         assert labels["additionalProperties"] == {"type": "integer"}
 
     def test_what_stands_beside_a_ref_is_sent_beside_a_choice_of_that_ref(self) -> None:
-        json_schema = mapping_json_schema(schema=_HoldsDescribedLabels)
+        json_schema = placed_json_schema(schema=_HoldsDescribedLabels)
 
         assert json_schema is not None
         assert json_schema["properties"] == {
@@ -170,7 +293,7 @@ class TestGoogleJsonSchema:
         assert rewrite_ignored_keywords(json_schema=json_schema) == untouched
 
     def test_a_mapping_with_a_key_pattern_is_sent_with_no_pattern(self) -> None:
-        json_schema = mapping_json_schema(schema=_Countries)
+        json_schema = placed_json_schema(schema=_Countries)
 
         assert json_schema is not None
         assert json_schema["properties"]["names"]["additionalProperties"] == {"type": "string"}

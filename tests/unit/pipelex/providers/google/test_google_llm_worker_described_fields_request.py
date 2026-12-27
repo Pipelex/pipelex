@@ -375,12 +375,16 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
         assert older_field["properties"]["held"]["properties"] == {"title": {"type": "STRING"}}
 
     @pytest.mark.timeout(10)
-    async def test_a_root_model_of_nothing_but_itself_fails_as_without_the_change(
+    async def test_a_root_model_of_nothing_but_itself_is_left_for_the_api_to_refuse(
         self, mocker: MockerFixture, structure_method: StructureMethod
     ) -> None:
+        """The API answers such a class, which can only hold null, with a 400 naming the loop."""
         assert described_fields_class(schema=_HoldsEndless) is _HoldsEndless
-        with pytest.raises(RecursionError):
-            await generate_with_google_over_http(mocker, structure_method=structure_method, schema=_HoldsEndless, answers=[{"held": None}])
+        _, [body] = await generate_with_google_over_http(mocker, structure_method=structure_method, schema=_HoldsEndless, answers=[{"held": None}])
+
+        older_field, newer_field = google_schema_in_body(body=body, structure_method=structure_method)
+        assert older_field is None
+        assert newer_field["$defs"]["_Endless"]["anyOf"] == [{"$ref": "#/$defs/_Endless"}, {"type": "null"}]
 
     async def test_a_described_field_beside_a_mapping_goes_to_the_field_that_takes_mappings(
         self, mocker: MockerFixture, structure_method: StructureMethod
