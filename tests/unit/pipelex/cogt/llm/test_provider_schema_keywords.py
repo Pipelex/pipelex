@@ -67,6 +67,9 @@ _LEFT_OUT_PATTERNS = [
     r"^[](?=]\d+$",
     r"^[^]]+$",
     r"^[]A-Z]+$",
+    # One class for Python, opening on `]`, and two for a reader that takes `[]` or `[^]` as a whole class
+    r"^[][a]+$",
+    r"^[^][a]+$",
     # Boundaries, anchors and backreferences
     r"^AB\b-\d+$",
     r"^A\BB-\d+$",
@@ -160,9 +163,9 @@ class TestProviderSchemaKeywords:
         dropped = _drop(_object_schema(code={"type": "string", "pattern": pattern, "description": "A code"}))
         assert dropped == _object_schema(code={"type": "string", "description": f"A code (pattern: {pattern})"})
 
-    @pytest.mark.parametrize("repeated", ["a", "a*?", r"\d", "[a-z]", "[a", "(a", "(?:a+)+", "a{1,2}", "a{1", "[-", "1{1"])
+    @pytest.mark.parametrize("repeated", ["a", "a*?", r"\d", "[a-z]", "[^a]", "[^,]*,", "[a", "(a", "(?:a+)+", "a{1,2}", "a{1", "[-", "1{1"])
     def test_a_long_pattern_is_read_in_a_time_that_follows_its_length(self, repeated: str) -> None:
-        # Ends on what the rule refuses, so the whole pattern is read back. A quadratic reading would take minutes.
+        # Ends on what the rule refuses, so the whole pattern is read back. A reading that tries again would take minutes, or never end.
         pattern = repeated * 50_000 + r"\b"
         start = time.perf_counter()
         assert not is_portable_pattern(pattern=pattern)

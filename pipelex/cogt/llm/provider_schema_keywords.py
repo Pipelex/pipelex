@@ -52,15 +52,18 @@ SUBSCHEMA_LIST_KEYWORDS: frozenset[str] = frozenset({"anyOf", "allOf", "oneOf", 
 _PORTABLE_ESCAPE = r"\\(?:[dDwWsSnrtfv]|x[0-9A-Fa-f]{2}|u(?![dD][89a-fA-F])[0-9A-Fa-f]{4}|[!-/:;=?@\[-`{-~])"
 # A character class, neither opening on `]` nor holding a bare `[`. One holding `&&`, `--` or `~~` is left out because the
 # providers' regex engine reads these as operations between sets of characters, where Python reads the characters
-# themselves: `[\w&&\d]` takes the digits alone there, and the model then writes a wrong value with no error.
-_PORTABLE_CLASS = rf"\[\^?(?:(?!&&|--|~~)[^\\\[\]]|{_PORTABLE_ESCAPE})+\]"
+# themselves: `[\w&&\d]` takes the digits alone there, and the model then writes a wrong value with no error. A `^` that
+# opens the class is read as its negation only, never as one of its characters: read either way, it would let `[^]` pass
+# for a whole class, and make the time a refused pattern takes double with each negated class.
+_PORTABLE_CLASS = rf"\[(?:\^(?!\])|(?!\^))(?:(?!&&|--|~~)[^\\\[\]]|{_PORTABLE_ESCAPE})+\]"
 # What a quantifier may follow: a literal character or `.`, an escape, a class, or the end of a group.
 _PORTABLE_ATOM = rf"(?:[^\\\[\](){{}}*+?^$|]|{_PORTABLE_ESCAPE}|{_PORTABLE_CLASS}|\))"
 # One quantifier, greedy or lazy, and no other after it, which would make it possessive.
 _PORTABLE_QUANTIFIER = r"(?:[*+?]|\{[0-9]+(?:,[0-9]*)?\})\??(?![*+?{])"
 # What a quantifier may not follow: an anchor, an alternation, or the opening of a group, capturing or `(?:`.
 _PORTABLE_MARK = r"(?:[\^$|]|\((?:\?:|(?!\?)))"
-# Each repetition starts on a character no other alternative starts on, so a match takes a time that follows the pattern's length.
+# Each repetition starts on a character no other alternative starts on, and each alternative reads a text in one way only, so
+# a match takes a time that follows the pattern's length.
 _PORTABLE_PATTERN = re.compile(rf"(?:{_PORTABLE_ATOM}(?:{_PORTABLE_QUANTIFIER})?|{_PORTABLE_MARK})*")
 
 
