@@ -86,6 +86,13 @@ class TestTemplateDocumentAnalyzerFields:
             pytest.param("{{ claim.signed_form|default('none') }}", "claim.signed_form", DocumentReferenceKind.DIRECT, id="default"),
             pytest.param("{{ claim.form if claim.title else 'none' }}", "claim.form", DocumentReferenceKind.DIRECT, id="conditional"),
             pytest.param("{% set form = claim.form %}{{ form }}", "claim.form", DocumentReferenceKind.DIRECT, id="through_a_set_name"),
+            pytest.param(
+                "{% set form = claim.form %}{% set shown = form %}{{ shown }}", "claim.form", DocumentReferenceKind.DIRECT, id="through_two_set_names"
+            ),
+            pytest.param("{% with form = claim.form %}{{ form }}{% endwith %}", "claim.form", DocumentReferenceKind.DIRECT, id="through_a_with"),
+            pytest.param(
+                "{% macro show(file) %}{{ file }}{% endmacro %}{{ show(claim.form) }}", "claim.form", DocumentReferenceKind.DIRECT, id="through_a_macro"
+            ),
             pytest.param("$claim.inspection.visit.report", "claim.inspection.visit.report", DocumentReferenceKind.DIRECT, id="three_levels_down"),
             pytest.param(
                 "{% if claim.annexes %}$claim.annexes{% endif %}", "claim.annexes", DocumentReferenceKind.DIRECT_LIST, id="printed_under_its_guard"

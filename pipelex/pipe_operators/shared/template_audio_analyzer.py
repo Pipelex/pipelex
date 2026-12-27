@@ -200,7 +200,7 @@ _FILE_KEEPING_FILTERS = frozenset({"format", "tag", "default", "d"})
 
 
 def _ids_of_printed_expressions(*, template: nodes.Template) -> set[int]:
-    """The nodes whose own value the template prints, directly or through a name it sets."""
+    """The nodes whose own value the template prints, directly or through the names it gives it."""
     printed_node_ids: set[int] = set()
     printed_names: set[str] = set()
 
@@ -221,10 +221,34 @@ def _ids_of_printed_expressions(*, template: nodes.Template) -> set[int]:
     for output_node in template.find_all(nodes.Output):
         for expression in output_node.nodes:
             add_printed(expression=expression)
-    for assign_node in template.find_all(nodes.Assign):
-        if isinstance(assign_node.target, nodes.Name) and assign_node.target.name in printed_names:
-            add_printed(expression=assign_node.node)
+    # A name may be given the value of another one, so the names are followed until no new one is printed
+    named_values = _named_values(template=template)
+    nb_names_followed = -1
+    while nb_names_followed != len(printed_names):
+        nb_names_followed = len(printed_names)
+        for name, value in named_values:
+            if name in printed_names:
+                add_printed(expression=value)
     return printed_node_ids
+
+
+def _named_values(*, template: nodes.Template) -> list[tuple[str, nodes.Node]]:
+    """Each name the template gives a value to, with that value: by a `set`, by a `with`, or as the argument of a macro it calls."""
+    named_values: list[tuple[str, nodes.Node]] = []
+    for assign_node in template.find_all(nodes.Assign):
+        if isinstance(assign_node.target, nodes.Name):
+            named_values.append((assign_node.target.name, assign_node.node))
+    for with_node in template.find_all(nodes.With):
+        named_values.extend(
+            (target.name, value) for target, value in zip(with_node.targets, with_node.values, strict=True) if isinstance(target, nodes.Name)
+        )
+    macro_arguments = {macro_node.name: [argument.name for argument in macro_node.args] for macro_node in template.find_all(nodes.Macro)}
+    for call_node in template.find_all(nodes.Call):
+        if isinstance(call_node.node, nodes.Name) and call_node.node.name in macro_arguments:
+            # Jinja refuses more arguments than the macro takes when it renders the call
+            named_values.extend(zip(macro_arguments[call_node.node.name], call_node.args, strict=False))
+            named_values.extend((keyword.key, keyword.value) for keyword in call_node.kwargs)
+    return named_values
 
 
 def _read_chain(*, node: nodes.Node) -> tuple[str, list[str], str] | None:
