@@ -11,6 +11,7 @@ from mthds.protocol.problem.registry import CoreCode
 from pipelex.cogt.usage.token_category import TokenCategory
 from pipelex.errors.problem import ProblemView
 from pipelex.providers.linkup.linkup_exceptions import LinkupExtractResponseError, LinkupSearchResponseError
+from pipelex.reporting.reporting_protocol import ReportingProtocol
 from tests.unit.pipelex.providers.linkup.linkup_test_helpers import (
     linkup_extract_job,
     linkup_extract_worker,
@@ -52,7 +53,9 @@ class TestLinkupMalformedResponse:
         assert usage.nb_tokens_by_category[TokenCategory.INPUT] > 0
 
     async def test_a_fetch_response_the_sdk_refuses(self, mocker: MockerFixture) -> None:
-        worker = linkup_extract_worker(mocker, fetch=mocker.AsyncMock(side_effect=_read_a_page_without_its_text))
+        reporting_delegate = mocker.Mock(spec=ReportingProtocol)
+        fetch = mocker.AsyncMock(side_effect=_read_a_page_without_its_text)
+        worker = linkup_extract_worker(mocker, fetch=fetch, reporting_delegate=reporting_delegate)
         extract_job = linkup_extract_job()
 
         with pytest.raises(LinkupExtractResponseError, match=r"Linkup fetch returned a malformed response: .*markdown") as exc_info:
@@ -63,3 +66,13 @@ class TestLinkupMalformedResponse:
         usage = extract_job.job_report.extract_tokens_usage
         assert usage is not None
         assert usage.nb_tokens_by_category[TokenCategory.INPUT] > 0
+        reporting_delegate.report_inference_job.assert_called_once_with(inference_job=extract_job)
+
+    async def test_a_fetch_that_failed_before_it_was_billed_reports_nothing(self, mocker: MockerFixture) -> None:
+        reporting_delegate = mocker.Mock(spec=ReportingProtocol)
+        worker = linkup_extract_worker(mocker, fetch=mocker.AsyncMock(side_effect=ConnectionError), reporting_delegate=reporting_delegate)
+
+        with pytest.raises(ConnectionError):
+            await worker.extract_pages(extract_job=linkup_extract_job())
+
+        reporting_delegate.report_inference_job.assert_not_called()

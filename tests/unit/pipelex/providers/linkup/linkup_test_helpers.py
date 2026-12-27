@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
     from pipelex.cogt.search.search_job import SearchJob
+    from pipelex.reporting.reporting_protocol import ReportingProtocol
 
 # Linkup's rate, per million tokens, which prices one request since a request is recorded as a million tokens.
 LINKUP_REQUEST_RATE = 0.005
@@ -69,12 +70,12 @@ def linkup_search_job(*, query: str) -> SearchJob:
     return SearchJobFactory.make_search_job(query, search_setting=SearchSetting(model=LINKUP_SEARCH_MODEL), job_metadata=linkup_job_metadata())
 
 
-def linkup_extract_worker(mocker: MockerFixture, *, fetch: AsyncMock) -> LinkupExtractWorker:
+def linkup_extract_worker(mocker: MockerFixture, *, fetch: AsyncMock, reporting_delegate: ReportingProtocol | None = None) -> LinkupExtractWorker:
     """A Linkup extract worker whose SDK client is mocked to fetch every page through `fetch`, so no provider is called."""
     linkup_client = mocker.patch("pipelex.providers.linkup.linkup_extract_worker.LinkupClient").return_value
     linkup_client.async_fetch = fetch
     model = linkup_model(model_type=ModelType.TEXT_EXTRACTOR, name="linkup-fetch", model_id="fetch", inputs=["web_page"], outputs=["pages"])
-    return LinkupExtractWorker(extra_config={}, inference_model=model, api_key="test-key")
+    return LinkupExtractWorker(extra_config={}, inference_model=model, api_key="test-key", reporting_delegate=reporting_delegate)
 
 
 def linkup_extract_job() -> ExtractJob:
