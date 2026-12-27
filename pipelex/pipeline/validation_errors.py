@@ -331,9 +331,11 @@ def _identifier_facts(*, item: ValidationErrorItem) -> dict[str, Any]:
 
 def _dependency_facts(*, item: ValidationErrorItem) -> dict[str, Any]:
     """The package an unresolved package reference names, the prefix of its ``->`` reference, as a missing dependency."""
-    if item.error_type not in _PACKAGE_DEPENDENCY_TYPES or not item.missing_pipe_code:
+    # The reference is a pipe's, or a concept's, which the item names in its own parameters.
+    reference = item.missing_pipe_code or (item.params or {}).get("concept")
+    if item.error_type not in _PACKAGE_DEPENDENCY_TYPES or not reference:
         return {}
-    package = QualifiedRef.package_named_by(raw=item.missing_pipe_code)
+    package = QualifiedRef.package_named_by(raw=reference)
     return {
         "kind": MethodDependencyMissingKind.PACKAGE,
         "name": package,

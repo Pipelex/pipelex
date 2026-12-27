@@ -431,7 +431,11 @@ class Library(BaseModel):
         """Validate cross-package concept refines have their targets available.
 
         For each concept with a cross-package refines, verify the target exists
-        in the corresponding child library via resolve_concept().
+        in the corresponding child library via resolve_concept(). A load that resolves
+        its bundles' dependencies refuses an unresolved one earlier, located on its
+        `refines`, so one whose package is not loaded reaches this check only from a load
+        that resolves none: a crate's, which carries no packages, or a dependency's own
+        concepts, whose package's dependencies are not loaded. It is let through.
         """
         for concept in self.concept_library.root.values():
             if concept.refines and QualifiedRef.has_cross_package_prefix(concept.refines):
