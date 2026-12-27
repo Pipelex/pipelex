@@ -23,7 +23,8 @@ lookaround, but Claude, behind a gateway, refuses it all the same, so the class 
 keywords.
 
 The other structured-output providers pipelex drives keep every format and every pattern in the modes their models are
-configured with: Gemini's schema allows any format value and any pattern, and the tool and JSON modes of the others send
+configured with: Gemini's schema allows any format value and any pattern (what it does not take, a mapping, is the
+subject of `pipelex/providers/google/google_json_schema.py`), and the tool and JSON modes of the others send
 no strict schema. A JSON-schema response format is another matter: Anthropic's and Mistral's accept `uri` and refuse a
 lookaround as OpenAI's strict one does. No model pipelex ships asks the Mistral or the Anthropic worker for that format.
 """
@@ -31,6 +32,7 @@ lookaround as OpenAI's strict one does. No model pipelex ships asks the Mistral 
 import re
 from typing import Any, cast
 
+from pipelex.cogt.llm.provider_schema_keywords import direct_subschemas
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
 
 # The string formats OpenAI's strict structured outputs accept, as their guide lists them.
@@ -42,27 +44,6 @@ _LOOKAROUND_SCANNER = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|(?P<lookaround
 _LOOKAROUND_OPENING = re.compile(r"\(\?<?[=!]")
 # A comment, or an inline `x` flag, under which `#` opens one: a comment may hold a `[` that closes no class.
 _COMMENT_SYNTAX = re.compile(r"\(\?(?:#|[a-zA-Z-]*x)")
-
-# The keywords whose value is a map of names to subschemas, so a name there is never a keyword, a property named `format` included.
-_SUBSCHEMA_MAP_KEYWORDS = frozenset({"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"})
-# The keywords whose value is one subschema.
-_SUBSCHEMA_KEYWORDS = frozenset(
-    {
-        "items",
-        "additionalProperties",
-        "additionalItems",
-        "contains",
-        "propertyNames",
-        "not",
-        "if",
-        "then",
-        "else",
-        "unevaluatedItems",
-        "unevaluatedProperties",
-    }
-)
-# The keywords whose value is a list of subschemas.
-_SUBSCHEMA_LIST_KEYWORDS = frozenset({"anyOf", "allOf", "oneOf", "prefixItems"})
 
 
 def has_lookaround(*, pattern: str) -> bool:
@@ -88,13 +69,13 @@ def drop_refused_keywords(*, json_schema: dict[str, Any]) -> dict[str, Any]:
     Returns:
         The same schema, for chaining.
     """
-    _drop_in_node(node=json_schema)
+    _drop_in_node(schema_node=json_schema)
     return json_schema
 
 
 def has_refused_keyword(*, json_schema: dict[str, Any]) -> bool:
     """Whether a schema node states a `format` or a `pattern` a strict OpenAI schema refuses."""
-    return _drop_in_node(node=json_schema, is_dry=True)
+    return _drop_in_node(schema_node=json_schema, is_dry=True)
 
 
 def _refused_keywords(*, schema_node: dict[str, Any]) -> list[str]:
@@ -109,28 +90,15 @@ def _refused_keywords(*, schema_node: dict[str, Any]) -> list[str]:
     return refused_keywords
 
 
-def _drop_in_node(*, node: Any, is_dry: bool = False) -> bool:
-    if not isinstance(node, dict):
-        return False
-    schema_node = cast("dict[str, Any]", node)
+def _drop_in_node(*, schema_node: dict[str, Any], is_dry: bool = False) -> bool:
     refused_keywords = _refused_keywords(schema_node=schema_node)
     is_found = bool(refused_keywords)
     if refused_keywords and not is_dry:
         hint = ", ".join(f"{keyword}: {schema_node.pop(keyword)}" for keyword in refused_keywords)
         description = schema_node.get("description")
         schema_node["description"] = f"{description} ({hint})" if isinstance(description, str) and description else hint
-    for keyword, value in schema_node.items():
-        subschemas: list[Any]
-        if keyword in _SUBSCHEMA_MAP_KEYWORDS and isinstance(value, dict):
-            subschemas = list(cast("dict[str, Any]", value).values())
-        elif keyword in _SUBSCHEMA_KEYWORDS:
-            subschemas = [value]
-        elif keyword in _SUBSCHEMA_LIST_KEYWORDS and isinstance(value, list):
-            subschemas = cast("list[Any]", value)
-        else:
-            continue
-        for subschema in subschemas:
-            is_found = _drop_in_node(node=subschema, is_dry=is_dry) or is_found
+    for subschema in direct_subschemas(schema_node=schema_node):
+        is_found = _drop_in_node(schema_node=subschema, is_dry=is_dry) or is_found
     return is_found
 
 
