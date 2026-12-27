@@ -104,11 +104,15 @@ def _prompting_app() -> TyperGroup:
     return group
 
 
-class _Keyboard(io.StringIO):
-    """A stdin at which the person presses Ctrl-C."""
+class _Keyboard(io.RawIOBase):
+    """A keyboard at which the person presses Ctrl-C."""
 
     @override
-    def readline(self, size: int | None = -1, /) -> str:
+    def readable(self) -> bool:
+        return True
+
+    @override
+    def readinto(self, buffer: object, /) -> int:
         raise KeyboardInterrupt
 
 
@@ -287,7 +291,7 @@ class TestUsageStatsCli:
     @pytest.mark.parametrize(
         ("command", "stdin", "outcome"),
         [
-            ("ask", _Keyboard(), "cancelled"),
+            ("ask", io.TextIOWrapper(io.BufferedReader(_Keyboard()), encoding="utf-8"), "cancelled"),
             ("confirm", io.StringIO("n\n"), "cancelled"),
             ("ask", io.StringIO(), "failed"),
         ],
@@ -298,7 +302,7 @@ class TestUsageStatsCli:
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
         command: str,
-        stdin: io.StringIO,
+        stdin: io.TextIOBase,
         outcome: str,
     ) -> None:
         """Ctrl-C at a prompt, or a confirmation declined, reaches Typer as its `Abort` and exits 1, yet the person stopped it."""
