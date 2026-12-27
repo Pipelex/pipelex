@@ -20,6 +20,7 @@ from pipelex.cli.exceptions import PipelexCLIError
 from pipelex.cogt.model_backends.backend_library import InferenceBackendLibrary
 from pipelex.cogt.model_backends.credential_resolution import CredentialResolution
 from pipelex.cogt.model_backends.model_lists import ModelLister
+from pipelex.core.validation import config_syntax_error
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.interpreter_hub import get_library_manager, get_pipe_library, get_required_entry_pipe, resolve_library_dirs, set_current_library
 from pipelex.libraries.pipe.exceptions import PipeLibraryError
@@ -47,15 +48,7 @@ def do_show_config() -> None:
         final_config = config_manager.load_config()
         pretty_print(final_config, title="Pipelex configuration")
     except TomlError as exc:
-        # The configuration is layered, the packaged file then the home and the project ones, so the refusal names the
-        # layer that does not parse, which the line and column belong to; a document read from no file names none.
-        msg = f"Error loading configuration: {exc}"
-        failed_file = path_label(path=exc.path) if exc.path is not None else None
-        raise (
-            PipelexConfigError(msg, surface="pipelex", file=failed_file)
-            .with_error_code(PipelexErrorCode.CONFIG_SYNTAX)
-            .with_params(line=exc.lineno, column=exc.colno)
-        ) from exc
+        raise config_syntax_error(toml_error=exc, context="Error loading configuration") from exc
     except OSError as exc:
         msg = f"Error loading configuration: {exc}"
         failed_file = path_label(path=Path(str(exc.filename))) if exc.filename is not None else None

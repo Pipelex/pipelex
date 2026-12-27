@@ -5,10 +5,12 @@ from typing import Annotated
 
 import typer
 
+from pipelex.base_exceptions import PipelexConfigError
 from pipelex.cli.commands.run._hosted_sources import WORKSPACE_OPTION_HELP, hosted_pipe_library_contents
 from pipelex.cli.commands.run._run_core import COMMAND, execute_run, validate_run_flag_combination
 from pipelex.cli.commands.run._run_hosted import execute_hosted_run, refuse_local_only_flags, resolve_cli_run_execution
 from pipelex.cli.commands.run._run_output_folder import run_output_label
+from pipelex.cli.error_handlers import handle_pre_boot_config_error
 from pipelex.cli.exceptions import ExportedPipeAmbiguousError
 from pipelex.cli.method_resolver import resolve_pipe_from_exports
 from pipelex.hosted.exceptions import HostedRunSourceError
@@ -179,6 +181,9 @@ def run_pipe_cmd(
         except HostedRunSourceError as exc:
             typer.secho(f"Failed to run: {exc.message}", fg=typer.colors.RED, err=True)
             raise typer.Exit(1) from exc
+        except PipelexConfigError as exc:
+            # Listing the library's trees reads their limits from the configuration, which nothing has read before it.
+            handle_pre_boot_config_error(exc=exc, command=COMMAND, exit_code=1)
         execute_hosted_run(
             contents=library_contents,
             pipe_code=pipe_code,

@@ -22,11 +22,14 @@ from typing import NoReturn
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from pipelex.base_exceptions import MigrationErrorBlock, PipelexConfigError
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.migration.exceptions import MigrationError
 from pipelex.migration.plan import MigrationPlan
 from pipelex.system.configuration.config_loader import CONFIG_NAME, pydantic_error_behind
 from pipelex.system.configuration.config_surface import PIPELEX_CONFIG_SURFACE_ID, TELEMETRY_CONFIG_SURFACE_ID
 from pipelex.system.telemetry.telemetry_config import TELEMETRY_CONFIG_FILE_NAME
+from pipelex.tools.misc.exceptions import TomlError
+from pipelex.tools.misc.file_utils import path_label
 from pipelex.tools.typing.pydantic_utils import analyze_pydantic_validation_error
 
 MIGRATE_COMMAND = "pipelex migrate"
@@ -183,6 +186,26 @@ def raise_config_setup_error(*, config_error: Exception, surface_id: str, config
     msg = f"Could not setup config because of: {report.message}"
     surface, file = _SURFACE_PARTS.get(surface_id, (surface_id, None))
     raise PipelexConfigError(msg, migration=report.migration, surface=surface, file=file, setting=report.setting) from config_error
+
+
+def config_syntax_error(*, toml_error: TomlError, context: str) -> PipelexConfigError:
+    """The `PipelexConfigError` of a main configuration whose TOML does not parse, `pipelex.config.syntax`.
+
+    The configuration is layered, the packaged file then the home and the project ones, so the refusal names the layer that
+    does not parse, which the line and column belong to; a document read from no file names none.
+
+    Args:
+        toml_error: What parsing the layer raised.
+        context: What could not be done, which opens the refusal's message, before the parser's words and the position.
+    """
+    message = f"{context}: {toml_error.message} (at line {toml_error.lineno}, column {toml_error.colno})"
+    failed_file = path_label(path=toml_error.path) if toml_error.path is not None else None
+    surface, _ = _SURFACE_PARTS[PIPELEX_CONFIG_SURFACE_ID]
+    return (
+        PipelexConfigError(message, surface=surface, file=failed_file)
+        .with_error_code(PipelexErrorCode.CONFIG_SYNTAX)
+        .with_params(line=toml_error.lineno, column=toml_error.colno)
+    )
 
 
 def _pending_migration(*, surface_id: str, config_dirs: list[Path] | None) -> MigrationErrorBlock | None:
