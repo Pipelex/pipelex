@@ -178,7 +178,7 @@ class TestXlsxCodec:
             binding=TableBinding.STEP, raw_bytes=raw_bytes, table_selector=TableSelector(), limits=TABLE_READING_FALLBACK, subject=SUBJECT
         )
 
-        # The sheet's own cells and no other: the rows declared past it would be a million more.
+        # The sheet's own cells and no other: the rows declared past it would add hundreds of thousands.
         assert read_cell.call_count < 100
         assert raw_table.header == ["item", "amount"]
         assert len(raw_table.rows) == 99_999
