@@ -1,8 +1,8 @@
 contract = "cli-docs"
-digest = "sha256:32ea19bc87872e8693eaa6164d9b9a0551102f0af1e3b8fa25dc2322a1d5b8b1"
+digest = "sha256:59ef7b3be7d780333396f8e7fb2675a480447e514de32ec89b9c0150d2672a85"
 reviewed_by = "Claude Opus 5.6"
-reviewed_at = "2026-12-27T03:43:45Z"
-rationale = "real-catch: the agent CLI guide named TyperGroup as the base of PipelexAgentCLI, which is now PipelexRootGroup; the command pages describe no behaviour this change moves, since an error of a command prints the same panel and exit code as before"
+reviewed_at = "2026-12-27T04:08:30Z"
+rationale = "real-catch: the agent CLI guide named TyperGroup as the base of PipelexAgentCLI, which is now PipelexRootGroup; the command pages describe no behaviour this change moves, since an error of a command prints the same panel and exit code as before, and the usage statistics read a command's formats from its default with the same answer"
 
 [trigger_files]
 "pipelex/cli/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
@@ -138,5 +138,5 @@ rationale = "real-catch: the agent CLI guide named TyperGroup as the base of Pip
 "pipelex/cli/method_resolver.py" = "blob:54fe2e6036b637c2e298f18bbfd10cfc616ef4a8"
 "pipelex/cli/readiness.py" = "blob:6d185324ed0784663e1dc78d1194a28312c54798"
 "pipelex/cli/root_group.py" = "blob:23f7ad1b3edd40dc77ca4a0c8edbc1a7e96ebfee"
-"pipelex/cli/usage_stats_cli.py" = "blob:279a643deea8d503c77c2db7561da5df0080323e"
+"pipelex/cli/usage_stats_cli.py" = "blob:5ecad27459cdf338761edd12ccf3eea1408c8be9"
 "pipelex/cli/version_report.py" = "blob:f4a2311bb629bd77196ea2f6b031c166db0d362a"
