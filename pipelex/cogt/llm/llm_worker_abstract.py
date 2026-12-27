@@ -467,7 +467,8 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
     def _check_structured_stop(self, *, llm_job: LLMJob, attempts: InstructorAttempts, max_tokens: int | None) -> None:
         """Raise when the last answer of a structured generation was cut or refused.
 
-        A worker calls it twice. When `instructor` gave up on the generation, it comes before any reading of the failure:
+        A worker calls it twice. When `instructor` gave up on the generation, or found the answer incomplete on a provider
+        whose stop it does not hand over, it comes before any reading of the failure:
         a refusal, or an answer cut where `instructor` does not look, reads there as an answer that fails the schema, or
         as one the parser broke on. When the generation succeeded, it comes before the worker hands the output back:
         what the model wrote before it was stopped can satisfy the schema and still be unfinished, as a text can.

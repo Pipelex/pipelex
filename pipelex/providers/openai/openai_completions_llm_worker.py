@@ -31,12 +31,13 @@ from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.llm.llm_job_components import LLMJobParams
 from pipelex.cogt.llm.llm_utils import dump_error, dump_kwargs, dump_response_from_structured_gen
 from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
-from pipelex.cogt.llm.provider_schema_name import provider_schema_class, restore_schema_class_name
+from pipelex.cogt.llm.provider_schema_name import provider_schema_class, restore_schema_class_name, strictly_validated_class
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict
 from pipelex.config import get_config
 from pipelex.providers.openai.openai_completions_factory import OpenAICompletionsFactory
+from pipelex.providers.openai.openai_strict_schema import openai_strict_schema_class
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.system.telemetry.otel_constants import InferenceOutputType
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
@@ -250,12 +251,24 @@ class OpenAICompletionsLLMWorker(LLMWorkerAbstract):
         self._log_reasoning_sent(api_name="OpenAI Chat Completions", settings={"reasoning_effort": openai_reasoning_effort})
         messages = await self.openai_completions_factory.make_simple_messages(llm_job=llm_job)
         # Deferred import: avoid pulling heavy SDK at module-load time
+        from instructor import Mode as InstructorMode  # ruff: ignore[import-outside-top-level]
         from instructor.core import IncompleteOutputException, InstructorRetryException  # ruff: ignore[import-outside-top-level]
 
         extra_headers, extra_body = self.openai_completions_factory.make_extras(
             inference_model=self.inference_model, inference_job=llm_job, output_desc=schema.__name__
         )
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens, read_stop=self._read_answer_stop)
+        # instructor's JSON_SCHEMA mode sends the schema as the response format, strict from 1.18 unless told otherwise, and
+        # a strict schema takes no mapping field, such as a `dict[str, str]`. So `strict=False` asks for the schema 1.17 sends.
+        # instructor passes it on to pydantic too, which would then read `"2"` as an integer: the class handed over keeps the
+        # validation strict. It also writes its schema without the keywords a provider behind this worker may refuse there,
+        # such as a `Decimal`'s pattern. The tool and JSON modes are left as they are.
+        sent_schema = schema
+        strictness: dict[str, Any] = {}
+        if self.instructor_for_objects.mode == InstructorMode.JSON_SCHEMA:
+            sent_schema = strictly_validated_class(schema=openai_strict_schema_class(schema=schema))
+            strictness = {"strict": False}
+        sent_schema = provider_schema_class(schema=sent_schema)
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 model=self.inference_model.model_id,
@@ -264,7 +277,8 @@ class OpenAICompletionsLLMWorker(LLMWorkerAbstract):
                 seed=job_params.seed,
                 messages=messages,
                 reasoning_effort=openai_reasoning_effort if openai_reasoning_effort is not None else omit,
-                response_model=provider_schema_class(schema=schema),
+                response_model=sent_schema,
+                **strictness,
                 # instructor's retry is confined to schema re-ask: this validation-only AsyncRetrying
                 # re-asks on a malformed/invalid output but never retries a transport error, which ends the
                 # loop and comes out wrapped, for the except clause below to unwrap — transport retry is the

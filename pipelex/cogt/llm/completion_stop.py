@@ -24,10 +24,12 @@ vocabulary alone, the image values included, so a safety filter that refused the
 that cut the answer before its image, is told from an empty answer, and the prompt's block reason as the text workers
 read it.
 
-Structured generation goes through the structuring library, instructor, which reads one stop itself: it raises its
+Structured generation goes through the structuring library, instructor, which reads some stops itself: it raises its
 `IncompleteOutputException` for a structured answer cut at its output limit, carrying that answer, and
 `read_incomplete_output` reads the answer's stop value and output tokens, so that the worker raises the same
-truncation a text cut at its limit raises. It takes any other stop for an answer that fails the schema, and re-asks, and it
+truncation a text cut at its limit raises. It does so for a Gemini answer from 1.18 only, and from 1.18 too for every
+Responses API answer whose status is `incomplete`, one a content filter stopped included, so those two workers raise
+by the stop they kept. It takes any other stop for an answer that fails the schema, and re-asks, and it
 hands back a stopped answer that happens to satisfy the schema. Every worker generating objects through it therefore
 keeps each structured answer's stop (see `InstructorAttempts`), re-asks only after a normal one, and raises any other as it
 does for a text (see `LLMWorkerAbstract._check_structured_stop`).
@@ -412,8 +414,9 @@ def read_incomplete_output(*, last_completion: Any) -> IncompleteOutput:
 
     instructor raises that exception, as its `last_completion`, for an OpenAI-shaped completion whose first choice
     finished on `length`, Mistral's included, for such a choice by itself, and for an Anthropic message that stopped
-    on `max_tokens`. The answer's type depends on the SDK and on the structuring mode, so it is read where instructor
-    reads it, attribute by attribute: an Anthropic message's `stop_reason`, a choice's `finish_reason`, else the first
+    on `max_tokens`. A Responses API answer and a Gemini one hold their stop elsewhere, and their workers read it. The
+    answer's type depends on the SDK and on the structuring mode, so it is read where instructor reads it, attribute by
+    attribute: an Anthropic message's `stop_reason`, a choice's `finish_reason`, else the first
     choice's, and the `usage` its type carries, `output_tokens` for Anthropic and `completion_tokens` for the others.
 
     Args:
