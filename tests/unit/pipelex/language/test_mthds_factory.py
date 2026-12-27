@@ -107,8 +107,8 @@ class TestMthdsFactoryUnit:
 
         result = MthdsFactory.format_tomlkit_string("content")
         assert isinstance(result, tomlkit.items.String)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-        # Should have leading blank line
-        assert result.value == "\ncontent\n"
+        # The text starts on the line after the opening quotes
+        assert result.as_string() == "'''\ncontent\n'''"
         # Check if it's a multiline string by checking if it has newlines in the value
         assert "\n" in result.value
 
