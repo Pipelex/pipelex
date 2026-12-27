@@ -10,7 +10,8 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 import pytest
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, ConfigDict, Field, RootModel, create_model
+from typing_extensions import TypeAliasType
 
 from pipelex.cogt.llm.provider_schema_name import provider_schema_name
 from tests.helpers.google_structured_request import GENAI_STRUCTURE_METHODS
@@ -77,6 +78,21 @@ class _HoldsDescribedTwice(BaseModel):
 
 class _HoldsDescribedItems(BaseModel):
     held: list[Annotated[_Documented, Field(description="A book borrowed")]]
+
+
+_Names = TypeAliasType("_Names", list[str])
+
+
+class _Team(RootModel[_Names]):
+    model_config = ConfigDict(json_schema_extra={"minItems": 2})
+
+
+class _HoldsTeam(BaseModel):
+    held: _Team = Field(description="The team")
+
+
+class _HoldsOptionalTeam(BaseModel):
+    held: _Team | None = Field(default=None, description="The team")
 
 
 class _Flat(BaseModel):
@@ -156,6 +172,8 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
                 id="described-twice-in-another-class",
             ),
             pytest.param(_HoldsDescribedItems, {"held": [_BOOK]}, ["held", "items"], "A book borrowed\nA book of the library.", id="list-items"),
+            pytest.param(_HoldsTeam, {"held": ["Ann", "Bob"]}, ["held"], "The team", id="definition-followed"),
+            pytest.param(_HoldsOptionalTeam, {"held": ["Ann", "Bob"]}, ["held"], "The team", id="optional-definition-followed"),
         ],
     )
     async def test_the_description_is_sent_and_nothing_else_changes(

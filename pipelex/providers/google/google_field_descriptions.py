@@ -24,8 +24,8 @@ _DEFINITION_PREFIX = "#/$defs/"
 
 
 class _DescribedCopy(NamedTuple):
-    # The definition copied, which is never itself a `$ref`
-    definition_name: str
+    # The definitions met from the `$ref` on, each but the last a `$ref` itself
+    definition_names: list[str]
     description: str
 
 
@@ -41,8 +41,7 @@ def merge_reference_descriptions(*, json_schema: dict[str, Any]) -> dict[str, An
     _describe_references(schema_node=merged_schema, definitions=json_schema.get("$defs", {}), copies=copies)
     # Made once every definition is rewritten, so that a copy holds the rewritten fields of its original
     described = {
-        copy_name: {**copy.deepcopy(definitions[described_copy.definition_name]), "description": described_copy.description}
-        for copy_name, described_copy in copies.items()
+        copy_name: _merged_definition(described_copy=described_copy, definitions=definitions) for copy_name, described_copy in copies.items()
     }
     definitions.update(described)
     return merged_schema
@@ -81,19 +80,32 @@ def _reference_node(*, schema_node: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _described_copy(*, reference: str, descriptions: list[str], definitions: dict[str, Any]) -> _DescribedCopy:
-    """The definition a `$ref` leads to, and the field's descriptions followed by those met on the way, each written once.
+    """The definitions a `$ref` leads to, and the field's descriptions followed by those of the definitions, each written once.
 
     A definition may be a `$ref` itself, as pydantic writes a root model of another class.
     """
     stated_descriptions = list(dict.fromkeys(descriptions))
+    definition_names: list[str] = []
     while True:
         definition_name = reference.removeprefix(_DEFINITION_PREFIX)
+        definition_names.append(definition_name)
         definition: dict[str, Any] = definitions[definition_name]
         if (own_description := definition.get("description")) and own_description not in stated_descriptions:
             stated_descriptions.append(own_description)
         if "$ref" not in definition:
-            return _DescribedCopy(definition_name=definition_name, description="\n".join(stated_descriptions))
+            return _DescribedCopy(definition_names=definition_names, description="\n".join(stated_descriptions))
         reference = definition["$ref"]
+
+
+def _merged_definition(*, described_copy: _DescribedCopy, definitions: dict[str, Any]) -> dict[str, Any]:
+    """The definition a copy states: the keywords of those met on the way, the last one's winning, as the SDK resolves them."""
+    merged_definition: dict[str, Any] = {}
+    for definition_name in described_copy.definition_names:
+        merged_definition.update(copy.deepcopy(definitions[definition_name]))
+    # Only the definitions met on the way state one: the last holds the schema itself
+    merged_definition.pop("$ref", None)
+    merged_definition["description"] = described_copy.description
+    return merged_definition
 
 
 def described_fields_class(*, schema: type[BaseModelTypeVar]) -> type[BaseModelTypeVar]:

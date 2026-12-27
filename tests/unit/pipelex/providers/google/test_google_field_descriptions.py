@@ -7,7 +7,8 @@ from enum import StrEnum
 from typing import Annotated, Any
 
 import pytest
-from pydantic import BaseModel, Field, RootModel
+from pydantic import BaseModel, ConfigDict, Field, RootModel
+from typing_extensions import TypeAliasType
 
 from pipelex.providers.google.google_field_descriptions import described_fields_class, merge_reference_descriptions
 
@@ -50,6 +51,18 @@ class _Shelf(RootModel[_Documented]):
 
 class _HoldsShelf(BaseModel):
     shelf: _Shelf = Field(description="The top shelf")
+
+
+_Names = TypeAliasType("_Names", Annotated[list[str], Field(max_length=5)])
+
+
+class _Team(RootModel[_Names]):
+    model_config = ConfigDict(json_schema_extra={"minItems": 2, "maxItems": 9})
+
+
+class _HoldsTeam(BaseModel):
+    required: _Team = Field(description="The team")
+    optional: _Team | None = Field(default=None, description="The team")
 
 
 class _DescribedTwice(BaseModel):
@@ -115,6 +128,14 @@ class TestGoogleFieldDescriptions:
         assert shelf["description"] == "The top shelf\nThe only book of a shelf.\nA book of the library."
         assert shelf["properties"].keys() == {"title"}
 
+    @pytest.mark.parametrize("field_name", ["required", "optional"])
+    def test_the_keywords_of_a_definition_followed_are_kept_under_those_of_the_last(self, field_name: str) -> None:
+        json_schema = merge_reference_descriptions(json_schema=_HoldsTeam.model_json_schema())
+
+        node = json_schema["properties"][field_name]
+        team = _definition(json_schema=json_schema, node=node if "$ref" in node else node["anyOf"][0])
+        assert team == {"description": "The team", "title": "_Team", "type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 5}
+
     def test_an_optional_field_described_on_both_levels_states_both(self) -> None:
         json_schema = merge_reference_descriptions(json_schema=_DescribedTwice.model_json_schema())
 
@@ -124,7 +145,7 @@ class TestGoogleFieldDescriptions:
         assert _definition(json_schema=json_schema, node=node["anyOf"][0])["description"] == expected
 
     def test_an_optional_field_is_read_with_null_first(self) -> None:
-        """pydantic writes null last for `None | Book`, but a class can state its schema in the other order."""
+        """A class can state its schema so, though pydantic writes null last for `None | Book` too."""
 
         def put_null_first(json_schema: dict[str, Any]) -> None:
             json_schema["anyOf"].reverse()
