@@ -187,6 +187,7 @@ pipelex/pipe_run/caller_webhook_delivery.py | first_attempt_of_step | ValueError
 pipelex/pipe_run/result_line.py | WireRecord.__hash__ | TypeError | carrier
 pipelex/providers/anthropic/anthropic_factory.py | AnthropicFactory._make_document_block_param | TypeError | invariant
 pipelex/providers/anthropic/anthropic_factory.py | AnthropicFactory._make_image_block_param | TypeError | invariant
+pipelex/providers/anthropic/anthropic_llm_worker.py | AnthropicLLMWorker._refuse_unfinished_stream | APIConnectionError | carrier
 pipelex/providers/azure_rest/azure_img_gen_worker.py | AzureImgGenWorker.__init__ | NotImplementedError | invariant
 pipelex/providers/linkup/linkup_extract_worker.py | LinkupExtractWorker._extract_pages | ValueError | invariant
 pipelex/providers/mistral/mistral_factory.py | MistralFactory._resolve_document_url | TypeError | invariant

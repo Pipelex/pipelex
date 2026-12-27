@@ -11,7 +11,7 @@ from pipelex.pipe_machinery.pipe_factory import PipeFactoryProtocol
 from pipelex.pipe_operators.judge.pipe_judge import PipeJudge, PipeJudgeQuestion, make_judgment_question
 from pipelex.pipe_operators.judge.pipe_judge_blueprint import JudgeYesNoCriteria, PipeJudgeBlueprint
 from pipelex.pipe_operators.shared.template_audio_analyzer import refuse_audio_reads
-from pipelex.pipe_operators.shared.template_file_references import analyze_template_file_references
+from pipelex.pipe_operators.shared.template_file_references import analyze_template_file_references, find_dynamic_input_names
 from pipelex.tools.jinja2.template_category import TemplateCategory
 
 
@@ -56,6 +56,7 @@ class PipeJudgeFactory(PipeFactoryProtocol[PipeJudgeBlueprint, PipeJudge]):
             template=TemplateBlueprint(template=blueprint.prompt, category=TemplateCategory.LLM_PROMPT),
             image_references=prompt_files.image_references or None,
             document_references=prompt_files.document_references or None,
+            dynamic_input_names=find_dynamic_input_names(input_specs=input_specs, domain_code=domain_code),
         )
         question: PipeJudgeQuestion | None = None
         if blueprint.question is not None:

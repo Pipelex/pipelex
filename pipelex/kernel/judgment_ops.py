@@ -55,8 +55,10 @@ from pipelex.kernel.exceptions import JudgmentOutputFieldsError
 from pipelex.kernel.judgment_results import JudgmentResult, MultiJudgmentResult, QuestionJudgment
 from pipelex.kernel.memory_ops import store_result
 from pipelex.kernel.prompt_assembly import UserPromptContent, assemble_user_prompt
+from pipelex.kernel.undeclared_prompt_files import PresentedFiles, UndeclaredFileGuard
 from pipelex.runtime_hub import get_content_generator, get_model_deck
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
 from pipelex.tools.jinja2.jinja2_rendering import locating_template_refusal
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.templating.templating_style import TemplatingStyle
@@ -347,6 +349,12 @@ async def _ask_judgment(
         )
         judgment_prompt = JudgmentPrompt(text=assembled_prompt.text, images=assembled_prompt.images, documents=readable_documents)
         context = memory.generate_context()
+        # A question presents no file, so one held by an input declared `Dynamic` is refused there as in the evidence.
+        undeclared_file_guard = UndeclaredFileGuard.make_for_inputs(
+            context=context, dynamic_input_names=prompt_content.dynamic_input_names, presented_files=PresentedFiles.NONE
+        )
+        if undeclared_file_guard is not None:
+            context[Jinja2ContextKey.PRINT_GUARD] = undeclared_file_guard
         asked_questions: dict[str, JudgmentQuestion] = {}
         for question_key, question in questions.items():
             with locating_template_refusal(template_field=question_fields[question_key]):
@@ -355,6 +363,7 @@ async def _ask_judgment(
                     category=TemplateCategory.BASIC,
                     context=context,
                     templating_style=templating_style,
+                    finalize=undeclared_file_guard.make_finalize(next_finalize=None) if undeclared_file_guard is not None else None,
                 )
             asked_questions[question_key] = question.model_copy(update={"instructions": rendered_question})
         judgment_assignment = JudgmentAssignment(

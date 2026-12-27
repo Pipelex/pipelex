@@ -17,7 +17,7 @@ from pipelex.pipe_operators.llm.llm_prompt_blueprint import LLMPromptBlueprint
 from pipelex.pipe_operators.llm.pipe_llm import PipeLLM
 from pipelex.pipe_operators.llm.pipe_llm_blueprint import PipeLLMBlueprint
 from pipelex.pipe_operators.shared.template_audio_analyzer import describe_audio_variable_finding, find_audio_variable_paths
-from pipelex.pipe_operators.shared.template_file_references import analyze_template_file_references
+from pipelex.pipe_operators.shared.template_file_references import analyze_template_file_references, find_dynamic_input_names
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.templating.templating_style import TagStyle, TemplatingStyle
 
@@ -132,6 +132,7 @@ class PipeLLMFactory(PipeFactoryProtocol[PipeLLMBlueprint, PipeLLM]):
             user_document_references=(user_files.document_references or None) if user_files else None,
             system_image_references=(system_files.image_references or None) if system_files else None,
             system_document_references=(system_files.document_references or None) if system_files else None,
+            dynamic_input_names=find_dynamic_input_names(input_specs=blueprint_input_specs, domain_code=domain_code),
         )
 
         llm_choices = LLMSettingChoices(

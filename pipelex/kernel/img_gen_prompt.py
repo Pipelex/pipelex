@@ -18,12 +18,14 @@ a caller has chosen, its breach raises an interpreter-layer error, and checking 
 a line of code — not the kind of subtlety this module exists to centralise.
 """
 
+from collections.abc import Sequence
 from typing import Any
 
 from pipelex.cogt.img_gen.img_gen_prompt import ImgGenPrompt
 from pipelex.cogt.templating.template_blueprint import TemplateBlueprint
 from pipelex.kernel.prompt_assembly import PromptFiles
 from pipelex.kernel.prompt_references import ImageReference
+from pipelex.kernel.undeclared_prompt_files import PresentedFiles
 from pipelex.tools.jinja2.jinja2_rendering import locating_template_refusal
 from pipelex.tools.misc.context_provider_abstract import ContextProviderAbstract
 from pipelex.tools.templating.templating_style import TemplatingStyle
@@ -36,6 +38,7 @@ async def assemble_img_gen_prompt(
     prompt_blueprint: TemplateBlueprint | None = None,
     negative_prompt_blueprint: TemplateBlueprint | None = None,
     image_references: list[ImageReference] | None = None,
+    dynamic_input_names: Sequence[str] = (),
     extra_params: dict[str, Any] | None = None,
 ) -> ImgGenPrompt:
     """Build an `ImgGenPrompt`: resolve image references, render the templates, collect the images.
@@ -46,12 +49,15 @@ async def assemble_img_gen_prompt(
     The positive and negative prompts share one numbering, the positive rendering first.
 
     Raises `PromptContentError` when an image reference names something the context does not hold, or
-    holds as the wrong type.
+    holds as the wrong type, and `UndeclaredPromptFileError` when a template prints a file held by one of
+    `dynamic_input_names`, the inputs declared `Dynamic`.
     """
     prompt_files = PromptFiles.make_from_references(
         context_provider=context_provider,
         image_references=image_references or [],
         document_references=[],
+        dynamic_input_names=dynamic_input_names,
+        presented_files=PresentedFiles.IMAGES,
     )
     template_params = prompt_files.template_params(extra_params=extra_params)
 

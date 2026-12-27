@@ -253,13 +253,36 @@ Analyze the document and explain how it relates to the context: $reference_doc
 """
 ```
 
-## Dynamic Inputs Render as Text
+## Files Held by a Dynamic Input
 
-A `native.Dynamic` input referenced in a prompt renders as text through the template, exactly as it does in a `PipeCompose` template. `Dynamic` is compatible with every concept by design, but compatibility is not identity: the prompt analyzers only attach a variable as an image or document when it is *definitely* one, and a dynamic concept's shape is unknowable statically. If you want image or document attachment, declare `Image` / `Document` (or a concept refining them) instead. Consequently, `| with_images` on a `Dynamic` variable is refused — statically unknowable nested images are refused, not guessed.
+An input declared `Dynamic` says nothing of the kind of value it will hold, so a prompt renders it as text, as it renders any input that is no file. **A file is the exception: when a `Dynamic` input turns out, at run time, to hold an image or a document, a prompt that prints it is refused**, and the step fails before any model is called. An image or a document reaches a model as a file only when its input is declared as one, so the prompt would otherwise carry the file's URL, and the model would answer about that URL without ever seeing the file.
 
-This holds even when the value you supply at run time *is* an image. A `Dynamic` slot does not force `DynamicContent`: the input shaper hands the raw value to the bottom-up factory, so passing an `ImageContent` (or an explicit `{"concept": "native.Image", ...}` form) into a `Dynamic` slot produces a `native.Image` stuff. That image is still **not** attached to the prompt, because attachment is decided from the declared concept, not from what the caller happened to pass. Declare the slot `Image` when you want the image to reach the model.
+The step fails with the code `method.input_concept_mismatch`, and the message names the input and what to declare it as:
 
-The same rule governs `PipeImgGen` prompts (positive and negative), which use the same prompt analyzer.
+```text
+The input 'evidence' is declared `Dynamic` and holds an image in this run, which the prompt would write as text instead of sending it to the model as a file: declare 'evidence' as `Image`, or as a concept refining `Image`.
+```
+
+What to declare depends on what the input holds:
+
+| The `Dynamic` input holds | Declare it as |
+| --- | --- |
+| an image or a document | `Image` or `Document`, or a concept refining one |
+| a list with an image or a document in it | `Image[]` or `Document[]`, or a list of a concept refining one |
+| a structure whose field holds the file the prompt prints (`$claim.form`) | the concept of that structure, so that the field is read as a file |
+
+Only a prompt that prints the file is refused. These reads work whatever the input holds:
+
+- a check that the input is there (`{% if evidence %}`) or a count (`{{ evidence|length }}`);
+- a text field of the file, such as `$evidence.caption` or `{{ evidence.url }}`;
+- a file printed in a branch of the template that the run does not take;
+- a structure printed whole (`@claim`), which is written as text whatever its input is declared as, and the `sources` of a `SearchResult`, which cite web pages.
+
+A filter that turns the value into another text before it is printed, such as `{{ evidence|join(", ") }}` or `{{ evidence|trim }}`, is not checked: it writes the file's URL.
+
+`| with_images` on a `Dynamic` variable is refused when the method loads, since nothing says the value holds images.
+
+The same rule governs the prompt and the negative prompt of a [`PipeImgGen`](PipeImgGen.md), and the prompt and the questions of a [`PipeJudge`](PipeJudge.md). A [`PipeCompose`](PipeCompose.md) template writes text and calls no model, so it renders whatever a `Dynamic` input holds.
 
 ## Configuration
 

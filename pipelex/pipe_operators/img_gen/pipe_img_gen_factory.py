@@ -11,7 +11,7 @@ from pipelex.pipe_operators.img_gen.img_gen_prompt_blueprint import ImgGenPrompt
 from pipelex.pipe_operators.img_gen.pipe_img_gen import PipeImgGen
 from pipelex.pipe_operators.img_gen.pipe_img_gen_blueprint import PipeImgGenBlueprint
 from pipelex.pipe_operators.shared.template_audio_analyzer import refuse_audio_reads
-from pipelex.pipe_operators.shared.template_file_references import analyze_template_file_references
+from pipelex.pipe_operators.shared.template_file_references import analyze_template_file_references, find_dynamic_input_names
 from pipelex.tools.jinja2.template_category import TemplateCategory
 
 if TYPE_CHECKING:
@@ -89,6 +89,7 @@ class PipeImgGenFactory(PipeFactoryProtocol[PipeImgGenBlueprint, PipeImgGen]):
             prompt_blueprint=prompt_blueprint,
             negative_prompt_blueprint=negative_prompt_blueprint,
             image_references=image_references,
+            dynamic_input_names=find_dynamic_input_names(input_specs=blueprint.inputs_concept_specs or {}, domain_code=domain_code),
         )
 
         return PipeImgGen(
