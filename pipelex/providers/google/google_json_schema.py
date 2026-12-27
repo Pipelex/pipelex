@@ -1,0 +1,113 @@
+"""The schema a structured call sends to Gemini for a class holding a mapping, and the place in the request it goes to.
+
+A Gemini request can state a schema in two fields. instructor fills the older one, `response_schema`, or a function
+declaration's `parameters` in the tools mode, which holds Google's own schema type. On the Gemini Developer API that
+type takes no mapping, such as a `dict[str, str]`. In the JSON mode the SDK refuses one that is required and the API one
+that is optional. In the tools mode instructor drops what describes the mapping, and the model answers with an empty
+one, with no error.
+
+The newer field, `response_json_schema`, or `parameters_json_schema` for a function declaration, takes a standard JSON
+Schema, and every Gemini model pipelex ships fills a mapping stated there. It ignores two keywords pydantic writes, which
+are rewritten: `const`, sent as an `enum` of one value, and `patternProperties`, sent as `additionalProperties`. The
+answer is still validated by the caller's class, so the pattern of a mapping's keys is checked all the same.
+
+Only a class holding a mapping is sent in the newer field. The request of any other class is the one instructor builds.
+"""
+
+import copy
+from typing import Any
+
+from pydantic import BaseModel
+
+from pipelex.cogt.llm.provider_schema_keywords import direct_subschemas
+
+
+def holds_mapping(*, json_schema: dict[str, Any]) -> bool:
+    """Whether a schema node takes properties it does not name: a mapping, or a class that allows extra fields."""
+    if "patternProperties" in json_schema or json_schema.get("additionalProperties", False) is not False:
+        return True
+    return any(holds_mapping(json_schema=subschema) for subschema in direct_subschemas(schema_node=json_schema))
+
+
+def rewrite_ignored_keywords(*, json_schema: dict[str, Any]) -> dict[str, Any]:
+    """A copy of a JSON schema where each keyword Gemini ignores is written as one it follows.
+
+    Only schema nodes are read, so a property named `const`, or a `default` holding the word, is left as it is.
+    """
+    rewritten_schema = copy.deepcopy(json_schema)
+    _rewrite_node(schema_node=rewritten_schema)
+    return rewritten_schema
+
+
+def _rewrite_node(*, schema_node: dict[str, Any]) -> None:
+    if "const" in schema_node:
+        schema_node["enum"] = [schema_node.pop("const")]
+    if "patternProperties" in schema_node:
+        schema_node["additionalProperties"] = _merged_value_schema(
+            pattern_properties=schema_node.pop("patternProperties"),
+            additional_properties=schema_node.get("additionalProperties", False),
+        )
+    for subschema in direct_subschemas(schema_node=schema_node):
+        _rewrite_node(schema_node=subschema)
+
+
+def _merged_value_schema(*, pattern_properties: dict[str, Any], additional_properties: Any) -> Any:
+    """The schema of a mapping's values whatever their key, from the schemas stated per pattern of the key."""
+    value_schemas = list(pattern_properties.values())
+    if additional_properties is not False:
+        value_schemas.append(additional_properties)
+    # An empty schema takes any value, as `True` does, which is how pydantic writes it for a mapping with no key pattern
+    if any(value_schema in (True, {}) for value_schema in value_schemas):
+        return True
+    match value_schemas:
+        case []:
+            return False
+        case [value_schema]:
+            return value_schema
+        case _:
+            return {"anyOf": value_schemas}
+
+
+def mapping_json_schema(*, schema: type[BaseModel]) -> dict[str, Any] | None:
+    """The JSON schema to send Gemini for a class holding a mapping, or None for a class instructor's own request suits.
+
+    The schema is written when this is called, under whatever scope the caller opened (`generation_schema`).
+    """
+    json_schema = schema.model_json_schema()
+    if not holds_mapping(json_schema=json_schema):
+        return None
+    return rewrite_ignored_keywords(json_schema=json_schema)
+
+
+class JsonSchemaPlacement:
+    """Moves the schema of one structured generation to the request field that takes a mapping, and records that it did.
+
+    `place` is a `completion:kwargs` hook of instructor, called with the arguments of each request before it is sent.
+    instructor only warns about what a hook raises, and sends the request as it was, so the worker reads `is_placed`
+    once it has an answer: without it, an instructor that stopped calling the hook, or handed it something else, would
+    bring back empty mappings with no error.
+
+    Args:
+        json_schema: The schema to send, from `mapping_json_schema`.
+    """
+
+    def __init__(self, *, json_schema: dict[str, Any]) -> None:
+        self._json_schema = json_schema
+        self.is_placed = False
+
+    def place(self, *_args: Any, **kwargs: Any) -> None:
+        """Write the schema into the request's configuration, for the JSON mode or the tools mode, in place of the older field."""
+        self.is_placed = False
+        # A `GenerateContentConfig`, whose tools the SDK types only in part
+        config: Any = kwargs["config"]
+        if config.tools:
+            # instructor declares one tool holding one function, the output class
+            [tool] = config.tools
+            declarations: list[Any] = tool.function_declarations or []
+            [declaration] = declarations
+            declaration.parameters = None
+            declaration.parameters_json_schema = self._json_schema
+        else:
+            config.response_schema = None
+            config.response_json_schema = self._json_schema
+        self.is_placed = True

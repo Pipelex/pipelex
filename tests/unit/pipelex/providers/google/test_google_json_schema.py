@@ -1,0 +1,153 @@
+"""The schema sent to Gemini for a class holding a mapping, and the refusal to report a placement that did not happen."""
+
+from __future__ import annotations
+
+import copy
+from typing import Annotated, Any, Literal
+
+import pytest
+from google.genai import types as genai_types
+from pydantic import BaseModel, ConfigDict, StringConstraints
+
+from pipelex.providers.google.google_json_schema import (
+    JsonSchemaPlacement,
+    holds_mapping,
+    mapping_json_schema,
+    rewrite_ignored_keywords,
+)
+
+_ShortCode = Annotated[str, StringConstraints(pattern="^[a-z]{2}$")]
+
+
+class _Fruit(BaseModel):
+    kind: Literal["fruit"]
+    name: str
+
+
+class _Closed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+
+
+class _Open(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str
+
+
+class _Labels(BaseModel):
+    kind: Literal["labels"]
+    labels: dict[str, str]
+
+
+class _OptionalLabels(BaseModel):
+    labels: dict[str, str] | None = None
+
+
+class _HoldsLabels(BaseModel):
+    held: list[_Labels]
+
+
+class _Countries(BaseModel):
+    names: dict[_ShortCode, str]
+    details: dict[_ShortCode, Any]
+
+
+class TestGoogleJsonSchema:
+    @pytest.mark.parametrize("schema", [_Fruit, _Closed])
+    def test_a_class_with_no_mapping_has_no_schema_to_send(self, schema: type[BaseModel]) -> None:
+        assert mapping_json_schema(schema=schema) is None
+
+    @pytest.mark.parametrize("schema", [_Labels, _OptionalLabels, _HoldsLabels, _Countries, _Open])
+    def test_a_class_holding_a_mapping_has_one(self, schema: type[BaseModel]) -> None:
+        json_schema = mapping_json_schema(schema=schema)
+
+        assert json_schema is not None
+        assert holds_mapping(json_schema=json_schema)
+
+    def test_a_property_or_a_default_named_as_a_keyword_is_no_mapping(self) -> None:
+        json_schema = {
+            "type": "object",
+            "properties": {
+                "additionalProperties": {"type": "string"},
+                "patternProperties": {"type": "string", "default": {"additionalProperties": True}},
+            },
+        }
+
+        assert not holds_mapping(json_schema=json_schema)
+
+    def test_a_const_is_sent_as_an_enum_of_one_value(self) -> None:
+        json_schema = mapping_json_schema(schema=_HoldsLabels)
+
+        assert json_schema is not None
+        kind_schema = json_schema["$defs"]["_Labels"]["properties"]["kind"]
+        assert kind_schema["enum"] == ["labels"]
+        assert "const" not in kind_schema
+
+    def test_only_schema_nodes_are_rewritten(self) -> None:
+        json_schema: dict[str, Any] = {
+            "type": "object",
+            "properties": {
+                "const": {"type": "string", "default": {"const": "kept", "patternProperties": {}}},
+                "patternProperties": {"type": "string", "examples": [{"const": "kept"}]},
+            },
+            "additionalProperties": False,
+        }
+        untouched = copy.deepcopy(json_schema)
+
+        assert rewrite_ignored_keywords(json_schema=json_schema) == untouched
+
+    def test_a_mapping_with_a_key_pattern_is_sent_with_no_pattern(self) -> None:
+        json_schema = mapping_json_schema(schema=_Countries)
+
+        assert json_schema is not None
+        assert json_schema["properties"]["names"]["additionalProperties"] == {"type": "string"}
+        # pydantic writes the values as `{}`, which takes any value as `True` does
+        assert json_schema["properties"]["details"]["additionalProperties"] is True
+        for field_schema in json_schema["properties"].values():
+            assert "patternProperties" not in field_schema
+
+    @pytest.mark.parametrize(
+        ("stated", "expected"),
+        [
+            pytest.param({"patternProperties": {"^a": {"type": "string"}}, "additionalProperties": False}, {"type": "string"}, id="closed"),
+            pytest.param(
+                {"patternProperties": {"^a": {"type": "string"}, "^b": {"const": 1}}}, {"anyOf": [{"type": "string"}, {"enum": [1]}]}, id="several"
+            ),
+            pytest.param(
+                {"patternProperties": {"^a": {"type": "string"}}, "additionalProperties": {"type": "integer"}},
+                {"anyOf": [{"type": "string"}, {"type": "integer"}]},
+                id="beside-other-keys",
+            ),
+            pytest.param({"patternProperties": {"^a": {"type": "string"}}, "additionalProperties": True}, True, id="beside-any-key"),
+            pytest.param({"patternProperties": {}, "additionalProperties": False}, False, id="no-pattern"),
+        ],
+    )
+    def test_the_schemas_of_a_mapping_s_values_are_merged(self, stated: dict[str, Any], expected: Any) -> None:
+        assert rewrite_ignored_keywords(json_schema={"type": "object", **stated}) == {"type": "object", "additionalProperties": expected}
+
+    def test_the_caller_s_schema_is_left_as_it_was(self) -> None:
+        json_schema = _HoldsLabels.model_json_schema()
+        untouched = copy.deepcopy(json_schema)
+
+        rewrite_ignored_keywords(json_schema=json_schema)
+
+        assert json_schema == untouched
+
+    @pytest.mark.parametrize(
+        "tools",
+        [
+            pytest.param([genai_types.Tool(function_declarations=[])], id="no-function"),
+            pytest.param([genai_types.Tool(), genai_types.Tool()], id="two-tools"),
+        ],
+    )
+    def test_a_request_of_another_shape_is_not_reported_as_changed(self, tools: list[genai_types.Tool | Any]) -> None:
+        placement = JsonSchemaPlacement(json_schema={"type": "object"})
+        placement.place(config=genai_types.GenerateContentConfig())
+        assert placement.is_placed
+
+        with pytest.raises(ValueError, match="unpack"):
+            placement.place(config=genai_types.GenerateContentConfig(tools=tools))
+
+        assert not placement.is_placed
