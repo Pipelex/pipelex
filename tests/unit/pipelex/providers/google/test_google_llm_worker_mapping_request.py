@@ -17,10 +17,9 @@ from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIELDS, generation_schema
 from pipelex.providers.google.google_exceptions import GoogleLLMWorkerError
-from tests.helpers.completion_stop import make_text_llm_job
-from tests.helpers.google_structured_request import GENAI_STRUCTURE_METHODS, make_response, make_structured_worker
+from tests.helpers.google_structured_request import GENAI_STRUCTURE_METHODS, make_structured_worker
 from tests.helpers.instructor_test_utils import DummySchema, make_llm_job
-from tests.helpers.structured_transport import HttpClients, StubTransport, make_google_worker
+from tests.helpers.structured_transport import generate_with_google_over_http, google_schema_in_body
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -58,36 +57,6 @@ def _sent_schemas(*, config: Any, structure_method: StructureMethod) -> tuple[An
 
 def _has_open_node(json_schema: Any) -> bool:
     return "additionalProperties" in str(json_schema)
-
-
-async def _generate_over_http(
-    mocker: MockerFixture, *, structure_method: StructureMethod, schema: type[BaseModel], answers: list[dict[str, Any]]
-) -> tuple[BaseModel, list[dict[str, Any]]]:
-    """The object generated from the answers, given one per request, and the bodies of the requests sent."""
-    remaining = iter(answers)
-    transport = StubTransport(
-        make_answer=lambda _body: make_response(structure_method=structure_method, schema_name=schema.__name__, payload=next(remaining)).model_dump(
-            mode="json", by_alias=True, exclude_none=True
-        )
-    )
-    llm_job = make_text_llm_job()
-    llm_job.job_config.schema_reask_max_attempts = len(answers)
-    async with transport.make_httpx_client() as httpx_client, transport.make_httpx2_client() as httpx2_client:
-        worker = make_google_worker(mocker, structure_method, HttpClients(httpx_client=httpx_client, httpx2_client=httpx2_client))
-        generated = await worker._gen_object(llm_job=llm_job, schema=schema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-    return generated, transport.bodies
-
-
-def _schema_in_body(*, body: dict[str, Any], structure_method: StructureMethod) -> tuple[Any, Any]:
-    """What the HTTP body states in the older schema field and in the newer one."""
-    match structure_method:
-        case StructureMethod.INSTRUCTOR_GENAI_TOOLS:
-            declaration = body["tools"][0]["functionDeclarations"][0]
-            # The SDK writes this one under its Python name, which the API reads as well as the camel-case one
-            return declaration.get("parameters"), declaration.get("parametersJsonSchema") or declaration.get("parameters_json_schema")
-        case _:
-            generation_config = body["generationConfig"]
-            return generation_config.get("responseSchema"), generation_config.get("responseJsonSchema")
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -145,7 +114,7 @@ class TestGoogleLLMWorkerMappingRequest:
 
     async def test_the_sdk_sends_the_mapping_on_the_re_ask_too(self, mocker: MockerFixture, structure_method: StructureMethod) -> None:
         """Through the real SDK, whose own check is what refuses a mapping in the older field."""
-        generated, bodies = await _generate_over_http(
+        generated, bodies = await generate_with_google_over_http(
             mocker,
             structure_method=structure_method,
             schema=_Counts,
@@ -155,7 +124,7 @@ class TestGoogleLLMWorkerMappingRequest:
         assert generated.model_dump() == {"counts": {"pear": 2}}
         assert len(bodies) == 2
         for body in bodies:
-            older_field, newer_field = _schema_in_body(body=body, structure_method=structure_method)
+            older_field, newer_field = google_schema_in_body(body=body, structure_method=structure_method)
             assert older_field is None
             assert newer_field["properties"]["counts"]["additionalProperties"] == {"type": "integer"}
 

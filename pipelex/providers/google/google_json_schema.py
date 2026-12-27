@@ -18,7 +18,8 @@ error, so each such part is rewritten:
 - what stands beside a `$ref`, such as the description of a field holding another class, is sent beside an `anyOf` whose
   one choice is that `$ref`.
 
-Only a class holding a mapping is sent in the newer field. The request of any other class is the one instructor builds.
+Only a class holding a mapping is sent in the newer field. The request of any other class is the one instructor builds, with the
+descriptions `google_field_descriptions` keeps in it.
 """
 
 import copy

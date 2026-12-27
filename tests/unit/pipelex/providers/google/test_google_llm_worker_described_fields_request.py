@@ -1,0 +1,218 @@
+"""The description of a field holding another structure or an enum, in the HTTP body the Google worker sends.
+
+The body is what these tests read: under JSON output the SDK drops the description after `generate_content` is called, so
+a fake standing in for that method would not see it missing.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any, Literal, cast
+
+import pytest
+from pydantic import BaseModel, Field, create_model
+
+from pipelex.cogt.llm.provider_schema_name import provider_schema_name
+from tests.helpers.google_structured_request import GENAI_STRUCTURE_METHODS
+from tests.helpers.structured_transport import generate_with_google_over_http, google_schema_in_body
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
+
+    from pipelex.cogt.llm.structured_output import StructureMethod
+
+_DESCRIBED_FIELDS_CLASS = "pipelex.providers.google.google_llm_worker.described_fields_class"
+
+
+class _Mood(StrEnum):
+    HAPPY = "happy"
+    SAD = "sad"
+
+
+class _Plain(BaseModel):
+    title: str
+
+
+class _Documented(BaseModel):
+    """A book of the library."""
+
+    title: str = Field(min_length=1)
+    support: Literal["paper"]
+    pages: int = Field(ge=1)
+
+
+class _Loan(BaseModel):
+    """What one reader did."""
+
+    returned: _Documented = Field(description="The book given back")
+
+
+class _HoldsPlain(BaseModel):
+    held: _Plain = Field(description="The book borrowed")
+
+
+class _HoldsDocumented(BaseModel):
+    held: _Documented = Field(description="The book borrowed")
+
+
+class _HoldsMood(BaseModel):
+    held: _Mood = Field(description="The mood on leaving")
+
+
+class _HoldsOptional(BaseModel):
+    held: _Documented | None = Field(default=None, description="The book borrowed")
+
+
+class _HoldsLoan(BaseModel):
+    held: _Loan = Field(description="What Bob did")
+
+
+class _Flat(BaseModel):
+    title: str = Field(description="A title")
+    kind: Literal["novel", "essay"] = Field(description="A kind")
+
+
+class _HoldsList(BaseModel):
+    held: list[_Documented] = Field(description="The books borrowed")
+
+
+class _HoldsUnion(BaseModel):
+    held: _Plain | _Flat = Field(description="The book or the note")
+
+
+class _HoldsOptionalPlain(BaseModel):
+    held: _Plain | None = Field(default=None, description="The book borrowed")
+
+
+class _HoldsUndescribed(BaseModel):
+    held: _Documented
+
+
+class _HoldsMapping(BaseModel):
+    """A mapping beside a described field."""
+
+    held: _Documented = Field(description="The book borrowed")
+    labels: dict[str, str] = Field(description="The labels")
+
+
+_BOOK: dict[str, Any] = {"title": "Dune", "support": "paper", "pages": 412}
+
+
+def _without_descriptions(node: Any) -> Any:
+    if isinstance(node, dict):
+        # A property may be named `description`, but none is here
+        return {keyword: _without_descriptions(value) for keyword, value in cast("dict[str, Any]", node).items() if keyword != "description"}
+    if isinstance(node, list):
+        return [_without_descriptions(item) for item in cast("list[Any]", node)]
+    return node
+
+
+def _class_as_it_is(*, schema: type[BaseModel]) -> type[BaseModel]:
+    return schema
+
+
+async def _sent_with_and_without_the_change(
+    mocker: MockerFixture, *, structure_method: StructureMethod, schema: type[BaseModel], payload: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The body sent for a class, and the one sent when the class is handed to instructor as it is."""
+    _, [body] = await generate_with_google_over_http(mocker, structure_method=structure_method, schema=schema, answers=[payload])
+    mocker.patch(_DESCRIBED_FIELDS_CLASS, side_effect=_class_as_it_is)
+    _, [plain_body] = await generate_with_google_over_http(mocker, structure_method=structure_method, schema=schema, answers=[payload])
+    return body, plain_body
+
+
+@pytest.mark.asyncio(loop_scope="class")
+@pytest.mark.parametrize("structure_method", GENAI_STRUCTURE_METHODS)
+class TestGoogleLLMWorkerDescribedFieldsRequest:
+    @pytest.mark.parametrize(
+        ("schema", "payload", "path", "expected"),
+        [
+            pytest.param(_HoldsPlain, {"held": {"title": "Dune"}}, ["held"], "The book borrowed", id="structure"),
+            pytest.param(_HoldsDocumented, {"held": _BOOK}, ["held"], "The book borrowed\nA book of the library.", id="documented-structure"),
+            pytest.param(_HoldsMood, {"held": "sad"}, ["held"], "The mood on leaving", id="enum"),
+            pytest.param(_HoldsOptional, {"held": _BOOK}, ["held"], "The book borrowed\nA book of the library.", id="optional"),
+            pytest.param(_HoldsLoan, {"held": {"returned": _BOOK}}, ["held"], "What Bob did\nWhat one reader did.", id="outer"),
+            pytest.param(_HoldsLoan, {"held": {"returned": _BOOK}}, ["held", "returned"], "The book given back\nA book of the library.", id="inner"),
+        ],
+    )
+    async def test_the_description_is_sent_and_nothing_else_changes(
+        self,
+        mocker: MockerFixture,
+        structure_method: StructureMethod,
+        schema: type[BaseModel],
+        payload: dict[str, Any],
+        path: list[str],
+        expected: str,
+    ) -> None:
+        body, plain_body = await _sent_with_and_without_the_change(mocker, structure_method=structure_method, schema=schema, payload=payload)
+
+        node, newer_field = google_schema_in_body(body=body, structure_method=structure_method)
+        assert newer_field is None
+        for name in path:
+            node = node["properties"][name]
+        assert node["description"] == expected
+        assert _without_descriptions(body) == _without_descriptions(plain_body)
+
+    @pytest.mark.parametrize(
+        ("schema", "payload"),
+        [
+            pytest.param(_Flat, {"title": "Dune", "kind": "novel"}, id="flat"),
+            pytest.param(_HoldsList, {"held": [_BOOK]}, id="list"),
+            pytest.param(_HoldsUnion, {"held": {"title": "Dune"}}, id="union"),
+            pytest.param(_HoldsOptionalPlain, {"held": {"title": "Dune"}}, id="optional-without-docstring"),
+            pytest.param(_HoldsUndescribed, {"held": _BOOK}, id="undescribed"),
+            pytest.param(_HoldsMapping, {"held": _BOOK, "labels": {"shelf": "B2"}}, id="mapping"),
+        ],
+    )
+    async def test_any_other_request_is_the_same(
+        self, mocker: MockerFixture, structure_method: StructureMethod, schema: type[BaseModel], payload: dict[str, Any]
+    ) -> None:
+        body, plain_body = await _sent_with_and_without_the_change(mocker, structure_method=structure_method, schema=schema, payload=payload)
+
+        assert body == plain_body
+
+    async def test_a_described_field_beside_a_mapping_goes_to_the_field_that_takes_mappings(
+        self, mocker: MockerFixture, structure_method: StructureMethod
+    ) -> None:
+        generated, [body] = await generate_with_google_over_http(
+            mocker, structure_method=structure_method, schema=_HoldsMapping, answers=[{"held": _BOOK, "labels": {"shelf": "B2"}}]
+        )
+
+        assert generated.model_dump() == {"held": _BOOK, "labels": {"shelf": "B2"}}
+        older_field, newer_field = google_schema_in_body(body=body, structure_method=structure_method)
+        assert older_field is None
+        assert newer_field["properties"]["held"] == {"anyOf": [{"$ref": "#/$defs/_Documented"}], "description": "The book borrowed"}
+        assert newer_field["properties"]["labels"]["additionalProperties"] == {"type": "string"}
+
+    async def test_the_answer_is_the_callers_and_a_re_ask_sends_the_same_schema(
+        self, mocker: MockerFixture, structure_method: StructureMethod
+    ) -> None:
+        generated, bodies = await generate_with_google_over_http(
+            mocker, structure_method=structure_method, schema=_HoldsDocumented, answers=[{"held": {**_BOOK, "pages": 0}}, {"held": _BOOK}]
+        )
+
+        assert isinstance(generated, _HoldsDocumented)
+        assert generated.model_dump() == {"held": _BOOK}
+        assert type(generated).__name__ == _HoldsDocumented.__name__
+        assert type(generated).model_json_schema() == _HoldsDocumented.model_json_schema()
+        first, second = (google_schema_in_body(body=body, structure_method=structure_method) for body in bodies)
+        assert first == second
+        assert "The book borrowed" in str(first)
+
+    async def test_a_class_sent_under_a_shortened_name_keeps_its_descriptions_and_its_own_name(
+        self, mocker: MockerFixture, structure_method: StructureMethod
+    ) -> None:
+        long_name = "library_loans__" + "Borrowed" * 8
+        long_class = create_model(long_name, __base__=_HoldsPlain)
+        sent_name = provider_schema_name(class_name=long_name)
+        assert sent_name != long_name
+
+        generated, [body] = await generate_with_google_over_http(
+            mocker, structure_method=structure_method, schema=long_class, sent_name=sent_name, answers=[{"held": {"title": "Dune"}}]
+        )
+
+        assert isinstance(generated, long_class)
+        assert type(generated).__name__ == long_name
+        assert long_name not in str(body)
+        older_field, _ = google_schema_in_body(body=body, structure_method=structure_method)
+        assert older_field["properties"]["held"]["description"] == "The book borrowed"
