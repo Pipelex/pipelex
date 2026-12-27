@@ -5,13 +5,14 @@ from typing import Any
 
 import pytest
 from instructor.v2.core.response_model import prepare_response_model
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
 from pipelex.cogt.llm.provider_schema_name import (
     MAX_PROVIDER_SCHEMA_NAME_LENGTH,
     provider_schema_class,
     provider_schema_name,
     restore_schema_class_name,
+    strictly_validated_class,
 )
 from pipelex.core.concepts.contract_fact_projection import constrained_annotation
 from pipelex.language.contract_facts import ContractFactKey, ValueFormat
@@ -159,3 +160,17 @@ class TestProviderSchemaName:
         assert isinstance(sent_class.model_validate({"homepage": "https://example.org"}), schema)
         with pytest.raises(ValidationError, match="is not well-formed as uri"):
             sent_class.model_validate({"homepage": "example dot org"})
+
+    def test_json_is_validated_strictly_until_the_answer_leaves_the_worker(self) -> None:
+        schema = create_model("Box", count=(int, ...))
+        prepared_class = prepare_response_model(strictly_validated_class(schema=schema))
+        assert prepared_class is not None
+        assert prepared_class.model_json_schema() == schema.model_json_schema()
+
+        with pytest.raises(ValidationError, match="Input should be a valid integer"):
+            prepared_class.model_validate_json('{"count": "2"}', strict=False)
+        parsed = prepared_class.model_validate_json('{"count": 2}', strict=False)
+
+        answer = restore_schema_class_name(answer=parsed, schema=schema)
+        assert isinstance(answer, schema)
+        assert type(answer).model_validate_json('{"count": "2"}') == schema.model_validate_json('{"count": "2"}')
