@@ -1,4 +1,4 @@
-"""The schema a structured call sends to Gemini for a class holding a mapping, and the place in the request it goes to.
+"""The schema a structured call sends to Gemini for a class the usual field cannot state, and the place in the request it goes to.
 
 A Gemini request can state a schema in two fields. instructor fills the older one, `response_schema`, or a function
 declaration's `parameters` in the tools mode, which holds Google's own schema type. On the Gemini Developer API that
@@ -6,9 +6,13 @@ type takes no mapping, such as a `dict[str, str]`. In the JSON mode the SDK refu
 that is optional. In the tools mode instructor drops what describes the mapping, and the model answers with an empty
 one, with no error.
 
+Two other shapes do not reach a request at all in that field, because instructor's own conversion of the schema fails on
+them in both modes: a class that refers to itself, since every `$ref` is replaced by what it names, and a choice that is
+not a text, such as a `Literal` of integers or an `IntEnum`.
+
 The newer field, `response_json_schema`, or `parameters_json_schema` for a function declaration, takes a standard JSON
-Schema, and every Gemini model pipelex ships fills a mapping stated there. It ignores part of what pydantic writes, with no
-error, so each such part is rewritten:
+Schema, and Gemini fills all three shapes stated there. It ignores part of what pydantic writes, with no error, so each
+such part is rewritten:
 
 - `const` is sent as an `enum` of one value;
 - `patternProperties` is sent as `additionalProperties`. The answer is still validated by the caller's class, so the
@@ -18,16 +22,18 @@ error, so each such part is rewritten:
 - what stands beside a `$ref`, such as the description of a field holding another class, is sent beside an `anyOf` whose
   one choice is that `$ref`.
 
-Only a class holding a mapping is sent in the newer field. The request of any other class is the one instructor builds, with the
-descriptions `google_field_descriptions` keeps in it.
+Only a class with one of these shapes is sent in the newer field. instructor is then given a class whose own schema is a
+placeholder, so that it has nothing to convert, and the hook of `JsonSchemaPlacement` puts the schema in the request. The
+request of any other class is the one instructor builds, with the descriptions `google_field_descriptions` keeps in it.
 """
 
 import copy
 from typing import Any, cast
 
-from pydantic import BaseModel
-
 from pipelex.cogt.llm.provider_schema_keywords import direct_subschemas
+from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
+
+_DEFINITION_PREFIX = "#/$defs/"
 
 
 def holds_mapping(*, json_schema: dict[str, Any]) -> bool:
@@ -35,6 +41,33 @@ def holds_mapping(*, json_schema: dict[str, Any]) -> bool:
     if "patternProperties" in json_schema or json_schema.get("additionalProperties", False) is not False:
         return True
     return any(holds_mapping(json_schema=subschema) for subschema in direct_subschemas(schema_node=json_schema))
+
+
+def holds_non_text_choice(*, json_schema: dict[str, Any]) -> bool:
+    """Whether a schema node lists choices that are not all texts, as an `IntEnum` or a `Literal` of integers does."""
+    if any(not isinstance(choice, str) for choice in json_schema.get("enum", [])):
+        return True
+    return any(holds_non_text_choice(json_schema=subschema) for subschema in direct_subschemas(schema_node=json_schema))
+
+
+def refers_to_itself(*, json_schema: dict[str, Any]) -> bool:
+    """Whether a definition of the schema leads back to itself, directly or through others."""
+    definitions: dict[str, Any] = json_schema.get("$defs", {})
+    unresolved = {name: _referenced_definitions(schema_node=definition) for name, definition in definitions.items()}
+    # A definition is resolved once all it refers to is, so what is left when none can be is a cycle, or leads to one
+    while resolved := [name for name, references in unresolved.items() if not references & unresolved.keys()]:
+        for name in resolved:
+            del unresolved[name]
+    return bool(unresolved)
+
+
+def _referenced_definitions(*, schema_node: dict[str, Any]) -> set[str]:
+    references: set[str] = set()
+    if isinstance(reference := schema_node.get("$ref"), str):
+        references.add(reference.removeprefix(_DEFINITION_PREFIX))
+    for subschema in direct_subschemas(schema_node=schema_node):
+        references |= _referenced_definitions(schema_node=subschema)
+    return references
 
 
 def rewrite_ignored_keywords(*, json_schema: dict[str, Any]) -> dict[str, Any]:
@@ -85,7 +118,7 @@ def _listed_keys(*, schema_node: dict[str, Any], definitions: dict[str, Any]) ->
         return []
     names_node = cast("dict[str, Any]", names_schema)
     if isinstance(reference := names_node.get("$ref"), str):
-        names_node = definitions.get(reference.removeprefix("#/$defs/"), {})
+        names_node = definitions.get(reference.removeprefix(_DEFINITION_PREFIX), {})
     listed_names: list[Any] = [names_node["const"]] if "const" in names_node else names_node.get("enum", [])
     # A key is a text in JSON, whatever the type of the enum's values
     return [str(name) for name in listed_names]
@@ -108,27 +141,53 @@ def _merged_value_schema(*, pattern_properties: dict[str, Any], additional_prope
             return {"anyOf": value_schemas}
 
 
-def mapping_json_schema(*, schema: type[BaseModel]) -> dict[str, Any] | None:
-    """The JSON schema to send Gemini for a class holding a mapping, or None for a class instructor's own request suits.
+def placed_json_schema(*, schema: type[BaseModelTypeVar]) -> dict[str, Any] | None:
+    """The JSON schema to send Gemini in the newer field, or None for a class instructor's own request suits.
 
     The schema is written when this is called, under whatever scope the caller opened (`generation_schema`).
     """
     json_schema = schema.model_json_schema()
-    if not holds_mapping(json_schema=json_schema):
-        return None
-    return rewrite_ignored_keywords(json_schema=json_schema)
+    if holds_mapping(json_schema=json_schema) or holds_non_text_choice(json_schema=json_schema) or refers_to_itself(json_schema=json_schema):
+        return rewrite_ignored_keywords(json_schema=json_schema)
+    return None
+
+
+def placeholder_schema_class(*, schema: type[BaseModelTypeVar]) -> type[BaseModelTypeVar]:
+    """The class to hand instructor when the schema is placed by `JsonSchemaPlacement`: a subclass whose own schema is empty.
+
+    instructor converts the schema of the class it is given even though the placement replaces the result, and that
+    conversion is what fails on some classes. The answer is still validated as an instance of the caller's class. The
+    subclass must go through `restore_schema_class_name` before it leaves the worker.
+    """
+
+    def model_json_schema(  # kw-only: ignore (pydantic's own classmethod, called positionally by its callers)
+        cls: type[BaseModelTypeVar],
+        *_args: Any,
+        **_kwargs: Any,
+    ) -> dict[str, Any]:
+        return {"title": cls.__name__, "type": "object", "properties": {}}
+
+    namespace: dict[str, Any] = {
+        "__module__": schema.__module__,
+        "__qualname__": schema.__qualname__,
+        "__doc__": schema.__doc__,
+        "model_json_schema": classmethod(model_json_schema),
+    }
+    # Built through the class's own metaclass, as any subclass of it is
+    model_metaclass: Any = cast("Any", type(schema))
+    return cast("type[BaseModelTypeVar]", model_metaclass(schema.__name__, (schema,), namespace))
 
 
 class JsonSchemaPlacement:
-    """Moves the schema of one structured generation to the request field that takes a mapping, and records that it did.
+    """Moves the schema of one structured generation to the request field that takes it, and records that it did.
 
     `place` is a `completion:kwargs` hook of instructor, called with the arguments of each request before it is sent.
     instructor only warns about what a hook raises, and sends the request as it was, so the worker reads `is_placed`
     once it has an answer: without it, an instructor that stopped calling the hook, or handed it something else, would
-    bring back empty mappings with no error.
+    have the model answer a placeholder with no error.
 
     Args:
-        json_schema: The schema to send, from `mapping_json_schema`.
+        json_schema: The schema to send, from `placed_json_schema`.
     """
 
     def __init__(self, *, json_schema: dict[str, Any]) -> None:

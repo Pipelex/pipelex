@@ -12,11 +12,10 @@ definition's own. A definition can lead to another, as pydantic writes a root mo
 and every copy states all the descriptions. A copy is written as its original in every other way, so that both
 conversions read it as they read the original, and nothing else in the request changes.
 
-Definitions are copied, rather than written in place of each `$ref`, so that this walk ends on a class that refers to
-itself. Such a class still generates nothing: instructor, which replaces every `$ref` by what it names, fails on it
-before any request.
+Definitions are copied, rather than written in place of each `$ref`, so that this walk ends whatever the class.
 
-A class holding a mapping is sent as a standard JSON Schema instead, where `google_json_schema` keeps these descriptions.
+A class holding a mapping or a choice that is not a text, or referring to itself, is sent as a standard JSON Schema
+instead, where `google_json_schema` keeps these descriptions.
 """
 
 import copy

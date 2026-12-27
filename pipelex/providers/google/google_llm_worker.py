@@ -31,7 +31,7 @@ from pipelex.config import get_config
 from pipelex.providers.google.google_exceptions import GoogleLLMWorkerError
 from pipelex.providers.google.google_factory import GOOGLE_SDK_ERRORS, GoogleFactory
 from pipelex.providers.google.google_field_descriptions import described_fields_class
-from pipelex.providers.google.google_json_schema import JsonSchemaPlacement, mapping_json_schema
+from pipelex.providers.google.google_json_schema import JsonSchemaPlacement, placed_json_schema, placeholder_schema_class
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
@@ -359,10 +359,11 @@ class GoogleLLMWorker(LLMWorkerAbstract):
         from instructor.core import IncompleteOutputException, InstructorRetryException  # ruff: ignore[import-outside-top-level]
 
         sent_class = provider_schema_class(schema=schema)
-        json_schema = mapping_json_schema(schema=sent_class)
+        json_schema = placed_json_schema(schema=sent_class)
         placement: JsonSchemaPlacement | None = None
         if json_schema is not None:
             placement = JsonSchemaPlacement(json_schema=json_schema)
+            sent_class = placeholder_schema_class(schema=sent_class)
         else:
             sent_class = described_fields_class(schema=sent_class)
         attempts = InstructorAttempts(
@@ -382,7 +383,7 @@ class GoogleLLMWorker(LLMWorkerAbstract):
                 max_retries=make_instructor_schema_retrying(
                     max_attempts=llm_job.job_config.schema_reask_max_attempts, may_reask=lambda: attempts.may_reask
                 ),
-                # The placement moves a schema holding a mapping to the field that takes it. The attempts count each request and
+                # The placement puts a schema the usual field cannot state in the one that takes it. The attempts count each request and
                 # read the usage of each answer, so the re-asks' spend is summed whichever way the call ends
                 hooks=self._make_request_hooks(placement=placement) + attempts.make_hooks(),
                 model=self.inference_model.model_id,
@@ -443,8 +444,8 @@ class GoogleLLMWorker(LLMWorkerAbstract):
 
         if placement is not None and not placement.is_placed:
             msg = (
-                f"The mappings of '{schema.__name__}' were not described to Gemini, so its answer is not returned: "
-                "instructor sent the request without the JSON schema pipelex writes for them"
+                f"The structure '{schema.__name__}' was not described to Gemini, so its answer is not returned: "
+                "instructor sent the request without the JSON schema pipelex writes for it"
             )
             raise GoogleLLMWorkerError(msg)
 
