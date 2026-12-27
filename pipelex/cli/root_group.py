@@ -21,6 +21,8 @@ CLI_ERROR_EXIT_CODE = 1
 class PipelexRootGroup(TyperGroup):
     """A root group that ends a command raising a `PipelexCLIError` with its message in a panel on stderr, and exit code 1.
 
+    With `--traceback`, the stack trace is printed before the panel.
+
     Typer does this for the usage errors it raises itself, and gives no public class to raise for another one, so any
     other exception comes out under a traceback. Outside standalone mode the error reaches the caller, as Typer's do.
     """
@@ -47,6 +49,10 @@ class PipelexRootGroup(TyperGroup):
         except PipelexCLIError as cli_error:
             if not standalone_mode:
                 raise
+            # Imported here so that pipelex-agent, whose own errors never pass here, does not load it at start.
+            from pipelex.cli.error_handlers import print_traceback_if_requested  # ruff: ignore[import-outside-top-level]
+
             note_command_error(error=usage_stats_error(error=cli_error))
+            print_traceback_if_requested(console=get_error_console())
             get_error_console().print(Panel(Text(cli_error.message), title="Error", title_align="left", border_style="red"))
             sys.exit(CLI_ERROR_EXIT_CODE)

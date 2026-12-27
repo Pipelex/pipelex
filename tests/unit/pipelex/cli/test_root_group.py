@@ -44,3 +44,15 @@ class TestRootGroup:
     def test_outside_standalone_mode_the_error_reaches_the_caller(self, root_class: type[PipelexRootGroup]) -> None:
         with pytest.raises(PipelexCLIError, match="is not a table"):
             _app(root_class=root_class)(["fail"], standalone_mode=False)
+
+
+class TestRootGroupTraceback:
+    @pytest.mark.parametrize("args", [["--traceback", "fail"], ["fail", "--traceback"]])
+    def test_the_traceback_asked_for_comes_before_the_panel(self, args: list[str]) -> None:
+        """`PipelexCLI` is the only root that takes the flag."""
+        result = CliRunner().invoke(_app(root_class=PipelexCLI), args)
+
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert result.stderr.index("Traceback") < result.stderr.index("─ Error ─")
+        assert "Traceback" not in CliRunner().invoke(_app(root_class=PipelexCLI), ["fail"]).stderr
