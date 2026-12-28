@@ -1,0 +1,57 @@
+flowchart TD
+
+    %% Pipe and stuff nodes within controller subgraphs
+    subgraph sg_n_70f123ed44["cv_job_match"]
+        subgraph sg_n_6ae84647b9["analyze_documents"]
+            n_1ee9418698["analyze_cv"]
+            s_a20e3ab094(["cv_analysis<br/>CVAnalysis"]):::stuff
+            n_a49e838f62["analyze_job_offer"]
+            s_87625bb58f(["job_requirements<br/>JobRequirements"]):::stuff
+        end
+        subgraph sg_n_d6d2840d09["extract_documents"]
+            n_938fab3ab3["extract_cv"]
+            s_cefd96897b(["cv_pages<br/>Page"]):::stuff
+            n_057d95f21f["extract_job_offer"]
+            s_8b324d24d6(["job_offer_pages<br/>Page"]):::stuff
+        end
+        n_bee76f159e["compose_interview_sheet"]
+        s_0aa1c731ce(["interview_sheet<br/>InterviewSheet"]):::stuff
+        n_e5cdf57c7b["evaluate_match"]
+        s_389932ab1b(["match_analysis<br/>MatchAnalysis"]):::stuff
+        n_60591a06bc["generate_interview_questions"]
+        s_cb9ca64699(["interview_questions<br/>InterviewQuestion"]):::stuff
+    end
+
+    %% Pipeline input stuff nodes (no producer)
+    s_6844a0bf40(["cv_pdf<br/>PDF"]):::stuff
+    s_d6392865f7(["job_offer_pdf<br/>PDF"]):::stuff
+
+    %% Data flow edges: producer -> stuff -> consumer
+    n_1ee9418698 --> s_a20e3ab094
+    n_057d95f21f --> s_8b324d24d6
+    n_938fab3ab3 --> s_cefd96897b
+    n_e5cdf57c7b --> s_389932ab1b
+    n_bee76f159e --> s_0aa1c731ce
+    n_a49e838f62 --> s_87625bb58f
+    n_60591a06bc --> s_cb9ca64699
+    s_6844a0bf40 --> n_938fab3ab3
+    s_a20e3ab094 --> n_e5cdf57c7b
+    s_a20e3ab094 --> n_60591a06bc
+    s_8b324d24d6 --> n_a49e838f62
+    s_cefd96897b --> n_1ee9418698
+    s_389932ab1b --> n_60591a06bc
+    s_389932ab1b --> n_bee76f159e
+    s_87625bb58f --> n_e5cdf57c7b
+    s_87625bb58f --> n_60591a06bc
+    s_cb9ca64699 --> n_bee76f159e
+    s_d6392865f7 --> n_057d95f21f
+
+    %% Style definitions
+    classDef failed fill:#ffcccc,stroke:#cc0000
+    classDef stuff fill:#fff3e6,stroke:#cc6600,stroke-width:2px
+    classDef controller fill:#e6f3ff,stroke:#0066cc
+
+    %% Subgraph depth-based coloring
+    style sg_n_6ae84647b9 fill:#e6ffe6
+    style sg_n_70f123ed44 fill:#e6f3ff
+    style sg_n_d6d2840d09 fill:#e6ffe6

@@ -29,6 +29,12 @@
 - **A prompt written to a `.mthds` file reads back as it was given**: with `tomlkit` 0.15.1 and later, which a fresh install picks, a prompt gained a blank line at its start each time it was written, and with an earlier `tomlkit` a prompt starting with a blank line lost it.
 - **A malformed Linkup response is reported as the provider's fault**: a search or fetch answer without a field the Linkup SDK requires fails with `provider.response_invalid`, where it came out unclassified, and its request is counted in the run's usage. A failed extraction is now counted there whenever its worker recorded usage before failing, whichever the provider.
 - **A hosted run on a broken configuration says what to fix**: `pipelex run … --hosted` and `pipelex-agent run … --runner hosted` ended in a Python traceback when `.pipelex/pipelex.toml` held an invalid value, for `run pipe` and `run method`, or was not valid TOML, for `run bundle` too. They now print `Failed to run:` with the cause, or the problem `pipelex.config.invalid` or `pipelex.config.syntax`. The other commands that read a method's folder before they start, such as `validate bundle`, report a file that is not valid TOML the same way, with the line and column.
+- **The graph and the Mermaid diagram of a wide batch are built faster**: the time to build them grew with the square of the number of items of a `PipeBatch`, and now grows with the number of items. The graph and the diagram are the same as before.
+- **A batch over many files starts its branches faster**: each pipe of a run copied the record of every file the caller gave, and now shares it.
+- **The stack trace of a failed pipe is cut faster when its chain of exceptions is long**: the graph keeps the same part of it.
+- **A stored text that several values of a step name is loaded once**: the content generator's `load_stored_texts` and `check_input_contracts` now receive one reference per URL, where they received one per value, and the text is kept on every value naming the URL.
+- **A trace event with many values too large for its DynamoDB row is written faster**: the event was serialized again for each value left out of it. The values left out are the same.
+- **The Langfuse span of a pipe whose output repeats its shared parts past the limits ends as a failure**: the output is held to `max_repeated_values` and `max_repeated_characters` before the span records it. The span was marked as a success and held the whole output, while the pipe failed with `pipelex.deployment.repeated_values_over_limit`.
 
 ## [v0.148.1] - 2026-12-27
 
