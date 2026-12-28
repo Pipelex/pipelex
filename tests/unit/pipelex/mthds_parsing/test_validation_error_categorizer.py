@@ -226,3 +226,40 @@ Note = "A note"
             ),
         }
         assert [call.args[1] for call in read_spy.call_args_list].count("cards.Card") == 1
+
+    def test_inputs_whose_concepts_refine_one_another_read_each_concept_once(self, mocker: MockerFixture) -> None:
+        """Each refusal names what its root's concept refines, a long line of concepts by its first and its last."""
+        concepts = "".join(f'[concept.Step{index}]\ndescription = "A step"\nrefines = "Step{index + 1}"\n' for index in range(20))
+        concepts += '[concept.Step20]\ndescription = "The last step"\n'
+        concepts += '[concept.LoopA]\ndescription = "A loop"\nrefines = "LoopB"\n[concept.LoopB]\ndescription = "A loop"\nrefines = "LoopA"\n'
+        concepts += '[concept.ToLoop]\ndescription = "A way in"\nrefines = "LoopB"\n'
+        roots = ["Step0", "Step0", "Step9", "Step10", "Step19", "Step20", "ToLoop", "LoopA", "LoopB"]
+        pipes = "".join(
+            f'[pipe.read_{index}]\ndescription = "Read"\noutput = "Text"\ninputs = {{ step = "{root}", "step.title" = "Text" }}\n'
+            for index, root in enumerate(roots)
+        )
+        read_spy = mocker.spy(RawBundleConcepts, "__getitem__")
+
+        with pytest.raises(MthdsParserError) as exc_info:
+            MthdsParser.make_pipelex_bundle_blueprint(mthds_content=f'domain = "steps"\n{concepts}{pipes}')
+
+        last_reason = "is declared with neither a structure nor refines"
+        cycle_reason = "refines itself through a cycle"
+        expected_reasons = [
+            f"refines 'steps.Step1', which, 18 concepts further, refines 'steps.Step20', which {last_reason}",
+            f"refines 'steps.Step1', which, 18 concepts further, refines 'steps.Step20', which {last_reason}",
+            f"refines 'steps.Step10', which, 9 concepts further, refines 'steps.Step20', which {last_reason}",
+            "".join(f"refines 'steps.Step{index}', which " for index in range(11, 21)) + last_reason,
+            f"refines 'steps.Step20', which {last_reason}",
+            last_reason,
+            f"refines 'steps.LoopB', which refines 'steps.LoopA', which refines 'steps.LoopB', which {cycle_reason}",
+            f"refines 'steps.LoopB', which refines 'steps.LoopA', which {cycle_reason}",
+            f"refines 'steps.LoopA', which refines 'steps.LoopB', which {cycle_reason}",
+        ]
+        reasons = [error.redundant_input_unwalkable_reason for error in exc_info.value.validation_errors if error.redundant_input_name is not None]
+        assert reasons == [
+            f"Cannot bind 'step.title': 'step' holds a 'steps.{root}', which {expected_reason}, so the segment 'title' has no structure to walk."
+            for root, expected_reason in zip(roots, expected_reasons, strict=True)
+        ]
+        read_refs = [call.args[1] for call in read_spy.call_args_list]
+        assert len(read_refs) == len(set(read_refs))

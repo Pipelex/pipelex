@@ -9,6 +9,7 @@ result that must reach its reader although its indented form was refused.
 """
 
 import json
+import re
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -19,6 +20,10 @@ from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_wo
 
 # How much text is written between two questions, so that asking costs nothing beside writing.
 _CHARACTERS_BETWEEN_QUESTIONS = 65_536
+
+# A string of a JSON text, whose characters are never layout, or what indentation is written around: an empty list or
+# object, which stays on its line, and each bracket, comma and colon.
+_JSON_LAYOUT_PATTERN = re.compile(r'"[^"\\]*+(?:\\.[^"\\]*+)*+"|\[\]|\{\}|[\[{\]},:]')
 
 _is_json_compact: ContextVar[bool] = ContextVar("_is_json_compact", default=False)
 
@@ -125,6 +130,37 @@ def indented_json(data: Any, *, indent: int, encoder_class: type[json.JSONEncode
     for chunk in encoder_class(indent=indent, ensure_ascii=ensure_ascii).iterencode(data):
         written.write(part=chunk)
     return written.text()
+
+
+def ask_about_indenting(*, compact_json: str, indent: int) -> None:
+    """Ask the work policy about the text `compact_json` becomes once indented, before any of it is written.
+
+    The length is counted over the compact text, so neither the values nor the indented text is built to know it.
+
+    Args:
+        compact_json: A JSON text holding no space between its parts, as `model_dump_json()` writes it.
+        indent: How many spaces each level is indented by, as `model_dump_json(indent=indent)` takes it.
+
+    Raises:
+        WorkRefusedError: The work policy refuses a text this long.
+    """
+    characters = len(compact_json)
+    depth = 0
+    for layout in _JSON_LAYOUT_PATTERN.finditer(compact_json):
+        match layout.group() if layout.end() - layout.start() == 1 else "":
+            case "[" | "{":
+                depth += 1
+                characters += 1 + depth * indent
+            case "]" | "}":
+                depth -= 1
+                characters += 1 + depth * indent
+            case ",":
+                characters += 1 + depth * indent
+            case ":":
+                characters += 1
+            case _:
+                pass
+    check_work(place=WorkPlace.STRUCTURED_TEXT, amounts={WorkMeasure.CHARACTERS: characters})
 
 
 def indented_json_or_compact(data: Any, *, indent: int) -> str:

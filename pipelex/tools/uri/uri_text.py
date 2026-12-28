@@ -14,12 +14,14 @@ The texts one run loads are bounded together too, by `[runtime.network] max_run_
 (`pipelex.tools.uri.url_text_budget`): a read inside a run's scope is capped by what the run has left as well, and a
 text that would pass it is refused as too large. Inside that scope each URL is read once for the run and its text shared
 by every value that names it, so it counts once, and a value that parses the text into a tree of its own, as a `JSON`
-value does, counts the text's bytes again for its tree (`count_parsed_url_text`).
+value does, counts the text's bytes again for its tree (`count_parsed_url_text`). What those texts and trees hold in
+memory is added to what the run holds, which the work policy is asked about (`pipelex.system.run_memory_tally`).
 
 Loading performs IO, so it runs only where IO is allowed: input intake, a content-generation leaf, a PipeFunc, a
 direct run. Workflow code never calls it.
 """
 
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -27,11 +29,14 @@ from typing import NamedTuple
 
 from pipelex.base_exceptions import PipelexUnexpectedError
 from pipelex.config import fetch_max_bytes, run_url_text_max_bytes
+from pipelex.system.run_memory_tally import ask_to_hold, scoped_run_memory_tally
+from pipelex.system.telemetry.workflow_execution import get_workflow_execution
+from pipelex.system.work_policy import is_work_policy_askable
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.misc.exceptions import RemoteFileSizeBound, RemoteFileTooLargeError
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.uri.exceptions import UriContentTooLargeError, UriTextNotUtf8Error, UriTextRunBudgetError, UriTextTooLargeError
-from pipelex.tools.uri.json_text_values import ask_to_parse_json
+from pipelex.tools.uri.json_text_values import ask_to_parse_json, count_json_tree_parts
 from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS, load_bytes_from_any_uri
 from pipelex.tools.uri.uri_read_scope import UriReference, authorize_uri_read
 from pipelex.tools.uri.url_text_budget import RunUrlTextTally, get_scoped_run_url_text_tally, scoped_run_url_text_budget
@@ -158,7 +163,7 @@ async def load_texts_from_any_uris(
     """
     for uri_reference in uri_references:
         authorize_uri_read(uri=uri_reference.uri, read_scope=read_scope, position=uri_reference.position, input_name=uri_reference.input_name)
-    with scoped_run_url_text_budget() as tally:
+    with scoped_run_url_text_budget() as tally, scoped_run_memory_tally():
         load_factories: list[Callable[[], Awaitable[str]]] = [
             partial(
                 _load_counted_text,
@@ -181,14 +186,23 @@ async def count_parsed_url_text(*, text: str, position: str, input_name: str | N
 
     The run keeps one text per URL, which its read counted once, while each value parsing it, such as each `JSON` value
     naming the URL, keeps a tree of its own: each counts the text's bytes again, before it parses. Outside a run's scope
-    nothing is counted, as a text read there is not.
+    no byte is counted, as a text read there is not. The work policy is then asked whether the run may hold the tree.
 
     Raises:
         UriTextRunBudgetError: The value would take the run's URL text past `[runtime.network] max_run_url_text_bytes`.
+        WorkRefusedError: The work policy refuses what the run would hold in all.
     """
     tally = get_scoped_run_url_text_tally()
-    if tally is None:
-        return
+    if tally is not None:
+        await _count_parsed_bytes(text=text, position=position, input_name=input_name, tally=tally)
+    if is_work_policy_askable():
+        # Workflow code, which starts no thread, counts in place, as it parses in place.
+        is_in_workflow = get_workflow_execution() is not None
+        nb_parts = count_json_tree_parts(text=text) if is_in_workflow else await asyncio.to_thread(count_json_tree_parts, text=text)
+        ask_to_hold(values=nb_parts, characters=len(text))
+
+
+async def _count_parsed_bytes(*, text: str, position: str, input_name: str | None, tally: RunUrlTextTally) -> None:
     # A compact ASCII string is its own UTF-8, so only a text holding other characters is encoded to be measured.
     nb_bytes = len(text) if text.isascii() else len(text.encode("utf-8"))
     budget = run_url_text_max_bytes()
@@ -273,7 +287,11 @@ async def _read_text_within_budget(
     tally: RunUrlTextTally,
     read_cap: int,
 ) -> _SharedTextRead:
-    """Read a URL's text under the smaller of the read cap and what the run has left, reserved before the read and counted after."""
+    """Read a URL's text under the smaller of the read cap and what the run has left, reserved before the read and counted after.
+
+    Raises:
+        WorkRefusedError: The work policy refuses what the run would hold in all.
+    """
     budget = run_url_text_max_bytes()
     limit = await tally.reserve(cap=read_cap, budget=budget)
     loaded_size = 0
@@ -290,6 +308,7 @@ async def _read_text_within_budget(
             text = raw_bytes.decode("utf-8")
         except UnicodeDecodeError as exc:
             return _SharedTextRead(not_utf8=exc)
+        ask_to_hold(values=1, characters=len(text))
         loaded_size = len(raw_bytes)
     finally:
         tally.settle(reserved=limit, loaded=loaded_size)

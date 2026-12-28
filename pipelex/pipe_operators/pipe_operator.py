@@ -12,6 +12,7 @@ from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.pipes.exceptions import PipeOperatorModelChoiceError
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.core.stuffs.run_memory import ask_to_hold_result
 from pipelex.interpreter_hub import get_concept_library
 from pipelex.pipe_machinery.pipe_reading_stored_inputs import PipeReadingStoredInputs
 from pipelex.pipe_operators.exceptions import PipeOperatorModelAvailabilityError
@@ -99,6 +100,7 @@ class PipeOperator(PipeReadingStoredInputs, Generic[PipeOperatorOutputType]):
             await self._name_produced_files(pipe_output=pipe_output, naming_context=naming_context)
             # A produced file is checked against its output's file formats once named, before any step reads it.
             main_stuff = pipe_output.main_stuff
+            ask_to_hold_result(result=main_stuff.content)
             await ensure_produced_files_in_formats(
                 pipe_code=self.code,
                 output_concept_ref=main_stuff.concept.concept_ref,
@@ -172,6 +174,7 @@ class PipeOperator(PipeReadingStoredInputs, Generic[PipeOperatorOutputType]):
             job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
         )
         await self._name_produced_files(pipe_output=pipe_output, naming_context=naming_context)
+        ask_to_hold_result(result=pipe_output.main_stuff.content)
         return pipe_output
 
     @final

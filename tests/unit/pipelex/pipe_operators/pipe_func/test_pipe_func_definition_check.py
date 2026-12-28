@@ -1,9 +1,11 @@
 import ast
+import sys
 
 import pytest
 from pytest_mock import MockerFixture
 
-from pipelex.pipe_operators.func.pipe_func_definition_check import pipe_func_definition_violation
+from pipelex.pipe_operators.func.pipe_func_definition_check import MarkerFault, module_index_of, pipe_func_definition_violation
+from pipelex.tools.misc.byte_budget_cache import ByteBudgetCache
 
 _HEADER = "from pipelex.system.registries.func_registry import pipe_func\n\n\n"
 
@@ -88,6 +90,20 @@ class TestPipeFuncDefinitionCheck:
         assert missing is not None
         assert "defines no top-level function 'compute_none'" in missing
         assert parse_spy.call_count == 1
+
+    def test_what_is_kept_of_a_module_is_its_names(self, mocker: MockerFixture) -> None:
+        """The index says how each function is marked, and the message about one is written when it is asked about."""
+        function_names = [f"weighed_{index}" for index in range(50)]
+        source = _HEADER + "".join(f"def {name}{_BODY}\n\n" for name in function_names)
+        keep_spy = mocker.spy(ByteBudgetCache, "keep")
+
+        module_index = module_index_of(source=source, module_label="funcs/weighed.py")
+
+        assert not isinstance(module_index, str)
+        assert module_index.marker_faults == dict.fromkeys(function_names, MarkerFault.NO_MARKER)
+        assert keep_spy.call_count == 1
+        assert isinstance(keep_spy.call_args.kwargs["key"], bytes)
+        assert keep_spy.call_args.kwargs["weight"] > sum(sys.getsizeof(name) for name in function_names)
 
     def test_a_decorator_of_a_long_dotted_name_is_read(self) -> None:
         """It is no marker, on the function a step calls or on another of its module."""

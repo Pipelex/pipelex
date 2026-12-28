@@ -17,9 +17,12 @@ _MAX_STRETCH_MOVES = 4096
 
 
 class _Stretch(NamedTuple):
-    """A part of a formula: a format with a `%s` for each column that moves and a `%%d` for each row that does."""
+    """A part of a formula: a format with a `%s` for each column that moves and a `%%d` for each row that does.
 
-    text_format: str
+    The format is kept in UTF-8, where one character such as an emoji does not make every other one take as much memory.
+    """
+
+    text_format: bytes
     columns: "array[int]"
     rows: "array[int]"
 
@@ -48,7 +51,7 @@ class FilledFormula:
         self._end_stretch()
         # The formats with the columns of the last offset written, which the cells of one column share.
         self._column_offset: int | None = None
-        self._row_formats: list[str] = []
+        self._row_formats: list[bytes] = []
 
     def moved(self, *, row_offset: int, column_offset: int) -> str:
         """The formula as a spreadsheet writes it in the cell at these offsets from its own.
@@ -58,7 +61,7 @@ class FilledFormula:
         """
         if self._column_offset != column_offset:
             self._row_formats = [
-                stretch.text_format % tuple([_moved_column(column=column, offset=column_offset) for column in stretch.columns])
+                (stretch.text_format.decode() % tuple([_moved_column(column=column, offset=column_offset) for column in stretch.columns])).encode()
                 for stretch in self._stretches
             ]
             self._column_offset = column_offset
@@ -67,7 +70,7 @@ class FilledFormula:
             raise TranslatorError(msg)
         return "".join(
             [
-                row_format % tuple([row + row_offset for row in stretch.rows])
+                row_format.decode() % tuple([row + row_offset for row in stretch.rows])
                 for row_format, stretch in zip(self._row_formats, self._stretches, strict=True)
             ]
         )
@@ -77,7 +80,7 @@ class FilledFormula:
         self._pieces.append(text.replace("%", "%%%%"))
 
     def _end_stretch(self) -> None:
-        self._stretches.append(_Stretch(text_format="".join(self._pieces), columns=self._columns, rows=self._rows))
+        self._stretches.append(_Stretch(text_format="".join(self._pieces).encode(), columns=self._columns, rows=self._rows))
         self._pieces = []
         self._columns = array("i")
         self._rows = array("i")

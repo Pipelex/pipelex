@@ -22,6 +22,14 @@ class _Case(StructuredContent):
     notes: list[str] = Field(default_factory=list)
 
 
+class _Folder(StructuredContent):
+    tags: list[str] = Field(default_factory=list)
+
+
+class _FiledCase(StructuredContent):
+    folders: list[_Folder] = Field(default_factory=list[_Folder])
+
+
 def _entry_contents() -> dict[str, Any]:
     cases = [_Case(files=["one.pdf", "two.pdf"], notes=[]), _Case(files=[], notes=["read"]), _Case(files=["three.pdf"], notes=["read"])]
     return {"cases": ListContent[_Case](items=cases), "nothing": ListContent[_Case](items=[])}
@@ -31,9 +39,11 @@ def _receiver(*, consumed_path: tuple[str, ...], batched_lists: tuple[tuple[str,
     return FileFormatReceiver(consumed_path=consumed_path, sites=_NO_SITES, pipe_code="read_file", batched_lists=batched_lists)
 
 
-def _reaches(*, mocker: MockerFixture, receiver: FileFormatReceiver, paths: list[tuple[str | int, ...]]) -> list[bool]:
+def _reaches(
+    *, mocker: MockerFixture, receiver: FileFormatReceiver, paths: list[tuple[str | int, ...]], entry_contents: dict[str, Any] | None = None
+) -> list[bool]:
     """The answer for each file, all of them asked of one preparation."""
-    context = mocker.MagicMock(entry_contents=_entry_contents(), batched_list_answers={})
+    context = mocker.MagicMock(entry_contents=entry_contents or _entry_contents(), batched_lists_holding_items={})
     receiver_reaches_file = input_normalizer._receiver_reaches_file  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
     return [receiver_reaches_file(receiver=receiver, file_input_path=path, context=context) for path in paths]
 
@@ -63,14 +73,11 @@ class TestInputNormalizerBatchedLists:
 
     def test_a_list_whose_every_item_is_missing_runs_nothing(self, mocker: MockerFixture) -> None:
         gap = GapContent(record=AbsenceRecord(variable_name="cases", kind=AbsenceKind.NOT_PROVIDED, reason="left out"))
+        receiver = _receiver(consumed_path=("form",), batched_lists=(("cases",),))
         for items, expected in (([gap, gap], False), ([gap, _Case()], True)):
-            context = mocker.MagicMock(entry_contents={"cases": ListContent[Any](items=items)}, batched_list_answers={})
+            entry_contents = {"cases": ListContent[Any](items=items)}
 
-            reaches = input_normalizer._receiver_reaches_file(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-                receiver=_receiver(consumed_path=("form",), batched_lists=(("cases",),)), file_input_path=("form",), context=context
-            )
-
-            assert reaches is expected
+            assert _reaches(mocker=mocker, receiver=receiver, paths=[("form",)], entry_contents=entry_contents) == [expected]
 
     def test_two_batches_over_one_list_leave_the_step_to_judge(self, mocker: MockerFixture) -> None:
         receiver = _receiver(consumed_path=("cases", _ITEM, "files", _ITEM), batched_lists=(("cases",), ("cases",), ("cases", _ITEM, "files")))
@@ -88,8 +95,27 @@ class TestInputNormalizerBatchedLists:
             assert _reaches(mocker=mocker, receiver=receiver, paths=paths[::-1]) == alone[::-1]
 
     def test_a_list_is_gone_through_once_for_all_the_files_it_decides(self, mocker: MockerFixture) -> None:
-        spy = mocker.spy(input_normalizer, "_batched_list_holds_an_item")
+        spy = mocker.spy(input_normalizer, "_batched_lists_holding_items")
         receiver = _receiver(consumed_path=("forms", _ITEM), batched_lists=(("cases", _ITEM, "notes"),))
 
         assert _reaches(mocker=mocker, receiver=receiver, paths=[("forms", position) for position in range(50)]) == [True] * 50
         assert spy.call_count == 1
+
+    def test_the_lists_of_the_files_own_items_are_gone_through_once(self, mocker: MockerFixture) -> None:
+        """Files each held by an item of a list gathered across the cases: each one's own list decides, and one reading serves them all."""
+        spy = mocker.spy(input_normalizer, "_batched_lists_holding_items")
+        folders = [_Folder(tags=["read"] if position % 3 else []) for position in range(30)]
+        entry_contents = {
+            "cases": ListContent[_FiledCase](items=[_FiledCase(folders=folders), _FiledCase(), _FiledCase(folders=[_Folder(tags=["read"])])])
+        }
+        receiver = _receiver(
+            consumed_path=("cases", _ITEM, "folders", _ITEM, "document"),
+            batched_lists=(("cases", _ITEM, "folders"), ("cases", _ITEM, "folders", _ITEM, "tags")),
+        )
+        paths: list[tuple[str | int, ...]] = [("cases", 0, "folders", position, "document") for position in range(30)]
+
+        answers = _reaches(mocker=mocker, receiver=receiver, paths=paths, entry_contents=entry_contents)
+
+        # The first folder of the last case has a tag, so a branch runs with a first folder.
+        assert answers == [position == 0 or position % 3 != 0 for position in range(30)]
+        assert spy.call_count == len(receiver.batched_lists)
