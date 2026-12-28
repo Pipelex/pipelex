@@ -85,8 +85,9 @@ class WorkPlace(StrEnum):
     # waiting for their turn in the process, this one included.
     METHOD_FETCH_QUEUE = "method_fetch_queue"
 
-    # Reading the text of a PDF with the built-in extraction. ITEMS: the pages of the document. CHARACTERS: the text of the pages
-    # read, the next one's included. SECONDS: the time the pages read so far took.
+    # Reading the text of a PDF with the built-in extraction. ITEMS: the pages of the document. CHARACTERS: those the pages read
+    # hold, the next one's included, with what lies outside a page's edges, which is read and left out. SECONDS: the time the
+    # pages read so far took.
     PDF_TEXT = "pdf_text"
 
     # Keeping the images of one extraction, read from a PDF or named by an extraction model's answer. ITEMS: the images, each place

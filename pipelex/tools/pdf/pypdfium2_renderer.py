@@ -9,11 +9,7 @@ from typing import TYPE_CHECKING, TypeVar, cast
 
 import pypdfium2 as pdfium
 from pypdfium2 import PdfImage
-from pypdfium2.raw import (
-    FPDF_PAGEOBJ_IMAGE,
-    FPDFBitmap_BGRA,
-    FPDFImageObj_GetImageDataDecoded,  # pyright: ignore[reportUnknownVariableType]
-)
+from pypdfium2.raw import FPDF_PAGEOBJ_IMAGE, FPDFBitmap_BGRA
 
 from pipelex import log
 from pipelex.cogt.extract.bounding_box import BoundingBox
@@ -202,18 +198,23 @@ class _EmbeddedImageBudget:
     def leave_out(self) -> None:
         self.skipped_image_count += 1
 
-    def ask_for_image(self, *, nb_bytes: int = 0) -> None:
-        """Ask the work policy whether one more image, of `nb_bytes` bytes when they are known, may be kept.
+    def ask_for_image(self) -> None:
+        """Ask the work policy whether one more image may be read.
 
         Raises:
             WorkRefusedError: The work policy refuses it.
         """
-        self._tally.ask_for_image(nb_bytes=nb_bytes)
+        self._tally.ask_for_image()
 
     def hold(self, *, image_bytes: bytes) -> bytes:
-        """The bytes to keep for an image: those already held when it is the same image as an earlier one."""
+        """The bytes to keep for an image: those already held when it is the same image as an earlier one.
+
+        Raises:
+            WorkRefusedError: The work policy refuses the bytes of an image not held yet.
+        """
         held_bytes = self._held_images.get(image_bytes)
         if held_bytes is None:
+            self._tally.ask_for_image(nb_bytes=len(image_bytes))
             self._tally.count_bytes(nb_bytes=len(image_bytes))
             held_bytes = self._held_images[image_bytes] = image_bytes
         return held_bytes
@@ -301,7 +302,7 @@ def _extract_image_from_pdf_object(
     if is_plain_jpeg and wants_jpeg:
         # Direct extraction: get the compressed JPEG bytes without decompressing
         # get_data returns a ctypes array (c_ubyte) that can be converted to bytes
-        budget.ask_for_image(nb_bytes=cast("int", FPDFImageObj_GetImageDataDecoded(image_obj, None, 0)))
+        budget.ask_for_image()
         actual_bytes = budget.hold(image_bytes=bytes(image_obj.get_data(decode_simple=True)))  # pyright: ignore[reportUnknownArgumentType]
 
         return ExtractedImageFromPage(
@@ -333,7 +334,6 @@ def _extract_image_from_pdf_object(
     pil_image: Image.Image = bitmap.to_pil()
     encoded_bytes = pil_image_to_bytes(pil_image=pil_image, image_format=effective_format)
     pil_image.close()
-    budget.ask_for_image(nb_bytes=len(encoded_bytes))
     actual_bytes = budget.hold(image_bytes=encoded_bytes)
 
     return ExtractedImageFromPage(
@@ -494,13 +494,14 @@ class PyPdfium2Renderer:
         try:
             text_page = pdf_page.get_textpage()
             try:
-                tally.ask_for_page(nb_characters=cast("int", text_page.count_chars()))
+                nb_characters = cast("int", text_page.count_chars())
+                tally.ask_for_page(nb_characters=nb_characters)
                 text: str = text_page.get_text_bounded()  # pyright: ignore[reportUnknownMemberType]
             finally:
                 text_page.close()
         finally:
             pdf_page.close()
-        tally.count_page(nb_characters=len(text), seconds=time.monotonic() - started_at)
+        tally.count_page(nb_characters=nb_characters, seconds=time.monotonic() - started_at)
         return text
 
     @staticmethod

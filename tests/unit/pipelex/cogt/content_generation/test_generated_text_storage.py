@@ -111,6 +111,17 @@ class TestGeneratedTextStorage:
         assert (first.caption, first.width, first.height) == ("Sales", 20, 10)
         assert (second.caption, second.width, second.height) == ("Sales, again", None, None)
         assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.BYTES) == [0, len(b"a chart")]
+        assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS) == [2, 2]
+
+    async def test_an_extraction_of_as_many_images_as_the_work_policy_allows_is_stored(self, mocker: MockerFixture):
+        factory = GeneratedContentFactory(storage_provider=InMemoryStorageProvider())
+        mocker.patch.object(generated_content_factory, "fetch_file_and_content_type_from_url_httpx", return_value=(b"a chart", "image/png"))
+        images = [ExtractedImageFromPage(actual_url=f"https://example.com/chart_{number}.png", size=None) for number in range(3)]
+
+        with recording_work_policy(limits={WorkPlace.EXTRACTED_IMAGES: 3}, limited_measure=WorkMeasure.ITEMS):
+            [page_content] = await factory.make_page_contents(STORAGE_SCOPE, extract_output=ExtractOutput(pages={1: Page(extracted_images=images)}))
+
+        assert len(page_content.text_and_images.images or []) == 3
 
     async def test_images_past_what_the_work_policy_allows_are_not_fetched(self, mocker: MockerFixture):
         storage = InMemoryStorageProvider()

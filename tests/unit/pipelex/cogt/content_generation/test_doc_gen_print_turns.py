@@ -12,7 +12,7 @@ from typing_extensions import override
 from pipelex.cogt.content_generation import doc_gen_generate
 from pipelex.cogt.content_generation.assignment_models import RenderDocumentAssignment
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
-from pipelex.cogt.content_generation.doc_gen_generate import render_document_and_store
+from pipelex.cogt.content_generation.doc_gen_generate import RunRenderResources, render_document_and_store
 from pipelex.cogt.doc_gen.doc_gen_format import DocGenFormat, DocGenSource
 from pipelex.cogt.doc_gen.doc_gen_setting import DocGenSetting
 from pipelex.cogt.doc_gen.doc_gen_worker_abstract import DocGenWorkerAbstract
@@ -153,6 +153,55 @@ class TestDocGenPrintTurns:
 
         await self._print(mocker=mocker, title="Next")
         assert engine.ended == ["Next"]
+
+    async def test_a_print_is_counted_until_its_engine_ends(self, mocker: MockerFixture, engine: _ReadingEngine) -> None:
+        """A caller that stops waiting leaves its engine working, which still counts among its prints."""
+        is_rendering, may_end = threading.Event(), threading.Event()
+
+        def render(**_kwargs: object) -> RenderedDocument:
+            is_rendering.set()
+            assert may_end.wait(WAIT_SECONDS)
+            return RenderedDocument(data=b"done")
+
+        mocker.patch.object(engine, "render", side_effect=render)
+        with recording_work_policy() as policy:
+            abandoned = asyncio.create_task(self._print(mocker=mocker, title="Abandoned"))
+            await _wait_until(is_rendering.is_set)
+            abandoned.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await abandoned
+            second = asyncio.create_task(self._print(mocker=mocker, title="Second"))
+            await _wait_until(lambda: len(policy.requests) == 2)
+            may_end.set()
+            await asyncio.wait_for(second, timeout=WAIT_SECONDS)
+
+        assert policy.amounts_at(place=WorkPlace.DOCUMENT_PRINTS, measure=WorkMeasure.ITEMS) == [1, 2]
+
+    async def test_the_wait_to_resume_is_no_part_of_the_time_the_reads_may_take(self, mocker: MockerFixture, engine: _ReadingEngine) -> None:
+        assert engine.ended == []
+        turns = PrintTurns(max_working=1)
+        mocker.patch.object(doc_gen_generate, "_PRINT_TURNS", turns)
+
+        async def slow_answer(uri: str, *, storage_provider: StorageProviderAbstract, max_bytes: int | None) -> UriBytes:  # ruff: ignore[unused-function-argument]
+            await asyncio.sleep(0.05)
+            return UriBytes(data=b"\x89PNG photo")
+
+        mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", slow_answer)
+        with turns.asked_for(caller_id="alice") as turn, turns.asked_for(caller_id="bob") as other_turn:
+            resources = RunRenderResources(
+                storage_provider=mocker.MagicMock(spec=StorageProviderAbstract),
+                read_scope=None,
+                loop=asyncio.get_running_loop(),
+                reads_timeout_seconds=0.5,
+                print_turn=turn,
+            )
+            with turns.working(turn=other_turn):
+                first_read = asyncio.create_task(asyncio.to_thread(resources.load, uri="https://example.com/1.png", position="image 1"))
+                await _wait_until(lambda: turns.nb_waiting == 1)
+                await asyncio.sleep(0.6)
+            await asyncio.wait_for(first_read, timeout=WAIT_SECONDS)
+
+            await asyncio.to_thread(resources.load, uri="https://example.com/2.png", position="image 2")
 
 
 class TestPrintTurns:

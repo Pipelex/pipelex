@@ -70,6 +70,7 @@ def load_bounded_workbook(*, raw_bytes: bytes, data_only: bool, writes_shared_fo
         raw_bytes=raw_bytes, data_only=data_only, writes_shared_formulas=writes_shared_formulas, expansion=expansion, subject=subject
     )
     reader.read()
+    expansion.ask_for_all_formulas()
     return reader.wb
 
 
@@ -102,6 +103,15 @@ class _Expansion:
         if nb_formula_bytes >= self._next_question_bytes:
             check_work(place=WorkPlace.FILLED_FORMULAS, amounts={WorkMeasure.BYTES: nb_formula_bytes})
             self._next_question_bytes = nb_formula_bytes + _FORMULA_BYTES_BETWEEN_QUESTIONS
+
+    def ask_for_all_formulas(self) -> None:
+        """Ask the work policy about the formulas written in all, once the last one is.
+
+        Raises:
+            WorkRefusedError: The work policy refuses them.
+        """
+        if self._nb_formula_bytes:
+            check_work(place=WorkPlace.FILLED_FORMULAS, amounts={WorkMeasure.BYTES: self._nb_formula_bytes})
 
     def add_formula(self, *, nb_bytes: int) -> None:
         self._nb_formula_bytes += nb_bytes
@@ -323,9 +333,9 @@ class _BoundedSheetParser(WorkSheetParser):
         if not self._writes_shared_formulas:
             return "="
         text, first_row, first_column = shared
-        self._expansion.ask_for_formula(nb_bytes=len(text))
+        self._expansion.ask_for_formula(nb_bytes=_nb_bytes_of(text=text))
         moved_text = self._filled_formula_of(formula=text).moved(row_offset=row - first_row, column_offset=column - first_column)
-        self._expansion.add_formula(nb_bytes=len(moved_text) if moved_text.isascii() else len(moved_text.encode()))
+        self._expansion.add_formula(nb_bytes=_nb_bytes_of(text=moved_text))
         return moved_text
 
     def _filled_formula_of(self, *, formula: str) -> FilledFormula:
@@ -338,3 +348,7 @@ class _BoundedSheetParser(WorkSheetParser):
             filled_formula = self._filled_formulas[formula] = FilledFormula(formula=formula)
             self._nb_kept_characters += len(formula)
         return filled_formula
+
+
+def _nb_bytes_of(*, text: str) -> int:
+    return len(text) if text.isascii() else len(text.encode())

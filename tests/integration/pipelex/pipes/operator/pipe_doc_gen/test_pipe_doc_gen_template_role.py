@@ -25,7 +25,9 @@ from pipelex.core.method_trees.method_file_store import LOCAL_METHOD_FILES, Held
 from pipelex.pipe_operators.doc_gen.pipe_doc_gen import PipeDocGen
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.system.template_bindings import TemplateBinding
+from pipelex.system.work_policy import WorkPlace
 from tests.helpers.office_files import docx_bytes, xlsx_bytes
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.integration.pipelex.pipes.operator.pipe_doc_gen.cases import PipeDocGenCases
 from tests.integration.pipelex.pipes.operator.pipe_doc_gen.doc_gen_helpers import StubEngines, WorkerLikePipeRun
 
@@ -158,6 +160,14 @@ class TestPipeDocGenTemplateRole:
         assert job.source == DocGenSource.TEMPLATE_FILE
         assert job.template == _METHOD_DOCX
         assert job.template_name == "invoice.docx"
+
+    async def test_a_bound_file_the_work_policy_refuses_leaves_the_step_on_its_fallback(self, stub_engines: StubEngines) -> None:
+        with recording_work_policy(limits={WorkPlace.ARCHIVE_ENTRIES: 1}) as policy:
+            await _execute(step_fields=_ROLE_STEP, bindings=[_binding(data=_KIT_DOCX)])
+
+        assert WorkPlace.ARCHIVE_ENTRIES in {request.place for request in policy.requests}
+        [job] = stub_engines.engine.jobs
+        assert job.source == DocGenSource.LAYOUT
 
     async def test_a_run_binding_nothing_falls_back_silently(self, stub_engines: StubEngines, mocker: MockerFixture) -> None:
         warning_spy = mocker.spy(log, "warning")

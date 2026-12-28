@@ -2,8 +2,9 @@
 
 An engine prints in a thread, which waits while the event loop reads a file its document names. A print that waits so does
 no work, so when the file is slow to come it gives its turn up until the file is read, then takes one back before any print
-that has not started: slow reads hold up the print that asked for them, and no other. Nothing is refused here: how many
-prints a caller has working or waiting is stated on each turn, for the work policy to be asked about.
+that has not started. It keeps its thread meanwhile, so others start while the pool the threads come from has one left.
+Nothing is refused here: how many prints a caller has working or waiting is stated on each turn, for the work policy to be
+asked about.
 """
 
 import threading
@@ -44,15 +45,16 @@ class PrintTurns:
         self.max_working = max_working
         self._condition = threading.Condition()
         self._nb_working = 0
-        # The threads waiting for a turn, in the order they are given one.
-        self._waiting: deque[object] = deque()
+        # The threads waiting for a turn, those of the prints whose file came served before those of the prints to start.
+        self._resuming: deque[object] = deque()
+        self._starting: deque[object] = deque()
         self._caller_print_counts: Counter[str | None] = Counter()
 
     @property
     def nb_waiting(self) -> int:
         """How many threads wait for a turn."""
         with self._condition:
-            return len(self._waiting)
+            return len(self._resuming) + len(self._starting)
 
     @contextmanager
     def asked_for(self, *, caller_id: str | None) -> Generator[PrintTurn, None, None]:
@@ -124,21 +126,19 @@ class PrintTurns:
     def _take(self, *, turn: PrintTurn, goes_first: bool) -> None:
         """Wait for a turn and take it, unless the print is over, has taken one meanwhile, or waits for another read, which takes it."""
         place = object()
-        if goes_first:
-            self._waiting.appendleft(place)
-        else:
-            self._waiting.append(place)
+        line = self._resuming if goes_first else self._starting
+        line.append(place)
 
         def is_settled() -> bool:
             return turn.is_over or turn.is_working or turn.nb_reads > 0
 
         def can_go_on() -> bool:
-            return is_settled() or (self._waiting[0] is place and self._nb_working < self.max_working)
+            return is_settled() or ((self._resuming or self._starting)[0] is place and self._nb_working < self.max_working)
 
         try:
             self._condition.wait_for(can_go_on)
         finally:
-            self._waiting.remove(place)
+            line.remove(place)
             # The next print waiting may be the first in line now.
             self._condition.notify_all()
         if not is_settled():

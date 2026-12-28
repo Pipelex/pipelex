@@ -170,7 +170,7 @@ class TestEmbeddedImageLimits:
         assert _image_sizes(all_images) == {1: [(20, 10)], 2: [(20, 10)], 3: [(20, 10)]}
         items = policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS)
         assert sorted(set(items)) == [1, 2, 3]
-        assert max(policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.BYTES)) == 2 * len(held_bytes)
+        assert max(policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.BYTES)) == len(held_bytes)
 
     async def test_a_refusal_ends_the_extraction_before_the_next_image_is_decoded(self, mocker: MockerFixture):
         decode = mocker.spy(renderer_module.PdfImage, "get_bitmap")

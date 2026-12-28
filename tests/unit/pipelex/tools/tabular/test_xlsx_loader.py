@@ -21,6 +21,7 @@ from pipelex.cogt.doc_gen.template_input_format import office_format_of_zip
 from pipelex.config import TABLE_READING_FALLBACK
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
+from pipelex.tools.tabular import xlsx_loader
 from pipelex.tools.tabular.exceptions import CsvReadError, TableTooLargeError
 from pipelex.tools.tabular.filled_formula import FilledFormula
 from pipelex.tools.tabular.table_reading_config import TableReadingConfig
@@ -173,17 +174,29 @@ class TestXlsxLoader:
             lambda: f"=1+{Translator.translate_range(reference, row_offset, column_offset)}"  # pyright: ignore[reportUnknownMemberType]
         )
 
+    def test_a_formula_is_read_once_for_all_the_cells_it_fills(self, mocker: MockerFixture) -> None:
+        prepare = mocker.patch.object(xlsx_loader, "FilledFormula", side_effect=FilledFormula)
+        workbook = _load(
+            raw_bytes=_with_filled_formula(raw_bytes=sheet_workbook(cells={"A1": "item"}), formula="B20*2", nb_cells=50), data_only=False
+        )
+
+        assert workbook.worksheets[0]["G69"].value == "=B69*2"
+        prepare.assert_called_once_with(formula="=B20*2")
+
     def test_the_work_policy_is_asked_as_a_formula_is_filled(self) -> None:
         formula = "SUM(" + ",".join(f"B{row}" for row in range(1, 2_001)) + ")"
         raw_bytes = _with_filled_formula(raw_bytes=sheet_workbook(cells={"A1": "item"}), formula=formula, nb_cells=100)
 
         with recording_work_policy(limits={WorkPlace.FILLED_FORMULAS: 500_000}, limited_measure=WorkMeasure.BYTES) as policy:
-            _load(raw_bytes=_with_filled_formula(raw_bytes=sheet_workbook(cells={"A1": "item"}), formula=formula, nb_cells=3), data_only=False)
-            assert policy.amounts_at(place=WorkPlace.FILLED_FORMULAS, measure=WorkMeasure.BYTES) == [len(formula) + 1]
+            worksheet = _load(
+                raw_bytes=_with_filled_formula(raw_bytes=sheet_workbook(cells={"A1": "item"}), formula=formula, nb_cells=3), data_only=False
+            ).worksheets[0]
+            nb_written_bytes = sum(len(str(worksheet[address].value)) for address in ("G21", "G22"))
+            assert policy.amounts_at(place=WorkPlace.FILLED_FORMULAS, measure=WorkMeasure.BYTES) == [len(formula) + 1, nb_written_bytes]
             with pytest.raises(WorkRefusedError):
                 _load(raw_bytes=raw_bytes, data_only=False)
 
-        amounts = policy.amounts_at(place=WorkPlace.FILLED_FORMULAS, measure=WorkMeasure.BYTES)[1:]
+        amounts = policy.amounts_at(place=WorkPlace.FILLED_FORMULAS, measure=WorkMeasure.BYTES)[2:]
         assert amounts == sorted(amounts)
         assert 500_000 < amounts[-1] < 500_000 + 200_000
 

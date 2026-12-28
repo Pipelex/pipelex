@@ -413,13 +413,13 @@ class GeneratedContentFactory:
             page = extract_output.pages[page_index]
             page_images: list[ImageContent] = []
             for extracted_image in page.extracted_images:
-                extracted_images.count_image()
                 source = _source_of(extracted_image=extracted_image)
                 stored_image = stored_images.get(source)
                 if stored_image is not None:
                     size = extracted_image.size
                     placed = {"width": size.width if size else None, "height": size.height if size else None, "caption": extracted_image.caption}
                     page_images.append(stored_image.model_copy(update=placed))
+                    extracted_images.count_image()
                     continue
                 extracted_images.ask_for_image()
                 image_content = await self.make_image_content(
@@ -429,6 +429,7 @@ class GeneratedContentFactory:
                 )
                 stored_images[source] = image_content
                 page_images.append(image_content)
+                extracted_images.count_image()
             page_contents.append(
                 PageContent(
                     text_and_images=TextAndImagesContent(

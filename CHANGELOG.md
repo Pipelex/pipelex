@@ -89,7 +89,7 @@
 - **A PDF whose page does not load is closed before its error is reported**: `pypdfium2-extract-pdf` left the document open when it read text only, to be closed later, possibly while another PDF was being read.
 - **An image shown in several places of a document is extracted once**: with the built-in PDF extraction, or an extraction model that gives its images by URL, the image is held, fetched and stored once, and each place still lists it with its own caption and size. Each place used to hold, fetch and store a copy.
 - **Reading the text of a long PDF no longer holds up the other PDF work of a process**: the built-in extraction reads the text one page at a time, and another document's pages may be read or drawn in between.
-- **A document waiting for a slow file no longer holds up the others**: when the engine printing a document waits more than a second for an image or a stylesheet, another document prints meanwhile. Four documents still print at once.
+- **A document waiting for a slow file lets others print**: when the engine printing a document waits more than a second for an image or a stylesheet, another document prints meanwhile. Four documents still print at once, and up to eight are under way, those that wait for a file included.
 - **A formula filled across many cells is read faster**: a workbook's formula is read once and written in each of its cells from that reading. The formulas read are the same.
 
 ## [v0.148.1] - 2026-12-27

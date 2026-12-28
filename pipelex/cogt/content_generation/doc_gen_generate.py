@@ -92,6 +92,7 @@ from pipelex.runtime_hub import get_report_delegate, get_template_file_stage
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, sharing_markdown_allowance
+from pipelex.tools.misc.archive_entries import ask_for_archive_entries
 from pipelex.tools.misc.image_utils import without_repeated_exif
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.tabular.exceptions import TableRangeUnclearError
@@ -364,14 +365,16 @@ async def render_document_and_store(
         PipeDocGenTemplateInputUnfitError: the engine's checker found errors in a template a run input supplies.
         WorkRefusedError: the work policy refuses the prints of the run's caller, or the files of this one.
     """
+    # A worker's activity runs this leaf with no caller current: the work policy is asked for the run's.
+    caller_identity = CallerIdentity.make_from_run_metadata(run_metadata=render_assignment.job_metadata.run_metadata)
     if render_assignment.cogt_run_params.run_mode.is_dry:
         authorize_assignment_reads(job_metadata=render_assignment.job_metadata, uri_references=render_assignment.referenced_uris())
-        await _check_template_file(render_assignment=render_assignment, storage_provider=generated_content_factory.storage_provider)
+        with scoped_caller_identity(caller_identity=caller_identity):
+            await _check_template_file(render_assignment=render_assignment, storage_provider=generated_content_factory.storage_provider)
         # A worker's activity runs this leaf with no scope open: its run's limits come from its job's metadata.
         with dry_leaf_limits(run_max_declared_item_count=render_assignment.job_metadata.run_metadata.max_declared_item_count):
             return dry_render_document(render_assignment)
-    # A worker's activity runs this leaf with no caller current: the work policy is asked for the run's.
-    with scoped_caller_identity(caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=render_assignment.job_metadata.run_metadata)):
+    with scoped_caller_identity(caller_identity=caller_identity):
         rendered = await _print_document(render_assignment=render_assignment, storage_provider=generated_content_factory.storage_provider)
     composition = render_assignment.composition
     return await generated_content_factory.make_document_content(
@@ -400,6 +403,7 @@ async def read_template_file(*, render_assignment: RenderDocumentAssignment, sto
         DocGenRenderError: an HTML template file is not UTF-8 text.
         UriReadRefusedError: the run's read scope does not allow the template input's URL.
         DocGenTemplateInputFormatError: the template input's file is not of the step's format.
+        WorkRefusedError: the work policy refuses the entries of an Office template's archive.
     """
     composition = render_assignment.composition
     template_file = composition.template_file
@@ -427,6 +431,7 @@ async def read_template_file(*, render_assignment: RenderDocumentAssignment, sto
         raise PipelexUnexpectedError(msg)
     data = await read_method_file(file_ref=method_file, read_scope=read_scope)
     if template_file.render_context is None:
+        ask_for_archive_entries(data=data)
         return TemplateFileForPrint(html=None, template=data)
     try:
         template_source = data.decode("utf-8")
