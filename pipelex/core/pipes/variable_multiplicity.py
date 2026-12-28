@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import re
+from enum import StrEnum
 
-from mthds.protocol.pipe_io_contracts import PresenceMarker
+from mthds.protocol.pipe_io_contracts import OutputPresenceMarker, PresenceMarker
 from mthds.protocol.problem.registry import MethodOutputMultiplicityMismatchExpected
 from pydantic import BaseModel, Field
 
@@ -11,14 +12,14 @@ from pipelex.core.pipes.exceptions import PipeVariableMultiplicityError
 
 __all__ = [
     "MULTIPLICITY_PATTERN",
+    "AuthoredPresence",
     "MultiplicityParseResult",
-    "PresenceMarker",
     "VariableMultiplicity",
     "VariableMultiplicityResolution",
     "fixed_count_from_digits",
     "fixed_item_count",
     "format_concept_with_multiplicity",
-    "is_force_presence",
+    "has_misplaced_markers",
     "is_multiple_multiplicity",
     "is_multiplicity_compatible",
     "make_variable_multiplicity",
@@ -27,16 +28,31 @@ __all__ = [
     "normalize_variable_multiplicity",
     "parse_concept_with_multiplicity",
     "presence_from_symbol",
-    "presence_symbol",
 ]
 
 VariableMultiplicity = bool | int
 
 # The io-ref suffix grammar: an optional multiplicity suffix ("[]" or "[N]") followed by an
-# optional presence marker ("?" optional / "!" force). Order is fixed: multiplicity then presence.
+# optional presence marker ("?" optional / "??" tolerant / "!" force). Order is fixed: multiplicity then presence.
 # Group 1: concept ref or code; group 2: bracket content (None / "" / digits); group 3: presence
-# marker symbol (None / "?" / "!").
-MULTIPLICITY_PATTERN = r"^([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)(?:\[(\d*)\])?([?!])?$"
+# marker symbol (None / "?" / "??" / "!"). The pattern reads "??" on either side of a pipe, so that the checks which
+# know the side can say where it belongs.
+MULTIPLICITY_PATTERN = r"^([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)(?:\[(\d*)\])?(\?\??|!)?$"
+
+
+# A concept reference followed by any run of brackets and presence symbols, which `MULTIPLICITY_PATTERN` reads only when it
+# is one multiplicity suffix then one marker. What this matches and that pattern does not is a marker written twice or
+# before the brackets, such as `Text?!` or `Text??[]`.
+# One group reads the whole run, so that a reference of any length is read in one pass: whether it holds a marker is asked apart.
+_SUFFIX_RUN_PATTERN = r"^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*((?:\[\d*\]|[?!])+)$"
+
+
+def has_misplaced_markers(*, concept_spec: str) -> bool:
+    """Whether a concept reference the parser refuses is wrong by its presence markers alone: two of them, or one before its brackets."""
+    if re.match(MULTIPLICITY_PATTERN, concept_spec) is not None:
+        return False
+    suffix_run = re.match(_SUFFIX_RUN_PATTERN, concept_spec)
+    return suffix_run is not None and any(marker in suffix_run.group(1) for marker in "?!")
 
 
 def normalize_variable_multiplicity(*, multiplicity: VariableMultiplicity | None) -> VariableMultiplicity | None:
@@ -101,43 +117,129 @@ def multiplicity_from_bracket_content(*, bracket_content: str | None) -> Variabl
     return normalize_variable_multiplicity(multiplicity=fixed_count_from_digits(digits=bracket_content, slot="a slot"))
 
 
-def presence_from_symbol(*, symbol: str | None) -> PresenceMarker:
-    """The presence marker an io-ref suffix symbol denotes: nothing is `plain`, `?` optional, `!` force.
+class AuthoredPresence(StrEnum):
+    """The presence marker an author writes after a concept, on an input or on an output.
 
-    The symbol grammar is this engine's parser, not the standard's wire vocabulary, so it lives here
-    beside `MULTIPLICITY_PATTERN` rather than on the enum the standard declares.
+    The standard's wire holds two vocabularies, `PresenceMarker` for the inputs of a pipe and `OutputPresenceMarker` for
+    its output, since `!` is written on inputs alone and `??` on outputs alone. The parser reads a marker before anything
+    checks the side it is on, and one `StuffSpec` serves both sides, so this engine holds the four words as one type and
+    turns one into the wire's word where a contract is built (`as_input_presence`, `as_output_presence`).
+    """
+
+    PLAIN = "plain"
+    """No marker. An input is needed; an output is given by every run that completes."""
+
+    OPTIONAL = "optional"
+    """`?`. The value may be absent."""
+
+    FORCE = "force"
+    """`!`, on an input: the value is asserted to be there, and the run fails when it is absent."""
+
+    TOLERANT = "tolerant"
+    """`??`, on an output: the value may be absent, and becomes so when the pipe fails with a failure `??` tolerates."""
+
+    @property
+    def is_optional(self) -> bool:
+        """Whether the value may be absent, which `?` and `??` both say: what the output contract states as `optional`."""
+        match self:
+            case AuthoredPresence.OPTIONAL | AuthoredPresence.TOLERANT:
+                return True
+            case AuthoredPresence.PLAIN | AuthoredPresence.FORCE:
+                return False
+
+    @property
+    def is_plain(self) -> bool:
+        """Whether no marker is written, which is what a plural slot always reports."""
+        match self:
+            case AuthoredPresence.PLAIN:
+                return True
+            case AuthoredPresence.OPTIONAL | AuthoredPresence.FORCE | AuthoredPresence.TOLERANT:
+                return False
+
+    @property
+    def is_force(self) -> bool:
+        """Whether the marker is the force assertion, `!`."""
+        match self:
+            case AuthoredPresence.FORCE:
+                return True
+            case AuthoredPresence.PLAIN | AuthoredPresence.OPTIONAL | AuthoredPresence.TOLERANT:
+                return False
+
+    @property
+    def is_tolerant(self) -> bool:
+        """Whether the marker is `??`, which lets a failure of the pipe become an absence."""
+        match self:
+            case AuthoredPresence.TOLERANT:
+                return True
+            case AuthoredPresence.PLAIN | AuthoredPresence.OPTIONAL | AuthoredPresence.FORCE:
+                return False
+
+    @property
+    def symbol(self) -> str:
+        """The suffix the marker is written as, the empty string for a plain slot: the inverse of `presence_from_symbol`."""
+        match self:
+            case AuthoredPresence.PLAIN:
+                return ""
+            case AuthoredPresence.OPTIONAL:
+                return "?"
+            case AuthoredPresence.FORCE:
+                return "!"
+            case AuthoredPresence.TOLERANT:
+                return "??"
+
+    def as_input_presence(self) -> PresenceMarker:
+        """The word the standard's wire gives this marker on an input.
+
+        Raises:
+            PipeVariableMultiplicityError: For `??`, which no loaded input carries, since the blueprint refuses it there.
+        """
+        match self:
+            case AuthoredPresence.PLAIN:
+                return PresenceMarker.PLAIN
+            case AuthoredPresence.OPTIONAL:
+                return PresenceMarker.OPTIONAL
+            case AuthoredPresence.FORCE:
+                return PresenceMarker.FORCE
+            case AuthoredPresence.TOLERANT:
+                msg = "The marker '??' is written on an output, so no input contract can state it"
+                raise PipeVariableMultiplicityError(msg)
+
+    def as_output_presence(self) -> OutputPresenceMarker:
+        """The word the standard's wire gives this marker on an output.
+
+        Raises:
+            PipeVariableMultiplicityError: For `!`, which no loaded output carries, since the blueprint refuses it there.
+        """
+        match self:
+            case AuthoredPresence.PLAIN:
+                return OutputPresenceMarker.PLAIN
+            case AuthoredPresence.OPTIONAL:
+                return OutputPresenceMarker.OPTIONAL
+            case AuthoredPresence.TOLERANT:
+                return OutputPresenceMarker.TOLERANT
+            case AuthoredPresence.FORCE:
+                msg = "The marker '!' is written on an input, so no output contract can state it"
+                raise PipeVariableMultiplicityError(msg)
+
+
+def presence_from_symbol(*, symbol: str | None) -> AuthoredPresence:
+    """The presence marker an io-ref suffix symbol denotes: nothing is plain, `?` optional, `??` tolerant, `!` force.
+
+    The symbol grammar is this engine's parser, not the standard's wire vocabulary, so it lives here beside
+    `MULTIPLICITY_PATTERN`.
     """
     match symbol:
         case None | "":
-            return PresenceMarker.PLAIN
+            return AuthoredPresence.PLAIN
         case "?":
-            return PresenceMarker.OPTIONAL
+            return AuthoredPresence.OPTIONAL
+        case "??":
+            return AuthoredPresence.TOLERANT
         case "!":
-            return PresenceMarker.FORCE
+            return AuthoredPresence.FORCE
         case _:
-            msg = f"Invalid presence marker symbol: '{symbol}'. Expected '?', '!', or nothing."
+            msg = f"Invalid presence marker symbol: '{symbol}'. Expected '?', '??', '!', or nothing."
             raise PipeVariableMultiplicityError(msg)
-
-
-def presence_symbol(*, presence: PresenceMarker) -> str:
-    """The io-ref suffix symbol a presence marker renders as — the inverse of `presence_from_symbol`."""
-    match presence:
-        case PresenceMarker.PLAIN:
-            return ""
-        case PresenceMarker.OPTIONAL:
-            return "?"
-        case PresenceMarker.FORCE:
-            return "!"
-
-
-def is_force_presence(*, presence: PresenceMarker | None) -> bool:
-    """Whether a marker is the force assertion (`!`), an unstated marker included as not forced.
-
-    The standard's enum answers `is_optional` and `is_plain`, the two questions a wire consumer asks.
-    The force assertion is the authored claim this engine's lints and blueprint checks read, so the
-    third question is answered here.
-    """
-    return presence is PresenceMarker.FORCE
 
 
 class VariableMultiplicityResolution(BaseModel):
@@ -221,7 +323,7 @@ def multiplicity_kind(*, multiplicity: VariableMultiplicity | None) -> MethodOut
 class MultiplicityParseResult(BaseModel):
     concept_ref_or_code: str
     multiplicity: int | bool | None
-    presence: PresenceMarker = PresenceMarker.PLAIN
+    presence: AuthoredPresence = AuthoredPresence.PLAIN
 
 
 def parse_concept_with_multiplicity(concept_ref_or_code: str) -> MultiplicityParseResult:
@@ -233,6 +335,7 @@ def parse_concept_with_multiplicity(concept_ref_or_code: str) -> MultiplicityPar
     - "ConceptName[5]" -> (ConceptName, 5, plain)
     - "ConceptName[1]" -> (ConceptName, None, plain) — a count of one IS the single form
     - "ConceptName?" -> (ConceptName, None, optional)
+    - "ConceptName??" -> (ConceptName, None, tolerant)
     - "ConceptName!" -> (ConceptName, None, force)
     - "domain.ConceptName" and any of the suffixes above on a qualified ref
 
@@ -262,7 +365,7 @@ def parse_concept_with_multiplicity(concept_ref_or_code: str) -> MultiplicityPar
         msg = (
             f"Invalid concept specification syntax: '{concept_ref_or_code}'. "
             f"Expected format: 'ConceptName' or 'domain.ConceptName' with an optional multiplicity "
-            f"suffix ('[]' or '[N]') and/or an optional presence marker ('?' or '!') after it, "
+            f"suffix ('[]' or '[N]') and/or an optional presence marker ('?', '??' or '!') after it, "
             f"where concept and domain names must start with a letter or underscore."
         )
         raise PipeVariableMultiplicityError(msg)
@@ -360,7 +463,7 @@ def format_concept_with_multiplicity(
     concept_code_or_string: str,
     *,
     multiplicity: VariableMultiplicity | None,
-    presence: PresenceMarker = PresenceMarker.PLAIN,
+    presence: AuthoredPresence = AuthoredPresence.PLAIN,
 ) -> str:
     """Format a concept code or string with multiplicity and presence notation.
 
@@ -372,7 +475,7 @@ def format_concept_with_multiplicity(
             - None: single item (no brackets)
             - True: variable-length list (empty brackets [])
             - int: fixed-length list (brackets with number [N])
-        presence: The presence marker, rendered after the multiplicity suffix ("" / "?" / "!")
+        presence: The presence marker, rendered after the multiplicity suffix ("" / "?" / "??" / "!")
 
     Returns:
         Formatted concept specification string with multiplicity and presence notation
@@ -384,9 +487,9 @@ def format_concept_with_multiplicity(
         "Text[]"
         >>> format_concept_with_multiplicity("Text", multiplicity=3)
         "Text[3]"
-        >>> format_concept_with_multiplicity("Text", multiplicity=None, presence=PresenceMarker.OPTIONAL)
+        >>> format_concept_with_multiplicity("Text", multiplicity=None, presence=AuthoredPresence.OPTIONAL)
         "Text?"
-        >>> format_concept_with_multiplicity("domain.Text", multiplicity=None, presence=PresenceMarker.FORCE)
+        >>> format_concept_with_multiplicity("domain.Text", multiplicity=None, presence=AuthoredPresence.FORCE)
         "domain.Text!"
     """
     multiplicity_suffix: str
@@ -399,4 +502,4 @@ def format_concept_with_multiplicity(
     else:
         # Fixed-length list - brackets with number
         multiplicity_suffix = f"[{multiplicity}]"
-    return f"{concept_code_or_string}{multiplicity_suffix}{presence_symbol(presence=presence)}"
+    return f"{concept_code_or_string}{multiplicity_suffix}{presence.symbol}"

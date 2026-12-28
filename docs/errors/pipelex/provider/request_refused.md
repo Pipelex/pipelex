@@ -14,6 +14,7 @@ description: "The provider refused the request: what the Pipelex error code pipe
 | [Domain](https://mthds.ai/latest/spec/protocol/#domain-who-must-act) | `runtime`: nobody could have acted beforehand, so whoever made the call waits, retries or reports the problem |
 | [Retry](https://mthds.ai/latest/spec/protocol/#retry) | `no`: repeating the operation fails the same way |
 | HTTP status | `502` |
+| [Tolerated by `??`](https://mthds.ai/latest/language/optionality/#tolerating-a-failure) | yes: a pipe whose output is declared `??` and that fails with this code gives an absence that carries the problem |
 | Raised as | a problem document, sent as the body of an HTTP response or kept in a run's record |
 
 ## What it means

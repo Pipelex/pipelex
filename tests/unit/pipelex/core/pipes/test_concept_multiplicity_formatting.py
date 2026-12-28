@@ -2,7 +2,7 @@
 
 import pytest
 
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker, format_concept_with_multiplicity, parse_concept_with_multiplicity
+from pipelex.core.pipes.variable_multiplicity import AuthoredPresence, format_concept_with_multiplicity, parse_concept_with_multiplicity
 
 
 class TestFormatConceptWithMultiplicity:
@@ -45,21 +45,21 @@ class TestFormatConceptWithMultiplicity:
     @pytest.mark.parametrize(
         ("concept_code", "multiplicity", "presence", "expected"),
         [
-            ("Text", None, PresenceMarker.PLAIN, "Text"),
-            ("Text", None, PresenceMarker.OPTIONAL, "Text?"),
-            ("Text", None, PresenceMarker.FORCE, "Text!"),
-            ("domain.Concept", None, PresenceMarker.OPTIONAL, "domain.Concept?"),
-            ("domain.Concept", None, PresenceMarker.FORCE, "domain.Concept!"),
+            ("Text", None, AuthoredPresence.PLAIN, "Text"),
+            ("Text", None, AuthoredPresence.OPTIONAL, "Text?"),
+            ("Text", None, AuthoredPresence.FORCE, "Text!"),
+            ("domain.Concept", None, AuthoredPresence.OPTIONAL, "domain.Concept?"),
+            ("domain.Concept", None, AuthoredPresence.FORCE, "domain.Concept!"),
             # Fixed order: multiplicity then presence
-            ("Text", True, PresenceMarker.OPTIONAL, "Text[]?"),
-            ("Text", 3, PresenceMarker.FORCE, "Text[3]!"),
+            ("Text", True, AuthoredPresence.OPTIONAL, "Text[]?"),
+            ("Text", 3, AuthoredPresence.FORCE, "Text[3]!"),
         ],
     )
     def test_format_concept_with_presence(
         self,
         concept_code: str,
         multiplicity: int | bool | None,
-        presence: PresenceMarker,
+        presence: AuthoredPresence,
         expected: str,
     ):
         """Formatting renders the presence marker after the multiplicity suffix."""

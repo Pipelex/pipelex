@@ -150,7 +150,7 @@ class TestOptionalsShowcaseE2E:
         output_path = output_dirs[0]
 
         absence_payload = json.loads((output_path / "main_stuff.json").read_text(encoding="utf-8"))
-        assert absence_payload["absent"] is True
+        assert absence_payload["_absent"] is True
         assert absence_payload["variable_name"] == "clause_summary"
         assert (output_path / "main_stuff.md").exists()
         assert not (output_path / "main_stuff_viewer.html").exists()

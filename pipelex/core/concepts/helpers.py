@@ -10,7 +10,7 @@ def strip_markers_from_concept_ref_or_code(concept_ref_or_code: str) -> str:
     """Strip multiplicity and presence markers from a concept string or code.
 
     Handles the full io-ref suffix grammar: an optional multiplicity suffix ("[]" or "[N]")
-    followed by an optional presence marker ("?" or "!").
+    followed by an optional presence marker ("?", "??" or "!").
 
     Args:
         concept_ref_or_code: The concept string or code to strip markers from
@@ -18,7 +18,7 @@ def strip_markers_from_concept_ref_or_code(concept_ref_or_code: str) -> str:
     Returns:
         The concept string or code without multiplicity or presence markers
     """
-    stripped = concept_ref_or_code.removesuffix("?").removesuffix("!")
+    stripped = concept_ref_or_code.removesuffix("!").removesuffix("?").removesuffix("?")
     if "[" in stripped:
         return stripped.split("[", maxsplit=1)[0]
     return stripped

@@ -491,8 +491,8 @@ class DeliveryExecutor:
     def _generate_absence_files(cls, absence_record: AbsenceRecord, *, files: dict[str, ResultFile]) -> None:
         """Render the explicit absence artifact for an absent main output.
 
-        The JSON carries an explicit ``"absent": true`` discriminator beside the record fields so
-        a consumer polling ``main_stuff.json`` can tell an absence document from a value dump.
+        The JSON is the standard's absence document, marked ``"_absent": true``, so a consumer polling
+        ``main_stuff.json`` can tell it from a value dump.
         """
         files["main_stuff.json"] = ResultFile(data=build_absence_json(absence_record).encode("utf-8"), content_type="application/json")
         files["main_stuff.md"] = ResultFile(data=build_absence_markdown(absence_record).encode("utf-8"), content_type="text/markdown")

@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 
 import pytest
 
-from pipelex.tools.misc.async_utils import gather_bounded
+from pipelex.tools.misc.async_utils import gather_bounded, sibling_failures_of
 
 
 class _ConcurrencyProbe:
@@ -75,8 +75,28 @@ class TestGatherBounded:
             functools.partial(probe.run, 4),
         ]
 
-        with pytest.raises(ValueError, match="branch 1 failed"):
+        with pytest.raises(ValueError, match="branch 1 failed") as exc_info:
             await gather_bounded(factories, max_concurrency=None)
+
+        siblings = sibling_failures_of(error=exc_info.value)
+        assert [str(sibling) for sibling in siblings] == ["branch 3 failed"], "the error raised holds the failures it was raised in place of"
+        assert sibling_failures_of(error=siblings[0]) == ()
+
+    async def test_an_outer_gather_keeps_the_failures_an_inner_one_recorded(self) -> None:
+        """The outer gather raises the very error the inner one raised, which already holds the failure of its own sibling."""
+
+        async def fail(message: str) -> int:
+            await asyncio.sleep(0)
+            raise ValueError(message)
+
+        async def inner() -> int:
+            await gather_bounded([lambda: fail("inner first"), lambda: fail("inner second")], max_concurrency=None)
+            return 0
+
+        with pytest.raises(ValueError, match="inner first") as exc_info:
+            await gather_bounded([inner, lambda: fail("outer second")], max_concurrency=None)
+
+        assert [str(sibling) for sibling in sibling_failures_of(error=exc_info.value)] == ["inner second", "outer second"]
 
     async def test_a_slow_item_does_not_hold_the_other_slots(self) -> None:
         """A slot that frees starts the next item at once: a slow item never holds back the items after it.

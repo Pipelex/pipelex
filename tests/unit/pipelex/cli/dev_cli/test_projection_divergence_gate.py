@@ -12,6 +12,7 @@ bytes. The controls beside them state the real divergences, which must keep thei
 from __future__ import annotations
 
 import pytest
+from mthds.protocol.pipe_io_contracts import PresenceMarker
 
 from pipelex.cli.dev_cli.commands.generate_projection_corpus_cmd import (
     COMPACT_SHAPE,
@@ -19,7 +20,6 @@ from pipelex.cli.dev_cli.commands.generate_projection_corpus_cmd import (
     MOCK_URL_PREFIX,
     DivergenceCollector,
 )
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker
 from pipelex.pipeline.input_form import ListField, ObjectField, ObjectItem, PipeInputFormDescriptor, TextField, UnknownField
 
 

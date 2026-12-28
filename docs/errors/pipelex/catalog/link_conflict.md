@@ -14,6 +14,7 @@ description: "The directory is linked to another method: what the Pipelex error 
 | [Domain](https://mthds.ai/latest/spec/protocol/#domain-who-must-act) | `input`: the caller acts, by changing the request or its inputs |
 | [Retry](https://mthds.ai/latest/spec/protocol/#retry) | `no`: repeating the operation fails the same way |
 | HTTP status | none (client) |
+| [Tolerated by `??`](https://mthds.ai/latest/language/optionality/#tolerating-a-failure) | not applicable, since no pipe fails with this code |
 | Raised as | an error a client detects itself, never received from a runner |
 
 ## What it means

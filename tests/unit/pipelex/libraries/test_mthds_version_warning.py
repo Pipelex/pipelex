@@ -34,8 +34,8 @@ class TestMthdsVersionWarning:
         }
         assert fields[USER_ACTION_FIELD]
 
-    def test_the_runtime_implements_mthds_12_0_0(self, mocker: MockerFixture) -> None:
-        """The runtime's own standard version is 12.0.0, so a package requiring `>=9.2.0` gets no warning."""
+    def test_the_runtime_implements_mthds_13_0_0(self, mocker: MockerFixture) -> None:
+        """The runtime's own standard version is 13.0.0, so a package requiring `>=9.2.0` gets no warning."""
         mock_log = mocker.patch("pipelex.libraries.library_manager.log")
 
         manager = LibraryManager()
@@ -45,7 +45,7 @@ class TestMthdsVersionWarning:
         )
 
         mock_log.warning.assert_not_called()
-        assert MTHDS_STANDARD_VERSION == "12.0.0"
+        assert MTHDS_STANDARD_VERSION == "13.0.0"
 
     def test_warning_on_unparseable_constraint(self, mocker: MockerFixture) -> None:
         """Warning emitted when the constraint is not parseable by the semver engine."""

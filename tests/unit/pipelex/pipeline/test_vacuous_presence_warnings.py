@@ -7,9 +7,9 @@ table needs no library window and no crate.
 """
 
 import pytest
+from mthds.protocol.pipe_io_contracts import PresenceMarker
 
 from pipelex.base_exceptions import ValidationErrorCategory, ValidationErrorItem
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker
 from pipelex.pipeline.input_form import (
     BooleanField,
     DateField,

@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 MTHDS_DOCS_URL = "https://mthds.ai/latest"
 MTHDS_PROTOCOL_URL = f"{MTHDS_DOCS_URL}/spec/protocol/"
 MTHDS_REGISTRY_URL = f"{MTHDS_DOCS_URL}/spec/error-registry/"
+MTHDS_TOLERANCE_URL = f"{MTHDS_DOCS_URL}/language/optionality/#tolerating-a-failure"
 MTHDS_CORE_CODES_URL = f"{MTHDS_DOCS_URL}/errors/"
 RELEASES_URL = "https://github.com/Pipelex/pipelex/releases"
 
@@ -154,13 +155,32 @@ def _status_cell(*, entry: RegistryEntry) -> str:
     return f"none ({entry.raised_as})"
 
 
+def _tolerated_cell(*, entry: RegistryEntry) -> str:
+    """Whether the output marker `??` tolerates the code, for the index. No pipe fails with a warning or a client's code."""
+    if not entry.raised_as.has_status:
+        return "not applicable"
+    return "yes" if entry.is_tolerable else "no"
+
+
+def _tolerated_meaning(*, entry: RegistryEntry) -> str:
+    """Whether the output marker `??` tolerates the code, for its page."""
+    if not entry.raised_as.has_status:
+        return "not applicable, since no pipe fails with this code"
+    if entry.is_tolerable:
+        return "yes: a pipe whose output is declared `??` and that fails with this code gives an absence that carries the problem"
+    return "no: the run fails, whatever the pipe's output declares"
+
+
 def render_index_page(*, registry: ErrorRegistryDocument) -> str:
     """The index of the error codes: every Pipelex code by family, each linking to its page."""
     page = INDEX_PAGE
     lines = [
         _front_matter(
             title="Error Codes",
-            description="Every Pipelex error code, with its title, domain, retry verdict and HTTP status, each linking to its page.",
+            description=(
+                "Every Pipelex error code, with its title, domain, retry verdict, HTTP status and whether `??` tolerates it, "
+                "each linking to its page."
+            ),
         ),
         "# Error Codes",
         "",
@@ -170,7 +190,8 @@ def render_index_page(*, registry: ErrorRegistryDocument) -> str:
             f"[mthds.ai]({MTHDS_CORE_CODES_URL}) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names "
             "a situation the standard leaves to its implementations, and has its page here, at "
             f"`{registry.base_url}/<code>`. Each page says what its code means, who must act and what to do, and gives the "
-            "code's steps, parameters and templates."
+            "code's steps, parameters and templates. The last column says whether the output marker "
+            f"[`??`]({MTHDS_TOLERANCE_URL}) tolerates a failure with the code."
         ),
         "",
         (
@@ -195,14 +216,15 @@ def render_index_page(*, registry: ErrorRegistryDocument) -> str:
         lines.append("")
         lines.append(family.description)
         lines.append("")
-        lines.append("| Code | Title | Domain | Retry | Status |")
-        lines.append("|---|---|---|---|---|")
+        lines.append("| Code | Title | Domain | Retry | Status | `??` tolerates it |")
+        lines.append("|---|---|---|---|---|---|")
         for entry in registry.codes:
             if entry.family != name:
                 continue
             lines.append(
                 f"| [`{entry.code}`]({_link(page=page, target=entry.page_path)}) "
-                f"| {_cell(text=entry.title)} | `{entry.domain}` | `{entry.retry}` | {_status_cell(entry=entry)} |"
+                f"| {_cell(text=entry.title)} | `{entry.domain}` | `{entry.retry}` | {_status_cell(entry=entry)} "
+                f"| {_tolerated_cell(entry=entry)} |"
             )
         lines.append("")
     return "\n".join(lines)
@@ -277,6 +299,7 @@ def render_code_page(*, registry: ErrorRegistryDocument, entry: RegistryEntry) -
         f"| [Domain]({MTHDS_PROTOCOL_URL}#domain-who-must-act) | `{entry.domain}`: {_domain_action(domain=entry.domain)} |",
         f"| [Retry]({MTHDS_PROTOCOL_URL}#retry) | `{entry.retry}`: {_retry_meaning(retry=entry.retry)} |",
         f"| HTTP status | {_status_cell(entry=entry)} |",
+        f"| [Tolerated by `??`]({MTHDS_TOLERANCE_URL}) | {_tolerated_meaning(entry=entry)} |",
         f"| Raised as | {_raised_as_meaning(raised_as=entry.raised_as)} |",
         "",
         "## What it means",

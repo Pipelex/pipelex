@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 # The builtins the generated annotations name. A field named after one would shadow it in the class's namespace,
 # where pydantic resolves the annotations, so that a later field's `str` or `int` would name that field's default.
-ANNOTATION_BUILTIN_NAMES = frozenset({"str", "int", "float", "list", "frozenset"})
+ANNOTATION_BUILTIN_NAMES = frozenset({"str", "int", "float", "bool", "list", "frozenset"})
 
 _LINE_LENGTH = 150
 _DOCSTRING_WIDTH = 110
@@ -251,6 +251,7 @@ def _entries_lines(*, registry: ErrorRegistryDocument) -> list[str]:
         "        domain: Who must act, from the MTHDS protocol's closed list of domains.",
         "        retry: Whether repeating the operation can succeed: ``no``, ``yes`` or ``outcome_unknown``.",
         "        status: The HTTP status of an answer the code is the body of, ``None`` for a code raised otherwise.",
+        "        tolerable: Whether the output marker ``??`` turns a failure with the code into an absence.",
         "        detail: The template of the sentence that states one occurrence, naming parameters as ``{name}``.",
         "        actor_step: The kind of the step aimed at the domain's actor.",
         "        actor_step_detail: The template of the sentence of the step aimed at the domain's actor.",
@@ -262,6 +263,7 @@ def _entries_lines(*, registry: ErrorRegistryDocument) -> list[str]:
         "    domain: str",
         "    retry: str",
         "    status: int | None",
+        "    tolerable: bool",
         "    detail: str",
         "    actor_step: str",
         "    actor_step_detail: str",
@@ -282,6 +284,7 @@ def _entries_lines(*, registry: ErrorRegistryDocument) -> list[str]:
                 f"{argument_indent}domain={json.dumps(str(entry.domain))},",
                 f"{argument_indent}retry={json.dumps(str(entry.retry))},",
                 f"{argument_indent}status={entry.status},",
+                f"{argument_indent}tolerable={entry.is_tolerable},",
             ]
         )
         lines.extend(_string_argument_lines(name="detail", text=entry.detail, indent=argument_indent))

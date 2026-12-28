@@ -30,6 +30,7 @@ AutoDetectedInputsFileError | request.invalid
 AwsCredentialsError | pipelex.config.credential_missing
 AzureCredentialsError | pipelex.config.credential_missing
 AzureWorkerConfigurationError | pipelex.config.invalid
+BatchedItemFailureError | runtime.unexpected
 BedrockFactoryError | pipelex.config.invalid
 BedrockWorkerConfigurationError | pipelex.config.invalid
 BindingPathUnresolvedError | method.field_path_unresolved
