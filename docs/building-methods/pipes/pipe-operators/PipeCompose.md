@@ -168,6 +168,8 @@ The referenced value must be a list, and every item must carry the key attribute
 
 A `from` path and a `list_to_dict_keyed_by` name read public fields only: validation refuses a segment starting with an underscore, such as `{ from = "order._stuff" }`, for the reason the [Template Sandbox](../../../under-the-hood/template-sandbox.md) gives.
 
+A `from` path names fields that the concepts declare. Validation refuses any other path as `method.field_path_unresolved`, and the refusal names the path and the segment it could not follow. A misspelled field is refused this way, and so is a path into a value whose fields no concept declares: a concept with only a description, an `Anything` or `Dynamic` input, a `JSON`, or a `dict` field. Such a path is refused even when the data of a run would hold the field, since nothing in the method says that it does. To read the field, declare a concept that has it and use that concept as the input.
+
 A `from` path reaching a field that holds nothing, such as an optional `order.note` left unset, gives the target field nothing, and so does one crossing such a field, as `order.address.town` does when `address` is unset. A target field with a `default_value` is left unset and takes its default, since it never holds nothing; an optional one holds nothing; and a required one is refused. A Python class field typed `X | None` holds nothing whether it is required or defaulted. With `list_to_dict_keyed_by`, a path holding nothing is refused, since the modifier needs a list.
 
 A `from` path starting from an [optional input](../understanding-optionality.md) that is absent follows the same rule, whether it names the input alone or a field of it. Here the caller may leave out `note` and `sender`:
