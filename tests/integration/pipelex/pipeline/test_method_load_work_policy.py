@@ -150,6 +150,7 @@ class TestMethodLoadWorkPolicy:
             await _validate(method_dir=method_dir)
         assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.ITEMS) == [1, 2]
         assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.BYTES) == [8, 19]
+        assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.ITEM_BYTES) == [8, 11]
 
         with recording_work_policy(limits={WorkPlace.PYTHON_PARSE: 10}):
             verdict = await _validate(method_dir=method_dir)

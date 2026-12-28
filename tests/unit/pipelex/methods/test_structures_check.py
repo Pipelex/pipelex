@@ -289,6 +289,21 @@ class TestStructuresCheck:
             ensure_no_structured_content_in_library_sources(sources_by_dir=sources_by_dir)
         assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.ITEMS) == [1, 2, 3]
         assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.BYTES) == [len(source), 2 * len(source), 3 * len(source)]
+        assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.ITEM_BYTES) == [len(source)] * 3
 
         with recording_work_policy(limits={WorkPlace.PYTHON_PARSE: 2 * len(source)}), pytest.raises(WorkRefusedError):
             ensure_no_structured_content_in_library_sources(sources_by_dir=sources_by_dir)
+
+    def test_the_size_of_each_source_is_stated_apart_from_the_total(self) -> None:
+        short_source = "class Note(StructuredContent):\n    pass\n"
+        long_source = short_source + "# a comment\n" * 10
+        limited_to_one_item = recording_work_policy(limits={WorkPlace.PYTHON_PARSE: len(short_source)}, limited_measure=WorkMeasure.ITEM_BYTES)
+
+        with limited_to_one_item as policy, pytest.raises(WorkRefusedError):
+            scan_structured_content_sources(sources={"a.py": short_source, "b.py": short_source, "c.py": long_source})
+
+        assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.ITEM_BYTES) == [
+            len(short_source),
+            len(short_source),
+            len(long_source),
+        ]

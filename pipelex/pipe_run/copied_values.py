@@ -5,8 +5,7 @@ a short method can copy one value many times over. Each such place states to the
 (`pipelex.system.work_policy`) what the run will have copied in all, this copy included, before it makes it.
 
 The amounts live on the run's `CopiedValuesTally`, which its `PipeRunTally` holds, so the concurrent branches of the run
-add to the same one. Nothing is counted when nobody will answer, nor in workflow code an orchestrator replays, where the
-question may not be asked.
+add to the same one. Nothing is counted when nobody will answer.
 """
 
 import threading

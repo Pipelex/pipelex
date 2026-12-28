@@ -9,6 +9,8 @@
 - **A caller may leave an item out**: a list sent for an input declared `X?[]` may hold an absence document, from an earlier run or written by hand. The run keeps its reason alone. Any other list refuses one as `input.invalid`.
 - **Contracts and forms state `optional_items`**: `pipe_io_contracts`, `input_form` and `output_form` carry `optional_items: true` on a list declared `X?[]`, and its JSON Schema accepts an absence document as an item.
 - **The error registry states `stops_batch`**: an entry says whether a failure of one item keeps a batch from starting the others, and the code's page shows it.
+- **A run can carry the work policy its workflow code asks**: a host whose orchestrator replays its workflow code opens `scoped_run_work_policy(policy=...)` around a run, and the bindings, branches, constructs, judgments and other places that ask the work policy from that code then ask this one, which answers from what the run carries so that a replay receives the same answers. Workflow code never asks the policy of its process, and activities and every other process ask it as before. See `docs/under-the-hood/work-policy-plugins.md`.
+- **`python_parse` states the size of the file about to be parsed**: the work policy receives it as the new measure `item_bytes`, beside the total of the files parsed.
 
 ### Changed
 
