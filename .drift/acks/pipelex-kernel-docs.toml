@@ -1,8 +1,8 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:9200e9e50559fdd6433e76f2217b0d12a5536f4ba1c6368f5ffdcf495e67759f"
+digest = "sha256:0e8929ba84ca8ffb4c55623de1c12878b5224f2531f12898bd490e5123c51e22"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T07:09:50Z"
-rationale = "clean-pass: the page already says that a list of files reads as its files' tokens wherever a template uses it as text, now for the methods of a text, a format width and an empty list too"
+reviewed_at = "2026-12-28T10:12:33Z"
+rationale = "clean-pass: the leaf's lookup of stored values reads an alias that stores a value of its own by that value; the documented contract of the kernel is unchanged"
 
 [trigger_files]
 "pipelex/kernel/__init__.py" = "blob:c4f1b0fe2ccc17db9110733f71b612f4ac1ba4ce"
@@ -23,7 +23,7 @@ rationale = "clean-pass: the page already says that a list of files reads as its
 "pipelex/kernel/judgment_ops.py" = "blob:e5a81913177323693cf799a5b4782dab6ff28524"
 "pipelex/kernel/judgment_results.py" = "blob:4dbbcb204309265999de59a179f4420a0f83be93"
 "pipelex/kernel/llm_ops.py" = "blob:25e51845370f0de5a9a9e76da9bc0938445b9a7d"
-"pipelex/kernel/llm_prompt_content.py" = "blob:bb29a6c8a2da5b8e13958711365f9b5efb39b2c3"
+"pipelex/kernel/llm_prompt_content.py" = "blob:62d927f7ce8fc2256db41a2830b0b1f98f5d8495"
 "pipelex/kernel/llm_results.py" = "blob:d6bafd1a25cfb0345334b388d118ff7ba9741460"
 "pipelex/kernel/memory_ops.py" = "blob:7fbbfaaec99f9712d8e215520cb02e26aad3fb40"
 "pipelex/kernel/pipelex_kernel.py" = "blob:c6875632033cf639e2d73744e1d67dae4cbcf7e2"

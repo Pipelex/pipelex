@@ -14,6 +14,7 @@
 ### Changed
 
 - **A prompt accepts an empty list of images or documents**: an input declared `Image[]` or `Document[]` that holds none used to fail the run. The prompt now sends no file and prints nothing for the list, as a list whose items are all missing is read as an empty one. Write `{% if photos %}` around the words that need a file.
+- **A list of images or documents is a list in a prompt, no longer a text (Breaking)**: a condition of a prompt that compares an input declared `Image[]` or `Document[]` with a text, as in `{% if photos == "[Image 1]" %}`, is now false. Compare the printed text with `{% if photos | string == "[Image 1]" %}`, or test the list itself with `{% if photos %}`.
 - **A batch over a pipe that may give nothing keeps one slot per item (Breaking)**: the list used to lose the items that gave nothing. It now holds a gap for each until it is read as `X[]`. A method that declares its lists `X[]` gives the same result as before. What changes is a list read where nothing declares it: a component of a `Composite`, a list kept in the run's working memory, and a step's list in the run's graph. In Python, `get_stuff_as_list` and `main_stuff_as_list` refuse a list with gaps, and `get_stuff_as_list_with_gaps` and `main_stuff_as_list_with_gaps` read it.
 - **A failure from before a batch is no longer lost with the items skipped for it (Breaking)**: when every item reads a value that a tolerated failure left absent, the batch used to give an empty list. A pipe giving that list as `X[]` now fails with the failure. Declare it `X?[]` to go on.
 - **A failure tolerated inside a batched pipe declared `X?` fails the pipe that gives the list, no longer the batch itself (Breaking)**: a sequence that batches such a pipe and reads the list in a later step as `X[]` used to fail with that failure. It now goes on with the items that exist, and fails only when the list leaves it as `X[]`. To keep the missing item in sight, read the list as `X?[]`.
@@ -23,6 +24,7 @@
 ### Fixed
 
 - **A prompt loops over a list of images or documents**: `{% for photo in photos %}{{ photo.caption }}{% endfor %}` over an input declared `Image[]` or `Document[]` walked the letters of the text printed for the list, such as `[Image 1], [Image 2]`. It now walks the files, `$photo` prints the number each is sent under, and an index, as in `photos[0]`, gives a file.
+- **A template reads the result a step writes under the name of an alias**: when a step's result took a name that a condition's `add_alias_from_expression_to` had added, prompts and templates went on reading the value the alias pointed to. They now read the result, as functions did.
 - **A list held inside a list keeps its items on a worker**: a list of lists typed `Anything` lost the content of its inner items when a distributed run carried it to a worker, each arriving as an empty value.
 
 ## [v0.150.0] - 2026-12-28

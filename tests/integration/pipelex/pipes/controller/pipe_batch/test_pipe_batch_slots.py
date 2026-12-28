@@ -425,9 +425,90 @@ steps = [
 ]
 """
 
+# Each condition names the readings `fast`, so the second one to run finds the alias there.
+_TWO_CONDITIONS_SHARING_AN_ALIAS = """
+[pipe.main]
+type = "PipeSequence"
+description = "Counts the readings twice"
+inputs = { words = "Text[]" }
+output = "Text"
+steps = [
+    { pipe = "read_word", batch_over = "words", batch_as = "word", result = "readings" },
+    { pipe = "count_twice", result = "first" },
+    { pipe = "count_twice", result = "second" },
+]
+
+[pipe.count_twice]
+type = "PipeSequence"
+description = "Counts the readings, twice"
+inputs = { readings = "Text?[]" }
+output = "Text"
+steps = [
+    { pipe = "count_fast", result = "one_count" },
+    { pipe = "count_fast", result = "other_count" },
+]
+
+[pipe.count_fast]
+type = "PipeCondition"
+description = "Counts the readings that exist"
+inputs = { readings = "Text[]" }
+output = "Text"
+expression = "'fast'"
+add_alias_from_expression_to = "readings"
+default_outcome = "fail"
+outcomes = { fast = "count_plain" }
+
+[pipe.count_plain]
+type = "PipeSequence"
+description = "Reads the list without its gaps"
+inputs = { readings = "Text[]" }
+output = "Text"
+steps = [
+    { from = "readings", result = "words" },
+    { pipe = "count", result = "count" },
+]
+"""
+
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestListsWithGapsBetweenPipes:
+    @pytest.mark.parametrize("sequence_input", ["Text?[]", "Text[]"])
+    async def test_conditions_reading_a_plain_list_share_an_alias_over_it(self, sequence_input: str):
+        main = _TWO_CONDITIONS_SHARING_AN_ALIAS.replace("Text?[]", sequence_input)
+        response = await _execute(main, words=["one", "bad", "three"])
+
+        assert response.pipe_output.main_stuff_as_str == "2"
+        memory = response.pipe_output.working_memory
+        assert memory.aliases["fast"] == "readings"
+        assert _describe(memory.get_stuff_as_list_with_gaps("fast", item_type=TextContent).items) == ["read one", "failed<failed", "read three"]
+
+    async def test_a_condition_that_fails_leaves_the_list_and_its_alias_to_the_next_one(self):
+        failing = """
+[pipe.fail_fast]
+type = "PipeCondition"
+description = "Names the readings, then fails"
+inputs = { readings = "Text[]" }
+output = "Text??"
+expression = "'fast'"
+add_alias_from_expression_to = "readings"
+default_outcome = "fail"
+outcomes = { fast = "fail_on_readings" }
+
+[pipe.fail_on_readings]
+type = "PipeFunc"
+description = "Always fails"
+inputs = { readings = "Text[]" }
+output = "Text"
+function_name = "MODULE.batch_slots_fail_always"
+""".replace("MODULE", _MODULE)
+        main = _TWO_CONDITIONS_SHARING_AN_ALIAS + failing
+        main = main.replace('pipe = "count_fast", result = "one_count"', 'pipe = "fail_fast", result = "one_count"')
+        response = await _execute(main, words=["one", "bad", "three"])
+
+        assert response.pipe_output.main_stuff_as_str == "2"
+        memory = response.pipe_output.working_memory
+        assert _describe(memory.get_stuff_as_list_with_gaps("fast", item_type=TextContent).items) == ["read one", "failed<failed", "read three"]
+
     async def test_a_pipe_reading_a_plain_list_gets_the_items_that_exist_and_the_stored_list_keeps_its_gaps(self):
         response = await _execute(_COUNT_READINGS, words=["one", "bad", "three"])
 
