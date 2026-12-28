@@ -166,8 +166,9 @@ class TableTooLargeError(CsvError):
     """Raised when a spreadsheet is larger than the runtime reads, before its cells are read.
 
     ``input.too_large``, the input's fault, with ``limit`` and ``size`` in the ``unit`` the bound counts: ``bytes`` for a
-    workbook whose parts, decompressed, would pass ``[runtime.table_reading] max_workbook_uncompressed_bytes``, and
-    ``cells`` for a region spanning more cells than ``max_table_cells``, as the standard counts them: its header row and
+    workbook whose parts, decompressed, or whose formulas filled across cells, once written in each, would pass
+    ``[runtime.table_reading] max_workbook_uncompressed_bytes``, and ``cells`` for a region, or for merged and linked ranges,
+    spanning more cells than ``max_table_cells``. A region's are counted as the standard counts them: its header row and
     data rows times its columns. A CSV file is counted as it is parsed and refused at the first record past the bound, so
     its ``size`` is the cells counted so far, already past ``limit``.
     """
@@ -184,3 +185,7 @@ class TableTooLargeError(CsvError):
     @override
     def problem_params(self) -> dict[str, Any]:
         return {"input": self.input_name, "limit": self.limit, "size": self.size, "unit": self.unit}
+
+
+class UnreadableFormulaError(ValueError):
+    """A formula no spreadsheet writes: a text, a sheet title or a bracket nothing closes, or an unknown error code."""
