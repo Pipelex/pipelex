@@ -91,7 +91,7 @@ class TestJsonTextValues:
             (uri_reference,) = content_generator.load_stored_texts.call_args.kwargs["uri_references"]
             assert isinstance(uri_reference, UriReference)
             assert uri_reference.json_tree_count == 2
-            assert policy.requests == []
+            assert policy.amounts_at(place=_PLACE, measure=WorkMeasure.VALUES) == []
 
             await load_texts_from_any_uris(uri_references=[uri_reference], read_scope=None, storage_provider=_storage())
 
@@ -118,4 +118,4 @@ class TestJsonTextValues:
             )
 
         assert texts == [_TEXT]
-        assert policy.requests == []
+        assert policy.amounts_at(place=_PLACE, measure=WorkMeasure.VALUES) == []

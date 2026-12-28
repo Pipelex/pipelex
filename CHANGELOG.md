@@ -22,6 +22,25 @@
 
 - **A list held inside a list keeps its items on a worker**: a list of lists typed `Anything` lost the content of its inner items when a distributed run carried it to a worker, each arriving as an empty value.
 
+## [v0.151.0] - 2026-12-28
+
+### Added
+
+- **The work policy place `run_memory`**: it states the values and the characters that a run's steps gave and that the run read from stored texts, added up from step to step, in workflow code as well. A host that runs a batch's branch as a workflow of its own calls `ask_to_hold_result` on the output it receives. See `docs/under-the-hood/work-policy-plugins.md`.
+- **`document_prints` states `bytes`**: the work policy receives what the files of a caller's prints hold together, for all the prints the caller has working or waiting in the process, as a print starts and as its template and each of its files is read.
+
+### Fixed
+
+- **The render budget of a template follows the work of its operations**: the estimates of filters, tests, comparisons and conversions to text now match what they compute. The budget itself is unchanged and a template of ordinary size renders as before, while a very heavy one that rendered can now be refused with `pipe.template_budget_exceeded`. Looking a small record up in a list of records is faster, and `round` with `'ceil'` or `'floor'` refuses a text or a list as an argument error, where it failed with a type error.
+- **The built-in PDF extraction reads the embedded images one page at a time**: the other PDF work of the process goes on between two pages, as it already did while the text is read. The work policy is asked about `extracted_images` before each page as well as before each image, and the components of an image are taken into account toward the pixel limits of `[runtime.pdf_reading]`.
+- **The document prints of one caller leave room for those of the others**: they hold part of the print threads at most, and the caller's further prints wait for one of them to end. The time a print waits to start is no longer taken from the time its files may take to be read, and the built-in PDF engine reads the file of each image once for a document.
+- **The graph files ask the work policy about their indentation**: `graphspec.json` and the graph embedded in `reactflow.html` state the length of their indented text at `structured_text`, like the run's other JSON files. When the policy refuses, the same JSON is written without indentation.
+- **The cells of a workbook's links**: they are counted toward `[runtime.table_reading] max_table_cells` as openpyxl reads them, and a formula filled across cells is read once for its sheet.
+- **Loading, validating and dry-running a method take less time and memory**: the answers are the same, the names a refusal offers and their order included. A refusal that names what a concept refines names up to ten concepts one by one, and the first and the last of a longer line with the number in between. When a `PipeDocGen` step is refused because none of its lists fits, the length of the text naming them is stated to the work policy at `input_shapes`.
+- **What a process keeps of a module of `PipeFunc` functions**: the names of its functions and what is wrong with each, without its source. The modules read longest ago are released once what is kept fills 16 MiB.
+- **Rendering Markdown to HTML takes less time**: the HTML is the same.
+- **The publish checks name the exact branches a release ships from**: `publish-pypi.yml` and `publish-docker-hub.yml` accept `main` and a `pre-release/v*` branch whose name holds no further slash, such as `pre-release/v1.2.3rc1`.
+
 ## [v0.150.0] - 2026-12-28
 
 ### Added

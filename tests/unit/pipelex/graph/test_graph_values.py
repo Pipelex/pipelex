@@ -10,12 +10,15 @@ from pydantic import ValidationError
 from pipelex.config import get_config
 from pipelex.graph.condition_output_merge import ConditionOutputMerge, apply_condition_output_merges
 from pipelex.graph.graph_analysis import GraphAnalysis
+from pipelex.graph.graph_factory import generate_graph_outputs
 from pipelex.graph.graph_tracer import GraphTracer
 from pipelex.graph.graphspec import GraphSpec, IOData, IOSpec, NodeIOSpec, NodeKind, NodeSpec, NodeStatus, lift_io_data
 from pipelex.graph.mermaidflow.mermaidflow_utils import make_stuff_id
 from pipelex.graph.mermaidflow.stuff_collector import collect_stuff_data
 from pipelex.graph.reactflow.reactflow_html import generate_reactflow_html
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.unit.pipelex.graph.conftest import make_defaulted_data_inclusion_config
 
 _CREATED_AT = datetime(2026, 12, 7, 12, 0, 0, tzinfo=UTC)
@@ -101,6 +104,25 @@ class TestGraphValues:
         graph = _graph(nodes=[_node(node_id="write", outputs=[IOSpec(name="report", digest="d_report")])], stuff_data={"d_report": _REPORT})
 
         assert GraphSpec.model_validate_json(graph.to_json()).stuff_data == {"d_report": _REPORT}
+
+    @pytest.mark.asyncio
+    async def test_the_graph_files_ask_the_work_policy_about_their_indentation(self) -> None:
+        """A refused length leaves the same graph without indentation; one that passes leaves the file as it is without a policy."""
+        survey: IOData = {"title": "Relevé du port", "sections": [["north", "south"]]}
+        graph = _graph(nodes=[_node(node_id="write", outputs=[IOSpec(name="report", digest="d_report")])], stuff_data={"d_report": survey})
+        graph_config = get_config().interpreter.pipeline_execution.graph
+
+        for limits, is_indented in (({}, True), ({WorkPlace.STRUCTURED_TEXT: 1}, False)):
+            with recording_work_policy(limits=limits) as policy:
+                outputs = await generate_graph_outputs(graph, graph_config=graph_config)
+            assert len(policy.amounts_at(place=WorkPlace.STRUCTURED_TEXT, measure=WorkMeasure.CHARACTERS)) == 2
+            assert outputs.graphspec_json is not None
+            assert outputs.reactflow_html is not None
+            page_graph = outputs.reactflow_html.split(self.PAGE_GRAPH_START, 1)[1].split("</script>", 1)[0]
+            assert (outputs.graphspec_json == graph.to_json()) is is_indented
+            for written in (outputs.graphspec_json, page_graph):
+                assert ("\n" in written) is is_indented
+                assert GraphSpec.model_validate_json(written) == graph
 
     def test_tracer_records_a_value_once_whatever_the_number_of_readers(self) -> None:
         tracer = GraphTracer()

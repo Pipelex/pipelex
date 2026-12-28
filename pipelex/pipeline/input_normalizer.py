@@ -149,6 +149,16 @@ class _BatchedListKey(NamedTuple):
     item_positions: tuple[int | None, ...]
 
 
+class _BatchedListsKey(NamedTuple):
+    """The lists of one path below the items the files share: their path, which items its leading item segments are, and
+    whether each item segment after those tells the lists apart, or stands for any item.
+    """
+
+    list_path: tuple[str, ...]
+    shared_positions: tuple[int, ...]
+    is_told_apart: tuple[bool, ...]
+
+
 class _PreparationContext(NamedTuple):
     """What every visited file input is prepared with, shared by the whole walk."""
 
@@ -168,8 +178,9 @@ class _PreparationContext(NamedTuple):
     deciding_media_types: dict[FileInputPath, str | None]
     """The type the read of each file whose bytes were read here decided, by its path, which the run's later judgments of
     the file reuse (`pipelex.system.entry_file_reads`). Written as each file is read."""
-    batched_list_answers: dict[_BatchedListKey, bool]
-    """Whether each batched list asked about so far holds an item, which most files of an input ask of the same lists."""
+    batched_lists_holding_items: dict[_BatchedListsKey, frozenset[tuple[int, ...]]]
+    """Which of the batched lists asked about so far hold an item, by the positions that tell the lists of one path apart:
+    the files of an input ask about the same lists, which are gone through once."""
 
 
 # The field of a file input that holds its reference, named by an `input.invalid` refusal of a blank or malformed one.
@@ -333,7 +344,7 @@ async def prepare_run_file_inputs(
         file_format_receivers=file_format_receivers or {},
         entry_contents={input_name: stuff.content for input_name, stuff in working_memory.root.items()},
         deciding_media_types={},
-        batched_list_answers={},
+        batched_lists_holding_items={},
     )
     named_stuffs = list(working_memory.root.items())
     results = await _gather_cancelling(
@@ -384,13 +395,7 @@ def _receiver_reaches_file(*, receiver: FileFormatReceiver, file_input_path: Fil
     """
     for list_path in receiver.batched_lists:
         list_key = _batched_list_key(list_path=list_path, receiver=receiver, file_input_path=file_input_path)
-        if list_key is None:
-            return False
-        holds_an_item = context.batched_list_answers.get(list_key)
-        if holds_an_item is None:
-            holds_an_item = _batched_list_holds_an_item(list_key=list_key, entry_contents=context.entry_contents)
-            context.batched_list_answers[list_key] = holds_an_item
-        if not holds_an_item:
+        if list_key is None or not _batched_list_holds_an_item(list_key=list_key, context=context):
             return False
     return True
 
@@ -420,35 +425,59 @@ def _batched_list_key(*, list_path: tuple[str, ...], receiver: FileFormatReceive
     return _BatchedListKey(list_path=list_path, item_positions=tuple(item_positions))
 
 
-def _batched_list_holds_an_item(*, list_key: _BatchedListKey, entry_contents: Mapping[str, Any]) -> bool:
+def _batched_list_holds_an_item(*, list_key: _BatchedListKey, context: _PreparationContext) -> bool:
     """Whether the list holds an item. An item segment whose position is not known stands for any item: the list holds an item
     when any of those lists does. A gap is no item: the step batched over it is skipped, or runs without it
     and then judges its slots itself.
     """
-    input_name, *segments = list_key.list_path
+    item_positions = list_key.item_positions
+    shared_positions: list[int] = []
+    for position in item_positions:
+        if position is None:
+            break
+        shared_positions.append(position)
+    later_positions = item_positions[len(shared_positions) :]
+    lists_key = _BatchedListsKey(
+        list_path=list_key.list_path,
+        shared_positions=tuple(shared_positions),
+        is_told_apart=tuple(position is not None for position in later_positions),
+    )
+    lists_holding_items = context.batched_lists_holding_items.get(lists_key)
+    if lists_holding_items is None:
+        lists_holding_items = _batched_lists_holding_items(lists_key=lists_key, entry_contents=context.entry_contents)
+        context.batched_lists_holding_items[lists_key] = lists_holding_items
+    return tuple(position for position in later_positions if position is not None) in lists_holding_items
+
+
+def _batched_lists_holding_items(*, lists_key: _BatchedListsKey, entry_contents: Mapping[str, Any]) -> frozenset[tuple[int, ...]]:
+    """The lists of a path that hold an item, each by the positions that tell it apart, all found by going through them once."""
+    input_name, *segments = lists_key.list_path
     root_value = entry_contents.get(input_name)
     if root_value is None:
-        return False
-    item_positions = iter(list_key.item_positions)
-    values: list[Any] = [root_value]
+        return frozenset()
+    shared_positions = iter(lists_key.shared_positions)
+    is_told_apart = iter(lists_key.is_told_apart)
+    # Each value reached, with the positions that tell it apart.
+    values: list[tuple[tuple[int, ...], Any]] = [((), root_value)]
     for segment in segments:
-        next_values: list[Any] = []
+        next_values: list[tuple[tuple[int, ...], Any]] = []
         if segment == FILE_LIST_ITEM_SEGMENT:
-            item_position = next(item_positions, None)
-            for value in values:
+            shared_position = next(shared_positions, None)
+            is_position_told = shared_position is None and next(is_told_apart, False)
+            for positions, value in values:
                 items = _list_items(value=value) or []
-                if item_position is None:
-                    next_values.extend(items)
-                elif item_position < len(items):
-                    next_values.append(items[item_position])
+                if shared_position is None:
+                    next_values.extend(((*positions, index) if is_position_told else positions, item) for index, item in enumerate(items))
+                elif shared_position < len(items):
+                    next_values.append((positions, items[shared_position]))
         else:
-            for value in values:
+            for positions, value in values:
                 if isinstance(value, StructuredContent):
                     field_value = getattr(value, segment, None)
                     if field_value is not None:
-                        next_values.append(field_value)
+                        next_values.append((positions, field_value))
         values = next_values
-    return any(not isinstance(item, GapContent) for value in values for item in _list_items(value=value) or [])
+    return frozenset(positions for positions, value in values if any(not isinstance(item, GapContent) for item in _list_items(value=value) or []))
 
 
 def _list_items(*, value: Any) -> list[Any] | None:

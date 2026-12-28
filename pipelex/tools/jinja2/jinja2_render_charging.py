@@ -40,6 +40,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     ELEMENT_UNITS,
     ESCAPE_FACTOR,
     NODE_UNITS,
+    PLAIN_TYPES,
     RENDERED_DATA_HOOK,
     STEP_UNITS,
     BudgetKind,
@@ -160,6 +161,17 @@ def _inputs_units(*, values: tuple[Any, ...], keywords: dict[str, Any], step: in
     return units
 
 
+def _walked_arguments_units(*, args: tuple[Any, ...], kwargs: dict[str, Any], budget: RenderBudget) -> int:
+    """What going once through each argument that holds others costs, to convert it to text, hash it or compare it.
+    A plain value costs nothing here.
+    """
+    units = 0
+    for argument in (*args, *kwargs.values()):
+        if type(argument) not in PLAIN_TYPES:
+            units += compare_weight(argument, limit=budget.remaining)
+    return units
+
+
 def _charge_result(
     *, budget: RenderBudget, result: Any, operation: str | Callable[[], str | DescribedOperation], kind: BudgetKind, produces_int: bool
 ) -> Any:
@@ -229,7 +241,8 @@ class _ChargedFormatter(SandboxedFormatter):
     @override
     def convert_field(self, value: Any, conversion: Any) -> Any:
         # `!r`, `!s` and `!a` convert the value in full before its spec, which may cut the text, formats it.
-        if conversion is not None and not (conversion == "s" and isinstance(value, str)):
+        # `str()` returns a plain text as it is, and copies a marked-up one.
+        if conversion is not None and not (conversion == "s" and type(value) is str):
             limit = self._budget.remaining
             units = text_size(value, limit=limit) if conversion == "s" else repr_size(value, limit=limit, is_ascii=conversion == "a")
             self._budget.charge(units=units, operation=_FORMATTING, kind=BudgetKind.PAD)
@@ -382,6 +395,8 @@ def charged_call(*, context: Context, obj: Any, args: tuple[Any, ...], kwargs: d
         args = tuple(charged_if_lazy(value=argument, budget=budget) for argument in args)
     if kwargs:
         kwargs = {name: charged_if_lazy(value=argument, budget=budget) for name, argument in kwargs.items()}
+    if plain_method is not None and cost.reads_arguments:
+        budget.charge(units=_walked_arguments_units(args=args, kwargs=kwargs, budget=budget), operation=operation, kind=kind)
     if cost.materializes and args and not isinstance(args[0], (str, list, tuple, dict, set, frozenset)):
         args = (list(args[0]), *args[1:])
     args = _with_charged_hashing(obj=obj, args=args, kwargs=kwargs, budget=budget)
@@ -564,6 +579,11 @@ def charged_filter(*, name: str, function: Callable[..., Any]) -> Callable[..., 
         budget = render_budget_of(context)
         budget.charge(units=_inputs_units(values=(value, *args) if cost.reads_value else args, keywords=kwargs), operation=operation, kind=kind)
         value = charged_if_lazy(value=value, budget=budget)
+        if any(type(argument) not in EAGER_TYPES for argument in (*args, *kwargs.values())):
+            args = tuple(charged_if_lazy(value=argument, budget=budget) for argument in args)
+            kwargs = {name: charged_if_lazy(value=argument, budget=budget) for name, argument in kwargs.items()}
+        if cost.reads_arguments:
+            budget.charge(units=_walked_arguments_units(args=args, kwargs=kwargs, budget=budget), operation=operation, kind=kind)
         if cost.materializes and type(value) not in EAGER_TYPES:
             if hasattr(value, "__aiter__"):
                 return _materialize_then(
@@ -603,6 +623,8 @@ def charged_test(*, name: str, function: Callable[..., Any]) -> Callable[..., An
                 else:
                     kwargs = {**kwargs, name: compared}
             units += comparison_units(operator=cost.comparison, left=value, right=compared, limit=budget.remaining)
+        elif cost.hashes_value:
+            units += hash_units(value, limit=budget.remaining)
         elif cost.scans_text and isinstance(value, str):
             units += len(value)
         elif cost.scans_text and is_data_object(value=value):
@@ -612,6 +634,8 @@ def charged_test(*, name: str, function: Callable[..., Any]) -> Callable[..., An
             units += data_text_bound(value, limit=budget.remaining)
         elif cost.scans_text:
             units += text_size(value, limit=budget.remaining)
+        if cost.comparison is None:
+            units += _walked_arguments_units(args=args, kwargs=kwargs, budget=budget)
         budget.charge(units=units, operation=operation, kind=BudgetKind.LOOP)
         return function(*_first_argument(pass_arg=pass_arg, context=context), value, *args, **kwargs)
 
@@ -752,6 +776,8 @@ def charged_concat(context: Context, parts: list[Any]) -> Any:
 def charged_comparison(context: Context, left: Any, operator: str, right: Any) -> Any:
     """`left <operator> right`, one comparison, charged for what comparing the two can cost."""
     budget = render_budget_of(context)
+    # The operator is looked up by its name, which hashes it.
+    _charge_hashing(budget=budget, units=hash_units(operator, limit=budget.remaining))
     if operator in {"in", "notin"}:
         right = compared_if_lazy(value=right, left=left, budget=budget)
     units = STEP_UNITS + comparison_units(operator=operator, left=left, right=right, limit=budget.remaining)
@@ -826,7 +852,9 @@ def charged_literal(context: Context, value: Any) -> Any:
 
 @pass_context
 def charged_key(context: Context, key: Any) -> Any:
-    """A key of a dict a template writes out, charged before the dict hashes it, which it does at every build for a tuple."""
+    """A key of a dict a template writes out, or a bound of a slice, which a dict looks up as a key: charged before the dict
+    hashes it.
+    """
     budget = render_budget_of(context)
     _charge_hashing(budget=budget, units=hash_units(key, limit=budget.remaining))
     return key

@@ -66,7 +66,8 @@ jobs:
         run: |
           set -euo pipefail
           echo "Started by $GITHUB_EVENT_NAME from $GITHUB_REF at $GITHUB_SHA"
-          if [[ "$GITHUB_REF" != "refs/heads/main" ]] && [[ ! "$GITHUB_REF" =~ ^refs/heads/pre-release/v ]]; then
+          # `pre-release/v*` names a branch with no further slash, as in the filter above.
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]] && [[ ! "$GITHUB_REF" =~ ^refs/heads/pre-release/v[^/]+$ ]]; then
             echo "::error::Publishing is allowed only from main or pre-release/v*. Got: $GITHUB_REF"
             exit 1
           fi

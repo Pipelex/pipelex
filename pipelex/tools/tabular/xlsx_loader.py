@@ -41,8 +41,6 @@ _PRINT_NAMES = frozenset({"Print_Area", "Print_Titles"})
 _DURATION_FORMAT = "[h]:mm:ss"
 _DATE_FORMAT = "yyyy-mm-dd"
 
-# How much text the formulas kept ready to be written in more cells hold in all, one formula longer than that kept alone.
-_MAX_KEPT_FORMULA_CHARACTERS = 1_000_000
 # How much more formula text a workbook fills its cells with between two questions to the work policy.
 _FORMULA_BYTES_BETWEEN_QUESTIONS = 100_000
 
@@ -284,11 +282,13 @@ class _BoundedWorksheetReader(WorksheetReader):
             min_column, min_row, max_column, max_row = range_boundaries(link.ref)
             first_cell = (min_row or 1, min_column or 1)
             last_cell = (max_row or last_row, max_column or last_column)
-            nb_cells = max(last_cell[0] - first_cell[0] + 1, 0) * max(last_cell[1] - first_cell[1] + 1, 0)
+            nb_rows = max(last_cell[0] - first_cell[0] + 1, 0)
+            nb_columns = max(last_cell[1] - first_cell[1] + 1, 0)
             if ":" in link.ref:
-                self._expansion.add_cells(nb_cells=nb_cells)
+                # openpyxl goes through each row even where the last column is written first and the row holds no cell.
+                self._expansion.add_cells(nb_cells=nb_rows * max(nb_columns, 1))
                 link.ref = f"{get_column_letter(first_cell[1])}{first_cell[0]}:{get_column_letter(last_cell[1])}{last_cell[0]}"
-            if nb_cells:
+            if nb_rows and nb_columns:
                 last_row, last_column = max(last_row, last_cell[0]), max(last_column, last_cell[1])
 
 
@@ -312,9 +312,8 @@ class _BoundedSheetParser(WorkSheetParser):
         self._expansion = expansion
         # The text of each formula cells share, by the index they name it with, and the cell holding it, as (row, column).
         self._shared_texts: dict[str | None, tuple[str, int, int]] = {}
-        # The formulas last written in several cells, by their text, and the characters of those texts.
+        # The formulas written in several cells, by their text: each is read once, however many others are written between its cells.
         self._filled_formulas: dict[str, FilledFormula] = {}
-        self._nb_kept_characters = 0
 
     @override
     def parse_formula(self, element: Any) -> Any:
@@ -339,14 +338,10 @@ class _BoundedSheetParser(WorkSheetParser):
         return moved_text
 
     def _filled_formula_of(self, *, formula: str) -> FilledFormula:
-        """The formula ready to be written in other cells, kept for the next cells it fills while those kept are not too long."""
+        """The formula ready to be written in other cells, kept for the next cells of the sheet it fills."""
         filled_formula = self._filled_formulas.get(formula)
         if filled_formula is None:
-            if self._nb_kept_characters + len(formula) > _MAX_KEPT_FORMULA_CHARACTERS:
-                self._filled_formulas.clear()
-                self._nb_kept_characters = 0
             filled_formula = self._filled_formulas[formula] = FilledFormula(formula=formula)
-            self._nb_kept_characters += len(formula)
         return filled_formula
 
 

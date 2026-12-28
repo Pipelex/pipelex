@@ -230,6 +230,7 @@ pipelex/system/folder_trust.py | record_trusted_folder | ValueError | caught
 pipelex/system/telemetry/otel_constants.py | make_otel_gen_ai_output_type | ValueError | invariant
 pipelex/system/usage_stats/usage_stats_core.py | UsageStatsState.replace_installation_id | OSError | caught
 pipelex/tools/jinja2/exceptions.py | Jinja2TemplateInvalidError.from_problem | ValueError | invariant
+pipelex/tools/jinja2/jinja2_filters.py | require_templating_style_value | TypeError | carrier
 pipelex/tools/jinja2/jinja2_parsing.py | parse_jinja2_template | TemplateNestingError | carrier
 pipelex/tools/jinja2/jinja2_parsing.py | parse_jinja2_template | TemplateNestingError | carrier
 pipelex/tools/jinja2/jinja2_parsing.py | parse_jinja2_template | TemplateSizeError | carrier
@@ -238,8 +239,10 @@ pipelex/tools/jinja2/jinja2_render_budget.py | refuse_int_result | RenderBudgetE
 pipelex/tools/jinja2/jinja2_render_charging.py | charged_filter | TypeError | invariant
 pipelex/tools/jinja2/jinja2_render_charging.py | charged_test | TypeError | invariant
 pipelex/tools/jinja2/jinja2_render_charging.py | render_budget_of | TypeError | invariant
+pipelex/tools/jinja2/jinja2_render_costs.py | _rounding_work | FilterArgumentError | carrier
 pipelex/tools/jinja2/jinja2_render_rewrite.py | rewrite_for_render_budget | TypeError | invariant
 pipelex/tools/jinja2/jinja2_sandbox.py | PipelexTemplateEnvironment._generate | RuntimeError | invariant
+pipelex/tools/jinja2/jinja2_sandbox.py | PipelexTemplateEnvironment.get_template | TemplateNotFound | carrier
 pipelex/tools/jinja2/jinja2_sandbox.py | _refuse_field_of_a_value_without_fields | MissingItemReadError | carrier
 pipelex/tools/jinja2/jinja2_template_loader.py | TemplateLoader.load | ValueError | invariant
 pipelex/tools/jinja2/jinja2_template_registry.py | TemplateRegistry.get | KeyError | invariant
