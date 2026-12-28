@@ -62,18 +62,23 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 
 ### The places that ask
 
-Each place states the totals below, for one step unless its row says otherwise.
+| place | when it asks, and what its amounts count |
+| --- | --- |
+| `method_repository_clone` | Before git starts to download from the repository of a method package, and several times a second while it does. `bytes` is what git has downloaded so far, compressed as it was sent, so `0` at first. A refusal stops the download. |
+| `method_package_fetch` | Once the package is found in its repository. First `items`, the files it holds, before any is downloaded; then `items` and `bytes`, their size as written, before any is written. |
+| `method_fetch_queue` | Before a package missing while a method loads waits for its turn to be fetched. `items` is how many such fetches the caller has running or waiting in this process, this one included. |
+| `prompt_files` | Before the images and documents a prompt references are numbered, list by list, and again once its templates are rendered, when `with_images` found more images. `items`: the files one prompt references, a file referenced twice counted twice, with the images `with_images` added. |
+| `construct_texts` | Before each template field of a `PipeCompose` construct is rendered, and once its text is known. `items`: the template fields rendered, those of nested tables included. `characters`: the texts they rendered to. |
+| `construct_copies` | Before a `PipeCompose` construct writes a value out to build it again as another concept's structure, once for a whole list. `values`: the values the construct writes out in all, a shared part counted at each place holding it. |
+| `judgment_questions` | Before each question of a `PipeJudge` is rendered, and once its text is known. `items`: the questions rendered. `characters`: the texts they rendered to. |
+| `input_shapes` | Before the inputs of a `PipeDocGen` step are handed to a template checker or a print engine, asked as each input is described. `items`: the fields and list items described, counted for each input and at each place holding them. `characters`: their names, titles and descriptions. |
+| `structured_text` | As a value written as indented JSON or as Markdown grows by another stretch of text, and once at its end. `characters`: the text of that one value, its indentation included. |
 
-| place | asked before | what the amounts count |
-| --- | --- | --- |
-| `prompt_files` | The images and documents a prompt references are numbered, list by list, and again once its templates are rendered, when `with_images` found more images. | `items`: the files one prompt references, a file referenced twice counted twice, with the images `with_images` added. |
-| `construct_texts` | Each template field of a `PipeCompose` construct is rendered, and once its text is known. | `items`: the template fields rendered, those of nested tables included. `characters`: the texts they rendered to. |
-| `construct_copies` | A `PipeCompose` construct writes a value out to build it again as another concept's structure, once for a whole list. | `values`: the values the construct writes out in all, a shared part counted at each place holding it. |
-| `judgment_questions` | Each question of a `PipeJudge` is rendered, and once its text is known. | `items`: the questions rendered. `characters`: the texts they rendered to. |
-| `input_shapes` | The inputs of a `PipeDocGen` step are handed to a template checker or a print engine, asked as each input is described. | `items`: the fields and list items described, counted for each input and at each place holding them. `characters`: their names, titles and descriptions. |
-| `structured_text` | A value written as indented JSON or as Markdown grows by another stretch of text, and once at its end. | `characters`: the text of that one value, its indentation included. |
+`method_repository_clone` and `method_package_fetch` are asked by every fetch: a package a method calls by address, a `method_ref` sent to the API server, and a method named by address at the command line. That last one is fetched before Pipelex boots, so no plugin holds the policy yet and the fetch goes on.
 
-A value, in `values`, is each object, list, mapping, mapping key and scalar of a tree, which is what copying the tree costs.
+Where a load holds a copy of a pinned tag and the policy refuses to check the tag again, that copy is used, as when the repository cannot be reached.
+
+The amounts of the places about prompts, constructs, judgments and inputs are totals for one step, unless the row says otherwise. A value, in `values`, is each object, list, mapping, mapping key and scalar of a tree, which is what copying the tree costs.
 
 ### What a policy must hold to
 

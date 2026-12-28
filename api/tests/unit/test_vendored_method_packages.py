@@ -36,6 +36,7 @@ from pipelex_api.method_source import fetched_method
 from pipelex_api.problem_view import mark_operator_request
 from pipelex_api.routes import router as api_router
 from tests.unit._constants import (
+    STUB_CALLER_IDENTITY,
     STUB_METHOD_ADDRESS,
     UNRESOLVED_PACKAGE_MTHDS,
     UNRESOLVED_PACKAGE_REFERENCE,
@@ -267,7 +268,7 @@ class TestVendoredMethodPackages:
     def test_a_method_ref_package_keeps_its_shipped_files_apart(self, install_method_package: Callable[..., Path]):
         install_method_package(files={"smoke.mthds": UNRESOLVED_PACKAGE_MTHDS, **_package_vendoring_files()})
 
-        fetched = fetched_method(_METHOD_REF)
+        fetched = fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY)
 
         assert sorted(fetched.request_method.tree.contents) == ["METHODS.toml", "smoke.mthds"]
         assert list(fetched.request_method.dependencies) == [VENDORED_PROBE_ADDRESS]
@@ -285,7 +286,7 @@ class TestVendoredMethodPackages:
         }
         install_method_package(files={"smoke.mthds": UNRESOLVED_PACKAGE_MTHDS, **_package_vendoring_files(), **hidden_copy})
 
-        fetched = fetched_method(_METHOD_REF)
+        fetched = fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY)
 
         assert list(fetched.request_method.dependencies) == [VENDORED_PROBE_ADDRESS]
 
@@ -297,7 +298,7 @@ class TestVendoredMethodPackages:
         client = _build_client(mocker, tmp_path=tmp_path)
 
         with pytest.raises(RequestMethodError, match="unfinished"):
-            fetched_method(_METHOD_REF)
+            fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY)
         response = client.post("/v1/pipe-io", json={"method_ref": _METHOD_REF})
 
         problem = assert_problem(response, status=422, code="method.package_invalid")

@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 
 from pipelex.cogt.content_generation.exceptions import DryRunObjectFidelityError
 from pipelex.cogt.llm.llm_generation import LLMObjectGeneration, LLMObjectListGeneration
+from pipelex.core.stuffs.stored_value_content import generation_schema
 from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
 
@@ -96,10 +97,12 @@ def revalidate_leaf_data(
     earlier and louder, as ``DryRunMockBuildError`` out of ``build_mock_object``. The guard is scoped to
     the dry path only: a LIVE provider's invalid output keeps its existing ``ValidationError``.
 
-    The pattern searches of the data's fields, list items included, share one budget, as an input's do.
+    The data is a model's answer, so it is validated under :func:`generation_schema`, as the leaf that asked for it
+    validates one: a stored-value content holds its value, and one holding a ``url`` is refused. The pattern searches of
+    the data's fields, list items included, share one budget, as an input's do.
     """
     try:
-        with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+        with generation_schema(), charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
             return object_class.model_validate(raw_data)
     except ValidationError as exc:
         if is_mock_built:
