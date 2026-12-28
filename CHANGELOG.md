@@ -17,6 +17,7 @@
 - **A batch over a pipe that may give nothing keeps one slot per item (Breaking)**: the list used to lose the items that gave nothing. It now holds a gap for each until it is read as `X[]`. A method that declares its lists `X[]` gives the same result as before. What changes is a list read where nothing declares it: a component of a `Composite`, a list kept in the run's working memory, and a step's list in the run's graph. In Python, `get_stuff_as_list` and `main_stuff_as_list` refuse a list with gaps, and `get_stuff_as_list_with_gaps` and `main_stuff_as_list_with_gaps` read it.
 - **A failure from before a batch is no longer lost with the items skipped for it (Breaking)**: when every item reads a value that a tolerated failure left absent, the batch used to give an empty list. A pipe giving that list as `X[]` now fails with the failure. Declare it `X?[]` to go on.
 - **The runtime implements MTHDS 14.0.0 (Breaking)**: a package whose `METHODS.toml` caps `mthds_version` below 14, such as `^13.0.0`, is warned about. Widen the constraint to include 14.0.0.
+- **`mthds` and `pipelex-sdk` versions (Breaking)**: the pins move to `mthds==0.36.0`, which holds the types of MTHDS 14.0.0, and `pipelex-sdk==0.98.0`, the release built on it. Everyone downstream inherits those exact versions.
 - **`forbid_tolerance` (Breaking)**: `mark_request_refusal` of `pipelex.pipe_run.tolerable_failure` takes this name. A host also calls it on a failure it rebuilds across a process boundary, when the far side found that no output declared `??` tolerates it.
 
 ### Fixed

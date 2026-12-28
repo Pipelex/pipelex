@@ -3,8 +3,10 @@
 import html
 from typing import Any
 
-from mthds.protocol.absence import is_absence_document
-from pydantic import ConfigDict, model_serializer, model_validator
+from mthds.protocol.absence import AbsenceDocument, is_absence_document
+from pydantic import ConfigDict, GetJsonSchemaHandler, model_serializer, model_validator
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema
 from typing_extensions import override
 
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
@@ -45,6 +47,12 @@ class GapContent(StuffContent):
     def serialize_as_document(self) -> dict[str, Any]:
         """The absence document, in JSON types whatever the mode: it holds nothing a Python dump would keep as an object."""
         return self.record.as_document()
+
+    @classmethod
+    @override
+    def __get_pydantic_json_schema__(cls, core_schema: CoreSchema, /, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        """The schema of the document a gap is written as and read from, rather than of its one Python field."""
+        return handler(AbsenceDocument.__pydantic_core_schema__)
 
     def __bool__(self) -> bool:
         return False

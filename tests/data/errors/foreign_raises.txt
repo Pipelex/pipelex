@@ -240,6 +240,7 @@ pipelex/tools/jinja2/jinja2_render_charging.py | charged_test | TypeError | inva
 pipelex/tools/jinja2/jinja2_render_charging.py | render_budget_of | TypeError | invariant
 pipelex/tools/jinja2/jinja2_render_rewrite.py | rewrite_for_render_budget | TypeError | invariant
 pipelex/tools/jinja2/jinja2_sandbox.py | PipelexTemplateEnvironment._generate | RuntimeError | invariant
+pipelex/tools/jinja2/jinja2_sandbox.py | _refuse_field_of_a_value_without_fields | MissingItemReadError | carrier
 pipelex/tools/jinja2/jinja2_template_loader.py | TemplateLoader.load | ValueError | invariant
 pipelex/tools/jinja2/jinja2_template_registry.py | TemplateRegistry.get | KeyError | invariant
 pipelex/tools/jinja2/template_surface.py | TemplateSurface.__post_init__ | ValueError | invariant
