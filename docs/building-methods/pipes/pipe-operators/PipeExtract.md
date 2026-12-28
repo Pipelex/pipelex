@@ -99,7 +99,7 @@ The runtime draws page views, and reads a PDF with `pypdfium2-extract-pdf`, in a
 If you run the runtime yourself, this is what you see when a PDF does not go well:
 
 - **The machine or the container runs out of memory.** On Linux the kernel stops the process reading the PDF before it stops the runtime. The step fails with [`pipelex.deployment.out_of_memory`](../../../errors/pipelex/deployment/out_of_memory.md), an HTTP 503 that may be retried, and the runtime and its other runs go on. The kernel's log names a `python` process that it killed: `dmesg` shows it on the machine, and some container platforms report an out-of-memory kill in a container that keeps running. If it happens often, give the runtime more memory, or have fewer documents read at once by running fewer methods together. On macOS and Windows the system decides which program it stops.
-- **PDFium cannot survive the document.** The step fails with `input.file_unreadable`, as for any PDF that cannot be read.
+- **PDFium cannot read the document and ends the process.** The step fails with `input.file_unreadable`, as for any PDF that cannot be read.
 - **A plugin caps the memory of the process, and the document needs more.** The step fails with `pipelex.deployment.work_refused`, with the plugin's reason and advice. See [Work Policy Plugins](../../../under-the-hood/work-policy-plugins.md#capping-the-memory-of-a-process).
 
 ### Example: Processing a PDF
