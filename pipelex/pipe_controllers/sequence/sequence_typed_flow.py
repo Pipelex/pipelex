@@ -114,12 +114,14 @@ class SequenceTypedFlow(BaseModel):
 class SequenceFlowMemo(ControllerWalkMemo):
     """What one PipeSequence derived from one state of the libraries its steps resolve in, kept so it is built once.
 
-    Beside what every controller keeps (`ControllerWalkMemo`), a sequence keeps its typed flow and the declared inputs its
-    steps accept, which depend only on the sequence's own steps and on the pipes and concepts they resolve to in the current
-    library, and are kept on the same terms.
+    Beside what every controller keeps (`ControllerWalkMemo`), a sequence keeps its typed flow, the numbers of its steps and
+    the declared inputs its steps accept, which depend only on the sequence's own steps and on the pipes and concepts they
+    resolve to in the current library, and are kept on the same terms.
     """
 
     typed_flow: SequenceTypedFlow | None = None
+    # The number of each step as its author wrote the sequence (`authored_step_numbers`), so a step is numbered at once.
+    step_numbers: list[int] | None = None
     # The declared inputs the check of each step accepts for every pipe step reading the caller's value under them.
     accepted_declared_names: frozenset[str] | None = None
 
@@ -136,18 +138,23 @@ def is_authored_step(*, step: SequenceStep) -> bool:
     return not (isinstance(step, BindingStep) and step.is_dotted_batch_over)
 
 
-def authored_step_number(*, steps: list[SequenceStep], step_index: int) -> int:
-    """The number of a step, counting from 1, as its author wrote the sequence.
+def authored_step_numbers(*, steps: list[SequenceStep]) -> list[int]:
+    """The number of each step, by step index, counting from 1, as their author wrote the sequence.
 
     The binding a sequence writes for a dotted `batch_over` is no step of the author's: it shares the number of the pipe
     step it was written for, which follows it.
     """
-    rewritten_before = sum(1 for step in steps[:step_index] if not is_authored_step(step=step))
-    return step_index + 1 - rewritten_before
+    step_numbers: list[int] = []
+    next_number = 1
+    for step in steps:
+        step_numbers.append(next_number)
+        if is_authored_step(step=step):
+            next_number += 1
+    return step_numbers
 
 
 def authored_step_count(*, steps: list[SequenceStep]) -> int:
-    """The number of steps the author wrote, the number `authored_step_number` gives the last of them."""
+    """The number of steps the author wrote, the number `authored_step_numbers` gives the last of them."""
     return sum(1 for step in steps if is_authored_step(step=step))
 
 
@@ -320,6 +327,7 @@ def build_sequence_typed_flow(
     binding_specs: dict[int, StuffSpec] = {}
     slots_by_pipe_step: dict[int, dict[str, FlowSlot]] = {}
     memory_writes_by_pipe_step: dict[int, dict[str, MemoryWrite]] = {}
+    step_numbers = authored_step_numbers(steps=steps)
 
     for step_index, step in enumerate(steps):
         if isinstance(step, BindingStep):
@@ -354,7 +362,7 @@ def build_sequence_typed_flow(
         step_writes = step_memory_writes(step=step, step_pipe=step_pipe, visited_pipes=visited_pipes)
         memo.count_steps(nb_steps=1 + size_of_writes(writes=step_writes))
         memory_writes_by_pipe_step[step_index] = step_writes
-        step_label = f"step {authored_step_number(steps=steps, step_index=step_index)} (pipe '{step_pipe.code}')"
+        step_label = f"step {step_numbers[step_index]} (pipe '{step_pipe.code}')"
         for written_name, memory_write in step_writes.items():
             written_names.add(written_name)
             if memory_write.is_always_written:

@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:23ed18b52b3f4a4af76a1b4b903d8ea11ed08f372e7b2176931141549f51edc4"
+digest = "sha256:90fdf7c35642dc99cdb396c449823158d67b2b54ef5f834c5b8b20eff083b38d"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T01:02:34Z"
-rationale = "real-catch: the project trust page did not say that a .pipelex holding only run outputs is no configuration, nor that an unread .env keeps statistics off; it does now"
+reviewed_at = "2026-12-28T01:25:22Z"
+rationale = "clean-pass: beside the project trust change acknowledged on dev, only the docstring of max_file_input_walk_visits changed, no field or default did, so no migration is needed; docs/configuration/config-technical/library-config.md already says what the budget counts"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -17,7 +17,7 @@ rationale = "real-catch: the project trust page did not say that a .pipelex hold
 "pipelex/system/configuration/config_model.py" = "blob:b7d141d559c0302f0d8c56859ae0a8edeb9bfdf0"
 "pipelex/system/configuration/config_root.py" = "blob:c7d43851270912d17413cfc6a511247d3c7cc160"
 "pipelex/system/configuration/config_surface.py" = "blob:364ebcbad990f0404aa08e390e9b6935bfb597d2"
-"pipelex/system/configuration/configs.py" = "blob:4c1b7680484885afa5faac456baccdc35d0e5d4c"
+"pipelex/system/configuration/configs.py" = "blob:a45dfa211aad5c9f2013e28d3beef4e576cea936"
 "pipelex/system/configuration/ignored_project_files.py" = "blob:7a53fa2664436900b5f3d5cfa9cd4bf87219fc49"
 "pipelex/system/configuration/pipe_func_config.py" = "blob:26c2bb71f6d06b041465420e598ea0f0a4553f18"
 "pipelex/system/telemetry/telemetry_config.py" = "blob:332400cc9ecc6c411769545ffcfe73f39c4f8199"

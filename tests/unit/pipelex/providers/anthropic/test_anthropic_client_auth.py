@@ -88,3 +88,23 @@ class TestAnthropicClientAuth:
 
         with pytest.raises(AnthropicFactoryError, match="auth_header"):
             AnthropicFactory.make_anthropic_client(model_handle=_model_handle(), backend=backend)
+
+    def test_an_endpoint_without_a_key_is_refused_naming_the_setting(self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The SDK would send the environment's key for Anthropic to that endpoint; the message names no key's value."""
+        _patch_config(mocker)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "key-for-anthropic")
+        backend = InferenceBackend(name="my_server", endpoint=_GATEWAY_ORIGIN, api_key=None)
+
+        with pytest.raises(AnthropicFactoryError, match="'my_server' declares an endpoint but carries no api_key") as raised:
+            AnthropicFactory.make_anthropic_client(model_handle=_model_handle(), backend=backend)
+
+        assert "key-for-anthropic" not in raised.value.message
+
+    def test_a_backend_without_endpoint_nor_key_uses_the_environment_s(self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+        _patch_config(mocker)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "key-for-anthropic")
+        backend = InferenceBackend(name="anthropic", endpoint=None, api_key=None)
+
+        client = AnthropicFactory.make_anthropic_client(model_handle=_model_handle(), backend=backend)
+
+        assert client.api_key == "key-for-anthropic"

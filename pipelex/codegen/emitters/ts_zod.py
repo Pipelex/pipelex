@@ -26,7 +26,7 @@ sibling file), the TS analog of the Python subclassing story; the generated file
 
 import json
 import re
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from pipelex.codegen.emitters.naming import allocate_ts_type_names
 from pipelex.codegen.emitters.stored_value_shapes import wire_shape_note
@@ -34,6 +34,9 @@ from pipelex.codegen.emitters.target import EmittedFile
 from pipelex.codegen.resolved_concepts import ResolvedConcept, ResolvedLibrary
 from pipelex.core.concepts.resolved_fields import ResolvedField, ResolvedType, ResolvedTypeKind, iter_imprecision_reasons
 from pipelex.tools.misc.json_utils import clean_json_content
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 _FILENAME = "types.ts"
 _BINDER_FILENAME = "binder.ts"
@@ -431,21 +434,54 @@ def _concept_type(
 
 
 def _find_recursive_concept_refs(concepts: list[ResolvedConcept]) -> set[str]:
-    """Find concepts that can reach themselves through an in-crate type reference."""
+    """Find concepts that can reach themselves through an in-crate type reference.
+
+    Two concepts that reach each other reach the same concepts, so the walk groups them as it goes and visits each concept
+    once (Tarjan's strongly connected components): a concept reaches itself when its group holds another, or when it names itself.
+    """
     graph = {concept.concept_ref: _concept_dependencies(concept) for concept in concepts}
-    recursive_refs: set[str] = set()
-    for origin_ref, dependencies in graph.items():
-        pending_refs = list(dependencies)
-        visited_refs: set[str] = set()
-        while pending_refs:
-            current_ref = pending_refs.pop()
-            if current_ref == origin_ref:
-                recursive_refs.add(origin_ref)
-                break
-            if current_ref in visited_refs:
+    recursive_refs = {concept_ref for concept_ref, dependencies in graph.items() if concept_ref in dependencies}
+    # The order each concept was met in, and the earliest concept still open that each one reaches.
+    met_order: dict[str, int] = {}
+    earliest_reached: dict[str, int] = {}
+    # The concepts met whose group is not known yet, in the order they were met.
+    open_refs: list[str] = []
+    is_open: set[str] = set()
+    for origin_ref in graph:
+        if origin_ref in met_order:
+            continue
+        # The concepts the walk is inside of, each with the references it has yet to follow.
+        path: list[tuple[str, Iterator[str]]] = []
+        entered_ref: str | None = origin_ref
+        while entered_ref is not None or path:
+            if entered_ref is not None:
+                met_order[entered_ref] = earliest_reached[entered_ref] = len(met_order)
+                open_refs.append(entered_ref)
+                is_open.add(entered_ref)
+                path.append((entered_ref, iter(graph[entered_ref])))
+                entered_ref = None
+            current_ref, pending_refs = path[-1]
+            for dependency_ref in pending_refs:
+                if dependency_ref not in graph:
+                    continue
+                if dependency_ref not in met_order:
+                    entered_ref = dependency_ref
+                    break
+                if dependency_ref in is_open:
+                    earliest_reached[current_ref] = min(earliest_reached[current_ref], met_order[dependency_ref])
+            if entered_ref is not None:
                 continue
-            visited_refs.add(current_ref)
-            pending_refs.extend(graph.get(current_ref, set()))
+            path.pop()
+            if path:
+                caller_ref = path[-1][0]
+                earliest_reached[caller_ref] = min(earliest_reached[caller_ref], earliest_reached[current_ref])
+            if earliest_reached[current_ref] == met_order[current_ref]:
+                group = [open_refs.pop()]
+                while group[-1] != current_ref:
+                    group.append(open_refs.pop())
+                is_open.difference_update(group)
+                if len(group) > 1:
+                    recursive_refs.update(group)
     return recursive_refs
 
 

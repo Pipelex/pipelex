@@ -98,10 +98,11 @@ def revalidate_leaf_data(
     the dry path only: a LIVE provider's invalid output keeps its existing ``ValidationError``.
 
     The data is a model's answer, so it is validated under :func:`generation_schema`, as the leaf that asked for it
-    validates one: a stored-value content holds its value, and one holding a ``url`` is refused.
+    validates one: a stored-value content holds its value, and one holding a ``url`` is refused. The pattern searches of
+    the data's fields, list items included, share one budget, as an input's do.
     """
     try:
-        with generation_schema():
+        with generation_schema(), charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
             return object_class.model_validate(raw_data)
     except ValidationError as exc:
         if is_mock_built:

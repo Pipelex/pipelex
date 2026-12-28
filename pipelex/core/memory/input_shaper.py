@@ -57,7 +57,7 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_content_factory import StuffContentFactory
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
-from pipelex.tools.typing.pydantic_utils import describe_exception_without_input, validation_error_locations
+from pipelex.tools.typing.pydantic_utils import describe_exception_without_input, iter_located_validation_errors
 from pipelex.tools.uri.uri_resolver import resolve_local_path_reference
 
 # The transcript natives, which the input form states as a plain `object` over their pinned fields (`input_form.py`),
@@ -145,10 +145,11 @@ def _first_refused_field(*, validation_error: ValidationError, structure_class: 
     """The dotted path, inside the value, of the first field a structure's validation refused; ``None`` when it names none.
 
     The path names what the structure's schema names, a key of the value's own written as the placeholder, since such a
-    key is the caller's data (see ``validation_error_locations``).
+    key is the caller's data (see ``iter_located_validation_errors``).
     """
-    locations = validation_error_locations(validation_error=validation_error, validated_type=structure_class)
-    return locations[0] if locations else None
+    located_errors = iter_located_validation_errors(validation_error=validation_error, validated_type=structure_class)
+    first_error = next(located_errors, None)
+    return first_error.location if first_error is not None else None
 
 
 class InputShaper:

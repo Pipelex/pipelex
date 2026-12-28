@@ -27,7 +27,7 @@ from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHE
 from pipelex.tools.tabular.csv_codec import is_tabular_path
 from pipelex.tools.tabular.exceptions import CsvError
 from pipelex.tools.tabular.table_reader import list_content_from_table_file
-from pipelex.tools.typing.pydantic_utils import format_validation_error_without_input, validation_error_locations
+from pipelex.tools.typing.pydantic_utils import format_validation_error_without_input, iter_located_validation_errors
 from pipelex.tools.uri.data_url_exceptions import DataUrlError
 from pipelex.tools.uri.resolved_uri import ResolvedLocalPath, ResolvedUri
 from pipelex.tools.uri.uri_read_scope import authorize_uri_read
@@ -187,8 +187,8 @@ class StuffFactory:
             f"Trying to create a Stuff '{name}' in the inputs of your pipe, from a dict that should represent a StuffContentOrData "
             f"but {what} does not fit the concept '{concept_ref}': {reasons}"
         )
-        locations = validation_error_locations(validation_error=validation_error, validated_type=content_class)
-        refused_field = next((location for location in locations if location is not None), None)
+        located_errors = iter_located_validation_errors(validation_error=validation_error, validated_type=content_class)
+        refused_field = next((located_error.location for located_error in located_errors if located_error.location is not None), None)
         params: dict[str, str] = {}
         if name is not None:
             params["input"] = name

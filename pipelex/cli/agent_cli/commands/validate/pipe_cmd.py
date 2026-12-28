@@ -12,6 +12,8 @@ from pipelex.cli.agent_cli.commands.agent_output import (
     agent_argument_error,
     agent_error,
     agent_success_formatted,
+    print_agent_cli_note,
+    set_agent_cli_note,
     use_agent_cli_error_format,
 )
 from pipelex.cli.agent_cli.commands.validate._validate_core import (
@@ -19,7 +21,7 @@ from pipelex.cli.agent_cli.commands.validate._validate_core import (
     validate_pipe_core,
 )
 from pipelex.cli.exceptions import ExportedPipeAmbiguousError
-from pipelex.cli.method_resolver import resolve_pipe_from_exports
+from pipelex.cli.method_resolver import describe_answering_method, resolve_pipe_from_exports
 from pipelex.libraries.pipe.exceptions import PipeNotFoundError
 from pipelex.mthds_parsing.helpers import MTHDS_EXTENSION, is_pipelex_file
 from pipelex.pipe_operators.exceptions import PipeOperatorModelAvailabilityError
@@ -146,27 +148,25 @@ def validate_pipe_cmd(
             exit_code=2,
         )
 
-    # Check installed methods' exports for additional library dirs
+    # The caller's own library answers first; an installed method exporting the pipe answers only when it does not.
     try:
-        export_dirs = resolve_pipe_from_exports(pipe_code)
+        answering_method = resolve_pipe_from_exports(pipe_code, library_dirs=library_dirs)
     except ExportedPipeAmbiguousError as exc:
         agent_error(
             f"Ambiguous pipe code '{pipe_code}': {exc}",
             cause=exc,
             exit_code=2,
         )
-    if export_dirs:
-        export_paths = [Path(export_dir) for export_dir in export_dirs]
-        if library_dirs is None:
-            library_dirs = export_paths
-        else:
-            library_dirs = [*export_paths, *library_dirs]
+    if answering_method:
+        set_agent_cli_note(note=describe_answering_method(pipe_code=pipe_code, method=answering_method))
+        library_dirs = [answering_method.path, *(library_dirs or [])]
 
     make_pipelex_for_agent_cli(library_dirs=library_dirs, needs_inference=False)
 
     try:
         result = asyncio.run(validate_pipe_core(pipe_code=pipe_code, library_dirs=library_dirs, allow_signatures=allow_signatures))
         agent_success_formatted(result, markdown_renderer=format_validate_markdown, output_format=output_format)
+        print_agent_cli_note()
 
     except PipeNotFoundError as exc:
         error_message = str(exc)

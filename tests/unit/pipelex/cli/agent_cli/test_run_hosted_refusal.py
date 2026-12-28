@@ -324,7 +324,7 @@ class TestRunHostedRefusal:
     ) -> None:
         """`run pipe` sends the library a local run would load, and reports a refusal as the runner's problem."""
         seen = _install_hosted_api(mocker, monkeypatch, status=422, body=RunnerProblems.OUTPUT_MULTIPLICITY)
-        mocker.patch(f"{RUN_PIPE_MODULE}.resolve_pipe_from_exports", return_value=[])
+        mocker.patch(f"{RUN_PIPE_MODULE}.resolve_pipe_from_exports", return_value=None)
 
         with pytest.raises(typer.Exit) as exc_info:
             run_pipe_cmd(
@@ -374,7 +374,7 @@ class TestRunHostedRefusal:
     ) -> None:
         """`--workspace` is sent as the start's `workspace_id` by every run command, and nothing is sent without it."""
         seen = _install_hosted_api(mocker, monkeypatch, status=404, body=HostedRefusals.WORKSPACE_NOT_FOUND)
-        mocker.patch(f"{RUN_PIPE_MODULE}.resolve_pipe_from_exports", return_value=[])
+        mocker.patch(f"{RUN_PIPE_MODULE}.resolve_pipe_from_exports", return_value=None)
 
         run_command: functools.partial[None]
         match command:
