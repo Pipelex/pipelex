@@ -1,10 +1,16 @@
 import ast
+import importlib.abc
+import importlib.machinery
 import importlib.util
 import inspect
 import sys
 import threading
+from collections.abc import Sequence
 from pathlib import Path
+from types import CodeType, ModuleType
 from typing import Any
+
+from typing_extensions import override
 
 from pipelex.tools.typing.exceptions import ModuleFileError
 
@@ -20,8 +26,62 @@ _inserted_module_dirs: list[str] = []
 MODULE_IMPORT_LOCK = threading.RLock()
 
 
+class SourceOnlyLoader(importlib.machinery.SourceFileLoader):
+    """Loads a method's module from its source: it neither reads a `__pycache__` beside it nor writes one.
+
+    A `__pycache__` is no file of a method's tree, so neither the tree's digest nor `methods.lock` covers what it holds,
+    while Python runs it in place of the source, without comparing the two when the file says not to.
+    """
+
+    @override
+    def get_code(self, fullname: str) -> CodeType:  # kw-only: ignore — the import system calls it positionally
+        source_path = self.get_filename(fullname)
+        return self.source_to_code(self.get_data(source_path), source_path)
+
+
+class _InsertedDirFinder(importlib.abc.MetaPathFinder):
+    """Loads from their source the modules a module imported by `import_module_from_file` imports from its own directory.
+
+    It decides nothing but the loader: a module is found where Python's own path search finds it, and one it finds
+    elsewhere, such as in a virtual environment beneath the directory, is left to that search.
+    """
+
+    @override
+    def find_spec(  # kw-only: ignore — the import system calls it positionally
+        self,
+        fullname: str,
+        path: Sequence[str] | None,
+        target: ModuleType | None = None,
+    ) -> importlib.machinery.ModuleSpec | None:
+        source_paths: set[str] = set()
+        for module_dir in _inserted_module_dirs:
+            module_path = Path(module_dir, *fullname.split("."))
+            source_paths.update(str(source_path) for source_path in (module_path / "__init__.py", Path(f"{module_path}.py")) if source_path.is_file())
+        if not source_paths:
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(fullname, path)
+        if spec is None or spec.origin not in source_paths or not isinstance(spec.loader, importlib.machinery.SourceFileLoader):
+            return None
+        spec.loader = SourceOnlyLoader(fullname, spec.origin)
+        return spec
+
+
+_INSERTED_DIR_FINDER = _InsertedDirFinder()
+
+
+def _put_inserted_dir_finder_in_place() -> None:
+    """Put the finder right before Python's path search, whose place it takes, while a directory is inserted, and remove it after."""
+    if not _inserted_module_dirs:
+        sys.meta_path[:] = [finder for finder in sys.meta_path if finder is not _INSERTED_DIR_FINDER]
+    elif _INSERTED_DIR_FINDER not in sys.meta_path:
+        path_search_index = next(
+            (index for index, finder in enumerate(sys.meta_path) if finder is importlib.machinery.PathFinder), len(sys.meta_path)
+        )
+        sys.meta_path.insert(path_search_index, _INSERTED_DIR_FINDER)
+
+
 def import_module_from_file(file_path: Path) -> Any:
-    """Imports a module from a file path.
+    """Imports a module from a file path, always from its source (`SourceOnlyLoader`).
 
     Args:
         file_path: Path to the Python file to import
@@ -54,7 +114,7 @@ def import_module_from_file(file_path: Path) -> Any:
             return sys.modules[module_name]
 
         # Use importlib.util to load the module from file path
-        spec = importlib.util.spec_from_file_location(module_name, str(file_path))
+        spec = importlib.util.spec_from_file_location(module_name, str(file_path), loader=SourceOnlyLoader(module_name, str(file_path)))
         if spec is None or spec.loader is None:
             msg = f"Could not load module from {file_path}"
             raise ModuleFileError(msg)
@@ -75,6 +135,7 @@ def import_module_from_file(file_path: Path) -> Any:
             sys.path.insert(0, module_dir)
             if module_dir not in _inserted_module_dirs:
                 _inserted_module_dirs.append(module_dir)
+                _put_inserted_dir_finder_in_place()
 
         # Execute the module. One that fails to execute leaves `sys.modules`, as the import system's own imports do, so a
         # later import executes it again rather than taking the half-executed module as imported.
@@ -101,6 +162,7 @@ def drop_module_dirs_inserted_under(*, directory: Path) -> None:
         _inserted_module_dirs.remove(module_dir)
         if module_dir in sys.path:
             sys.path.remove(module_dir)
+    _put_inserted_dir_finder_in_place()
 
 
 def convert_file_path_to_module_path(file_path: Path) -> str:

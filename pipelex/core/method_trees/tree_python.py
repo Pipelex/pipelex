@@ -19,9 +19,9 @@ process. Four rules keep that safe:
   method's own copy of it is the intended one.
 - **The local import guard** (D22). While a tree is held, a finder first on `sys.meta_path` serves the modules under
   its root: a file the tree's membership rule keeps out, such as a `.gitignore`d file or a virtual environment, is
-  refused with the rule that excluded it. A member is loaded without writing bytecode, so a `__pycache__` never
-  appears in the tree, which matters for a package cache digested as written. Python's own `open()` reads stay
-  unchecked locally: the guard covers imports only.
+  refused with the rule that excluded it. A member is loaded from its source: a `__pycache__` the tree came with,
+  which its digest leaves out, is never read, and none is written, which matters for a package cache digested as
+  written. Python's own `open()` reads stay unchecked locally: the guard covers imports only.
 
 A message names a tree by the bundle it holds and the start of its digest, never by its root, which is a path on this
 host that a caller's verdict must not show; the root is logged.
@@ -43,11 +43,11 @@ from typing import NamedTuple, cast
 from mthds.method_tree.models import MethodTree
 from mthds.method_tree.tree_path import nfc
 from mthds.protocol.problem.registry import CoreCode, MethodNameConflictConflict
-from typing_extensions import Buffer, override
+from typing_extensions import override
 
 from pipelex import log
 from pipelex.core.method_trees.exceptions import TreeModuleExcludedError, TreeModuleShadowingError, TreePythonError, TreePythonHeldError
-from pipelex.tools.typing.module_inspector import drop_module_dirs_inserted_under
+from pipelex.tools.typing.module_inspector import SourceOnlyLoader, drop_module_dirs_inserted_under
 
 #: The module the runtime generates from a method's concepts, which a tree may ship itself (the shadowing exception).
 GENERATED_STRUCTURES_MODULE = "structures"
@@ -267,22 +267,12 @@ def _is_same_directory(*, entry: str, directory: Path) -> bool:
         return False
 
 
-class _TreeSourceLoader(importlib.machinery.SourceFileLoader):
-    """Loads a module of a held tree from its source, and never writes bytecode beside it."""
-
-    @override
-    def set_data(self, path: str, data: Buffer, *, _mode: int = 0o666) -> None:  # kw-only: ignore
-        # The only data a source loader writes is the bytecode cache: a tree on disk, a package cache digested as
-        # written included, is never written into.
-        return
-
-
 class TreeModuleGuard(importlib.abc.MetaPathFinder):
     """The finder first on `sys.meta_path` while a tree is held: it serves the tree's modules, and refuses the files the tree excludes.
 
     A top-level import is looked up at the tree's root first, as the root is first on `sys.path`; a submodule import
     is looked up in its package's directories that lie under the root. A module found there whose file is a member of
-    the tree is loaded without writing bytecode; one whose file the tree's membership rule keeps out is refused,
+    the tree is loaded from its source, never from bytecode; one whose file the tree's membership rule keeps out is refused,
     naming the file and the rule. A namespace package is left to Python's own machinery, which merges its portions;
     the modules under it are guarded as they are imported.
     """
@@ -326,7 +316,7 @@ class TreeModuleGuard(importlib.abc.MetaPathFinder):
             )
             raise TreeModuleExcludedError(msg, module_name=fullname, tree_path=tree_path)
         if isinstance(spec.loader, importlib.machinery.SourceFileLoader):
-            spec.loader = _TreeSourceLoader(fullname, str(location))
+            spec.loader = SourceOnlyLoader(fullname, str(location))
         return spec
 
     def _exclusion_reason(self, *, tree_path: str) -> str:

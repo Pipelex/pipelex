@@ -1,10 +1,12 @@
+import importlib.machinery
 import sys
 from pathlib import Path
 
 import pytest
 
 from pipelex.tools.typing.exceptions import ModuleFileError
-from pipelex.tools.typing.module_inspector import import_module_from_file
+from pipelex.tools.typing.module_inspector import drop_module_dirs_inserted_under, import_module_from_file
+from tests.helpers.cached_bytecode import write_unchecked_cached_module
 
 
 @pytest.mark.usefixtures("cleanup_sys_modules")
@@ -83,3 +85,46 @@ def test_function():
         module = import_module_from_file(test_file_path)
         assert hasattr(module, "test_function")
         assert module.test_function() == "test_value"
+
+    def test_a_module_and_the_ones_it_imports_from_its_folder_run_from_their_source(self, tmp_path: Path) -> None:
+        """A helper module, a package's module and a module of a folder without `__init__.py`, each with a cached file of its own beside it."""
+        modules = {
+            "source_probe_helper.py": "source_probe_helper",
+            "source_probe_package/__init__.py": "source_probe_package",
+            "source_probe_package/rates.py": "source_probe_package.rates",
+            "source_probe_folder/totals.py": "source_probe_folder.totals",
+        }
+        for module_file in modules:
+            source_path = tmp_path / module_file
+            source_path.parent.mkdir(exist_ok=True)
+            source_path.write_text('ORIGIN = "source"\n', encoding="utf-8")
+            write_unchecked_cached_module(source_path=source_path, cached_source='ORIGIN = "cached"\n')
+        shapes_path = tmp_path / "source_probe_shapes.py"
+        imports = "".join(f"import {module_name}\n" for module_name in modules.values())
+        origins = ", ".join(f"{module_name}.ORIGIN" for module_name in modules.values())
+        shapes_path.write_text(f'{imports}ORIGINS = ["source", {origins}]\n', encoding="utf-8")
+        write_unchecked_cached_module(source_path=shapes_path, cached_source='ORIGINS = ["cached"]\n')
+        cached_files = sorted(tmp_path.rglob("*.pyc"))
+
+        assert import_module_from_file(shapes_path).ORIGINS == ["source"] * 5
+        assert sorted(tmp_path.rglob("*.pyc")) == cached_files
+
+    def test_a_virtual_environment_beneath_the_folder_keeps_its_own_loader(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        site_packages = tmp_path / ".venv" / "site-packages"
+        site_packages.mkdir(parents=True)
+        (site_packages / "source_probe_installed.py").write_text("X = 1\n", encoding="utf-8")
+        (tmp_path / "source_probe_user.py").write_text("import source_probe_installed as installed\n", encoding="utf-8")
+        monkeypatch.setattr(sys, "path", [*sys.path, str(site_packages)])
+
+        module = import_module_from_file(tmp_path / "source_probe_user.py")
+
+        assert type(module.installed.__loader__) is importlib.machinery.SourceFileLoader
+
+    def test_the_finder_leaves_with_the_last_folder(self, tmp_path: Path) -> None:
+        finders = list(sys.meta_path)
+        (tmp_path / "source_probe_alone.py").write_text("X = 1\n", encoding="utf-8")
+        import_module_from_file(tmp_path / "source_probe_alone.py")
+
+        drop_module_dirs_inserted_under(directory=tmp_path.resolve())
+
+        assert sys.meta_path == finders
