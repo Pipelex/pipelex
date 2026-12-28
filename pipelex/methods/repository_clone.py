@@ -9,8 +9,8 @@ with the clone; the rest is the same, and what is asked for later is already the
 
 While a git command brings something over the network, the bytes git has stored are counted several times a second. The
 work policy is asked with that running total (`WorkPlace.METHOD_REPOSITORY_CLONE`), and so is whoever else bounds the
-clone, and the command is stopped, with the processes it started, as soon as one of them refuses. All of them end within
-one time limit, counted from the start of the clone.
+clone, and the command is stopped, with the processes it started, as soon as one of them refuses. A download can also be
+stopped once it weighs more than what is asked for can. All of them end within one time limit, counted from the start of the clone.
 """
 
 import os
@@ -45,6 +45,8 @@ _GIT_CONFIG = (
     "maintenance.auto=false",
 )
 _READ_CHUNK_BYTES = 64 * 1024
+# Every conversion a checkout can make, turned off for every file: `!` unsets what has no off value.
+_RAW_ATTRIBUTES = "* -text -eol -ident -filter !working-tree-encoding\n"
 
 _MODE_SYMLINK = "120000"
 _MODE_REGULAR_PREFIX = "100"
@@ -115,6 +117,11 @@ class RepositoryClone:
         self._ensure_clone_size = ensure_clone_size
         self._fetched_shas: set[str] = set()
 
+    @property
+    def is_out_of_time(self) -> bool:
+        """Whether the clone's time ran out, which every git command it runs then fails for."""
+        return monotonic() >= self._deadline
+
     def _stored_bytes(self) -> int:
         """The bytes git has stored in the clone, the part of a download still under way included."""
         stored_bytes = 0
@@ -136,22 +143,32 @@ class RepositoryClone:
         if self._ensure_clone_size is not None:
             self._ensure_clone_size(stored_bytes)
 
-    def run_transfer(self, *, args: list[str], task: str, stdin_text: str = "", ensure_received: Callable[[int], None] | None = None) -> None:
-        """Run a git command that may reach the repository, counting what it stores as it runs.
+    def _remove_partial_downloads(self) -> None:
+        """Remove what a stopped git command left of the packs it was storing."""
+        for partial_path in (self.clone_dir / ".git" / "objects" / "pack").glob("tmp_*"):
+            partial_path.unlink(missing_ok=True)
+
+    def run_transfer(self, *, args: list[str], task: str, stdin_bytes: bytes = b"", max_received_bytes: int | None = None) -> bool:
+        """Run a git command that may reach the repository, counting what it stores before it starts and as it runs.
 
         Args:
             args: The command, after `git`.
             task: What the command does, as the infinitive the failure's message names it by, such as `clone '<url>'`.
-            stdin_text: What the command reads on its standard input.
-            ensure_received: Called with the bytes this command has stored so far; what it raises stops git.
+            stdin_bytes: What the command reads on its standard input.
+            max_received_bytes: The bytes this command may store: while it runs past them it is stopped, and what it stored is removed.
+
+        Returns:
+            Whether the command ran to its end, False when it was stopped past `max_received_bytes`.
 
         Raises:
             VCSFetchError: git is not installed, the command failed, or the clone's time ran out.
             WorkRefusedError: The work policy refuses the bytes stored so far.
         """
         stored_before = self._stored_bytes()
+        self._ensure_may_go_on(stored_bytes=stored_before)
+        is_stopped = False
         with tempfile.TemporaryFile() as stdin_file, tempfile.TemporaryFile() as stderr_file:
-            stdin_file.write(stdin_text.encode("ascii"))
+            stdin_file.write(stdin_bytes)
             stdin_file.seek(0)
             try:
                 process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true]
@@ -168,7 +185,7 @@ class RepositoryClone:
                 raise VCSFetchError(msg) from exc
             try:
                 return_code: int | None = None
-                while return_code is None:
+                while return_code is None and not is_stopped:
                     try:
                         return_code = process.wait(timeout=min(_POLL_SECONDS, max(self._deadline - monotonic(), 0.0)))
                     except subprocess.TimeoutExpired as exc:
@@ -177,23 +194,35 @@ class RepositoryClone:
                     if not return_code:
                         stored_bytes = self._stored_bytes()
                         self._ensure_may_go_on(stored_bytes=stored_bytes)
-                        if ensure_received is not None:
-                            ensure_received(stored_bytes - stored_before)
+                        # One that already ended has spent its bytes: what it brought is kept, and its sizes read.
+                        is_stopped = return_code is None and max_received_bytes is not None and stored_bytes - stored_before > max_received_bytes
             finally:
                 _end_process(process=process)
+            if is_stopped:
+                self._remove_partial_downloads()
+                return False
             if return_code != 0:
                 stderr_file.seek(0)
                 msg = f"Failed to {task}: {stderr_file.read().decode('utf-8', errors='replace').strip()}"
                 raise VCSFetchError(msg)
+        return True
 
     def _timed_out(self, *, task: str) -> VCSFetchError:
         msg = f"Timed out trying to {task} within {self._timeout_seconds:g} seconds"
         return VCSFetchError(msg)
 
-    def bring_contents(self, *, object_shas: Iterable[str], task: str, ensure_received: Callable[[int], None] | None = None) -> None:
+    def bring_contents(self, *, object_shas: Iterable[str], task: str, max_received_bytes: int) -> bool:
         """Download these contents, by object id, in one request; those already in the clone are not downloaded again.
 
         They stay packed as they were sent: nothing is written out.
+
+        Args:
+            object_shas: The contents to download.
+            task: What the download does, as the infinitive the failure's message names it by.
+            max_received_bytes: The most bytes git may store for them: past it the download is stopped.
+
+        Returns:
+            Whether the clone holds them all, False when the download was stopped.
 
         Raises:
             VCSFetchError: The download failed or the clone's time ran out.
@@ -201,8 +230,8 @@ class RepositoryClone:
         """
         missing_shas = sorted(set(object_shas) - self._fetched_shas)
         if not missing_shas:
-            return
-        self.run_transfer(
+            return True
+        is_complete = self.run_transfer(
             args=[
                 "-C",
                 str(self.clone_dir),
@@ -219,10 +248,49 @@ class RepositoryClone:
                 "--stdin",
             ],
             task=task,
-            stdin_text="".join(f"{object_sha}\n" for object_sha in missing_shas),
-            ensure_received=ensure_received,
+            stdin_bytes="".join(f"{object_sha}\n" for object_sha in missing_shas).encode("ascii"),
+            max_received_bytes=max_received_bytes,
         )
-        self._fetched_shas.update(missing_shas)
+        if is_complete:
+            self._fetched_shas.update(missing_shas)
+        return is_complete
+
+    def write_files(self, *, paths: Iterable[str], task: str) -> None:
+        """Write these files of the commit into the clone, and nothing else, each byte for byte as the commit stores it.
+
+        A `.gitattributes` of the repository can have a checkout write a file in another encoding, with other line endings or
+        with text of git's own, up to many times its size. The clone's own attributes, which git reads first, turn that off, so
+        the sizes `content_sizes` gives are the sizes written.
+
+        Args:
+            paths: The files, by their paths in the repository.
+            task: What the writing is for, as the infinitive the failure's message names it by.
+
+        Raises:
+            VCSFetchError: git could not write them, or the clone's time ran out.
+            WorkRefusedError: The work policy refuses the bytes stored so far.
+        """
+        info_dir = self.clone_dir / ".git" / "info"
+        try:
+            info_dir.mkdir(exist_ok=True)
+            (info_dir / "attributes").write_text(_RAW_ATTRIBUTES, encoding="ascii")
+        except OSError as exc:
+            msg = f"Failed to {task}: {exc.strerror}"
+            raise VCSFetchError(msg) from exc
+        self.run_transfer(
+            args=[
+                "--literal-pathspecs",
+                "-C",
+                str(self.clone_dir),
+                "checkout",
+                "--quiet",
+                "HEAD",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ],
+            task=task,
+            stdin_bytes=b"".join(os.fsencode(path) + b"\0" for path in paths),
+        )
 
     def commit_entries(self, *, directory: str | None = None, name: str | None = None) -> Generator[CommitEntry, None, None]:
         """The entries of the commit's tree, read as git lists them, so a caller that stops early stops git too.
@@ -238,7 +306,7 @@ class RepositoryClone:
         task = f"list the files of '{self.clone_url}'"
         args = ["ls-tree", "-r", "-z", "--full-tree"]
         args += ["-t", "HEAD"] if directory is None else ["HEAD", "--", f":(literal){directory}"]
-        name_suffixes = (f"/{name}".encode(), f"\t{name}".encode()) if name is not None else None
+        raw_name = name.encode() if name is not None else None
         try:
             process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true]
                 ["git", "-C", str(self.clone_dir), *args],  # ruff: ignore[start-process-with-partial-path]
@@ -271,7 +339,7 @@ class RepositoryClone:
                     while chunk := process.stdout.read(_READ_CHUNK_BYTES):
                         *records, pending = (pending + chunk).split(b"\0")
                         for record in records:
-                            if name_suffixes is None or record.endswith(name_suffixes):
+                            if raw_name is None or record.partition(b"\t")[2].rpartition(b"/")[2] == raw_name:
                                 yield _parse_entry(record=record)
                     return_code = process.wait()
                 finally:

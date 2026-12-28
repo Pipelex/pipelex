@@ -49,10 +49,13 @@ class MethodFetchError(MethodRefError):
 
     # Why the repository itself could not be fetched, naming no package of it; None for a failure of one package.
     repository_failure: str | None = None
+    # Whether that is so whatever the tag, as when the repository did not answer.
+    is_repository_failure_at_every_tag: bool = False
 
-    def for_whole_repository(self, *, reason: str) -> Self:
-        """Say that every package of the repository, at the same tag, fails to be fetched for `reason`; returns this error."""
+    def for_whole_repository(self, *, reason: str, at_every_tag: bool = False) -> Self:
+        """Say that every package of the repository, at the same tag or at every one, fails to be fetched for `reason`; returns this error."""
         self.repository_failure = reason
+        self.is_repository_failure_at_every_tag = at_every_tag
         return self
 
     def for_method_ref(self, *, method_ref: str) -> Self:

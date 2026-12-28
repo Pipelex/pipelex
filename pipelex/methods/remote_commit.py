@@ -50,7 +50,7 @@ def _run_ls_remote(*, clone_url: str, ref_patterns: list[str], ref_str: str, tim
         reason = f"could not reach the repository ({exc.stderr.strip()})"
         msg = f"Failed to fetch method '{ref_str}': {reason}"
         raise (
-            MethodFetchError(msg).with_error_code(CoreCode.METHOD_FETCH_FAILED).for_method_ref(method_ref=ref_str).for_whole_repository(reason=reason)
+            MethodFetchError(msg).with_error_code(CoreCode.METHOD_FETCH_FAILED).for_method_ref(method_ref=ref_str).for_whole_repository(reason=reason, at_every_tag=True)
         ) from exc
     except subprocess.TimeoutExpired as exc:
         msg = f"Timed out resolving method '{ref_str}' against the remote repository"
@@ -58,7 +58,7 @@ def _run_ls_remote(*, clone_url: str, ref_patterns: list[str], ref_str: str, tim
             MethodFetchError(msg)
             .with_error_code(CoreCode.METHOD_FETCH_FAILED)
             .for_method_ref(method_ref=ref_str)
-            .for_whole_repository(reason=f"the repository did not answer within {timeout_seconds:g} seconds")
+            .for_whole_repository(reason=f"the repository did not answer within {timeout_seconds:g} seconds", at_every_tag=True)
         ) from exc
 
     remote_refs: list[_RemoteRef] = []

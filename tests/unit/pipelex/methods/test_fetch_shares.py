@@ -14,7 +14,7 @@ from mthds.package.manifest.parser import parse_methods_toml
 
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.methods.exceptions import MethodDependencyFetchError, MethodFetchError
-from pipelex.methods.fetch_on_miss import addresses_to_fetch, fetching_off_the_load, resolve_address_based_method
+from pipelex.methods.fetch_on_miss import LoadFetches, addresses_to_fetch, defer_fetches, fetching_off_the_load, resolve_address_based_method
 from pipelex.methods.fetch_turns import FetchTurns
 from pipelex.methods.fetching import FetchedMethodPackage
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
@@ -164,6 +164,37 @@ class TestFetchShares:
         assert "its repository could not be fetched a moment ago: Timed out trying to clone it within 120 seconds" in message
         assert "fetches it again 60 seconds after" in message
         assert addresses_to_fetch(full_addresses=[f"{REPOSITORY_ADDRESS}/sorting"]).missing == []
+
+    @pytest.mark.parametrize(("at_every_tag", "expected_fetches"), [(True, 1), (False, 2)])
+    def test_a_repository_that_does_not_answer_is_not_asked_again_at_another_tag(
+        self, mocker: MockerFixture, at_every_tag: bool, expected_fetches: int
+    ) -> None:
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        failure = MethodFetchError("Failed to fetch it").for_whole_repository(reason="it did not answer", at_every_tag=at_every_tag)
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=failure)
+
+        for tag in ("v0.1.0", "v0.2.0"):
+            with pytest.raises(MethodDependencyFetchError):
+                resolve_address_based_method(full_address=f"{REPOSITORY_ADDRESS}/scoring@{tag}")
+
+        assert fetch_mock.call_count == expected_fetches
+
+    @pytest.mark.asyncio
+    async def test_a_load_with_a_refused_package_fetches_none_after_it(self, mocker: MockerFixture) -> None:
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        refusal = WorkRefusedError(
+            "Refused. Use a smaller one.", place=WorkPlace.METHOD_PACKAGE_FETCH, reason="The package is large.", advice="Use a smaller one."
+        )
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=refusal)
+        addresses = [f"{REPOSITORY_ADDRESS}/{name}" for name in ("scoring", "ranking", "sorting")]
+
+        async def load() -> None:
+            defer_fetches(full_addresses=addresses, extra_search_dirs=None, load_fetches=LoadFetches())
+
+        with pytest.raises(WorkRefusedError, match="Use a smaller one"):
+            await fetching_off_the_load(load=load)
+
+        assert fetch_mock.call_count == 1
 
     def test_a_failure_of_one_package_answers_no_other(self, mocker: MockerFixture) -> None:
         mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)

@@ -1,7 +1,7 @@
-"""Locate a package inside a fetched clone by manifest identity.
+"""Locate a package inside a fetched repository by manifest identity.
 
-Package location is by manifest identity, not directory path: the clone is scanned for
-`METHODS.toml` files, and the requested package is the one whose manifest `address` equals
+Package location is by manifest identity, not directory path: the repository's `METHODS.toml`
+files are read, by a fetch from the commit it cloned and elsewhere from a clone's directory, and the requested package is the one whose manifest `address` equals
 the requested address (a repo-root package) or whose `address + "/" + name` equals it (a
 package in a library repo). No match, or more than one, is a loud error listing the
 packages the clone does contain.
@@ -12,6 +12,7 @@ case-insensitive, and manifests in the wild mix their casing.
 
 import os
 import stat
+from collections.abc import Iterable
 from pathlib import Path
 
 from mthds.package.discovery import MANIFEST_FILENAME
@@ -53,16 +54,36 @@ class PackageScan(BaseModel):
     skipped_manifests: list[str] = Field(default_factory=list)
 
 
-class _ManifestRead(BaseModel):
-    """What reading one manifest yielded: its text, or the reason it was skipped."""
+class ManifestRead(BaseModel):
+    """What reading one entry named `METHODS.toml` yielded: its text, or the reason it was skipped."""
 
     model_config = ConfigDict(frozen=True)
 
+    # Where the entry is in the repository, with forward slashes.
+    path: str
     text: str | None = None
     skip_reason: str | None = None
 
 
-def _read_manifest_text(*, manifest_path: Path) -> _ManifestRead:
+SKIPPED_AS_SYMLINK = "is a symlink, skipped (fetched manifests must be regular files)"
+SKIPPED_AS_IRREGULAR = "is not a regular file, skipped"
+
+
+def skipped_as_too_large() -> str:
+    return f"exceeds the manifest size ceiling of {MAX_MANIFEST_FILE_BYTES} bytes, skipped"
+
+
+def read_manifest_bytes(*, path: str, raw: bytes) -> ManifestRead:
+    """The manifest at `path`, whose content is `raw`, skipped when it is over the size ceiling or not UTF-8."""
+    if len(raw) > MAX_MANIFEST_FILE_BYTES:
+        return ManifestRead(path=path, skip_reason=skipped_as_too_large())
+    try:
+        return ManifestRead(path=path, text=raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        return ManifestRead(path=path, skip_reason="is not valid UTF-8, skipped")
+
+
+def _read_manifest_file(*, manifest_path: Path, path: str) -> ManifestRead:
     """Read one fetched manifest, accepting only a regular file within the size ceiling.
 
     Nothing about a fetched manifest is trusted. `lstat` establishes its type without following
@@ -75,22 +96,17 @@ def _read_manifest_text(*, manifest_path: Path) -> _ManifestRead:
     try:
         mode = manifest_path.lstat().st_mode
     except OSError:
-        return _ManifestRead(skip_reason="could not be inspected, skipped")
+        return ManifestRead(path=path, skip_reason="could not be inspected, skipped")
     if stat.S_ISLNK(mode):
-        return _ManifestRead(skip_reason="is a symlink, skipped (fetched manifests must be regular files)")
+        return ManifestRead(path=path, skip_reason=SKIPPED_AS_SYMLINK)
     if not stat.S_ISREG(mode):
-        return _ManifestRead(skip_reason="is not a regular file, skipped")
+        return ManifestRead(path=path, skip_reason=SKIPPED_AS_IRREGULAR)
     try:
         with manifest_path.open("rb") as handle:
             raw = handle.read(MAX_MANIFEST_FILE_BYTES + 1)
     except OSError:
-        return _ManifestRead(skip_reason="could not be read, skipped")
-    if len(raw) > MAX_MANIFEST_FILE_BYTES:
-        return _ManifestRead(skip_reason=f"exceeds the manifest size ceiling of {MAX_MANIFEST_FILE_BYTES} bytes, skipped")
-    try:
-        return _ManifestRead(text=raw.decode("utf-8"))
-    except UnicodeDecodeError:
-        return _ManifestRead(skip_reason="is not valid UTF-8, skipped")
+        return ManifestRead(path=path, skip_reason="could not be read, skipped")
+    return read_manifest_bytes(path=path, raw=raw)
 
 
 def _manifest_paths(*, clone_root: Path) -> list[Path]:
@@ -119,6 +135,26 @@ def ensure_manifest_count_within_ceiling(*, manifest_count: int) -> None:
         raise MethodPackageTooLargeError(msg).with_params(reason=MethodPackageReason.TOO_MANY_MANIFESTS, limit=MAX_SCANNED_MANIFESTS)
 
 
+def scan_manifests(*, clone_root: Path, manifests: Iterable[ManifestRead]) -> PackageScan:
+    """The packages these manifests declare, each in its directory of `clone_root`, whether or not it is written there yet.
+
+    A manifest that was skipped as it was read, or that fails to parse, is noted with its path.
+    """
+    candidates: list[PackageCandidate] = []
+    skipped_manifests: list[str] = []
+    for manifest_read in manifests:
+        if manifest_read.text is None:
+            skipped_manifests.append(f"{manifest_read.path}: {manifest_read.skip_reason}")
+            continue
+        try:
+            manifest = parse_methods_toml(manifest_read.text)
+        except ManifestError as exc:
+            skipped_manifests.append(f"{manifest_read.path}: {exc.message}")
+            continue
+        candidates.append(PackageCandidate(package_dir=clone_root.joinpath(*manifest_read.path.split("/")).parent, manifest=manifest))
+    return PackageScan(candidates=candidates, skipped_manifests=skipped_manifests)
+
+
 def scan_packages_in_clone(*, clone_root: Path) -> PackageScan:
     """Scan a clone for packages, skipping and reporting every manifest it cannot use.
 
@@ -139,24 +175,14 @@ def scan_packages_in_clone(*, clone_root: Path) -> PackageScan:
     Raises:
         MethodPackageTooLargeError: If the repository contains more manifests than the scan ceiling.
     """
-    candidates: list[PackageCandidate] = []
-    skipped_manifests: list[str] = []
-    manifest_count = 0
-    for manifest_path in _manifest_paths(clone_root=clone_root):
-        manifest_count += 1
-        ensure_manifest_count_within_ceiling(manifest_count=manifest_count)
-        relative_path = manifest_path.relative_to(clone_root).as_posix()
-        manifest_read = _read_manifest_text(manifest_path=manifest_path)
-        if manifest_read.text is None:
-            skipped_manifests.append(f"{relative_path}: {manifest_read.skip_reason}")
-            continue
-        try:
-            manifest = parse_methods_toml(manifest_read.text)
-        except ManifestError as exc:
-            skipped_manifests.append(f"{relative_path}: {exc.message}")
-            continue
-        candidates.append(PackageCandidate(package_dir=manifest_path.parent, manifest=manifest))
-    return PackageScan(candidates=candidates, skipped_manifests=skipped_manifests)
+    manifest_paths = _manifest_paths(clone_root=clone_root)
+    ensure_manifest_count_within_ceiling(manifest_count=len(manifest_paths))
+    return scan_manifests(
+        clone_root=clone_root,
+        manifests=[
+            _read_manifest_file(manifest_path=manifest_path, path=manifest_path.relative_to(clone_root).as_posix()) for manifest_path in manifest_paths
+        ],
+    )
 
 
 def _matches(*, candidate: PackageCandidate, requested: str, clone_root: Path) -> bool:
@@ -170,10 +196,22 @@ def _matches(*, candidate: PackageCandidate, requested: str, clone_root: Path) -
 
 
 def locate_package_in_clone(*, clone_root: Path, requested_address: str) -> PackageCandidate:
-    """Locate the requested package inside a clone by manifest identity.
+    """Locate the requested package among those a clone's directory holds (:func:`locate_package`).
+
+    Raises:
+        MethodPackageTooLargeError: If the repository contains more manifests than the scan ceiling.
+        MethodPackageNotFoundError: If no package matches.
+        MethodPackageAmbiguityError: If more than one package matches.
+    """
+    return locate_package(scan=scan_packages_in_clone(clone_root=clone_root), clone_root=clone_root, requested_address=requested_address)
+
+
+def locate_package(*, scan: PackageScan, clone_root: Path, requested_address: str) -> PackageCandidate:
+    """Locate the requested package in a scanned repository by manifest identity.
 
     Args:
-        clone_root: The root directory of the fetched clone.
+        scan: The packages the repository declares, and the manifests that were skipped.
+        clone_root: The root directory of the clone the packages are in.
         requested_address: The full requested address, e.g. `github.com/Pipelex/methods/documents`.
 
     Returns:
@@ -185,7 +223,6 @@ def locate_package_in_clone(*, clone_root: Path, requested_address: str) -> Pack
             is not regular, one over the size ceiling, not UTF-8, or failing to parse) with why.
         MethodPackageAmbiguityError: If more than one package matches; the message lists them.
     """
-    scan = scan_packages_in_clone(clone_root=clone_root)
     matches = [candidate for candidate in scan.candidates if _matches(candidate=candidate, requested=requested_address, clone_root=clone_root)]
 
     if len(matches) == 1:

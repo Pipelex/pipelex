@@ -14,6 +14,7 @@ import pytest
 from pipelex.methods.exceptions import MethodFetchError, MethodPackageNotFoundError, MethodPackageSymlinkError, MethodPackageTooLargeError
 from pipelex.methods.fetching import fetch_method_package
 from pipelex.methods.method_ref import parse_method_ref
+from pipelex.methods.repository_clone import RepositoryClone
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, WorkRefusal, WorkRequest, work_policy_slot
@@ -22,6 +23,8 @@ from tests.helpers.method_repositories import commit_directory, run_git
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
+
+    from pytest_mock import MockerFixture
 
     from pipelex.methods.fetching import FetchedMethodPackage
 
@@ -92,8 +95,7 @@ class TestPackageCheckout:
 
         assert _files(fetched.package_dir) == {"METHODS.toml", "scoring.mthds", "templates/page.html"}
         assert (fetched.package_dir / "templates" / "page.html").read_text(encoding="utf-8") == "<h1>Score</h1>"
-        # Beside the package, the clone holds the other manifest, which locating the package read.
-        assert _files(clone_dir) - {f"methods/scoring/{path}" for path in _files(fetched.package_dir)} == {"methods/ranking/METHODS.toml"}
+        assert _files(clone_dir) == {f"methods/scoring/{path}" for path in _files(fetched.package_dir)}
         assert _stored_bytes(clone_dir) < OTHER_FILE_BYTES // 10
 
     def test_a_repository_ignoring_the_filter_still_has_the_package_alone_written(self, remote: Path, tmp_path: Path) -> None:
@@ -110,7 +112,7 @@ class TestPackageCheckout:
         remote = tmp_path / "remote"
         _write(remote / "METHODS.toml", _manifest(name="whole"))
         _write(remote / "whole.mthds", "# whole")
-        # A package it ships: its manifest is read to locate the package, then written again with the rest.
+        # A package it ships: its manifest is read to locate the package, and written with the rest.
         _write(remote / ".mthds" / "methods" / "inner" / "METHODS.toml", _manifest(name="inner"))
         commit_directory(remote)
 
@@ -140,7 +142,7 @@ class TestPackageCheckout:
         with pytest.raises(MethodPackageTooLargeError, match="2 files"):
             _fetch(remote, dest_dir=clone_dir)
 
-        assert _files(clone_dir) == {"methods/scoring/METHODS.toml", "methods/ranking/METHODS.toml"}
+        assert _files(clone_dir) == set()
 
     @pytest.mark.parametrize("is_compressible", [True, False])
     def test_a_package_of_too_many_bytes_is_refused_before_any_is_written(
@@ -156,7 +158,71 @@ class TestPackageCheckout:
         with pytest.raises(MethodPackageTooLargeError, match="65536 bytes"):
             _fetch(remote, dest_dir=clone_dir)
 
-        assert _files(clone_dir) == {"methods/scoring/METHODS.toml", "methods/ranking/METHODS.toml"}
+        assert _files(clone_dir) == set()
+
+    def test_the_files_are_written_as_the_commit_stores_them(self, remote: Path, tmp_path: Path, asked: list[WorkRequest]) -> None:
+        """A `.gitattributes` asking for other line endings, another encoding or git's own text changes no byte written."""
+        text = "# $Id$\n" * 100
+        _write(remote / "methods" / "scoring" / "notes.txt", text)
+        _write(remote / "methods" / "scoring" / "wide.txt", text)
+        commit_directory(remote)
+        # Committed apart, so git stores the files above as they are.
+        _write(remote / "methods" / "scoring" / ".gitattributes", "* text eol=crlf ident\nwide.txt working-tree-encoding=UTF-32\n")
+        run_git("add", "methods/scoring/.gitattributes", repo_dir=remote)
+        run_git("commit", "--quiet", "-m", "attributes", repo_dir=remote)
+
+        fetched = _fetch(remote, dest_dir=tmp_path / "clone")
+
+        assert (fetched.package_dir / "notes.txt").read_bytes() == text.encode()
+        assert (fetched.package_dir / "wide.txt").read_bytes() == text.encode()
+        written_bytes = sum((fetched.package_dir / path).stat().st_size for path in _files(fetched.package_dir))
+        assert [request.amounts.get(WorkMeasure.BYTES) for request in asked if request.place == WorkPlace.METHOD_PACKAGE_FETCH] == [None, written_bytes]
+
+    def test_a_submodule_of_the_package_leaves_no_directory(self, remote: Path, tmp_path: Path) -> None:
+        commit_sha = run_git("rev-parse", "HEAD", repo_dir=remote)
+        run_git("update-index", "--add", "--cacheinfo", f"160000,{commit_sha},methods/scoring/module", repo_dir=remote)
+        run_git("commit", "--quiet", "-m", "a submodule", repo_dir=remote)
+
+        fetched = _fetch(remote, dest_dir=tmp_path / "clone")
+
+        assert {path.name for path in fetched.package_dir.iterdir()} == {"METHODS.toml", "scoring.mthds", "templates"}
+
+    def test_a_manifest_whose_download_is_stopped_is_skipped_and_the_others_read(
+        self, remote: Path, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        """A download weighing more than manifests can is stopped: the large one is found, left out and named."""
+        _write(remote / "methods" / "large" / "METHODS.toml", random.Random(9).randbytes(OTHER_FILE_BYTES))
+        commit_directory(remote)
+        large_sha = run_git("rev-parse", "HEAD:methods/large/METHODS.toml", repo_dir=remote)
+        bring_contents = RepositoryClone.bring_contents
+        brought: list[list[str]] = []
+
+        def stop_the_large_one(repository: RepositoryClone, *, object_shas: list[str], task: str, max_received_bytes: int) -> bool:
+            assert max_received_bytes < OTHER_FILE_BYTES
+            if large_sha in object_shas:
+                return False
+            brought.append(object_shas)
+            return bring_contents(repository, object_shas=object_shas, task=task, max_received_bytes=max_received_bytes)
+
+        mocker.patch.object(RepositoryClone, "bring_contents", autospec=True, side_effect=stop_the_large_one)
+
+        with pytest.raises(MethodPackageNotFoundError) as exc_info:
+            _fetch(remote, dest_dir=tmp_path / "clone", address=f"{ADDRESS}/absent")
+
+        message = str(exc_info.value)
+        assert f"Packages it contains: {ADDRESS}/ranking, {ADDRESS}/scoring." in message
+        assert "methods/large/METHODS.toml: exceeds the manifest size ceiling" in message
+        assert sum(len(object_shas) for object_shas in brought) == 2
+
+    def test_a_file_whose_name_only_ends_like_a_manifest_is_no_manifest(
+        self, remote: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("pipelex.methods.package_locator.MAX_SCANNED_MANIFESTS", 2)
+        for name in ("a\tMETHODS.toml", "MY_METHODS.toml"):
+            _write(remote / name, "not a manifest")
+        commit_directory(remote)
+
+        assert _fetch(remote, dest_dir=tmp_path / "clone").full_address == f"{ADDRESS}/scoring"
 
     def test_a_link_in_the_package_is_refused_by_its_path(self, remote: Path, tmp_path: Path) -> None:
         (remote / "methods" / "scoring" / "linked.mthds").symlink_to("scoring.mthds")

@@ -2,9 +2,10 @@
 
 Only the package's own files are ever written out. The clone is depth-1 with a bounded timeout and brings the commit
 without its files (`pipelex.methods.repository_clone`; `clone_default_branch` for a bare address, `clone_at_version` for
-`@<tag>`). The manifests are brought in first, to locate the package. Its files are counted in the commit before any is
+`@<tag>`). The manifests are brought in and read first, to locate the package. Its files are counted in the commit before any is
 downloaded, and their sizes are read before any is written out, so a package over the fetched-package ceilings costs
-neither its download nor its checkout, whatever the rest of the repository holds. The work policy is asked at each of
+neither its download nor its checkout, whatever the rest of the repository holds. They are written as the commit stores
+them, whatever a `.gitattributes` says, so what is counted is what is written. The work policy is asked at each of
 these steps (`WorkPlace.METHOD_REPOSITORY_CLONE` while git downloads, `WorkPlace.METHOD_PACKAGE_FETCH` for the package).
 
 Every git command here runs isolated from the git configuration and credentials of the user it runs as
@@ -14,7 +15,7 @@ cache key and what keeps runs explainable.
 """
 
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path, PurePath
 
 from mthds.package.discovery import MANIFEST_FILENAME
@@ -28,7 +29,18 @@ from pipelex.methods.exceptions import MethodFetchError, MethodPackageSymlinkErr
 from pipelex.methods.fetch_git import isolated_git_environment
 from pipelex.methods.fetch_limits import MAX_FETCHED_PACKAGE_FILES, MAX_FETCHED_PACKAGE_TOTAL_BYTES, MAX_MANIFEST_FILE_BYTES
 from pipelex.methods.method_ref import MethodRef
-from pipelex.methods.package_locator import PackageCandidate, ensure_manifest_count_within_ceiling, locate_package_in_clone
+from pipelex.methods.package_locator import (
+    SKIPPED_AS_IRREGULAR,
+    SKIPPED_AS_SYMLINK,
+    ManifestRead,
+    PackageCandidate,
+    PackageScan,
+    ensure_manifest_count_within_ceiling,
+    locate_package,
+    read_manifest_bytes,
+    scan_manifests,
+    skipped_as_too_large,
+)
 from pipelex.methods.package_reason import MethodPackageReason
 from pipelex.methods.repository_clone import CommitEntry, RepositoryClone
 from pipelex.methods.structures_check import ensure_no_structured_content_python
@@ -39,9 +51,6 @@ GIT_REV_PARSE_TIMEOUT_SECONDS = 30
 GIT_CLONE_TIMEOUT_SECONDS = 120
 
 _SKIPPED_DIR_NAMES = {".git"}
-
-# What a manifest that is a symbolic link points at once written into the clone: nothing, since a link is never read.
-_UNREAD_LINK_TARGET = "unread-link"
 
 # Git's own bytes around the files of a package, in the pack and the index it stores them in: a fixed part, and one per file.
 _PACK_FRAMING_BYTES = 64 * 1024
@@ -280,45 +289,64 @@ def _ensure_checkout_path(*, entry: CommitEntry) -> None:
             raise VCSFetchError(msg)
 
 
-def _write_manifests(*, repository: RepositoryClone) -> None:
-    """Write the commit's `METHODS.toml` entries into the clone, for `locate_package_in_clone` to scan, and nothing else.
+def _max_packed_bytes(*, content_bytes: int, file_count: int) -> int:
+    """The most git stores for `file_count` files of `content_bytes` together, a file packed taking at most a little more than its size."""
+    return 2 * content_bytes + _PACK_FRAMING_BYTES + _PACK_FRAMING_BYTES_PER_FILE * file_count
 
-    A manifest within the size ceiling is written as the commit stores it. The others are the ones the scan skips and
-    names, so each is written as what it is, without its content: a link pointing at nothing, a directory for a directory or a
-    submodule, and an empty file of one byte over the ceiling for a manifest over it.
+
+def _bring_manifests(*, repository: RepositoryClone, object_shas: Iterable[str]) -> list[str]:
+    """Download these manifests, leaving out those over the size ceiling, and return the ones the clone holds.
+
+    They are asked for together, and the download is stopped once it weighs more than manifests within the ceiling can. One of
+    them is then over it, and is found by asking for each half apart, so it costs about the ceiling rather than its own size.
+    """
+    held_shas: list[str] = []
+    to_bring = [sorted(set(object_shas))]
+    while to_bring:
+        shas = to_bring.pop()
+        is_complete = repository.bring_contents(
+            object_shas=shas,
+            task=f"download the manifests of '{repository.clone_url}'",
+            max_received_bytes=_max_packed_bytes(content_bytes=MAX_MANIFEST_FILE_BYTES * len(shas), file_count=len(shas)),
+        )
+        if is_complete:
+            held_shas += shas
+        elif len(shas) > 1:
+            middle = len(shas) // 2
+            to_bring += [shas[:middle], shas[middle:]]
+    return held_shas
+
+
+def _scan_repository(*, repository: RepositoryClone) -> PackageScan:
+    """Read the commit's `METHODS.toml` entries, writing none, and tell the packages they declare.
+
+    A link, an entry that is no file and a manifest over the size ceiling are skipped and named, as the scan of a clone's
+    directory does.
 
     Raises:
-        VCSFetchError: git could not list or download the manifests, or one of them could not be written.
+        VCSFetchError: git could not list or download the manifests.
         MethodPackageTooLargeError: The repository contains more manifests than the scan ceiling.
         WorkRefusedError: The work policy refuses what the clone brings.
     """
-    manifests: list[CommitEntry] = []
+    entries: list[CommitEntry] = []
     for entry in repository.commit_entries(name=MANIFEST_FILENAME):
         _ensure_checkout_path(entry=entry)
-        manifests.append(entry)
-        ensure_manifest_count_within_ceiling(manifest_count=len(manifests))
-    file_shas = {entry.object_sha for entry in manifests if entry.is_file}
-    repository.bring_contents(object_shas=file_shas, task=f"download the manifests of '{repository.clone_url}'")
-    sizes = repository.content_sizes(object_shas=file_shas)
+        entries.append(entry)
+        ensure_manifest_count_within_ceiling(manifest_count=len(entries))
+    held_shas = _bring_manifests(repository=repository, object_shas=[entry.object_sha for entry in entries if entry.is_file])
+    sizes = repository.content_sizes(object_shas=held_shas)
     contents = repository.contents(object_shas=[object_sha for object_sha, size in sizes.items() if size <= MAX_MANIFEST_FILE_BYTES])
-    try:
-        for entry in manifests:
-            manifest_path = repository.clone_dir.joinpath(*entry.path.split("/"))
-            if entry.is_symlink:
-                manifest_path.parent.mkdir(parents=True, exist_ok=True)
-                manifest_path.symlink_to(_UNREAD_LINK_TARGET)
-            elif not entry.is_file:
-                manifest_path.mkdir(parents=True, exist_ok=True)
-            else:
-                manifest_path.parent.mkdir(parents=True, exist_ok=True)
-                with manifest_path.open("xb") as manifest_file:
-                    if entry.object_sha in contents:
-                        manifest_file.write(contents[entry.object_sha])
-                    else:
-                        manifest_file.truncate(MAX_MANIFEST_FILE_BYTES + 1)
-    except OSError as exc:
-        msg = f"Failed to write the manifests of '{repository.clone_url}': {exc.strerror}"
-        raise VCSFetchError(msg) from exc
+
+    def read(*, entry: CommitEntry) -> ManifestRead:
+        if entry.is_symlink:
+            return ManifestRead(path=entry.path, skip_reason=SKIPPED_AS_SYMLINK)
+        if not entry.is_file:
+            return ManifestRead(path=entry.path, skip_reason=SKIPPED_AS_IRREGULAR)
+        if entry.object_sha not in contents:
+            return ManifestRead(path=entry.path, skip_reason=skipped_as_too_large())
+        return read_manifest_bytes(path=entry.path, raw=contents[entry.object_sha])
+
+    return scan_manifests(clone_root=repository.clone_dir, manifests=[read(entry=entry) for entry in entries])
 
 
 def _check_out_package(*, repository: RepositoryClone, located: PackageCandidate, caller_identity: CallerIdentity | None) -> None:
@@ -337,6 +365,7 @@ def _check_out_package(*, repository: RepositoryClone, located: PackageCandidate
     package_directory = located.package_dir.relative_to(repository.clone_dir).as_posix()
     is_repository_root = package_directory == "."
     file_shas: list[str] = []
+    file_paths: list[str] = []
     for entry in repository.commit_entries(directory=None if is_repository_root else package_directory):
         _ensure_checkout_path(entry=entry)
         if entry.is_symlink:
@@ -344,22 +373,18 @@ def _check_out_package(*, repository: RepositoryClone, located: PackageCandidate
             raise _package_symlink_error(package_address=package_address, tree_path=tree_path)
         if entry.is_file:
             file_shas.append(entry.object_sha)
+            file_paths.append(entry.path)
             _ensure_file_count_within_ceiling(file_count=len(file_shas), package_address=package_address)
     file_count = len(file_shas)
     check_work(place=WorkPlace.METHOD_PACKAGE_FETCH, amounts={WorkMeasure.ITEMS: file_count}, caller_identity=caller_identity)
 
-    # A file packed takes at most a little more than its size, so a download past this holds more than the ceiling.
-    max_packed_bytes = 2 * MAX_FETCHED_PACKAGE_TOTAL_BYTES + _PACK_FRAMING_BYTES + _PACK_FRAMING_BYTES_PER_FILE * file_count
-
-    def ensure_received(received_bytes: int) -> None:  # kw-only: ignore — called back with the bytes received
-        if received_bytes > max_packed_bytes:
-            raise _package_too_many_bytes_error(package_address=package_address)
-
-    repository.bring_contents(
+    is_complete = repository.bring_contents(
         object_shas=file_shas,
         task=f"download the files of method package '{package_address}'",
-        ensure_received=ensure_received,
+        max_received_bytes=_max_packed_bytes(content_bytes=MAX_FETCHED_PACKAGE_TOTAL_BYTES, file_count=file_count),
     )
+    if not is_complete:
+        raise _package_too_many_bytes_error(package_address=package_address)
     sizes = repository.content_sizes(object_shas=file_shas)
     total_bytes = sum(sizes[object_sha] for object_sha in file_shas)
     if total_bytes > MAX_FETCHED_PACKAGE_TOTAL_BYTES:
@@ -369,17 +394,18 @@ def _check_out_package(*, repository: RepositoryClone, located: PackageCandidate
         amounts={WorkMeasure.BYTES: total_bytes, WorkMeasure.ITEMS: file_count},
         caller_identity=caller_identity,
     )
-    repository.run_transfer(
-        args=["-C", str(repository.clone_dir), "checkout", "--quiet", "HEAD", "--", "." if is_repository_root else f":(literal){package_directory}"],
-        task=f"write the files of method package '{package_address}'",
-    )
+    # The files counted are named one by one, so a submodule of the package, which is no file of it, leaves no directory.
+    repository.write_files(paths=file_paths, task=f"write the files of method package '{package_address}'")
 
 
-def _repository_failure(*, ref: MethodRef, clone_dir: Path, vcs_error: VCSFetchError) -> MethodFetchError:
-    """The failure of a fetch before it reached the package `ref` names, so of every package of its repository at that tag."""
-    reason = _without_host_directory(text=vcs_error.message, directory=clone_dir)
+def _repository_failure(*, ref: MethodRef, repository: RepositoryClone, vcs_error: VCSFetchError) -> MethodFetchError:
+    """The failure of a fetch before it reached the package `ref` names, so of every package of its repository at that tag.
+
+    A repository too slow for the clone's time is so at any tag.
+    """
+    reason = _without_host_directory(text=vcs_error.message, directory=repository.clone_dir)
     msg = f"Failed to fetch method '{ref.ref_str}': {reason}"
-    return MethodFetchError(msg).for_method_ref(method_ref=ref.ref_str).for_whole_repository(reason=reason)
+    return MethodFetchError(msg).for_method_ref(method_ref=ref.ref_str).for_whole_repository(reason=reason, at_every_tag=repository.is_out_of_time)
 
 
 def fetch_method_package(
@@ -434,7 +460,7 @@ def fetch_method_package(
         else:
             clone_default_branch(repository=repository)
     except VCSFetchError as exc:
-        raise _repository_failure(ref=ref, clone_dir=dest_dir, vcs_error=exc) from exc
+        raise _repository_failure(ref=ref, repository=repository, vcs_error=exc) from exc
 
     try:
         if ref.tag:
@@ -444,16 +470,16 @@ def fetch_method_package(
         # The steps after the clone know the clone, not the reference the caller sent, which the sentences name.
         raise fetch_error.for_method_ref(method_ref=ref.ref_str)  # ruff: ignore[raise-without-from-inside-except]
     try:
-        _write_manifests(repository=repository)
+        scan = _scan_repository(repository=repository)
     except VCSFetchError as exc:
-        raise _repository_failure(ref=ref, clone_dir=dest_dir, vcs_error=exc) from exc
-    located = locate_package_in_clone(clone_root=dest_dir, requested_address=ref.address)
+        raise _repository_failure(ref=ref, repository=repository, vcs_error=exc) from exc
+    located = locate_package(scan=scan, clone_root=dest_dir, requested_address=ref.address)
     try:
         _check_out_package(repository=repository, located=located, caller_identity=caller_identity)
     except VCSFetchError as exc:
         msg = f"Failed to fetch method '{ref.ref_str}': {_without_host_directory(text=exc.message, directory=dest_dir)}"
         raise MethodFetchError(msg).for_method_ref(method_ref=ref.ref_str) from exc
-    # Checked again as written out: a `.gitattributes` of the package may have a file written in another encoding.
+    # Checked again as written out, on the files a loader will read.
     ensure_package_within_bounds(package_dir=located.package_dir, package_address=located.full_address)
     if refuse_structures:
         ensure_no_structured_content_python(package_dir=located.package_dir, package_address=located.full_address)

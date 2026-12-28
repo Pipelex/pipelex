@@ -33,7 +33,7 @@ at most `MAX_CONCURRENT_FETCHES` fetches run at once in the process, whatever lo
 their turns shared out between the callers waiting (`pipelex.methods.fetch_turns`);
 a reference whose fetch failed is answered with that failure for `FAILED_FETCH_RETRY_SECONDS`
 before it is fetched again, and so is every reference to its repository at the same tag when the
-repository itself could not be fetched; and the copies fetched on a miss are kept within a bound in the store
+repository itself could not be fetched, or at any tag when it did not answer; and the copies fetched on a miss are kept within a bound in the store
 (`pipelex.methods.fetched_copies`). Before a fetch waits for its turn, the work policy is told how many
 its caller has running or waiting (`WorkPlace.METHOD_FETCH_QUEUE`).
 """
@@ -154,10 +154,18 @@ def runtime_store_dir_name(*, name: str, full_address: str, commit_sha: str) -> 
 _FETCH_TURNS = FetchTurns(max_running=MAX_CONCURRENT_FETCHES)
 
 
-def _repository_key(*, ref: MethodRef) -> str:
-    """The key of what one clone brings: the repository, case-folded as GitHub matches it, at the tag the reference pins."""
-    folded_repository = ref.repo_address.casefold()
-    return folded_repository if ref.tag is None else f"{folded_repository}@{ref.tag}"
+class _RepositoryKey(NamedTuple):
+    """What one failure to fetch a repository answers for: the repository, case-folded as GitHub matches it, at one tag, None
+    being its default branch, or at every one of them.
+    """
+
+    folded_repository: str
+    tag: str | None
+    is_every_tag: bool = False
+
+
+def _repository_key(*, ref: MethodRef, is_every_tag: bool = False) -> _RepositoryKey:
+    return _RepositoryKey(folded_repository=ref.repo_address.casefold(), tag=None if is_every_tag else ref.tag, is_every_tag=is_every_tag)
 
 
 def _fetch_failed_message(*, ref: MethodRef, reason: str) -> str:
@@ -173,7 +181,8 @@ def _with_retry_time(*, message: str) -> str:
 
 class _FailedFetches:
     """The references whose fetch failed lately, each with the error it raised, raised again without a fetch, and the
-    repositories that could not be fetched lately, each with the reason, which answers every reference to them at the same tag.
+    repositories that could not be fetched lately, each with the reason, which answers every reference to them at the same tag,
+    or at any tag when the repository did not answer.
     """
 
     def __init__(self) -> None:
@@ -181,7 +190,7 @@ class _FailedFetches:
         # reference key -> (when the fetch failed, on the monotonic clock; the error it raised)
         self._failures: dict[str, tuple[float, MethodRefError]] = {}
         # repository key -> (when its fetch failed, on the monotonic clock; why, naming no package of it)
-        self._repository_failures: dict[str, tuple[float, str]] = {}
+        self._repository_failures: dict[_RepositoryKey, tuple[float, str]] = {}
 
     def recent_failure(self, *, ref: MethodRef) -> MethodRefError | None:
         """The error a fetch of `ref` raised less than `FAILED_FETCH_RETRY_SECONDS` ago, or None."""
@@ -199,13 +208,16 @@ class _FailedFetches:
     def recent_repository_failure(self, *, ref: MethodRef) -> MethodRefError | None:
         """The error of `ref` when its repository, at its tag, could not be fetched for another reference as recently, or None."""
         with self._lock:
-            failure = self._repository_failures.get(_repository_key(ref=ref))
-        if failure is None or monotonic() - failure[0] >= FAILED_FETCH_RETRY_SECONDS:
+            failures = [self._repository_failures.get(_repository_key(ref=ref, is_every_tag=is_every_tag)) for is_every_tag in (False, True)]
+        recent_reason = next(
+            (failure[1] for failure in failures if failure is not None and monotonic() - failure[0] < FAILED_FETCH_RETRY_SECONDS), None
+        )
+        if recent_reason is None:
             return None
-        reason = f"its repository could not be fetched a moment ago: {failure[1]}"
+        reason = f"its repository could not be fetched a moment ago: {recent_reason}"
         return MethodDependencyFetchError(_with_retry_time(message=_fetch_failed_message(ref=ref, reason=reason)))
 
-    def record(self, *, ref: MethodRef, error: MethodRefError, repository_failure: str | None = None) -> None:
+    def record(self, *, ref: MethodRef, error: MethodRefError, repository_failure: str | None = None, is_every_tag: bool = False) -> None:
         now = monotonic()
         with self._lock:
             self._failures = {key: failure for key, failure in self._failures.items() if now - failure[0] < FAILED_FETCH_RETRY_SECONDS}
@@ -214,7 +226,7 @@ class _FailedFetches:
                 key: failure for key, failure in self._repository_failures.items() if now - failure[0] < FAILED_FETCH_RETRY_SECONDS
             }
             if repository_failure is not None:
-                self._repository_failures[_repository_key(ref=ref)] = (now, repository_failure)
+                self._repository_failures[_repository_key(ref=ref, is_every_tag=is_every_tag)] = (now, repository_failure)
 
     def forget_all(self) -> None:
         with self._lock:
@@ -563,8 +575,12 @@ def _remembering_failure(*, ref: MethodRef) -> Generator[None, None, None]:
         msg = _fetch_failed_message(ref=ref, reason=str(exc))
         remembered = MethodDependencyFetchError(_with_retry_time(message=msg))
         remembered.__cause__ = exc
-        repository_failure = exc.repository_failure if isinstance(exc, MethodFetchError) else None
-        _FAILED_FETCHES.record(ref=ref, error=remembered, repository_failure=repository_failure)
+        if isinstance(exc, MethodFetchError):
+            _FAILED_FETCHES.record(
+                ref=ref, error=remembered, repository_failure=exc.repository_failure, is_every_tag=exc.is_repository_failure_at_every_tag
+            )
+        else:
+            _FAILED_FETCHES.record(ref=ref, error=remembered)
         raise MethodDependencyFetchError(msg) from exc
 
 
@@ -705,7 +721,7 @@ def _copy_held_unchecked(*, ref: MethodRef, refusal: MethodFetchBoundsReachedErr
     if store_root is None or held is None:
         return None
     log.warning(
-        "A load could not check a tag within its fetch limits, so its last copy was used",
+        "A load could not check a tag, so its last copy was used",
         fields={"method_ref": ref.ref_str, "commit_sha": held.commit_sha, **error_fields(exc=refusal)},
     )
     mark_held_copy_used(store_root=store_root, ref=ref, method=held.method)
@@ -935,7 +951,7 @@ class _FetchRounds:
 
     def __init__(self) -> None:
         # reference key -> the copy the fetch installed, else the error it raised
-        self._outcomes: dict[str, InstalledMethod | MethodRefError | WorkRefusedError] = {}
+        self._outcomes: dict[str, InstalledMethod | MethodRefError] = {}
         # The bounds of each batch of a load, by its aliases: each batch runs again, and fetches, over its rounds, what it
         # would have fetched on its own thread, within the bounds it had there.
         self._batch_fetches: dict[frozenset[str], LoadFetches] = {}
@@ -947,7 +963,7 @@ class _FetchRounds:
     def raise_failure(self, *, ref: MethodRef) -> None:
         """Raise again the error the handed-out fetch of `ref` raised, when it raised one."""
         outcome = self._outcomes.get(reference_key(ref=ref))
-        if isinstance(outcome, (MethodRefError, WorkRefusedError)):
+        if isinstance(outcome, MethodRefError):
             raise outcome.with_traceback(None)
 
     def fetched_copy(self, *, ref: MethodRef) -> InstalledMethod | None:
@@ -965,7 +981,11 @@ class _FetchRounds:
         return not_yet
 
     async def fetch(self, *, deferred: MethodFetchesDeferred) -> None:
-        """Fetch the packages a load handed out, one after the other as the load would have, in the fetch pool."""
+        """Fetch the packages a load handed out, one after the other as the load would have, in the fetch pool.
+
+        Raises:
+            WorkRefusedError: The work policy refuses one of them, which fails the load, so none after it is fetched.
+        """
         load_fetches = self._batch_fetches.setdefault(deferred.batch, LoadFetches(batch=deferred.batch))
         for relied_on_copy in deferred.relied_on_copies:
             load_fetches.rely_on(method_dir=relied_on_copy)
@@ -974,15 +994,20 @@ class _FetchRounds:
             ref = _lookup_address(full_address=full_address).ref
             if ref is None:
                 continue
-            outcome: InstalledMethod | MethodRefError | WorkRefusedError
+            outcome: InstalledMethod | MethodRefError
             try:
                 _raise_recent_failure(ref=ref)
                 seconds_left = load_fetches.claim(ref=ref, is_tag_check=_is_tag_check(ref=ref))
                 outcome = await self._fetch_in_the_pool(
                     ref=ref, extra_search_dirs=deferred.extra_search_dirs, load_fetches=load_fetches, seconds_left=seconds_left
                 )
-            except (MethodFetchBoundsReachedError, WorkRefusedError) as exc:
+            except MethodFetchBoundsReachedError as exc:
                 outcome = _copy_held_unchecked(ref=ref, refusal=exc) or exc
+            except WorkRefusedError as exc:
+                held_copy = _copy_held_unchecked(ref=ref, refusal=exc)
+                if held_copy is None:
+                    raise
+                outcome = held_copy
             except MethodRefError as exc:
                 outcome = exc
             if isinstance(outcome, InstalledMethod):
@@ -1061,7 +1086,8 @@ async def fetching_off_the_load(*, load: Callable[[], Awaitable[_T]]) -> _T:
     (`MethodFetchesDeferred`), giving its method-load thread back. The packages are fetched here, in the fetch pool,
     under the same bounds as a load's own fetches (`LoadFetches`), while the caller awaits on the event loop; then the
     load runs again and finds them installed. A package is fetched once, whatever came of it: when the load runs again,
-    a fetch that failed answers with its error, as the load's own fetch would have.
+    a fetch that failed answers with its error, as the load's own fetch would have. A fetch the work policy refuses fails the
+    load at once, with that refusal.
 
     On an event loop that takes no callbacks from other threads, such as a Temporal workflow's, the fetch pool's calls run
     inline anyway, so the load runs once and fetches on its own, as it always did there.

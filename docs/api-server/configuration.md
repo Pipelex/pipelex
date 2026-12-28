@@ -168,7 +168,8 @@ PIPELEX_ENV=dev
 # PIPELEX_LOAD_FETCH_SECONDS=300              # time after a load's first fetch past which it starts no other
 # PIPELEX_MAX_CONCURRENT_FETCHES=2            # fetches running at once in the process, shared out between the callers waiting
 # PIPELEX_FAILED_FETCH_RETRY_SECONDS=60       # a failed fetch is answered with its failure this long, and so are the
-#                                             # other packages of a repository that could not be fetched at that tag
+#                                             # other packages of a repository that could not be fetched at that tag,
+#                                             # or at any tag when it did not answer
 # PIPELEX_TAG_CHECK_SECONDS=60                # how long a pinned tag's commit is relied on before its repository is asked again
 # PIPELEX_TAG_CHECK_TIMEOUT_SECONDS=10        # how long a load waits to check a tag whose copy the server holds, which it then uses
 # PIPELEX_MAX_KEPT_FETCHED_PACKAGES=256       # fetched copies kept in the server's store, least recently used leave first

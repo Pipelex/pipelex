@@ -194,13 +194,13 @@ class TestMethodCloneCache:
         _git("add", "-A", cwd=repo)
         _git("commit", "-m", "a large file", cwd=repo)
         mocker.patch("pipelex_api.method_cache.MAX_METHOD_CACHE_TOTAL_BYTES", 64 * 1024)
-        write_manifests = mocker.patch("pipelex.methods.fetching._write_manifests")
+        scan_repository = mocker.patch("pipelex.methods.fetching._scan_repository")
         cache = MethodCloneCache(root_dir=tmp_path / "cache")
 
         with pytest.raises(MethodPackageTooLargeError, match="65536-byte limit"), cache.pinned_package(ref=_BARE_REF, clone_url=clone_url):
             pass
 
-        write_manifests.assert_not_called()
+        scan_repository.assert_not_called()
 
     def test_the_policy_is_told_whom_a_missing_package_is_fetched_for(self, origin: tuple[str, Path], tmp_path: Path):
         clone_url, _ = origin

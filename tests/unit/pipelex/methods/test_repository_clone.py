@@ -90,6 +90,24 @@ class TestRepositoryClone:
 
         _ensure_helper_ended(tmp_path)
 
+    def test_a_policy_refusing_everything_is_asked_before_git_starts(self, clone_dir: Path, tmp_path: Path) -> None:
+        repository = RepositoryClone(clone_url="https://example.com/r.git", clone_dir=clone_dir, timeout_seconds=_ENDLESS_SECONDS)
+        work_policy_slot.install(policy=lambda _request, /: WorkRefusal(reason="No package is fetched here.", advice="Send its files."))
+        try:
+            with pytest.raises(WorkRefusedError):
+                repository.run_transfer(args=["clone"], task="clone it")
+        finally:
+            work_policy_slot.reset()
+
+        assert not (tmp_path / "helper.pid").exists()
+
+    def test_a_download_past_what_was_asked_for_is_stopped(self, clone_dir: Path, tmp_path: Path) -> None:
+        repository = RepositoryClone(clone_url="https://example.com/r.git", clone_dir=clone_dir, timeout_seconds=_ENDLESS_SECONDS)
+
+        assert repository.run_transfer(args=["fetch"], task="fetch it", max_received_bytes=4999) is False
+
+        _ensure_helper_ended(tmp_path)
+
     def test_a_clone_out_of_time_is_stopped(self, clone_dir: Path, tmp_path: Path) -> None:
         repository = RepositoryClone(clone_url="https://example.com/r.git", clone_dir=clone_dir, timeout_seconds=0.5)
 

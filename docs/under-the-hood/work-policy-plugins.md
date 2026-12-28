@@ -64,8 +64,8 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 
 | place | when it asks, and what its amounts count |
 | --- | --- |
-| `method_repository_clone` | While git downloads the repository of a method package, several times a second. `bytes` is what git has stored so far, compressed as it was sent. A refusal stops the download. |
-| `method_package_fetch` | Once the package is found in its repository. First `items`, the files it holds, before any is downloaded; then `items` and `bytes`, their size once written out, before any is written. |
+| `method_repository_clone` | Before git starts to download from the repository of a method package, and several times a second while it does. `bytes` is what git has stored so far, compressed as it was sent, so `0` at first. A refusal stops the download. |
+| `method_package_fetch` | Once the package is found in its repository. First `items`, the files it holds, before any is downloaded; then `items` and `bytes`, their size as written, before any is written. |
 | `method_fetch_queue` | Before a package missing while a method loads waits for its turn to be fetched. `items` is how many such fetches the caller has running or waiting in this process, this one included. |
 
 `method_repository_clone` and `method_package_fetch` are asked by every fetch: a package a method calls by address, a `method_ref` sent to the API server, and a method named by address at the command line. That last one is fetched before Pipelex boots, so no plugin holds the policy yet and the fetch goes on.
