@@ -347,28 +347,29 @@ class BundleValidator:
         Callers that must keep the library loaded after validation (``validate_bundle``, the build
         CLIs) own their library and use :meth:`validate_pipes` instead.
         """
-        prev_library_id = get_current_library_id_or_none()
-        # Loaded in a worker thread, off the event loop, and left current in this context for the sweep.
-        acquired_id, _ = await acquire_library_async(
-            library_id=library_id,
-            library_dirs=library_dirs,
-            mthds_contents=mthds_contents,
-            bundle_uris=bundle_uris,
-        )
-        try:
-            # acquire_library_async left the freshly-acquired library current, so the inner sweep over the
-            # current library targets exactly acquired_id (it filters signatures in strict mode itself).
-            return await self.validate_current_library(allow_signatures=allow_signatures, caller_identity=caller_identity)
-        finally:
-            # Restore the caller's outer current-library FIRST (so the guarantee survives a teardown
-            # raise), then tear the acquired library down — mirroring validate_bundle / acquire_library.
-            # set_current_library cannot take None, so route the "no outer was set" case through
-            # clear_current_library.
-            if prev_library_id is not None:
-                set_current_library(library_id=prev_library_id)
-            else:
-                clear_current_library()
-            get_library_manager().teardown(library_id=acquired_id)
+        with scoped_caller_identity(caller_identity=caller_identity):
+            prev_library_id = get_current_library_id_or_none()
+            # Loaded in a worker thread, off the event loop, and left current in this context for the sweep.
+            acquired_id, _ = await acquire_library_async(
+                library_id=library_id,
+                library_dirs=library_dirs,
+                mthds_contents=mthds_contents,
+                bundle_uris=bundle_uris,
+            )
+            try:
+                # acquire_library_async left the freshly-acquired library current, so the inner sweep over the
+                # current library targets exactly acquired_id (it filters signatures in strict mode itself).
+                return await self.validate_current_library(allow_signatures=allow_signatures, caller_identity=caller_identity)
+            finally:
+                # Restore the caller's outer current-library FIRST (so the guarantee survives a teardown
+                # raise), then tear the acquired library down — mirroring validate_bundle / acquire_library.
+                # set_current_library cannot take None, so route the "no outer was set" case through
+                # clear_current_library.
+                if prev_library_id is not None:
+                    set_current_library(library_id=prev_library_id)
+                else:
+                    clear_current_library()
+                get_library_manager().teardown(library_id=acquired_id)
 
     async def validate_current_library(
         self, *, allow_signatures: bool = False, caller_identity: CallerIdentity | None = None, collect_dry_run_warnings: bool = False
