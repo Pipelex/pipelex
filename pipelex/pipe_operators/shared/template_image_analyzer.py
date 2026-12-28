@@ -113,8 +113,10 @@ class TemplateImageAnalyzer:
                     )
                     raise WithImagesFilterError(msg)
 
+                # Built without validation, which would give each reference a list of its own: the references reaching one
+                # structure hold the one list of its paths.
                 image_references.append(
-                    ImageReference(
+                    ImageReference.model_construct(
                         variable_path=var_ref.path,
                         kind=ImageReferenceKind.NESTED,
                         nested_image_paths=nested_paths,
@@ -222,7 +224,7 @@ class TemplateImageAnalyzer:
             if has_nested:
                 root_class = get_concept_library().get_structure_class(concept=root_concept)
                 if is_listing_nested_paths:
-                    nested_paths = list(image_search.image_paths(content_class=root_class))
+                    nested_paths = image_search.shared_image_paths(content_classes=[root_class])
                     has_nested = bool(nested_paths)
                 else:
                     has_nested = image_search.holds_image(content_class=root_class)
@@ -245,10 +247,7 @@ class TemplateImageAnalyzer:
             if any(image_search.holds_image(content_class=reached_class) for reached_class in reached_classes):
                 return (False, False, True, None)
             return None
-        # Each path once, in the order the search reached it.
-        sub_paths = list(
-            dict.fromkeys(sub_path for reached_class in reached_classes for sub_path in image_search.image_paths(content_class=reached_class))
-        )
+        sub_paths = image_search.shared_image_paths(content_classes=reached_classes)
         if sub_paths:
             return (False, False, True, sub_paths)
         return None

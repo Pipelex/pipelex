@@ -171,6 +171,13 @@ class _ClassDrawingRegexFactory(RegexFactory):
             self._read_classes.clear()
 
     @override
+    def _handle_repeat(self, start_range: int, end_range: Any, value: Any) -> str:
+        # An empty group draws nothing however many times it is repeated, so its turns are not taken.
+        if not len(value):
+            return ""
+        return super()._handle_repeat(start_range, end_range, value)
+
+    @override
     def _handle_in(self, value: tuple[Any, ...]) -> Any:
         kept = self._read_classes.get(id(value))
         if kept is None:
@@ -355,7 +362,8 @@ def _draw_steps(*, items: Any, repeat_limit: int) -> int:
     """The most steps polyfactory's generator takes to draw from parsed pattern items with `repeat_limit`, never less.
 
     Every construct it visits is a step, whether it draws a character or none: a repeat of an anchor or of an empty group
-    draws nothing, yet the generator still visits its contents each time it repeats them.
+    draws nothing, yet the generator still visits its contents each time it repeats them. A repeat with no contents
+    is one step, since `_ClassDrawingRegexFactory` takes none of its turns.
     """
     total = 0
     for opcode, value in items:

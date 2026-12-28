@@ -61,6 +61,10 @@ class WorkPlace(StrEnum):
     # Parsing a stored JSON text into a value. VALUES: the JSON values, an object's keys left out, of every tree the run parsed so in this process.
     STORED_JSON_PARSE = "stored_json_parse"
 
+    # Keeping in a run's memory what its steps gave and the stored texts it read. VALUES: the values given and parsed in all, a shared
+    # part counted at each step that gives it. CHARACTERS: the texts they hold, and the texts read, in all.
+    RUN_MEMORY = "run_memory"
+
     # Checking the inputs of a run against what its method declares of them. ITEMS: the values checked. CHARACTERS: the texts they hold.
     INPUT_CONTRACT_CHECK = "input_contract_check"
 
@@ -160,7 +164,7 @@ class WorkPlace(StrEnum):
     JUDGMENT_QUESTIONS = "judgment_questions"
 
     # Describing the inputs of a document step for its template. ITEMS: the fields and items described, at each place that holds them.
-    # CHARACTERS: their names, titles and descriptions, counted the same way.
+    # CHARACTERS: their names, titles and descriptions, counted the same way; or, asked alone, the text of a refusal naming the step's lists.
     INPUT_SHAPES = "input_shapes"
 
     # Writing one value out as indented JSON or as Markdown. CHARACTERS: the text written, its indentation included, a list's items together.
