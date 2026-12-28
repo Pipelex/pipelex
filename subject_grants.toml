@@ -2816,6 +2816,10 @@ rationale = "Verb-object: removes the stuff named; single operand."
 param = "name"
 rationale = "Entity-keyed getter on working memory."
 
+["pipelex/core/memory/working_memory.py::WorkingMemory.restore_snapshot"]
+param = "snapshot"
+rationale = "the snapshot is the one subject of the call, as in take_snapshot's counterpart"
+
 ["pipelex/core/memory/working_memory.py::WorkingMemory.set_alias"]
 param = "alias"
 rationale = "Verb-object: the alias being set; its target stays keyword."

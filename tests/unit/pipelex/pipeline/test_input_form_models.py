@@ -11,7 +11,8 @@ must render its own wire — inapplicable slots absent rather than JSON null, ap
 
 from __future__ import annotations
 
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker
+from mthds.protocol.pipe_io_contracts import PresenceMarker
+
 from pipelex.pipeline.input_form import (
     DateField,
     EnumField,

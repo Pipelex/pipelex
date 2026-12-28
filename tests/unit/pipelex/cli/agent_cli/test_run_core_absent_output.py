@@ -1,5 +1,5 @@
 """The agent CLI run core on an absent main output (Step E): the run is a success and the JSON
-envelope carries an explicit absence payload (`"absent": true` + the record fields) instead of a
+envelope carries an explicit absence payload (`"_absent": true` + the members of the record) instead of a
 rendered value — never a crash on the missing stuff.
 """
 
@@ -54,13 +54,13 @@ class TestAgentRunCoreAbsentOutput:
         result = asyncio.run(run_pipeline_core("gate", costs=False))
 
         # Compact mode returns the payload directly — here, the explicit absence doc.
-        assert result["absent"] is True
+        assert result["_absent"] is True
         assert result["variable_name"] == "summary"
         assert result["reason"] == "condition 'gate' evaluated to continue"
 
         # The on-disk output mirrors the envelope.
         disk_payload = json.loads((tmp_path / "mthds-wip" / "results" / "gate_output_01" / "live_run.json").read_text(encoding="utf-8"))
-        assert disk_payload["absent"] is True
+        assert disk_payload["_absent"] is True
 
     def test_absent_main_output_with_memory_renders_markdown_absence_doc(
         self,

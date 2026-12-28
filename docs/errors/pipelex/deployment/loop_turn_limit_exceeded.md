@@ -14,6 +14,7 @@ description: "A run went round a loop of the method more times than this runtime
 | [Domain](https://mthds.ai/latest/spec/protocol/#domain-who-must-act) | `method`: the method's author acts, by changing the method |
 | [Retry](https://mthds.ai/latest/spec/protocol/#retry) | `no`: repeating the operation fails the same way |
 | HTTP status | `422` |
+| [Tolerated by `??`](https://mthds.ai/latest/language/optionality/#tolerating-a-failure) | no: the run fails, whatever the pipe's output declares |
 | Raised as | a problem document, sent as the body of an HTTP response or kept in a run's record |
 
 ## What it means

@@ -207,7 +207,7 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
             input_multiplicity, input_item_count = make_io_multiplicity(multiplicity=stuff_spec.multiplicity)
             pipe_inputs[var_name] = PipeInputContract(
                 concept_ref=stuff_spec.concept.concept_ref,
-                presence=stuff_spec.presence,
+                presence=stuff_spec.presence.as_input_presence(),
                 multiplicity=input_multiplicity,
                 item_count=input_item_count,
                 json_schema=json_schema,
@@ -217,6 +217,7 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
             concept_ref=pipe.output.concept.concept_ref,
             multiplicity=output_multiplicity,
             item_count=output_item_count,
+            presence=pipe.output.presence.as_output_presence(),
             optional=pipe.output.presence.is_optional,
             json_schema=_render_output_schema(pipe=pipe, concept_provider=concept_provider),
         )

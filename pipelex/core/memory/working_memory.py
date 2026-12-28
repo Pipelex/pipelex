@@ -1,12 +1,14 @@
+import copy
 import tempfile
 from collections.abc import Iterable, Mapping
 from operator import attrgetter
 from pathlib import Path
-from typing import Any, Self, cast
+from typing import Any, NamedTuple, Self, cast
 
+from mthds.protocol.absence import AbsenceDocument
 from mthds.protocol.problem.registry import CoreCode
 from mthds.protocol.working_memory import WorkingMemoryAbstract
-from pydantic import Field, PrivateAttr, model_validator
+from pydantic import Field, PrivateAttr, field_serializer, model_validator
 from typing_extensions import override
 
 from pipelex import log, pretty_print
@@ -69,6 +71,19 @@ def _is_reserved_for_params(*, name: str) -> bool:
     return name.startswith("_") and name != BATCH_ITEM_STUFF_NAME and not name.startswith(PRIVATE_BINDING_NAME_PREFIX)
 
 
+def _failure_key(*, origin: AbsenceRecord) -> str:
+    """What tells one failure from another: the text of the record it was written as, which a dump and a copy keep."""
+    return origin.model_dump_json()
+
+
+class WorkingMemorySnapshot(NamedTuple):
+    """What a working memory held at one moment: its names and a copy of the value of each, which a later change in place never reaches."""
+
+    root: StuffDict
+    aliases: dict[str, str]
+    absences: dict[str, AbsenceRecord]
+
+
 class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     root: StuffDict = Field(default_factory=dict)
     aliases: dict[str, str] = Field(default_factory=dict)
@@ -84,6 +99,20 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     # The directory where the function this memory is given to writes the files it returns (`new_file_path`). It belongs
     # to one call, as the paths above do, and is None on every other memory.
     _returned_files_directory: Path | None = PrivateAttr(default=None)
+    # The place of each failure an absence recorded here started with, in the order this memory met them, by the failure's key
+    # (`_failure_key`). The ledger alone cannot tell that order once a value took the name of the first record of a failure.
+    # Every copy carries it and no dump does: a memory read back takes the order of its ledger.
+    _failure_places: dict[str, int] = PrivateAttr(default_factory=dict[str, int])
+
+    @override
+    def model_post_init(self, _context: Any) -> None:
+        for record in self.absences.values():
+            self._note_failure(record=record)
+
+    @field_serializer("absences", mode="plain")
+    def write_absences(self, absences: dict[str, AbsenceRecord]) -> dict[str, AbsenceDocument]:
+        """Write each recorded absence as the standard's absence document, the form it has wherever an absence is written."""
+        return {name: AbsenceDocument.model_validate(record.as_document()) for name, record in absences.items()}
 
     @model_validator(mode="after")
     def validate_stuff_names(self) -> Self:
@@ -108,6 +137,26 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             if len(content) > PRETTY_PRINT_MAX_LENGTH:
                 content = content[:PRETTY_PRINT_MAX_LENGTH] + "..."
             pretty_print(content, title=f"{stuff.stuff_name} ({stuff.concept.code})")
+
+    def take_snapshot(self) -> WorkingMemorySnapshot:
+        """What this memory holds now, for `restore_snapshot` to put back.
+
+        The values are copied, since a function reads the memory's own objects and may change one in place before it fails. They
+        are copied together, so a stuff held under two names stays one object. An absence record never changes.
+        """
+        return WorkingMemorySnapshot(root=copy.deepcopy(self.root), aliases=dict(self.aliases), absences=dict(self.absences))
+
+    def restore_snapshot(self, snapshot: WorkingMemorySnapshot) -> None:
+        """Put back, in place, what this memory held when the snapshot was taken: every name written since is gone or rebound.
+
+        In place, since the memory is shared by the run's controllers, which go on reading this very object.
+        """
+        self.root.clear()
+        self.root.update(snapshot.root)
+        self.aliases.clear()
+        self.aliases.update(snapshot.aliases)
+        self.absences.clear()
+        self.absences.update(snapshot.absences)
 
     def make_deep_copy(self) -> Self:
         return self.model_copy(deep=True)
@@ -287,7 +336,46 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         the D4 plural empty-list note); an absence that RESOLVES a slot goes through
         `record_resolved_absence` instead.
         """
-        self.absences[record.variable_name] = record
+        self.write_absence(name=record.variable_name, record=record)
+
+    def write_absence(self, *, name: str, record: AbsenceRecord) -> None:
+        """Write a record in the ledger under this name, and note the failure it starts with when this memory had not met it.
+
+        Every write of a record goes through here. The other methods say what becomes of a value under the same name.
+        """
+        # Taken out first, so that the ledger ends with the last record written: a memory read back has its order alone.
+        self.absences.pop(name, None)
+        self.absences[name] = record
+        self._note_failure(record=record)
+
+    def note_new_failure(self, *, record: AbsenceRecord) -> None:
+        """Note that the failure this record holds happened just now, so that it is the latest even when an equal one was met before.
+
+        Only what makes the record of a failure calls it. A record written again, under another name or on the way back from a
+        branch, tells of a failure this memory may have met long before. A record that holds no failure changes nothing.
+        """
+        if record.problem is not None:
+            self._failure_places.pop(_failure_key(origin=record), None)
+            self._note_failure(record=record)
+
+    def _note_failure(self, *, record: AbsenceRecord) -> None:
+        origin = record.origin()
+        if origin.problem is None:
+            return
+        # The last place written is the highest, since a failure noted anew is taken out first.
+        next_place = next(reversed(self._failure_places.values()), 0) + 1
+        self._failure_places.setdefault(_failure_key(origin=origin), next_place)
+
+    def latest_failure_among(self, *, names: Iterable[str]) -> AbsenceRecord | None:
+        """Among the absences recorded under these names, the one whose chain starts with the latest failure; `None` when none does.
+
+        The failure decides, not the record: a step skipped just now for a value missing since long before gives a new record of
+        an old failure.
+        """
+        records = [record for name in names if (record := self.get_optional_absence(name)) is not None and record.origin().problem is not None]
+        if not records:
+            return None
+        return max(records, key=lambda record: self._failure_places[_failure_key(origin=record.origin())])
 
     def record_resolved_absence(self, record: AbsenceRecord) -> None:
         """Record an absence as the slot's RESOLUTION: a stale value (or alias) under the same
@@ -318,7 +406,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         self.remove_main_stuff()
         self.remove_alias_to_main_stuff()
         self.record_resolved_absence(record)
-        self.absences[MAIN_STUFF_NAME] = record
+        self.write_absence(name=MAIN_STUFF_NAME, record=record)
 
     def resolve_stuff(self, name: str) -> Stuff | AbsenceRecord:
         """Tri-state resolved accessor for post-run reads: a value or a recorded absence.

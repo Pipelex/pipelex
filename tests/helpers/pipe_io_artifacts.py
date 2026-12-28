@@ -2,9 +2,9 @@
 
 from mthds.protocol.input_form import PipeInputFormDescriptor, TextField
 from mthds.protocol.output_form import PipeOutputFormDescriptor
+from mthds.protocol.pipe_io_contracts import OutputPresenceMarker, PresenceMarker
 
 from pipelex.core.pipes.pipe_io_artifacts import PipeIOArtifacts
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker
 from pipelex.pipeline.pipe_io_contracts import IOMultiplicity, PipeIOContract, PipeOutputContract
 
 
@@ -20,6 +20,7 @@ def make_pipe_io_artifacts(*, pipe_ref: str = "test_domain.my_sequence") -> Pipe
                     concept_ref="native.Text",
                     multiplicity=IOMultiplicity.SINGLE,
                     item_count=None,
+                    presence=OutputPresenceMarker.PLAIN,
                     optional=False,
                     json_schema={"type": "object", "properties": {"text": {"type": "string"}}},
                 ),

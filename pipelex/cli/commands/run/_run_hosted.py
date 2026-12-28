@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import typer
 from mthds.protocol.exceptions import PipelineRequestError
+from pipelex_sdk.absence import absence_reason, read_absence
 from rich.markup import escape
 
 from pipelex.base_exceptions import PipelexError
@@ -336,7 +337,10 @@ def execute_hosted_run(
     main_text = _main_text(outcome=outcome)
     if not no_pretty_print:
         title = f"Final output of {output_label}"
-        if main_text is not None:
+        absence = read_absence(results.main_stuff)
+        if absence is not None:
+            get_console().print(f"{escape(title)} resolved absent: {escape(absence_reason(absence) or 'no reason was given')}")
+        elif main_text is not None:
             pretty_print_md(main_text, title=title)
         else:
             pretty_print(json.dumps(results.main_stuff, indent=2, ensure_ascii=False), title=title)

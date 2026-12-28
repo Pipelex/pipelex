@@ -5,9 +5,10 @@ would render the main value renders an explicit absence document instead — nev
 never a silently empty envelope. These helpers are the one source of that document's shape so
 the delivery executor, the CLI run cores, and telemetry cannot drift:
 
-- the JSON payload carries an ``"absent": true`` discriminator beside the record fields, so a
-  consumer can tell an absence document from a value dump;
-- the markdown is a human-readable summary with the provenance chain;
+- the JSON payload is the standard's absence document, marked ``"_absent": true``, a key no value
+  can hold, so a consumer can tell it from a value dump;
+- the markdown is a human-readable summary, which gives the reason of the chain's first absence, the
+  one that says why the value is really missing, before the provenance chain;
 - the HTML is the JSON payload escaped inside a ``<pre>`` block.
 """
 
@@ -19,8 +20,8 @@ from pipelex.tools.misc.json_utils import clean_json_dumps
 
 
 def build_absence_payload(absence_record: AbsenceRecord) -> dict[str, Any]:
-    """The JSON-safe absence document: ``{"absent": true, ...record fields...}``."""
-    return {"absent": True, **absence_record.model_dump()}
+    """The JSON-safe absence document: ``{"_absent": true, ...the record's members that hold a value...}``."""
+    return absence_record.as_document()
 
 
 def build_absence_json(absence_record: AbsenceRecord) -> str:
@@ -50,7 +51,7 @@ def build_absence_markdown(absence_record: AbsenceRecord) -> str:
         "",
         f"- **Slot:** `{absence_record.variable_name}`",
         f"- **Kind:** {absence_record.kind}",
-        f"- **Reason:** {absence_record.reason}",
+        f"- **Reason:** {absence_record.origin().reason}",
     ]
     if absence_record.producing_pipe:
         md_lines.append(f"- **Produced by:** pipe `{absence_record.producing_pipe}`")
