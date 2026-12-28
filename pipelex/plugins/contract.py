@@ -202,6 +202,7 @@ if TYPE_CHECKING:
 # plugin claims it runs as before. What a policy uses there is part of the contract: ``WorkRequest``, ``WorkRefusal``,
 # ``WorkPolicyFn`` and the values of ``WorkPlace`` and ``WorkMeasure``. A new place or measure is an addition, so a
 # policy lets pass a place it does not know.
+# ``scoped_run_work_policy`` joined it as an addition: an orchestrator that replays its workflow code opens it around a run.
 PLUGIN_API_VERSION: int = 19
 
 
