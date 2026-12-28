@@ -3,9 +3,14 @@ name: Lint check
 on:
   pull_request:
 
+# One group per pull request, by its number: two pull requests can come from branches of one name.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
+
+# Every job only reads the repository.
+permissions:
+  contents: read
 
 # No pipelex process a job starts reports anonymous usage statistics (docs/setup/usage-statistics.md).
 env:
@@ -24,6 +29,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -64,6 +71,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -104,6 +113,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -129,6 +140,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -154,6 +167,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -180,6 +195,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -209,6 +226,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -240,6 +259,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -273,6 +294,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -298,6 +321,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -329,6 +354,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7

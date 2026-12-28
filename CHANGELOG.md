@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A plugin can answer before costly work is done**: a plugin may claim the new work policy with `registrar.claim_work_policy(...)`. The runtime asks it, with what the work is about to spend and for whom, and it lets the work pass or refuses it with a reason and advice, which the caller receives as `pipelex.deployment.work_refused`, HTTP 422. A runtime without such a plugin behaves as before. This adds the question alone: each place that asks it has its own entry when it starts asking. See `docs/under-the-hood/work-policy-plugins.md`.
+
 ### Changed
 
 - **`instructor` 1.18 is required (Breaking)**: `pipelex` now requires `instructor` 1.18, where it accepted 1.17. An application that holds an older `instructor` upgrades it to install this version.
@@ -32,6 +36,7 @@
 - **Your own pipe wins over an installed method's**: `run pipe`, `validate pipe` and `pipelex-agent inputs pipe` took a pipe from an installed method exporting its code even when your own library, the `-L` directories or `PIPELEXPATH`'s, declared a pipe of the same code, and said nothing. Your library is now searched first, and an installed method answers only for a pipe it does not declare. The command then says which method answered, on stderr, or in the `note` member of the problem when a `pipelex-agent` command fails.
 - **A default output file stays in its folder**: `build inputs`, `build output`, `codegen inputs` and `codegen contracts` wrote their default file through a symbolic link found in the method's folder or the project, which replaced a file elsewhere on the machine. They now refuse, and name the link's target. A path given with `--output` is written as before.
 - **`pipelex init` looks for your editor in the folders of `PATH` only**: on Windows, it started a `code` or `cursor` program found in the current folder. The editor is now found in `PATH`'s folders and started by its full path, which also lets Windows start `code.cmd` and `cursor.cmd`, so the extension is detected and installed there.
+- **The release builds its packages with pinned tools**: `pipelex` and `pipelex-api` are built with one version of `build` and of `hatchling`, checked by hash, and a release ships only a commit merged into `main` or a `pre-release/v*` branch.
 - **More files read whole are held to `max_fetch_bytes`**: a stored PDF read by the built-in extraction or drawn as page views, a stored or local file sent to Mistral OCR, a file a document engine reads as it prints, other than one of the method's own folder, and a local file a run copies to storage are now read up to `[runtime.network] max_fetch_bytes`, 100 MB by default, as a downloaded file is. One past it fails with `input.too_large`, naming the limit and the size, where it was read whatever its size. Raise the setting if your methods read larger files.
 - **A local path that is not a regular file is refused**: a file input naming a device or a named pipe is reported as a file that cannot be read, as a directory is, where reading it did not end.
 
