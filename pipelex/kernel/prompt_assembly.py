@@ -20,11 +20,12 @@ the caller lists them, and the templates render in that same order, so the neste
 
 **References come in three shapes.** A direct reference names one file (`photo`), a list reference
 names a list of them (`album`, whose token is every item's token joined), and a dotted reference
-reaches a file through a structure (`page.page_view`). A direct or list image is substituted as a
+reaches a file through a structure (`page.page_view`). A direct image or document is substituted as a
 template parameter; a dotted image cannot be, since it lives inside an immutable artefact, so the
 registry's `finalize` hook turns it into its token as Jinja2 prints it. A document reached by a dotted
 path (`claim.form`, or the list `claim.annexes`) is printed as its token the same way, through the
-render's `DocumentTokens`. A field that holds no document in this run, being optional in its
+render's `DocumentTokens`. A list that is an input itself stays in the context too, since a template may loop over its files,
+as a `FileListArtefact`, whose text is the list's token. A field that holds no document in this run, being optional in its
 structure or typed by a union whose other member it holds, is no file: it takes no number, and the template
 prints it as it prints any other value.
 
@@ -58,7 +59,9 @@ from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.stuff_artefact import StuffArtefact
 from pipelex.kernel.exceptions import PromptContentError
+from pipelex.kernel.file_list_artefact import FileListArtefact
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
 from pipelex.kernel.undeclared_prompt_files import PresentedFiles, UndeclaredFileGuard
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
@@ -248,8 +251,8 @@ class PromptFiles:
         """The caller's parameters, plus the token each direct reference to an input holding one file renders as.
 
         The caller's dict is copied, never written to. A list gets no parameter, and neither does a dotted path: a template
-        may loop over the one and read a field of the other, so the value stays in the context, and its token is printed
-        where the template prints it, by the image registry or the render's document tokens.
+        may loop over the one and read a field of the other, so the value stays in the context (`_put_file_lists`), and its
+        token is printed where the template prints it.
         """
         params = dict(extra_params) if extra_params else {}
         for image_path, registry_index in self._image_registry_indices.items():
@@ -284,14 +287,29 @@ class PromptFiles:
                 tokens_by_path[list_path] = "\n".join(list_tokens)
         return tokens_by_path
 
-    def _tokens_of_held_values(self, *, context_provider: ContextProviderAbstract, context: dict[str, Any]) -> DocumentTokens:
+    def _put_file_lists(self, *, context: dict[str, Any]) -> list[tuple[FileListArtefact, str]]:
+        """Have the context hold each referenced list input as its files' tokens print it, and return each with its token."""
+        document_tokens_by_path = self._document_tokens_by_path()
+        tokens_by_list = self._image_list_tokens()
+        tokens_by_list |= {
+            list_path: document_tokens_by_path[list_path] for list_path in self._list_document_paths if list_path in document_tokens_by_path
+        }
+        file_lists: list[tuple[FileListArtefact, str]] = []
+        for list_path, list_token in tokens_by_list.items():
+            artefact = context.get(list_path)
+            if isinstance(artefact, StuffArtefact):
+                file_list = FileListArtefact.make_from_artefact(artefact=artefact, token=list_token)
+                context[list_path] = file_list
+                file_lists.append((file_list, list_token))
+        return file_lists
+
+    def _tokens_of_held_values(self, *, context_provider: ContextProviderAbstract, file_lists: list[tuple[FileListArtefact, str]]) -> DocumentTokens:
         """The tokens of the values the context keeps: the referenced lists, the documents in them, and those read through a dotted
-        path, each found by the value the context holds there.
+        path, each found by the value itself.
         """
         document_tokens = DocumentTokens()
-        for list_path, list_token in self._image_list_tokens().items():
-            if "." not in list_path:
-                document_tokens.add(value=context[list_path], token=list_token)
+        for file_list, list_token in file_lists:
+            document_tokens.add(value=file_list, token=list_token)
         tokens_by_path = self._document_tokens_by_path()
         for list_path in self._list_document_paths:
             if list_path not in tokens_by_path:
@@ -301,7 +319,6 @@ class PromptFiles:
                 document_tokens.add(value=list_value, token=tokens_by_path[list_path])
                 document_items = _items_of_list(list_value=list_value)
             else:
-                document_tokens.add(value=context[list_path], token=tokens_by_path[list_path])
                 document_items = _slots_of_list_input(name=list_path, context_provider=context_provider)
             for list_position, document_item in enumerate(document_items, start=1):
                 document_token = tokens_by_path.get(f"{list_path}[{list_position}]")
@@ -335,15 +352,19 @@ class PromptFiles:
         effective_style = template_blueprint.templating_style or templating_style
 
         context: dict[str, Any] = context_provider.generate_context()
+        file_lists = self._put_file_lists(context=context)
         if extra_params:
-            context = substitute_nested_in_context(context=context, extra_params=extra_params)
+            # A referenced list is what its name says, as a referenced file is, whatever parameter has the same name.
+            list_names = {list_path for list_path in (*self._list_image_paths, *self._list_document_paths) if "." not in list_path}
+            other_params = {name: value for name, value in extra_params.items() if name not in list_names}
+            context = substitute_nested_in_context(context=context, extra_params=other_params)
         if template_blueprint.extra_context:
             context.update(**template_blueprint.extra_context)
         # The registry rides in the context for the `with_images`, `format` and `tag` filters.
         context[Jinja2ContextKey.IMAGE_REGISTRY] = self._image_registry
 
         finalize = self._image_registry.make_finalize() if self._image_registry.images else None
-        document_tokens = self._tokens_of_held_values(context_provider=context_provider, context=context)
+        document_tokens = self._tokens_of_held_values(context_provider=context_provider, file_lists=file_lists)
         if document_tokens:
             context[Jinja2ContextKey.DOCUMENT_TOKENS] = document_tokens
             finalize = document_tokens.make_finalize(next_finalize=finalize)
@@ -531,14 +552,19 @@ def _slots_of_list_input(*, name: str, context_provider: ContextProviderAbstract
 
 
 def _slots_when_some_are_missing(*, name: str, context_provider: ContextProviderAbstract) -> list[Any] | None:
-    """Every slot of a list input when some of its items are missing, `None` for any other input and for a field of one."""
+    """Every slot of a list input when some of its items are missing, or when it has none, which names no file. `None` for any
+    other input and for a field of one.
+    """
     if "." in name:
         return None
     try:
-        slots = _slots_of_list_input(name=name, context_provider=context_provider)
+        content = context_provider.get_typed_object_or_attribute(name=name, wanted_type=ListContent, accept_list=True)
     except ContextProviderError:
         return None
-    return slots if any(isinstance(slot, GapContent) for slot in slots) else None
+    if not isinstance(content, list):
+        return None
+    slots = cast("list[Any]", content)
+    return slots if not slots or any(isinstance(slot, GapContent) for slot in slots) else None
 
 
 def _items_of_list(*, list_value: Any) -> Any:

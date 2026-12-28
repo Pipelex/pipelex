@@ -33,8 +33,18 @@ _ITEM_KEEPING_FILTERS = frozenset({"list", "reverse", "sort", "unique", "reject"
 _GROUPING_FILTERS = frozenset({"batch", "slice"})
 # The filters giving one of the items.
 _ONE_ITEM_FILTERS = frozenset({"first", "last", "random", "min", "max"})
-# The filters whose first argument names the field they read of each item.
-_FIELD_FIRST_FILTERS = frozenset({"groupby", "selectattr", "rejectattr"})
+# The filters reading a field of each item, by the place of the argument that names it, also given as `attribute=`.
+_FIELD_ARGUMENT_PLACES = {
+    "groupby": 0,
+    "selectattr": 0,
+    "rejectattr": 0,
+    "sum": 0,
+    "join": 1,
+    "unique": 1,
+    "min": 1,
+    "max": 1,
+    "sort": 2,
+}
 _DEFAULT_FILTERS = frozenset({"default", "d"})
 _NEIGHBOUR_ATTRIBUTES = frozenset({"previtem", "nextitem"})
 
@@ -75,6 +85,14 @@ class _Held(NamedTuple):
     is_loop: bool = False
 
 
+class _Tested(NamedTuple):
+    """A condition once walked: what its value may hold, and the keys of the items that exist when it holds, and when it fails."""
+
+    held: _Held | None
+    keys_if_true: list[str]
+    keys_if_false: list[str]
+
+
 class _Binding(NamedTuple):
     """What a name holds, `None` when it holds nothing of a list with gaps, and which of its successive bindings it is."""
 
@@ -102,10 +120,16 @@ class _ItemGuardWalker:
     # Names and guards
 
     def _bind(self, *, name: str, held: _Held | None) -> None:
+        """Bind a name to what it holds, under the key that value has, so that a guard on the name covers the same value read otherwise."""
         self._last_version += 1
         self._journal.append((name, self._bindings.get(name)))
-        renamed = held._replace(key=f"{name}#{self._last_version}", text=name) if held is not None and not held.is_loop else held
+        renamed = held._replace(text=name) if held is not None and not held.is_loop else held
         self._bindings[name] = _Binding(held=renamed, version=self._last_version)
+
+    def _with_own_key(self, *, held: _Held) -> _Held:
+        """What is held, under a key no other expression has."""
+        self._last_version += 1
+        return held._replace(key=f"{held.key}?{self._last_version}")
 
     def _undo_to(self, *, mark: int) -> dict[str, _Binding]:
         """Take back every binding made since `mark`, and return the last one of each name."""
@@ -202,7 +226,11 @@ class _ItemGuardWalker:
         if isinstance(target, nodes.Name):
             self._bind(name=target.name, held=held)
             return
-        # Several targets take apart the value, which is then no longer followed. An attribute of a `namespace` is no name.
+        if isinstance(target, nodes.NSRef):
+            # The name of the `namespace` is bound anew, so that an index it gives is another one from here on.
+            self._bind(name=target.name, held=None)
+            return
+        # Several targets take apart the value, which is then no longer followed.
         for name in target.find_all(nodes.Name):
             self._bind(name=name.name, held=None)
 
@@ -222,12 +250,17 @@ class _ItemGuardWalker:
         """An `if` opens no frame: after it, a name holds what any of its branches may have left in it."""
         outcomes: list[dict[str, _Binding]] = []
         mark = len(self._journal)
+        # A branch is reached when every condition before it fails.
+        passed_keys: list[str] = []
         for branch in (node, *node.elif_):
-            guarded_keys = self._test(node=branch.test)
-            with self._guarding(keys=guarded_keys):
-                self.walk_body(body=branch.body)
+            with self._guarding(keys=passed_keys):
+                tested = self._test(node=branch.test)
+                with self._guarding(keys=tested.keys_if_true):
+                    self.walk_body(body=branch.body)
+            passed_keys += tested.keys_if_false
             outcomes.append(self._undo_to(mark=mark))
-        self.walk_body(body=node.else_)
+        with self._guarding(keys=passed_keys):
+            self.walk_body(body=node.else_)
         outcomes.append(self._undo_to(mark=mark))
         for name in sorted({name for outcome in outcomes for name in outcome}):
             previous = self._bindings.get(name)
@@ -236,10 +269,11 @@ class _ItemGuardWalker:
 
     def _walk_for(self, *, node: nodes.For) -> None:
         iterated = self._evaluate(node=node.iter)
-        looped = iterated._replace(depth=iterated.depth - 1) if iterated is not None and iterated.depth else None
+        # The item and its neighbours are the loop's own: another loop over the same list is at another item.
+        looped = self._with_own_key(held=iterated._replace(depth=iterated.depth - 1)) if iterated is not None and iterated.depth else None
         with self._frame():
             self._bind_target(target=node.target, held=looped)
-            guarded_keys = self._test(node=node.test) if node.test is not None else []
+            guarded_keys = self._test(node=node.test).keys_if_true if node.test is not None else []
             target_binding = self._bindings.get(node.target.name) if isinstance(node.target, nodes.Name) else None
             target_held = target_binding.held if target_binding is not None else None
             passes_over_gaps = target_held is not None and target_held.key in guarded_keys
@@ -251,23 +285,31 @@ class _ItemGuardWalker:
 
     # Expressions
 
-    def _test(self, *, node: nodes.Node) -> list[str]:
-        """Walk a condition, and return the keys of the items that exist when it holds."""
-        _, guarded_keys = self._test_and_hold(node=node)
-        return guarded_keys
-
-    def _test_and_hold(self, *, node: nodes.Node) -> tuple[_Held | None, list[str]]:
-        """Walk a condition once: what its value may hold, and the keys of the items that exist when it holds."""
+    def _test(self, *, node: nodes.Node) -> _Tested:
+        """Walk a condition once."""
+        if isinstance(node, nodes.Not):
+            tested = self._test(node=node.node)
+            return _Tested(held=None, keys_if_true=tested.keys_if_false, keys_if_false=tested.keys_if_true)
         if isinstance(node, nodes.And):
-            left, left_keys = self._test_and_hold(node=node.left)
-            # The right side is read only when the left one holds.
-            with self._guarding(keys=left_keys):
-                right, right_keys = self._test_and_hold(node=node.right)
-                right = self._unless_guarded(held=right)
+            left = self._test(node=node.left)
+            # The right side is read only when the left one holds, and is then the value of the whole.
+            with self._guarding(keys=left.keys_if_true):
+                right = self._test(node=node.right)
+                right_held = self._unless_guarded(held=right.held)
             # A gap on the left is the value of the whole.
-            return self._any_held(candidates=[left, right]), left_keys + right_keys
+            held = self._any_held(candidates=[left.held, right_held])
+            return _Tested(held=held, keys_if_true=left.keys_if_true + right.keys_if_true, keys_if_false=[])
+        if isinstance(node, nodes.Or):
+            left = self._test(node=node.left)
+            # The right side is read only when the left one fails.
+            with self._guarding(keys=left.keys_if_false):
+                right = self._test(node=node.right)
+                right_held = self._unless_guarded(held=right.held)
+            # A gap on the left gives way to the right, so the left counts only for a list.
+            held = self._any_held(candidates=[left.held if left.held is not None and left.held.depth else None, right_held])
+            return _Tested(held=held, keys_if_true=[], keys_if_false=left.keys_if_false + right.keys_if_false)
         held = self._evaluate(node=node)
-        return held, [held.key] if held is not None and self._may_be_gap(held=held) else []
+        return _Tested(held=held, keys_if_true=[held.key] if held is not None and self._may_be_gap(held=held) else [], keys_if_false=[])
 
     def _evaluate_children(self, *, node: nodes.Node) -> None:
         for child in node.iter_child_nodes():
@@ -288,19 +330,14 @@ class _ItemGuardWalker:
         if isinstance(node, nodes.Filter):
             return self._evaluate_filter(node=node)
         if isinstance(node, nodes.CondExpr):
-            guarded_keys = self._test(node=node.test)
-            with self._guarding(keys=guarded_keys):
+            tested = self._test(node=node.test)
+            with self._guarding(keys=tested.keys_if_true):
                 chosen = self._unless_guarded(held=self._evaluate(node=node.expr1))
-            other = self._evaluate(node=node.expr2) if node.expr2 is not None else None
+            with self._guarding(keys=tested.keys_if_false):
+                other = self._unless_guarded(held=self._evaluate(node=node.expr2)) if node.expr2 is not None else None
             return self._any_held(candidates=[chosen, other])
-        if isinstance(node, nodes.And):
-            held, _ = self._test_and_hold(node=node)
-            return held
-        if isinstance(node, nodes.Or):
-            left = self._evaluate(node=node.left)
-            right = self._evaluate(node=node.right)
-            # A gap on the left gives way to the right, so the left counts only for a list.
-            return self._any_held(candidates=[left if left is not None and left.depth else None, right])
+        if isinstance(node, (nodes.And, nodes.Or, nodes.Not)):
+            return self._test(node=node).held
         self._evaluate_children(node=node)
         return None
 
@@ -315,10 +352,7 @@ class _ItemGuardWalker:
         one says nothing of the others.
         """
         held = next((held for held in candidates if held is not None), None)
-        if held is None:
-            return None
-        self._last_version += 1
-        return held._replace(key=f"{held.key}?{self._last_version}")
+        return self._with_own_key(held=held) if held is not None else None
 
     def _evaluate_attribute(self, *, node: nodes.Getattr) -> _Held | None:
         held = self._evaluate(node=node.node)
@@ -343,12 +377,19 @@ class _ItemGuardWalker:
             if self._may_be_gap(held=held):
                 self._record(held=held, path=f"{held.text}[{_index_text(index=node.arg)}]")
             return None
+        if isinstance(node.arg, nodes.Const) and isinstance(node.arg.value, str):
+            return held if node.arg.value in _LIST_ATTRIBUTES else None
         list_text = f"({held.text})" if " | " in held.text else held.text
         part = held._replace(key=f"{held.key}[{self._index_key(index=node.arg)}]", text=f"{list_text}[{_index_text(index=node.arg)}]")
         return part if isinstance(node.arg, nodes.Slice) else part._replace(depth=held.depth - 1)
 
     def _index_key(self, *, index: nodes.Node) -> str:
-        """What two equal indexes share: how they are written, and which binding each name in them reads."""
+        """What two equal arguments share: how they are written, and which binding each name in them reads. One drawn at random
+        shares nothing.
+        """
+        if any(filter_node.name == "random" for filter_node in (index, *index.find_all(nodes.Filter)) if isinstance(filter_node, nodes.Filter)):
+            self._last_version += 1
+            return f"?{self._last_version}"
         versions = [f"{name.name}#{binding.version}" for name in index.find_all(nodes.Name) if (binding := self._bindings.get(name.name)) is not None]
         if isinstance(index, nodes.Name) and (binding := self._bindings.get(index.name)) is not None:
             versions.append(f"{index.name}#{binding.version}")
@@ -356,27 +397,36 @@ class _ItemGuardWalker:
 
     def _evaluate_filter(self, *, node: nodes.Filter) -> _Held | None:
         held = self._evaluate(node=node.node) if node.node is not None else None
-        for argument in (*node.args, *(keyword.value for keyword in node.kwargs)):
-            self._evaluate(node=argument)
+        held_arguments = [self._evaluate(node=argument) for argument in (*node.args, *(keyword.value for keyword in node.kwargs))]
+        if node.name in _DEFAULT_FILTERS:
+            fallback = self._unless_guarded(held=held_arguments[0]) if held_arguments else None
+            replaces_gaps = held is not None and held.depth == 0 and _replaces_false_values(node=node)
+            return self._any_held(candidates=[None if replaces_gaps else held, fallback]) if fallback is not None or replaces_gaps else held
         if held is None or held.is_loop:
             return None
-        if node.name in _DEFAULT_FILTERS:
-            replaces_gaps = len(node.args) > 1 or any(keyword.key == "boolean" for keyword in node.kwargs)
-            return None if held.depth == 0 and replaces_gaps else held
         if held.depth == 0:
+            if node.name == "attr" and self._may_be_gap(held=held):
+                self._record(held=held, path=f"{held.text} | attr({_index_text(index=node.args[0]) if node.args else '…'})")
             return None
         if held.depth == 1 and (field_name := _field_read_of_each_item(node=node)) is not None:
             self._record(held=held, path=f"{held.text} | {node.name}({field_name})")
             return None
         if node.name == "select" and held.depth == 1 and not node.args:
             return None
+        text = f"{held.text} | {node.name}"
         if node.name in _ITEM_KEEPING_FILTERS:
-            return held._replace(key=f"{held.key}|{node.name}", text=f"{held.text} | {node.name}")
-        if node.name in _GROUPING_FILTERS:
-            return held._replace(depth=held.depth + 1, key=f"{held.key}|{node.name}", text=f"{held.text} | {node.name}")
-        if node.name in _ONE_ITEM_FILTERS:
-            return held._replace(depth=held.depth - 1, key=f"{held.key}|{node.name}", text=f"({held.text} | {node.name})")
-        return None
+            depth = held.depth
+        elif node.name in _GROUPING_FILTERS:
+            depth = held.depth + 1
+        elif node.name in _ONE_ITEM_FILTERS:
+            depth = held.depth - 1
+            text = f"({text})"
+        else:
+            return None
+        # Two calls of a filter give one value only when their arguments are the same, and two draws never do.
+        arguments_key = ",".join([self._index_key(index=argument) for argument in (*node.args, *node.kwargs)])
+        filtered = held._replace(depth=depth, key=f"{held.key}|{node.name}({arguments_key})", text=text)
+        return self._with_own_key(held=filtered) if node.name == "random" else filtered
 
 
 def _index_text(*, index: nodes.Node) -> str:
@@ -390,9 +440,18 @@ def _field_read_of_each_item(*, node: nodes.Filter) -> str | None:
     for keyword in node.kwargs:
         if keyword.key == "attribute":
             return f"attribute={_index_text(index=keyword.value)}"
-    if node.name in _FIELD_FIRST_FILTERS and node.args:
-        return _index_text(index=node.args[0])
+    place = _FIELD_ARGUMENT_PLACES.get(node.name)
+    if place is not None and len(node.args) > place:
+        return _index_text(index=node.args[place])
+    if node.name == "map" and len(node.args) > 1 and isinstance(node.args[0], nodes.Const) and node.args[0].value == "attr":
+        return f"'attr', {_index_text(index=node.args[1])}"
     return None
+
+
+def _replaces_false_values(*, node: nodes.Filter) -> bool:
+    """Whether a `default` filter gives its fallback for a value that is there but false, as a gap is: its second argument says so."""
+    boolean_argument = next((keyword.value for keyword in node.kwargs if keyword.key == "boolean"), node.args[1] if len(node.args) > 1 else None)
+    return isinstance(boolean_argument, nodes.Const) and bool(boolean_argument.value)
 
 
 def detect_unguarded_item_reads(

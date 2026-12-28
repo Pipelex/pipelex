@@ -1,0 +1,40 @@
+"""A list of images or documents as a prompt's template reads it: its items to loop over, its files' tokens where it is printed."""
+
+from typing import Self
+
+from typing_extensions import override
+
+from pipelex.core.stuffs.stuff import Stuff
+from pipelex.core.stuffs.stuff_artefact import StuffArtefact
+
+
+class FileListArtefact(StuffArtefact):
+    """The artefact of a list input whose files the prompt sends beside its text.
+
+    A template loops over it, counts it and reads its items as it does with any list, while its text is the tokens naming
+    its files (`[Image 1], [Image 2]`), whether the template prints it, joins it to another text or hands it to a filter
+    that works on text.
+    """
+
+    __slots__ = ("_token",)
+
+    def __init__(self, stuff: Stuff, *, token: str) -> None:
+        super().__init__(stuff=stuff)
+        object.__setattr__(self, "_token", token)
+
+    @classmethod
+    def make_from_artefact(cls, artefact: StuffArtefact, *, token: str) -> Self:
+        """Make the file list of a list input's artefact, printed as the given tokens."""
+        return cls(stuff=artefact._stuff, token=token)  # ruff: ignore[private-member-access] - another artefact of the same stuff
+
+    @override
+    def __str__(self) -> str:
+        token: str = object.__getattribute__(self, "_token")
+        return token
+
+    # The filter `indent` adds a line break to what it is given before it reads it as text.
+    def __add__(self, other: str) -> str:
+        return str(self) + other
+
+    def __radd__(self, other: str) -> str:
+        return other + str(self)

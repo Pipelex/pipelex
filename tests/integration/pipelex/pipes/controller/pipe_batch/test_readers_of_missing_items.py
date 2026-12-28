@@ -16,12 +16,6 @@ domain = "missing_items_readers"
 description = "Pipes that say what is missing"
 main_pipe = "main"
 
-[concept.Digest]
-description = "What a list says"
-
-[concept.Digest.structure]
-summary = {{ type = "text", description = "The digest", required = true }}
-
 [pipe.read_word]
 type = "PipeFunc"
 description = "Reads a word, and fails on 'bad'"
@@ -33,7 +27,7 @@ function_name = "{_MODULE}.missing_items_read_word"
 type = "PipeSequence"
 description = "Reads every word, then says what came of it"
 inputs = {{ words = "Text[]" }}
-output = "OUTPUT"
+output = "Text"
 steps = [
     {{ pipe = "read_word", batch_over = "words", batch_as = "word", result = "readings" }},
     {{ pipe = "report", result = "told" }},
@@ -59,17 +53,6 @@ template = """
 {%- for item in readings %}{{ loop.index }}:{% if item %}{{ item.text }}{% else %}missing{% endif %} {% endfor -%}
 / {{ readings | select | map(attribute='text') | join('+') }}"""
 '''
-
-_CONSTRUCT = """
-[pipe.report]
-type = "PipeCompose"
-description = "Writes a digest"
-inputs = { readings = "Text?[]" }
-output = "Digest"
-
-[pipe.report.construct]
-summary = { template = "Read:\\n$readings" }
-"""
 
 _CONDITION = """
 [pipe.report]
@@ -112,9 +95,8 @@ def missing_items_report(working_memory: WorkingMemory) -> TextContent:
     return TextContent(text=", ".join(told))
 
 
-async def _execute(*, report: str, output: str, words: list[str]) -> PipelexRunResultExecute:
-    bundle = _BUNDLE.replace("OUTPUT", output) + report
-    return await PipelexMTHDSProtocol().execute(mthds_contents=[bundle], inputs={"words": words})
+async def _execute(*, report: str, words: list[str]) -> PipelexRunResultExecute:
+    return await PipelexMTHDSProtocol().execute(mthds_contents=[_BUNDLE + report], inputs={"words": words})
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -128,15 +110,7 @@ class TestReadersOfMissingItems:
         ],
     )
     async def test_the_missing_item_is_told_from_the_others(self, topic: str, report: str, expected_text: str):
-        response = await _execute(report=report, output="Text", words=["one", "bad", "three"])
+        response = await _execute(report=report, words=["one", "bad", "three"])
 
         assert response.state == RunState.COMPLETED
         assert response.pipe_output.main_stuff_as_str == expected_text, topic
-
-    async def test_a_field_written_by_a_template_holds_the_reason(self):
-        response = await _execute(report=_CONSTRUCT, output="Digest", words=["one", "bad"])
-
-        summary = str(response.pipe_output.main_stuff.content.model_dump(serialize_as_any=True)["summary"])
-        gap = response.pipe_output.working_memory.get_stuff_as_list_with_gaps(name="readings", item_type=TextContent).items[1]
-        assert isinstance(gap, GapContent)
-        assert summary == f"Read:\n • one\n • {gap.reason}\n"

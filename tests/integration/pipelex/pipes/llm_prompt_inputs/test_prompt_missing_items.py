@@ -114,6 +114,37 @@ class TestPromptMissingItems:
         sent_files = [*(llm_prompt.user_images or []), *(llm_prompt.user_documents or [])]
         assert [sent_file.uri for sent_file in sent_files if isinstance(sent_file, (PromptImageUri, PromptDocumentUri))] == expected_urls, topic
 
+    @pytest.mark.parametrize(
+        ("topic", "prompt", "expected_text"),
+        [
+            ("joined to a text", "{{ 'All: ' ~ items ~ '.' }}", "All: [Image 1], [Image 2]."),
+            ("added to a text", "{{ 'All: ' + items }}", "All: [Image 1], [Image 2]"),
+            ("trimmed", "{{ items | trim }}", "[Image 1], [Image 2]"),
+            ("indented", "{{ items | indent(2, true) }}", "  [Image 1], [Image 2]"),
+            ("printed in lower case and counted", "{{ items | lower }} {{ items | length }}", "[image 1], [image 2] 2"),
+        ],
+    )
+    async def test_a_list_of_images_read_as_text_is_its_tokens(
+        self, load_test_library: Callable[[list[Path]], None], topic: str, prompt: str, expected_text: str
+    ) -> None:
+        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
+
+        llm_prompt = await _prompt(
+            concept_code="Image", brackets="[]", prompt=prompt, items=[ImageContent(url=_HARBOUR), ImageContent(url=_LIGHTHOUSE)]
+        )
+
+        assert llm_prompt.user_text == expected_text, topic
+
+    @pytest.mark.parametrize("concept_code", ["Image", "Document"])
+    async def test_an_empty_list_of_files_sends_none(self, load_test_library: Callable[[list[Path]], None], concept_code: str) -> None:
+        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
+
+        llm_prompt = await _prompt(concept_code=concept_code, brackets="?[]", prompt="{% if items %}$items{% else %}nothing{% endif %}", items=[])
+
+        assert llm_prompt.user_text == "nothing"
+        assert not llm_prompt.user_images
+        assert not llm_prompt.user_documents
+
     async def test_a_loop_over_a_plain_list_of_images_reads_each_image(self, load_test_library: Callable[[list[Path]], None]) -> None:
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
         items: list[StuffContent] = [ImageContent(url=_HARBOUR, caption="harbour"), ImageContent(url=_LIGHTHOUSE, caption="lighthouse")]

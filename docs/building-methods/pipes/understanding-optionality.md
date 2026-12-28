@@ -199,7 +199,7 @@ A list of images or documents prints the number of each file it sends, such as `
 
 An item of the list may be a gap, which is false in a condition and has no field. So a template that reads a field of an item must first make sure that the item exists:
 
-- **A condition on the item**, in a block or inline: `{% for visual in visuals %}{% if visual %}{{ visual.caption }}{% else %}Missing: {{ visual }}{% endif %}{% endfor %}`. Printing a gap prints its reason.
+- **A condition on the item**, in a block or inline: `{% for visual in visuals %}{% if visual %}{{ visual.caption }}{% else %}Missing: {{ visual }}{% endif %}{% endfor %}`. Printing a gap prints its reason. The missing case may come first, as in `{% if not visual %}Missing: {{ visual }}{% else %}{{ visual.caption }}{% endif %}`.
 - **A loop over the items that exist**: `{% for visual in visuals if visual %}{{ visual.caption }}{% endfor %}`.
 - **The filter `select`**, which keeps them: `{{ visuals | select | map(attribute="caption") | join(", ") }}`, or `{{ visuals | select | list | length }}` to count them. `{{ visuals | length }}` counts every slot.
 

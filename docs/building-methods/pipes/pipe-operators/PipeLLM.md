@@ -232,7 +232,7 @@ A field that holds no document sends nothing either, so guard an optional field 
 
 ### Lists with missing items
 
-An input declared `Image?[]` or `Document?[]` is a list [whose items may be missing](../understanding-optionality.md#reading-a-list-whose-items-may-be-missing), such as the output of a batch in which one item failed. `$photos` sends the files that exist and prints, in the place of each missing one, why it is missing: `[Image 1], The model refused to produce this content., [Image 2]`. Declare the input `Image[]` when the prompt has nothing to say of the missing ones.
+An input declared `Image?[]` or `Document?[]` is a list [whose items may be missing](../understanding-optionality.md#reading-a-list-whose-items-may-be-missing), such as the output of a batch in which one item failed. `$photos` sends the files that exist and prints, in the place of each missing one, why it is missing: `[Image 1], The model refused to produce this content., [Image 2]`. Declare the input `Image[]` when the prompt has nothing to say of the missing ones. To print the files one by one, loop over them: `{% for photo in photos %}{{ loop.index }}: {{ photo }} {% endfor %}`. The filter `join` reads the items as texts, so it prints the address of each file rather than its number.
 
 ### Combining Text, Images, and Documents
 

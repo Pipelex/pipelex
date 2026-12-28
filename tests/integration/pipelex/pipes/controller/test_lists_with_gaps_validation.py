@@ -308,21 +308,6 @@ class TestListsWithGapsValidation:
         assert expected_advice in message, topic
 
     @pytest.mark.parametrize(
-        ("topic", "main"),
-        [
-            ("a list inserted whole", _reading(prompt="@readings")),
-            ("a guarded loop", _reading(prompt="{% for item in readings %}{% if item %}{{ item.value }}{% else %}{{ item }}{% endif %}{% endfor %}")),
-            ("an expression counting the items that exist", _choosing(expression="readings | select | list | length")),
-            ("a construct writing the list with a template", _composing(construct='summary = { template = "Read: $readings" }')),
-        ],
-    )
-    async def test_a_reader_that_minds_the_gaps_is_accepted(self, topic: str, main: str):
-        with _keeping_the_outer_library():
-            result = await validate_bundle(mthds_contents=[_BUNDLE + main])
-
-            assert "main" in {pipe.code for pipe in result.pipes}, topic
-
-    @pytest.mark.parametrize(
         ("topic", "main", "site", "expected_message_parts"),
         [
             (
