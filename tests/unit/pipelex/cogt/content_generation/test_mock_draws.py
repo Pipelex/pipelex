@@ -10,10 +10,10 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import ModuleType
-from typing import Annotated, Any
+from typing import Annotated, Any, Self
 
 import pytest
-from pydantic import UUID1, BaseModel, Field
+from pydantic import UUID1, BaseModel, Field, model_validator
 from pytest_mock import MockerFixture
 
 from pipelex.cogt.content_generation import contract_fact_mocks, dry_mock, dry_run_factory, mock_draws, temporal_mocks
@@ -32,7 +32,7 @@ from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.memory import working_memory_factory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
-from pipelex.core.pipes.declared_item_count import scoped_dry_run_mock_budget
+from pipelex.core.pipes.declared_item_count_scope import DryRunMockTally, scoped_dry_run_mock_budget
 from pipelex.core.pipes.inputs.input_stuff_specs import TypedNamedStuffSpec
 from pipelex.core.pipes.variable_multiplicity import VariableMultiplicity
 from pipelex.core.stuffs.image_content import ImageContent
@@ -89,6 +89,21 @@ class _Invoice(StructuredContent):
     notes: dict[str, str]
     logo: ImageContent
     ticket_id: UUID1
+
+
+class _Ticket(StructuredContent):
+    reference: Annotated[str, Field(pattern=r"^T-[0-9]{2}$")]
+
+
+class _Batch(StructuredContent):
+    tickets: list[_Ticket]
+
+    @model_validator(mode="after")
+    def _references_are_unique(self) -> Self:
+        if len({ticket.reference for ticket in self.tickets}) != len(self.tickets):
+            msg = "Two tickets have the same reference"
+            raise ValueError(msg)
+        return self
 
 
 def _mock_in_another_process(*, hash_seed: str) -> str:
@@ -176,15 +191,17 @@ def _random_imports(*, module: ModuleType) -> list[str]:
 
 
 class TestMockDraws:
-    def test_mocks_built_on_several_threads_in_opposite_orders_are_the_same(self) -> None:
-        """Branches of a dry run build their mocks at once, on the same factories, in an order that varies."""
+    @pytest.mark.parametrize("is_one_dry_run", [True, False])
+    def test_mocks_built_on_several_threads_in_opposite_orders_are_the_same(self, is_one_dry_run: bool) -> None:
+        """Branches of a dry run build their mocks at once, on the same factories and the same kept texts, in an order that varies."""
+        shared_tally = DryRunMockTally() if is_one_dry_run else None
         places = [(f"slot_{index_place}", f"pipe_{index_place % 3}") for index_place in range(12)]
         nb_threads = 4
         barrier = threading.Barrier(nb_threads)
 
         def build_all(*, is_reversed: bool) -> dict[str, dict[str, Any]]:
             barrier.wait(timeout=30)
-            with scoped_dry_run_mock_budget():
+            with scoped_dry_run_mock_budget(tally=shared_tally):
                 return {name: _mock_dump(name=name, pipe_code=pipe_code) for name, pipe_code in (reversed(places) if is_reversed else places)}
 
         with ThreadPoolExecutor(max_workers=nb_threads) as executor:
@@ -201,6 +218,14 @@ class TestMockDraws:
         items = WorkingMemoryFactory.make_mock_stuff(_spec(name="invoices", multiplicity=3)).as_list_of_fixed_content_type(_Invoice).items
         assert len({item.title for item in items}) == 3
         assert len({item.lines[0].quantity for item in items}) == 3
+
+    def test_a_list_requiring_unique_references_gets_them(self) -> None:
+        """A text drawn from a `pattern` is seeded from its site, and the items of a list still each get another one."""
+        with scoped_dry_run_mock_budget():
+            batch = build_mock_object(_Batch, tickets=build_mock_objects(_Ticket, count=5))
+        assert len({ticket.reference for ticket in batch.tickets}) == 5
+        items = WorkingMemoryFactory.make_mock_stuff(_spec(name="invoices", multiplicity=3)).as_list_of_fixed_content_type(_Invoice).items
+        assert len({item.reference for item in items}) == 3
 
     @pytest.mark.parametrize(
         ("name", "pipe_code"),

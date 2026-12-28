@@ -28,25 +28,26 @@ _QUARTERS_PER_HOUR = 4
 _MINUTES_PER_QUARTER = 15
 
 
-def mock_days(*, bounds: Mapping[str, Any] | None = None, kind: MockValueKind) -> timedelta:
+def mock_days(*, bounds: Mapping[str, Any] | None = None, kind: MockValueKind, takes_fractions: bool) -> timedelta:
     """How long after its fixed start a mock date or datetime comes: a number of days, later for each next rank.
 
-    `bounds` are the site's, as lengths of time from the same start, under the keys of the contract facts stating bounds.
+    `bounds` are the site's, as lengths of time from the same start, under the keys of the contract facts stating bounds. With
+    `takes_fractions`, bounds less than two days apart give a part of a day.
     """
     facts = {key: bound / _ONE_DAY for key, bound in (bounds or {}).items()}
-    return timedelta(days=mock_number(facts=facts, kind=kind))
+    return timedelta(days=mock_number(facts=facts, kind=kind, takes_fractions=takes_fractions))
 
 
 def mock_date(*, start: date = _START_DAY, bounds: Mapping[str, date] | None = None) -> date:
     """A date some days after `start`, inside the site's bounds."""
-    return start + mock_days(bounds={key: bound - start for key, bound in (bounds or {}).items()}, kind=MockValueKind.DATE)
+    return start + mock_days(bounds={key: bound - start for key, bound in (bounds or {}).items()}, kind=MockValueKind.DATE, takes_fractions=False)
 
 
 def mock_datetime(*, start: datetime = _START, bounds: Mapping[str, datetime] | None = None) -> datetime:
     """A datetime some days after `start`, inside the site's bounds and with their UTC offset."""
     if bounds:
         start = start.replace(tzinfo=next(iter(bounds.values())).tzinfo)
-    return start + mock_days(bounds={key: bound - start for key, bound in (bounds or {}).items()}, kind=MockValueKind.DATETIME)
+    return start + mock_days(bounds={key: bound - start for key, bound in (bounds or {}).items()}, kind=MockValueKind.DATETIME, takes_fractions=True)
 
 
 def mock_time() -> time:

@@ -15,6 +15,7 @@ from pipelex.cogt.content_generation.contract_fact_mocks import (
     mock_text,
 )
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
+from pipelex.cogt.content_generation.mock_draws import scoped_mock_draws
 from pipelex.config import get_config
 from pipelex.core.concepts.contract_fact_projection import constrained_annotation
 from pipelex.core.pipes.declared_item_count_scope import scoped_dry_run_mock_budget
@@ -197,7 +198,8 @@ class TestContractFactMocks:
         text = mock_text(facts={"pattern": pattern, "examples": []})
 
         assert re.fullmatch(r"[A-Z]{3}-\d{2}", text)
-        assert [call.args[1] for call in repeats.call_args_list] == [3, 2]
+        counts = [call.args[1] for call in repeats.call_args_list]
+        assert counts == [3, 2] * (len(counts) // 2)
 
     def test_every_mock_text_adds_its_length_to_the_dry_runs_text_budget(self) -> None:
         """Mock texts add their lengths to the tally of the budget scope they are built in."""
@@ -217,7 +219,7 @@ class TestContractFactMocks:
         assert exc_info.value.budget == 1000
 
     def test_a_long_list_draws_no_more_than_a_short_one_from_a_pattern_taking_many_steps(self) -> None:
-        """Once a site's draws took many steps, its later mocks in the same dry run reuse a text that satisfies it."""
+        """Once a site's draws took many steps, its mocks share the texts it has."""
         facts = {"pattern": "^(?:(?:(){50}){20}){20}[a-z]{4}$"}
         with scoped_dry_run_mock_budget() as tally:
             for _ in range(5):
@@ -228,13 +230,39 @@ class TestContractFactMocks:
         assert tally.draw_steps == steps_of_a_short_list
         assert all(re.fullmatch(r"[a-z]{4}", text) for text in texts)
 
-    def test_every_text_of_a_site_is_the_same_whichever_mock_draws_it(self) -> None:
-        """The dry run reuses a site's text in later mocks, so which mock came first must not decide what the text is."""
-        with scoped_dry_run_mock_budget():
-            texts = {mock_text(facts={"pattern": "^[A-Z]{6}-[0-9]{6}$"}) for _ in separate_mock_scopes(count=20)}
-        assert len(texts) == 1
-        with scoped_dry_run_mock_budget():
-            assert mock_text(facts={"pattern": "^[A-Z]{6}-[0-9]{7}$"})[:6] != next(iter(texts))[:6], "another site draws its own text"
+    def test_an_ordinary_pattern_keeps_giving_different_texts(self) -> None:
+        """A few hundred mocks of an ordinary pattern, such as the references of a list, all differ."""
+        with scoped_dry_run_mock_budget(), scoped_mock_draws(slot="references", type_name="Test"):
+            texts = [mock_text(facts={"pattern": "^[A-Z]{6}-[0-9]{6}$"}) for _ in range(300)]
+        assert len(set(texts)) == 300
+
+    def test_a_pattern_with_few_texts_gives_them_all_before_one_twice(self) -> None:
+        with scoped_dry_run_mock_budget(), scoped_mock_draws(slot="references", type_name="Test"):
+            texts = [mock_text(facts={"pattern": "^S[0-9]$"}) for _ in range(20)]
+        assert len(set(texts[:10])) == 10
+        assert texts[10:] == texts[:10]
+
+    @pytest.mark.parametrize("pattern", ["^[A-Z]{6}-[0-9]{6}$", "^S[0-9]$", "^(?:(?:(){50}){20}){20}[a-z]{4}$", "^[a-z]{4}(?<!.)$"])
+    def test_a_mock_takes_the_same_text_whichever_mock_asked_first(self, pattern: str) -> None:
+        """Mocks built in another order, with other mocks of the site before them, or alone, hold the texts they held."""
+
+        def texts_of(*, places: list[int]) -> dict[int, list[str]]:
+            with scoped_dry_run_mock_budget():
+                texts: dict[int, list[str]] = {}
+                for place in places:
+                    with scoped_mock_draws(slot=f"list {place}", type_name="Test"):
+                        texts[place] = [mock_text(facts={"pattern": pattern}) for _ in range(3)]
+                return texts
+
+        in_order = texts_of(places=list(range(12)))
+        assert texts_of(places=list(reversed(range(12)))) == in_order
+        assert texts_of(places=[7]) == {7: in_order[7]}
+
+    @pytest.mark.parametrize("length", range(4, 24))
+    def test_a_pattern_that_few_draws_honour_is_not_given_up_on(self, length: int) -> None:
+        """A site whose draws are given up on is refused on every dry run, so one draw in thirteen honouring it is enough."""
+        facts = {"pattern": f"^(?![c-z])[a-z]{{{length}}}$"}
+        assert constraint_break_message(value=mock_text(facts=facts), facts=facts) is None
 
     def test_a_site_with_examples_keeps_its_examples(self) -> None:
         """A field with an example that satisfies it is mocked with it, whatever another field with the same pattern drew."""
@@ -252,24 +280,24 @@ class TestContractFactMocks:
             assert mock_text(facts=facts) == facts["examples"][0]
         assert clock.searched_texts == facts["examples"]
 
-    def test_a_text_that_misses_its_pattern_is_not_reused_at_once(self) -> None:
-        """A site whose first texts miss is drawn from again, a few times and no more."""
+    def test_a_site_no_draw_honours_is_drawn_for_once(self) -> None:
+        """Its draws are the same for every mock, so the first text it gives is the text of all of them."""
         facts = {"pattern": "^(?:(?:(){50}){20}){3}[a-z]{4}(?<!.)$"}
         steps: list[int] = []
         with scoped_dry_run_mock_budget() as tally:
             for _ in range(20):
                 assert constraint_break_message(value=mock_text(facts=facts), facts=facts) is not None
                 steps.append(tally.draw_steps)
-        assert 0 < steps[0] < steps[1] < steps[2]
-        assert steps[2] == steps[-1]
+        assert steps[0] > 0
+        assert set(steps) == {steps[0]}
 
     def test_draws_past_the_budget_are_refused(self, mocker: MockerFixture) -> None:
         """The steps of a dry run's draws, over all its patterns, are held to `max_dry_run_mock_text_characters`."""
         mocker.patch.object(get_config().interpreter.method_limits, "max_dry_run_mock_text_characters", 100_000)
         with scoped_dry_run_mock_budget() as tally:
-            for repeats in range(20, 24):
-                mock_text(facts={"pattern": f"^(?:(?:(){{50}}){{20}}){{{repeats}}}[a-z]{{4}}$"})
+            mock_text(facts={"pattern": "^(?:(?:(){50}){20}){20}[a-z]{4}$"})
             steps_before = tally.draw_steps
-            with pytest.raises(DryRunMockTextBudgetError, match="simpler patterns"):
-                mock_text(facts={"pattern": "^(?:(?:(){50}){20}){24}[a-z]{4}$"})
-        assert 0 < tally.draw_steps == steps_before <= 100_000
+            for _ in range(2):
+                with pytest.raises(DryRunMockTextBudgetError, match="simpler patterns"):
+                    mock_text(facts={"pattern": "^(?:(?:(){50}){20}){24}[a-z]{4}$"})
+        assert 0 < steps_before <= tally.draw_steps <= 100_000

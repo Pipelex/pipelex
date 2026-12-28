@@ -22,12 +22,13 @@ character class is drawn from by its character's place among its members, never 
 ranges, so a wide class costs a draw no more than a narrow one (`_ClassDrawingRegexFactory`). The candidates stop at
 the first one whose search against the pattern passes its time limit.
 
-A site's draws are seeded from its text facts, so every text drawn for a site is the same one, whichever mock asks for it
-and in whatever order.
+A site's texts are numbered, in the order of draws seeded from its text facts, and no two are the same (`_SiteTexts`). A
+mock takes the number its own rank gives it (`take_mock_text_number`), so the items of a list hold different texts, and a
+text depends on the site and the number alone, never on which mock asked first.
 
 The draws of all of a dry run's texts are bounded too, since a list holds a thousand texts of one site: a site's draws are
-planned once, a site whose draws took `_SITE_DRAW_STEPS` in one dry run reuses the last text that honoured it for its later
-mocks (`_site_text`), and the steps every draw takes count against the dry run's budget
+planned once, a site stops drawing once its draws took `_SITE_DRAW_STEPS`, its mocks then sharing the texts it has, each
+text is drawn once per dry run, and the steps every draw takes count against the dry run's budget
 (`spend_dry_run_mock_draw_steps`). The runtime searches a pattern with the `regex`
 engine, which reads constructs polyfactory's generator cannot draw from, such as atomic groups `(?>…)`,
 possessive repeats `a++` and conditionals `(?(1)…|…)`: the first two are drawn from in their plain form, `(?:…)` and
@@ -35,15 +36,17 @@ possessive repeats `a++` and conditionals `(?(1)…|…)`: the first two are dra
 falls back to the site's examples and plain candidates, never crashing the dry run.
 
 A number mock is small, whole and positive unless the site's bounds or examples say otherwise, since a template may loop
-up to it, index with it or divide by it (`mock_number`). It keeps an integer exact: an example is returned as it is
-written, and the bounds are compared as integers, so a bound past a float's precision, such as `9007199254740993`, is
-honoured.
+up to it, index with it or divide by it, and strictly inside the bounds where it can be, since a template may divide by its
+distance to one (`mock_number`). It keeps an integer exact: an example is returned as it is written, and the bounds are
+compared as integers, so a bound past a float's precision, such as `9007199254740993`, is honoured.
 """
 
 import importlib
 import math
 import re
-from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
+import threading
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import lru_cache
 from string import printable
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
@@ -51,7 +54,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from polyfactory.value_generators.regex import RegexFactory
 from typing_extensions import override
 
-from pipelex.cogt.content_generation.mock_draws import MOCK_RANDOM, MockRank, MockValueKind, seeded_random, take_mock_rank
+from pipelex.cogt.content_generation.mock_draws import MOCK_RANDOM, MockValueKind, seeded_random, take_mock_rank, take_mock_text_number
 from pipelex.core.pipes.declared_item_count import spend_dry_run_mock_draw_steps, spend_dry_run_mock_text_characters
 from pipelex.core.pipes.declared_item_count_scope import get_scoped_dry_run_mock_tally
 from pipelex.core.stuffs.number_content import NumberContent
@@ -70,6 +73,12 @@ from pipelex.language.contract_facts import (
 if TYPE_CHECKING:
     from random import Random
 
+_LOWER_BOUND_KEYS = (ContractFactKey.MINIMUM, ContractFactKey.EXCLUSIVE_MINIMUM)
+_UPPER_BOUND_KEYS = (ContractFactKey.MAXIMUM, ContractFactKey.EXCLUSIVE_MAXIMUM)
+
+# The facts a site's texts are drawn from, whatever else the site states.
+_SITE_FACT_KEYS = (ContractFactKey.PATTERN, ContractFactKey.MIN_LENGTH, ContractFactKey.MAX_LENGTH, ContractFactKey.FORMAT)
+
 _WINDOW_RANKS = 100
 """How many numbers of a mock follow one another before they start over from the window's start."""
 
@@ -81,11 +90,14 @@ MOCK_NUMBER_WINDOW = range(2, 2 + _WINDOW_RANKS * _RANK_SPACING)
 once, and ends low enough for a few nested loops to stay far below a template's render budget."""
 
 _FRACTIONS = 9
-"""How many numbers are told apart in a range that holds no whole one."""
+"""How many numbers are told apart in a range that holds no whole one but zero."""
 
-_PATTERN_DRAWS = 25
-"""How many regex draws a text mock tries at most."""
+_NEGATIVE_NUMBERS = 24
+"""How many numbers are told apart in a range that holds negative ones alone, the greatest it holds."""
 
+_PATTERN_DRAWS = 100
+"""How many draws in a row a site makes without a new text that honours it, before it is held to have no other. A miss is
+the same on every dry run, so a site that one draw in ten honours must not be given up on."""
 
 _GENERATOR_REPEAT_LIMIT = 10
 """The most times polyfactory's generator repeats an open repeat (`+`, `*`, `{n,}`) beyond its lower count, its default."""
@@ -101,18 +113,14 @@ _PATTERN_DRAW_STEPS = 200_000
 character or none, as an anchor or an empty group does."""
 
 _PATTERN_DRAWS_STEPS = 1_000_000
-"""The most steps a site's draws may take together for one text, so a pattern that takes many steps is drawn from fewer times."""
+"""The most steps a site's draws may take together to find one text, so a pattern that takes many steps is drawn from fewer times."""
 
 _SITE_DRAW_STEPS = 50_000
-"""The steps a site's draws take in one dry run before its later texts reuse one it already has: a thousand or so texts of
-an ordinary pattern, such as a reference code's."""
+"""The steps a site's draws take before it draws no other text, its later mocks sharing those it has: a thousand or so texts
+of an ordinary pattern, such as a reference code's, and a single one of a pattern whose draw takes as many."""
 
-_SITE_MISSED_TEXTS = 3
-"""How many texts of a site must miss before one that misses is reused: a site draws the same text again, but a search
-that its time limit stopped on a busy machine may pass the next time."""
-
-_PATTERN_DRAW_CHARACTERS = 50_000
-"""The most characters a site's draws may hold together, so a pattern whose texts are long is drawn from fewer times."""
+_PATTERN_DRAW_CHARACTERS = 200_000
+"""The most characters a site's draws in a row without a new text may hold together, so a pattern whose texts are long is drawn from fewer times."""
 
 _DRAW_PLANS_KEPT = 1024
 """How many sites' draw plans are kept, each planned from the site's pattern and longest text alone."""
@@ -137,20 +145,13 @@ class _DrawPlan(NamedTuple):
 
     Attributes:
         repeat_limit: The most times the generator repeats an open repeat beyond its lower count.
-        nb_draws: How many draws to make.
+        nb_draws: How many draws to make in a row without a new text that honours the site.
         draw_steps: The most steps one draw takes, reading the pattern included.
     """
 
     repeat_limit: int
     nb_draws: int
     draw_steps: int
-
-
-class _ChosenText(NamedTuple):
-    """The text chosen for a site, and whether it honours every one of the site's facts."""
-
-    text: str
-    is_honouring: bool
 
 
 class _CharacterClass(NamedTuple):
@@ -282,42 +283,88 @@ def _whole_bounds(*, facts: Mapping[str, Any]) -> tuple[int | None, int | None]:
     return max(lower_bounds, default=None), min(upper_bounds, default=None)
 
 
-def _fractional_number(*, facts: Mapping[str, Any], rank: MockRank) -> float:
-    """A number inside bounds that hold no whole one, further along the range for each next rank."""
-    lower = float(max(facts[key] for key in (ContractFactKey.MINIMUM, ContractFactKey.EXCLUSIVE_MINIMUM) if key in facts))
-    upper = float(min(facts[key] for key in (ContractFactKey.MAXIMUM, ContractFactKey.EXCLUSIVE_MAXIMUM) if key in facts))
-    number = lower + (upper - lower) * (rank.place % _FRACTIONS + 1) / (_FRACTIONS + 1)
-    if _honours(value=number, facts=facts):
-        return number
-    # Rounding put the number on an exclusive end: the middle of the range is inside it whenever a float is.
-    return (lower + upper) / 2
+def _whole_numbers_inside(*, facts: Mapping[str, Any]) -> tuple[int | None, int | None]:
+    """The least and the greatest whole number strictly between the site's bounds, `None` on a side it leaves open. The least
+    passes the greatest when there is none.
+    """
+    lower_bounds = [facts[key] for key in _LOWER_BOUND_KEYS if key in facts]
+    upper_bounds = [facts[key] for key in _UPPER_BOUND_KEYS if key in facts]
+    least = math.floor(max(lower_bounds)) + 1 if lower_bounds else None
+    greatest = math.ceil(min(upper_bounds)) - 1 if upper_bounds else None
+    return least, greatest
 
 
-def mock_number(*, facts: Mapping[str, Any], kind: MockValueKind = MockValueKind.NUMBER) -> int | float:
+def _whole_choices(*, least: int | None, greatest: int) -> range:
+    """The whole numbers a mock takes among those from `least` to `greatest`: from 2 up when some are, else 1, else the
+    greatest of the negative ones. Zero, which nothing divides by, is never among them.
+    """
+    start = MOCK_NUMBER_WINDOW.start if least is None else max(MOCK_NUMBER_WINDOW.start, least)
+    if greatest >= start:
+        return range(start, greatest + 1)
+    if greatest == 1 and (least is None or least <= 1):
+        return range(1, 2)
+    stop = min(greatest, -1) + 1
+    start = stop - _NEGATIVE_NUMBERS
+    return range(start if least is None else max(start, least), stop)
+
+
+def _fractional_choices(*, lower: float, upper: float) -> list[float]:
+    """Fractional numbers strictly between two bounds, evenly apart, zero left out. None when no float is between them."""
+    fractions = {lower + (upper - lower) * nb_steps / (_FRACTIONS + 1) for nb_steps in range(1, _FRACTIONS + 1)}
+    # Rounding can put a fraction of a very narrow range on one of its ends.
+    return sorted(fraction for fraction in fractions if lower < fraction < upper and fraction != 0)
+
+
+def _narrow_choices(*, facts: Mapping[str, Any], greatest_inside: int, takes_fractions: bool) -> tuple[Sequence[int | float], list[int]]:
+    """The numbers a mock takes between bounds that hold few: those strictly inside, then the bounds it takes once it has
+    taken all the others, or when there is no other. Zero is among them only when the bounds allow nothing else.
+    """
+    least_inside, _ = _whole_numbers_inside(facts=facts)
+    least, greatest = _whole_bounds(facts=facts)
+    inside: Sequence[int | float] = _whole_choices(least=least_inside, greatest=greatest_inside)
+    if inside:
+        return inside, [bound for bound in (greatest, least) if bound and bound not in inside]
+    # Nothing whole but zero is inside, so the site states a bound on each side.
+    lower = max(facts[key] for key in _LOWER_BOUND_KEYS if key in facts)
+    upper = min(facts[key] for key in _UPPER_BOUND_KEYS if key in facts)
+    if takes_fractions and (inside := _fractional_choices(lower=float(lower), upper=float(upper))):
+        return inside, []
+    if least is None or greatest is None or least > greatest:
+        # The bounds are one fractional number, or hold no number the site takes, which then refuses its mock as it would any.
+        return [float(lower + upper) / 2], []
+    return [], list(dict.fromkeys(bound for bound in (greatest, least) if bound)) or [0]
+
+
+def mock_number(*, facts: Mapping[str, Any], kind: MockValueKind = MockValueKind.NUMBER, takes_fractions: bool = True) -> int | float:
     """A number a template can count, loop up to and divide by, inside the site's bounds.
 
     An honouring example is returned as it is written when there is one. Otherwise the number is whole, inside
-    `MOCK_NUMBER_WINDOW`, and greater than the numbers of the mock before it (`mock_draws`). Bounds that exclude the
-    window's start move the window to the nearest number they allow, and when they hold fewer numbers than the window, the
-    numbers are taken one after the other, starting over past the last one. Bounds holding no whole number give a
-    fractional one.
+    `MOCK_NUMBER_WINDOW`, and greater than the numbers of the mock before it (`mock_draws`).
+
+    Bounds that exclude the window's start move the window to the nearest numbers they allow. The number is strictly
+    inside them, and never zero, since a template may divide by it or by its distance to a bound, which would then be
+    refused on every dry run: bounds from 0 to 1 give a fraction, and those from -10 to 0 a negative number. When they hold
+    fewer numbers than the window, the numbers are taken one after the other, the bounds last, before starting over. A
+    bound comes first, and zero at all, only when the site allows nothing else.
+
+    Args:
+        facts: The site's contract facts, or its bounds under the keys of the facts that state them.
+        kind: The kind of value the number stands for, ranked apart from the others.
+        takes_fractions: Whether the site takes a fractional number, which it is given when nothing whole but zero is
+            strictly inside its bounds.
     """
     examples = [example for example in _honouring_examples(facts=facts) if is_plain_number(value=example)]
     if examples:
         return cast("int | float", MOCK_RANDOM.choice(examples))
     rank = take_mock_rank(kind=kind)
-    lowest, highest = _whole_bounds(facts=facts)
-    if lowest is not None and highest is not None and lowest > highest:
-        return _fractional_number(facts=facts, rank=rank)
-    start = MOCK_NUMBER_WINDOW.start if lowest is None else max(MOCK_NUMBER_WINDOW.start, lowest)
-    if highest is None or highest - start + 1 >= len(MOCK_NUMBER_WINDOW):
+    least_inside, greatest_inside = _whole_numbers_inside(facts=facts)
+    start = MOCK_NUMBER_WINDOW.start if least_inside is None else max(MOCK_NUMBER_WINDOW.start, least_inside)
+    if greatest_inside is None or greatest_inside - start + 1 >= len(MOCK_NUMBER_WINDOW):
         return start + (rank.place % _WINDOW_RANKS) * _RANK_SPACING + MOCK_RANDOM.randrange(_RANK_SPACING)
-    if highest < start:
-        # Every whole number the bounds allow lies below the window.
-        return highest
-    nb_allowed = highest - start + 1
-    # The first rank counts for half of the range at most, so the numbers after it seldom start over.
-    return start + (rank.first % max(1, nb_allowed // 2) + rank.nb_before) % nb_allowed
+    inside, ends = _narrow_choices(facts=facts, greatest_inside=greatest_inside, takes_fractions=takes_fractions)
+    choices = [*inside, *ends]
+    # The first rank counts for half of the numbers inside at most, so the numbers after it seldom start over.
+    return choices[(rank.first % max(1, len(inside) // 2) + rank.nb_before) % len(choices)]
 
 
 def _length_bounds(*, facts: Mapping[str, Any]) -> tuple[int, int]:
@@ -474,86 +521,138 @@ def _pattern_draw(*, pattern: str, generator: RegexFactory) -> str | None:
         return None
 
 
-def _text_candidates(*, facts: Mapping[str, Any]) -> Iterator[str]:
-    """Texts worth trying, most natural first: examples, the format's samples, regex draws and their padded forms, then a
-    plain run of letters as long as the lengths allow. None is longer than `MAX_MOCK_TEXT_LENGTH`.
+class _SiteTexts:
+    """The texts of a site, numbered in the order they are found, each honouring the site and no two the same.
+
+    The draws are seeded from the site, and the site stops drawing on a count of its own draws alone, so a text depends on
+    the site and its number, whichever mock asks for it first. A text is drawn when a mock first asks for its number, after
+    those before it. The site is complete once its draws took `_SITE_DRAW_STEPS`, or give no new text, and a number past its
+    last text then starts over from the first. A site that nothing honours has one text, the most natural it tried.
     """
-    shortest, longest = _length_bounds(facts=facts)
-    for example in _honouring_examples(facts=facts):
-        if isinstance(example, str):
-            yield example
-    text_format = facts.get(ContractFactKey.FORMAT)
-    known_format = ValueFormat(text_format) if isinstance(text_format, str) and text_format in set(ValueFormat) else None
-    if known_format is not None:
-        yield format_sample(text_format=known_format)
-        yield format_short_sample(text_format=known_format)
-    pattern = facts.get(ContractFactKey.PATTERN)
-    if isinstance(pattern, str):
-        site = _draw_site(facts=facts)
-        for plan in _pattern_draw_plans(pattern=pattern, longest=longest):
-            # A generator per text: it keeps a draw's groups while it draws, so one shared between threads would mix them. Its
-            # draws are seeded from the site, never from the mock: a dry run reuses a site's text in the mocks built after it
-            # (`_site_text`), and which come after varies with the order the mocks are built in.
-            generator = _ClassDrawingRegexFactory(generator_random=seeded_random(place=(site, plan.repeat_limit)), limit=plan.repeat_limit)
-            for _ in range(plan.nb_draws):
-                spend_dry_run_mock_draw_steps(site=site, count=plan.draw_steps)
-                drawn = _pattern_draw(pattern=pattern, generator=generator)
-                if drawn is None:
-                    break
-                if len(drawn) > longest:
-                    continue
-                # A pattern is searched, not matched whole: a draw for `@corp\.com$` reads `@corp.com`, which a format may
-                # refuse alone, so each draw is also tried after the format's own sample and after a single letter, and
-                # lengthened to the site's `min_length`.
-                yield drawn
-                yield f"a{drawn}"
-                if known_format is ValueFormat.EMAIL and drawn.startswith("@"):
-                    yield f"someone{drawn}"
-                yield from _padded(text=drawn, shortest=shortest)
-    plain_length = shortest or _PLAIN_MOCK_LENGTH
-    yield "a" * min(plain_length, longest)
 
+    def __init__(self, *, facts: Mapping[str, Any]) -> None:
+        self._facts = facts
+        self._shortest, self._longest = _length_bounds(facts=facts)
+        text_format = facts.get(ContractFactKey.FORMAT)
+        self._format = ValueFormat(text_format) if isinstance(text_format, str) and text_format in set(ValueFormat) else None
+        self._texts: list[str] = []
+        self._first_candidate: str | None = None
+        self._plans: deque[_DrawPlan] | None = None
+        self._generator: RegexFactory | None = None
+        self._nb_draws_without_text = 0
+        self._nb_steps = 0
+        self._is_complete = False
+        # The threads building a dry run's mocks share the texts of a site, and a draw starts from what the last one left.
+        self._lock = threading.Lock()
 
-def _draw_site(*, facts: Mapping[str, Any]) -> Hashable:
-    """What the draws of a site depend on, the same for every field stating the same text constraints."""
-    return tuple(facts.get(key) for key in (ContractFactKey.PATTERN, ContractFactKey.MIN_LENGTH, ContractFactKey.MAX_LENGTH, ContractFactKey.FORMAT))
+    def text(self, *, number: int) -> str:
+        """The text of a number.
 
+        Raises:
+            DryRunMockTextBudgetError: The steps of its draws would take the dry run past `max_dry_run_mock_text_characters`.
+        """
+        with self._lock:
+            while not self._is_complete and number >= len(self._texts):
+                if self._plans is None:
+                    self._start()
+                elif self._plans and (not self._texts or self._nb_steps < _SITE_DRAW_STEPS):
+                    self._draw(plans=self._plans)
+                else:
+                    self._complete()
+            return self._texts[number % len(self._texts)]
 
-def _chosen_text(*, facts: Mapping[str, Any]) -> _ChosenText:
-    """The first candidate honouring every one of the site's facts, or the most natural candidate when none does."""
-    first_candidate: str | None = None
-    for candidate in _text_candidates(facts=facts):
-        if first_candidate is None:
-            first_candidate = candidate
-        if pattern_search_overruns(value=candidate, facts=facts):
-            break
-        if _honours(value=candidate, facts=facts):
-            return _ChosenText(text=candidate, is_honouring=True)
-    return _ChosenText(text=first_candidate or "", is_honouring=False)
+    def _start(self) -> None:
+        """Try the format's samples, the most natural texts of a site stating one, and plan the draws of one they do not honour."""
+        self._plans = deque()
+        if self._format is not None and self._keep_text_among(
+            candidates=[format_sample(text_format=self._format), format_short_sample(text_format=self._format)]
+        ):
+            self._is_complete = True
+            return
+        pattern = self._facts.get(ContractFactKey.PATTERN)
+        if isinstance(pattern, str) and not self._is_complete:
+            self._plans.extend(_pattern_draw_plans(pattern=pattern, longest=self._longest))
+
+    def _draw(self, *, plans: deque[_DrawPlan]) -> None:
+        """Make one draw from the first plan, and drop the plan once it gives no new text."""
+        plan = plans[0]
+        pattern = self._facts[ContractFactKey.PATTERN]
+        if self._generator is None:
+            place = (*(self._facts.get(key) for key in _SITE_FACT_KEYS), plan.repeat_limit)
+            self._generator = _ClassDrawingRegexFactory(generator_random=seeded_random(place=place), limit=plan.repeat_limit)
+        # Refused before anything changes, so a site that a dry run's budget stopped is not held to have no other text.
+        spend_dry_run_mock_draw_steps(count=plan.draw_steps)
+        self._nb_steps += plan.draw_steps
+        drawn = _pattern_draw(pattern=pattern, generator=self._generator)
+        if drawn is not None and len(drawn) <= self._longest and self._keep_text_among(candidates=self._candidates(drawn=drawn)):
+            self._nb_draws_without_text = 0
+            return
+        self._nb_draws_without_text += 1
+        if drawn is None or self._nb_draws_without_text >= plan.nb_draws:
+            plans.popleft()
+            self._generator = None
+            self._nb_draws_without_text = 0
+
+    def _candidates(self, *, drawn: str) -> Iterator[str]:
+        r"""The texts a draw is tried as, most natural first.
+
+        A pattern is searched, not matched whole: a draw for `@corp\.com$` reads `@corp.com`, which a format may refuse alone,
+        so each draw is also tried after the format's own sample and after a single letter, and lengthened to the site's
+        `min_length`.
+        """
+        yield drawn
+        yield f"a{drawn}"
+        if self._format is ValueFormat.EMAIL and drawn.startswith("@"):
+            yield f"someone{drawn}"
+        yield from _padded(text=drawn, shortest=self._shortest)
+
+    def _keep_text_among(self, *, candidates: Iterable[str]) -> bool:
+        """Keep the first candidate honouring the site when the site does not have it yet, and say whether it did.
+
+        A candidate whose search passes its time limit completes the site: a pattern that backtracks catastrophically would
+        spend that limit on every other one.
+        """
+        for candidate in candidates:
+            if self._first_candidate is None:
+                self._first_candidate = candidate
+            if pattern_search_overruns(value=candidate, facts=self._facts):
+                self._texts = self._texts or [self._first_candidate]
+                self._is_complete = True
+                return False
+            if _honours(value=candidate, facts=self._facts):
+                if candidate in self._texts:
+                    return False
+                self._texts.append(candidate)
+                return True
+        return False
+
+    def _complete(self) -> None:
+        """Draw no more. A site no draw honours is given a plain run of letters when it honours it, else the first text tried."""
+        if not self._texts:
+            plain = "a" * min(self._shortest or _PLAIN_MOCK_LENGTH, self._longest)
+            if not self._keep_text_among(candidates=[plain]):
+                self._texts = [self._first_candidate or plain]
+        self._is_complete = True
 
 
 def _site_text(*, facts: Mapping[str, Any]) -> str:
-    """The text chosen for a site, the one the dry run kept for it once the site's draws took `_SITE_DRAW_STEPS`.
+    """The text a mock of a site takes: an honouring example, or the site's text of the number the mock's rank gives.
 
-    A list of a thousand objects asks a thousand times for a text of the same site, and a pattern whose draws take many
-    steps, or are all refused, would take them for each. So past that many steps the site's last text is reused: one that
-    honours the site, or, when `_SITE_MISSED_TEXTS` texts gave none, one that does not. A site with an honouring example
-    is never drawn for, and its example is not kept, as the other fields stating the same constraints would take it.
+    A site's texts are kept for the dry run, so each is drawn once. A site with an honouring example is never drawn for, and
+    its example is not kept, as the other fields stating the same constraints would take it.
     """
     example = next((example for example in _honouring_examples(facts=facts) if isinstance(example, str)), None)
     if example is not None:
         return example
+    site_facts: dict[str, Any] = {key: facts[key] for key in _SITE_FACT_KEYS if key in facts}
+    if not isinstance(facts.get(ContractFactKey.PATTERN), str):
+        # Nothing is drawn for a site stating no pattern, which has one text.
+        return _SiteTexts(facts=site_facts).text(number=0)
+    site = tuple(site_facts.items())
+    number = take_mock_text_number(site=site)
     tally = get_scoped_dry_run_mock_tally()
-    if tally is None or not isinstance(facts.get(ContractFactKey.PATTERN), str):
-        return _chosen_text(facts=facts).text
-    site = _draw_site(facts=facts)
-    kept = tally.kept_text(site=site)
-    is_reusable = kept is not None and (kept.is_honouring or kept.nb_misses >= _SITE_MISSED_TEXTS)
-    if kept is not None and is_reusable and tally.draw_steps_of(site=site) >= _SITE_DRAW_STEPS:
-        return kept.text
-    chosen = _chosen_text(facts=facts)
-    tally.keep_text(site=site, text=chosen.text, is_honouring=chosen.is_honouring)
-    return chosen.text
+    site_texts = tally.site_texts(site=site, make=lambda: _SiteTexts(facts=site_facts)) if tally is not None else _SiteTexts(facts=site_facts)
+    return site_texts.text(number=number)
 
 
 def mock_text(*, facts: Mapping[str, Any]) -> str:

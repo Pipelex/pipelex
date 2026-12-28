@@ -180,10 +180,11 @@ class _SeededUsableValues:
             if issubclass(annotation, int | float):
                 multiple = constraints.get("multiple_of")
                 if multiple is None:
-                    number = mock_number(facts=bounds)
+                    number = mock_number(facts=bounds, takes_fractions=issubclass(annotation, float))
                 else:
                     # As many times the multiple as the bounds allow, the bounds being counted in multiples too.
-                    number = mock_number(facts={key: Fraction(bound) / Fraction(multiple) for key, bound in bounds.items()}) * multiple
+                    bounds_in_multiples = {key: Fraction(bound) / Fraction(multiple) for key, bound in bounds.items()}
+                    number = mock_number(facts=bounds_in_multiples, takes_fractions=False) * multiple
                 return float(number) if issubclass(annotation, float) else number
             if issubclass(annotation, str) and (pattern := constraints.get("pattern")) is not None:
                 # Polyfactory draws a negated class from a set's order, which changes with the process.

@@ -15,11 +15,11 @@ them**, which is the order its structure declares them, a nested structure's own
 turns a value's rank into the value (`contract_fact_mocks.mock_number`, `temporal_mocks`), so the values of one kind increase
 along a mock and none reads another. The ranks go with the scope too (`scoped_mock_ranks`), and a scope opened inside
 another shares its ranks: the mock inputs of one run draw each from its own seed but are ranked together, so no two share a
-number.
+number. A mock takes the numbered texts of a site that states a `pattern` the same way, one after the other.
 """
 
 import random
-from collections.abc import Generator
+from collections.abc import Generator, Hashable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from enum import StrEnum
@@ -34,6 +34,9 @@ _SEED: Final[str] = "pipelex-dry-run-mock"
 _FIRST_RANKS = 12
 """How many ranks a mock may start counting from: two mocks built apart, such as the outputs of two pipes, seldom start at
 the same one, so a difference between their numbers is seldom zero."""
+
+_FIRST_TEXTS = 100
+"""How many of a site's numbered texts a mock may start from, so two mocks built apart seldom hold the same text."""
 
 _scoped_random: ContextVar[random.Random | None] = ContextVar("scoped_mock_random", default=None)
 _unscoped_random: ContextVar[random.Random | None] = ContextVar("unscoped_mock_random", default=None)
@@ -115,14 +118,22 @@ class MockRank(NamedTuple):
 class MockRanks:
     """The ranks one scope has given out so far, for each kind of value."""
 
-    def __init__(self, *, first: int) -> None:
+    def __init__(self, *, first: int, first_text: int) -> None:
         self._first = first
+        self._first_text = first_text
         self._nb_taken: dict[MockValueKind, int] = {}
+        self._nb_texts_taken: dict[Hashable, int] = {}
 
     def take(self, *, kind: MockValueKind) -> MockRank:
         nb_before = self._nb_taken.get(kind, 0)
         self._nb_taken[kind] = nb_before + 1
         return MockRank(first=self._first, nb_before=nb_before)
+
+    def take_text_number(self, *, site: Hashable) -> int:
+        """The number of the next text of a site, the one after the site's text the mock took last."""
+        nb_before = self._nb_texts_taken.get(site, 0)
+        self._nb_texts_taken[site] = nb_before + 1
+        return self._first_text + nb_before
 
 
 _scoped_mock_ranks: ContextVar[MockRanks | None] = ContextVar("scoped_mock_ranks", default=None)
@@ -135,7 +146,7 @@ def scoped_mock_ranks() -> Generator[MockRanks, None, None]:
     if open_ranks is not None:
         yield open_ranks
         return
-    ranks = MockRanks(first=MOCK_RANDOM.randrange(_FIRST_RANKS))
+    ranks = MockRanks(first=MOCK_RANDOM.randrange(_FIRST_RANKS), first_text=MOCK_RANDOM.randrange(_FIRST_TEXTS))
     token = _scoped_mock_ranks.set(ranks)
     try:
         yield ranks
@@ -147,6 +158,12 @@ def take_mock_rank(*, kind: MockValueKind) -> MockRank:
     """The next rank of a kind in the open scope. Outside every scope, a value is ranked alone."""
     with scoped_mock_ranks() as ranks:
         return ranks.take(kind=kind)
+
+
+def take_mock_text_number(*, site: Hashable) -> int:
+    """The number of the next text of a site in the open scope: consecutive mocks of the site take consecutive texts."""
+    with scoped_mock_ranks() as ranks:
+        return ranks.take_text_number(site=site)
 
 
 @contextmanager

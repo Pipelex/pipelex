@@ -108,16 +108,20 @@ class TestMockNumbersAndDates:
             pytest.param({"minimum": 0}, MOCK_NUMBER_WINDOW, id="minimum-below-the-window"),
             pytest.param({"maximum": 1_000_000_000}, MOCK_NUMBER_WINDOW, id="maximum-past-the-window"),
             pytest.param({"minimum": 0, "maximum": 1_000_000_000}, MOCK_NUMBER_WINDOW, id="both-around-the-window"),
-            pytest.param({"minimum": 1, "maximum": 5}, range(2, 6), id="narrow-range"),
+            pytest.param({"minimum": 1, "maximum": 5}, range(2, 5), id="narrow-range"),
             pytest.param({"exclusive_minimum": 2, "exclusive_maximum": 5}, range(3, 5), id="exclusive-bounds"),
             pytest.param({"minimum": 2.5, "maximum": 4.5}, range(3, 5), id="fractional-bounds"),
-            pytest.param({"minimum": 1900, "maximum": 2100}, range(1900, 2101), id="range-above-the-window"),
-            pytest.param({"minimum": 1000}, range(1000, 1000 + len(MOCK_NUMBER_WINDOW)), id="minimum-above-the-window"),
-            pytest.param({"minimum": 0, "maximum": 1}, range(1, 2), id="range-below-the-window"),
-            pytest.param({"maximum": -5}, range(-5, -4), id="maximum-below-the-window"),
+            pytest.param({"minimum": 1900, "maximum": 2100}, range(1901, 2100), id="range-above-the-window"),
+            pytest.param({"minimum": 1000}, range(1001, 1001 + len(MOCK_NUMBER_WINDOW)), id="minimum-above-the-window"),
+            pytest.param({"exclusive_minimum": 1000}, range(1001, 1001 + len(MOCK_NUMBER_WINDOW)), id="exclusive-minimum-above-the-window"),
+            pytest.param({"minimum": 0, "maximum": 2}, range(1, 2), id="one-inside"),
+            pytest.param({"minimum": -10, "maximum": 0}, range(-9, 0), id="negative-range"),
+            pytest.param({"maximum": 0}, range(-24, 0), id="nothing-above-zero"),
+            pytest.param({"minimum": -5, "maximum": 5}, range(2, 5), id="range-around-zero"),
+            pytest.param({"maximum": -5}, range(-29, -5), id="maximum-below-the-window"),
         ],
     )
-    def test_a_bounded_number_is_whole_and_nearest_to_the_window(self, facts: dict[str, Any], allowed: range) -> None:
+    def test_a_bounded_number_is_whole_and_strictly_inside_its_bounds(self, facts: dict[str, Any], allowed: range) -> None:
         for _ in separate_mock_scopes(count=_BUILDS):
             number = mock_number(facts=facts)
             assert isinstance(number, int)
@@ -129,12 +133,73 @@ class TestMockNumbersAndDates:
         [
             pytest.param({"exclusive_minimum": 0, "exclusive_maximum": 1}, id="open-unit-range"),
             pytest.param({"minimum": 0.2, "maximum": 0.8}, id="closed-range"),
-            pytest.param({"minimum": 0.5, "maximum": 0.5}, id="single-value"),
+            pytest.param({"minimum": 0, "maximum": 1}, id="closed-unit-range"),
+            pytest.param({"minimum": 1, "maximum": 2}, id="two-whole-bounds"),
+            pytest.param({"minimum": -1, "maximum": 1}, id="only-zero-inside"),
         ],
     )
-    def test_a_range_holding_only_fractional_numbers_is_honoured(self, facts: dict[str, Any]) -> None:
+    def test_a_range_with_no_whole_number_inside_gives_a_fraction(self, facts: dict[str, Any]) -> None:
+        """A template may divide by a number, or by its distance to a bound: no mock is zero, nor a bound."""
+        lower: float = facts["minimum"] if "minimum" in facts else facts["exclusive_minimum"]
+        upper: float = facts["maximum"] if "maximum" in facts else facts["exclusive_maximum"]
         for _ in separate_mock_scopes(count=_BUILDS):
-            assert constraint_break_message(value=mock_number(facts=facts), facts=facts) is None
+            first, second = mock_number(facts=facts), mock_number(facts=facts)
+            assert lower < first < second < upper
+            assert first != 0
+            assert second != 0
+
+    @pytest.mark.parametrize(
+        ("annotation", "constraints", "expected"),
+        [
+            pytest.param(int, {"ge": 0, "le": 1}, {1}, id="integer-unit-range"),
+            pytest.param(int, {"ge": -1, "le": 1}, {-1, 1}, id="integer-around-zero"),
+            pytest.param(int, {"ge": 0, "le": 0}, {0}, id="integer-zero-alone"),
+            pytest.param(float, {"ge": 0, "le": 0}, {0.0}, id="number-zero-alone"),
+            pytest.param(float, {"ge": 0.5, "le": 0.5}, {0.5}, id="number-one-value"),
+            pytest.param(int, {"ge": 7, "le": 7}, {7}, id="integer-one-value"),
+            pytest.param(int, {"ge": 0, "le": 10, "multiple_of": 5}, {5}, id="multiple-inside"),
+            pytest.param(int, {"ge": 0, "le": 5, "multiple_of": 5}, {5}, id="multiple-on-the-bound"),
+            pytest.param(int, {"ge": -10, "le": 0, "multiple_of": 5}, {-5}, id="negative-multiple"),
+            pytest.param(float, {"ge": 0, "le": 1, "multiple_of": 0.5}, {0.5}, id="fractional-multiple"),
+        ],
+    )
+    def test_a_field_with_few_numbers_takes_a_bound_last(self, annotation: Any, constraints: dict[str, Any], expected: set[float]) -> None:
+        """A bound, and above all zero, is a mock's first number only when the field takes nothing between the bounds."""
+        values = _built_values(annotation=Annotated[annotation, Field(**constraints)])
+        assert all(type(value) is annotation for value in values)
+        assert set(values) <= expected
+
+    def test_a_minimum_is_not_the_mock_of_a_multiple_either(self) -> None:
+        for value in _built_values(annotation=Annotated[int, Field(ge=1000, multiple_of=10)]):
+            assert value > 1000
+            assert value % 10 == 0
+
+    @pytest.mark.parametrize(
+        ("facts", "expected"),
+        [
+            pytest.param({"minimum": 1, "maximum": 3}, [2, 3, 1], id="bounds-once-the-inside-is-taken"),
+            pytest.param({"minimum": 0, "maximum": 2}, [1, 2, 1], id="never-zero"),
+            pytest.param({"minimum": 4, "maximum": 5}, [5, 4, 5], id="bounds-alone"),
+        ],
+    )
+    def test_consecutive_numbers_differ_where_the_range_allows(self, facts: dict[str, Any], expected: list[int]) -> None:
+        for _ in separate_mock_scopes(count=20):
+            assert [mock_number(facts=facts, takes_fractions=False) for _ in range(3)] == expected
+
+    @pytest.mark.parametrize("annotation", [NumberContent, float])
+    def test_a_score_from_zero_to_one_divides_on_both_sides(self, annotation: Any) -> None:
+        """`1 / score` and `1 / (1 - score)` are both rendered, for a concept-typed field and for a field of its own type."""
+        score = constrained_annotation(annotation=annotation, facts={"minimum": 0, "maximum": 1}, states_schema=annotation is float)
+        model = create_model("ScoreModel", __base__=StructuredContent, score=(score, ...), other_score=(score, ...))
+        for _ in separate_mock_scopes(count=_BUILDS):
+            built = build_mock_object(model).model_dump()
+            scores = [built[name]["number"] if annotation is NumberContent else built[name] for name in ("score", "other_score")]
+            assert 0 < scores[0] < scores[1] < 1
+
+    def test_a_datetime_between_close_bounds_is_strictly_between_them(self) -> None:
+        opening, closing = datetime(2031, 5, 1, 8, 0), datetime(2031, 5, 1, 18, 0)
+        for value in _built_values(annotation=Annotated[datetime, Field(ge=opening, le=closing)]):
+            assert opening < value < closing
 
     def test_an_honouring_example_comes_first(self) -> None:
         facts = {"minimum": 0, "examples": [0.5, 12_000_000, -1]}
@@ -221,8 +286,8 @@ class TestMockNumbersAndDates:
             pytest.param(timedelta, timedelta(hours=1), timedelta(days=30), id="duration"),
             pytest.param(PastDate, date(2025, 1, 1), date(2025, 12, 31), id="past-date"),
             pytest.param(FutureDate, date(2100, 1, 1), date(2101, 1, 1), id="future-date"),
-            pytest.param(Annotated[date, Field(ge=date(2031, 5, 1), lt=date(2031, 5, 4))], date(2031, 5, 1), date(2031, 5, 3), id="bounded-date"),
-            pytest.param(Annotated[date, Field(le=date(2001, 1, 1))], date(2001, 1, 1), date(2001, 1, 1), id="date-with-an-early-end"),
+            pytest.param(Annotated[date, Field(ge=date(2031, 5, 1), lt=date(2031, 5, 4))], date(2031, 5, 2), date(2031, 5, 3), id="bounded-date"),
+            pytest.param(Annotated[date, Field(le=date(2001, 1, 1))], date(2000, 12, 8), date(2000, 12, 31), id="date-with-an-early-end"),
             pytest.param(
                 Annotated[datetime, Field(gt=_moment(year=2031, offset=UTC))],
                 _moment(year=2031, offset=UTC),
