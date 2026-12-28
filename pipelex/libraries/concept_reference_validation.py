@@ -4,6 +4,7 @@ from pipelex.core.exceptions import PipelexBundleBlueprintValidationErrorData, P
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.libraries.concept.exceptions import ConceptLibraryError
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipelexBundleBlueprint
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 from pipelex.validation_error_types import PipeValidationErrorType
 
 
@@ -67,6 +68,10 @@ def validate_concept_references_in_blueprints(
     Raises:
         ConceptLibraryError: If any same-domain/bare reference is neither declared (in this batch
             or already in the library) nor native.
+        WorkRefusedError: The work policy refuses the names to compare. The verdict offers, for each unresolved
+            reference, the declared concepts nearest its name, and lists them all, so each reference is counted with every
+            concept its domain declares. It is asked here rather than where the names are compared, as the verdict is
+            written, because a refusal raised while loading becomes the verdict itself.
     """
     # The batch's own declarations drive the error message, so the author sees exactly what these
     # files declare. The membership test additionally honors concepts loaded by prior batches.
@@ -84,6 +89,7 @@ def validate_concept_references_in_blueprints(
     # have named in the files submitted. Never the concepts a prior batch loaded: those may come from a
     # host's own library directories, which a caller's verdict must not enumerate. Computed once per domain.
     declared_concepts_by_domain: dict[str, list[str]] = {}
+    compared_count = 0
     # Pipe-owned references (a pipe input/output) and concept-owned references (a concept's
     # `refines` or a structure field's `concept_ref`) are categorized differently: a pipe-owned
     # miss is a `pipe_validation` item, a concept-owned miss is a `blueprint_validation` item
@@ -119,6 +125,7 @@ def validate_concept_references_in_blueprints(
                         domain_code=domain_code, concept_refs=batch_declared_concept_refs
                     )
                 declared_concepts = declared_concepts_by_domain[domain_code]
+                compared_count += len(declared_concepts)
                 if owning_pipe_code is not None:
                     # Pipe-owned reference → pipe_validation, locating the referencing pipe, the
                     # missing concept (concept_code), and the field that holds the reference.
@@ -155,6 +162,8 @@ def validate_concept_references_in_blueprints(
                         )
                     )
 
+    if undeclared and is_work_policy_askable():
+        check_work(place=WorkPlace.CLOSE_NAMES, amounts={WorkMeasure.ITEMS: compared_count})
     if undeclared:
         declared_list = sorted(batch_declared_concept_refs) if batch_declared_concept_refs else "(none)"
         msg = (

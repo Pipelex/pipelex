@@ -60,6 +60,24 @@ Publish the plugin under the `pipelex.plugins.kernel` entry-point group, since a
 
 Read an amount with `.get()`, since a place states only what it knows before it spends it. Let a place or a measure you do not know pass: a Pipelex release may add one without raising `PLUGIN_API_VERSION`.
 
+### The places that ask
+
+Each place states the totals below, for one load or validation of a method unless its row says otherwise.
+
+| place | asked before | what the amounts count |
+| --- | --- | --- |
+| `concept_classes` | The structure classes of a method's concepts are built, once for each package loaded with it and once for the method. A method whose classes the process kept from an earlier load asks nothing. | `items`: the concepts built, each with the fields and hints it holds and the concepts it refines. A concept refining another holds its fields too, so they are counted again for it. |
+| `python_parse` | Each Python file a method ships is parsed, without being run: when it is checked for structure classes, when its syntax is checked, and when a `PipeFunc` step looks for its function. Each of the three adds up its own files. | `bytes`: the source parsed. `items`: the files parsed. |
+| `close_names` | The declared names close to a name that names nothing are looked for, to suggest them. | `items`: the pairs compared, each missing name with every declared one. |
+| `crate_normalization` | Each concept is given what it inherits, in the crate that `/v1/resolve`, `/v1/codegen` and `/v1/pipe-io` read. | `items`: the JSON values of the fields and hints copied to the concepts inheriting them, at each. `characters`: their texts and keys. |
+| `hint_warnings` | The misplaced hints of one concept, field, pipe or input are reported. | `items`: the warnings of the method. `characters`: their messages and the names locating them. |
+| `pipe_forms` | The input or output form of each pipe is described. The input forms and the output forms are two totals. | `items`: the JSON values the forms write, a concept two pipes share counted at both. `characters`: their texts and keys. |
+| `pipe_io_contracts` | The JSON schema of each input and output is written in the contracts of the pipes. | `items`: the JSON values the schemas write, at each place holding them. `characters`: their texts and keys. |
+| `file_input_checks` | The files given to a run are checked against the steps that read them. | `items`: the pairs of a file and a step reading its input. |
+| `manifest_examples` | The example files a method's manifest names are read. | `items`: the files. `bytes`: their size. |
+
+A run that keeps its graph writes `pipe_forms` and `pipe_io_contracts` once it has ended, too late to refuse them, so its setup asks both questions before the run starts.
+
 ### What a policy must hold to
 
 - **It answers from memory.** It is called synchronously, often on the event loop and sometimes from several threads at once, so it never blocks, awaits, or reads a file, a socket or a clock. The factory is where to read settings: it runs at boot, once the secrets provider is up.
@@ -89,6 +107,8 @@ check_work(
 - **Before a subprocess**, ask in the parent, before starting it. The policy is held by the process that booted the runtime, and a child process does not hold it, so a question asked there passes. When only the child can measure the work, it reports the amount to the parent, which asks.
 - **In an activity of a distributed worker**, ask as anywhere else: the worker booted the runtime and holds the policy.
 - **Never in workflow code that an orchestrator replays**, as Temporal does. The replay may run on a worker whose policy holds another limit, and a refusal the first execution did not meet departs from the recorded history. Ask in the activity that does the work, whose outcome the orchestrator records.
+
+**A place reached both from a process that runs a pipe and from workflow code**, such as a construct, guards its count and its question with `is_work_policy_askable()`, which is false when nobody answers and in workflow code. A distributed host then bounds that work with its orchestrator's own limits.
 
 The caller is read from the ambient `CallerIdentity`, which is current during a pipe run, a run's setup and a validation, and which follows the work into `asyncio.to_thread`, a task and the method-load pool. A bare executor or thread does not copy the context, and a distributed leaf runs with no pipe around it: a place reached that way passes `caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata)`, or its host opens `scoped_caller_identity` around it.
 

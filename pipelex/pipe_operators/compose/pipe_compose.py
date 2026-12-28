@@ -74,7 +74,7 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
         """
         read_paths: set[str] = set()
         if self.construct_blueprint is not None:
-            for _, field_template in self.construct_blueprint.field_templates():
+            for _, field_template in self.construct_blueprint.iter_field_templates():
                 read_paths.update(
                     parse_jinja2_read_paths(template_category=TemplateCategory.BASIC, template_source=rewrite_template_sigils(field_template))
                 )
@@ -174,14 +174,14 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
             )
         # A construct's template fields render too, nested ones included, so the same lints cover them.
         if self.construct_blueprint is not None:
-            for field_path, field_template in self.construct_blueprint.field_templates():
+            for path_segments, field_template in self.construct_blueprint.iter_field_templates():
                 lint_authored_template(
                     pipe_code=self.code,
                     domain_code=self.domain_code,
                     inputs=self.inputs,
                     template_source=field_template,
                     template_category=TemplateCategory.BASIC,
-                    template_label=f"construct field '{field_path}'",
+                    template_label=f"construct field '{'.'.join(path_segments)}'",
                 )
 
     @override

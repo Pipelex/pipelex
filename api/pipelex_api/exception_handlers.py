@@ -67,6 +67,7 @@ from pipelex_api.middleware import request_id_of
 from pipelex_api.problem_document import problem_json_response, problem_status
 from pipelex_api.problem_view import problem_view_of
 from pipelex_api.request_refusals import callback_url_refusal_in, refused_request_error
+from pipelex_api.run_extras_binding import bound_run_extras
 
 if TYPE_CHECKING:
     from pipelex_api.security import RequestUser
@@ -134,17 +135,6 @@ def _pipeline_run_id_of(request: Request) -> str | None:
     backend frame having to forward it.
     """
     return getattr(request.state, "pipeline_run_id", None)
-
-
-def _run_extras_of(request: Request) -> dict[str, str] | None:
-    """Return the labels the request's body named, its `analytics_groups`, when they were bound on the request.
-
-    The opaque labels a host attaches to a request, which the hosted plane fills with the organization. They ride
-    the security event a refusal answered here logs, so a refusal before any run exists still names whose
-    request it was. Bound as soon as a JSON body is parsed (`pipelex_api.run_extras_binding`); `None` for a request
-    with no JSON body, or a body naming no labels or labels that did not validate.
-    """
-    return getattr(request.state, "run_extras", None)
 
 
 def _request_fields(request: Request) -> dict[str, Any]:
@@ -404,7 +394,9 @@ async def handle_pipelex_error(request: Request, exc: Exception) -> Response:
     # one refused before any run exists, or by a route around the runner, is reported here. The request id is
     # the log context's, which `RequestIdMiddleware` binds for the whole request. No run id: the one a body names
     # is the caller's claim, and no run the runtime assigned one to exists yet.
-    emit_security_event(error=error, extras=_run_extras_of(request))
+    # The opaque labels the host attached to the request, which the hosted plane fills with the organization: a refusal
+    # answered before any run exists still names whose request it was.
+    emit_security_event(error=error, extras=bound_run_extras(request))
     # A refusal may keep a status its code does not declare, as a caller past its own share of a capacity is answered 429.
     status = error.answered_status if isinstance(error, RunnerRequestError) else None
     problem: PipelexProblem

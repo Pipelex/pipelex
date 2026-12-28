@@ -44,6 +44,8 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.interpreter_hub import get_concept_library
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipeline.exceptions import SCHEMA_UNRENDERABLE_FINDING, PipeIOContractError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
+from pipelex.tools.misc.json_size import NO_JSON, JsonSize, json_size_of
 from pipelex.tools.typing.json_schema_cache import json_schema_of
 
 __all__ = [
@@ -140,6 +142,33 @@ def _render_output_schema(*, pipe: PipeAbstract, concept_provider: ConceptProvid
         raise PipeIOContractError(message=msg).with_params(concept=pipe.output.concept.concept_ref, finding=SCHEMA_UNRENDERABLE_FINDING) from exc
 
 
+class _SchemaWork:
+    """What the contracts write of JSON Schemas, stated to the work policy: one schema is written at each slot and output typed by its concept."""
+
+    def __init__(self) -> None:
+        self._size = NO_JSON
+        # By identity, of the schemas the builder's memos hold.
+        self._schema_sizes: dict[int, JsonSize] = {}
+
+    def before_writing(self, *, json_schema: dict[str, Any]) -> None:
+        """Say that this schema is about to be stated on a slot or an output.
+
+        Raises:
+            WorkRefusedError: The work policy refuses the schemas the contracts write in all, this one included.
+        """
+        if not is_work_policy_askable():
+            return
+        schema_size = self._schema_sizes.get(id(json_schema))
+        if schema_size is None:
+            schema_size = json_size_of(value=json_schema)
+            self._schema_sizes[id(json_schema)] = schema_size
+        self._size = self._size.plus(other=schema_size)
+        check_work(
+            place=WorkPlace.PIPE_IO_CONTRACTS,
+            amounts={WorkMeasure.ITEMS: self._size.values, WorkMeasure.CHARACTERS: self._size.characters},
+        )
+
+
 def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
     """Project loaded pipes into `pipe_io_contracts` entries keyed by namespaced `pipe_ref`.
 
@@ -160,6 +189,7 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
             schema-generation error on a structure class, a structure class missing from
             the registry (`ConceptValueError`), or a render-shape drift — converted here
             so every validate surface reports the same structured error.
+        WorkRefusedError: The work policy refuses the schemas the contracts write in all.
     """
     # Per-call memo: pipes routinely share input concepts, and the JSON-Schema rendering
     # (pydantic's model_json_schema, uncached) would otherwise be regenerated once per
@@ -169,6 +199,9 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
     # raw bool|int value: `hash(True) == hash(1)`, so a raw key would collide `Concept[]` with
     # `Concept[1]` and serve one's schema for the other.
     schema_memo: dict[tuple[str, bool, int | None], dict[str, Any]] = {}
+    # The outputs' own memo, under the same key: an output's schema is not the one an input typed by its concept has.
+    output_schema_memo: dict[tuple[str, bool, int | None], dict[str, Any]] = {}
+    schema_work = _SchemaWork()
     concept_provider = get_concept_library()
     io_contracts: PipeIOContracts = {}
     for pipe in pipes:
@@ -202,6 +235,7 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
                         concept=stuff_spec.concept.concept_ref, finding=SCHEMA_UNRENDERABLE_FINDING
                     ) from exc
                 schema_memo[memo_key] = json_schema
+            schema_work.before_writing(json_schema=json_schema)
             # The memo holds the bare concept's schema; a slot's own facts and options are stated on a copy.
             json_schema = slot_schema_with_facts(json_schema=json_schema, facts=stuff_spec.contract_facts, choice_values=stuff_spec.choice_values)
             input_multiplicity, input_item_count = make_io_multiplicity(multiplicity=stuff_spec.multiplicity)
@@ -213,12 +247,18 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
                 json_schema=json_schema,
             )
         output_multiplicity, output_item_count = make_io_multiplicity(multiplicity=pipe.output.multiplicity)
+        output_key = (pipe.output.concept.concept_ref, pipe.output.is_multiple(), output_item_count)
+        output_schema = output_schema_memo.get(output_key)
+        if output_schema is None:
+            output_schema = _render_output_schema(pipe=pipe, concept_provider=concept_provider)
+            output_schema_memo[output_key] = output_schema
+        schema_work.before_writing(json_schema=output_schema)
         pipe_output = PipeOutputContract(
             concept_ref=pipe.output.concept.concept_ref,
             multiplicity=output_multiplicity,
             item_count=output_item_count,
             optional=pipe.output.presence.is_optional,
-            json_schema=_render_output_schema(pipe=pipe, concept_provider=concept_provider),
+            json_schema=output_schema,
         )
         io_contracts[pipe.pipe_ref] = PipeIOContract(inputs=pipe_inputs, output=pipe_output)
     return io_contracts

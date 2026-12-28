@@ -30,6 +30,7 @@ from pipelex.reporting.usage_records import apply_tokens_usage_wire_shape
 from pipelex.runtime_bridge.exceptions import MissingBundleValidatorError, MissingOrchestratorError
 from pipelex.runtime_bridge.primitives.hydration import hydrate_working_memory
 from pipelex.runtime_hub import get_bundle_validator_registry, get_orchestrator_registry
+from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.storage_scope import LOCAL_STORAGE_SCOPE, SINGLE_TENANT_USER_ID, validate_storage_scope_within_read_scope
 from pydantic import ValidationError
 from typing_extensions import override
@@ -44,8 +45,8 @@ from pipelex_api.method_tree_request import (
     BUNDLE_FIELD,
     RequestMethod,
     ensure_method_holds_a_bundle,
-    ensure_python_allowed,
-    ensure_submitted_python_allowed,
+    ensure_python_allowed_async,
+    ensure_submitted_python_allowed_async,
     read_archive_method,
     read_request_method,
     record_request_method,
@@ -71,7 +72,7 @@ from pipelex_api.openapi_responses import (
 from pipelex_api.problem_view import problem_view_of
 from pipelex_api.request_refusals import WHOLE_BODY_FIELD, callback_url_refusal_in, refused_request_error
 from pipelex_api.routes.pipelex.utils import get_current_iso_timestamp
-from pipelex_api.run_extras_binding import bind_run_extras
+from pipelex_api.run_extras_binding import bind_run_extras, bound_run_extras
 from pipelex_api.run_notes import apply_run_notes_view
 from pipelex_api.run_webhooks import (
     caller_webhook_urls,
@@ -133,6 +134,14 @@ def get_request_user_id(request: Request) -> str:
     """
     user: RequestUser | None = getattr(request.state, "user", None)
     return user.user_id if user else SINGLE_TENANT_USER_ID
+
+
+def get_request_caller_identity(request: Request) -> CallerIdentity:
+    """The caller of a request, for the work done for it before its run or validation states one: fetching its method.
+
+    The user its authentication binds, with the labels its body named, its `analytics_groups`.
+    """
+    return CallerIdentity.make_from_host(user_id=get_request_user_id(request), extras=bound_run_extras(request))
 
 
 def _resolve_storage_scope(request: Request, *, requested: str | None) -> str:
@@ -974,7 +983,9 @@ class _ResolvedRunSource(NamedTuple):
     """The files `resources` sends beside `mthds_contents`; beside a method tree they join the tree instead."""
 
 
-async def _request_method_of(*, run_request: RunRequest, body: bytes, blob_store: RunnerBlobStore) -> RequestMethod | None:
+async def _request_method_of(
+    *, run_request: RunRequest, body: bytes, blob_store: RunnerBlobStore, caller_identity: CallerIdentity
+) -> RequestMethod | None:
     """The method a run request carries as a tree, `files` or `bundle_b64`, read in full, or None when it carries none.
 
     The files `resources` sends join the tree. Every tree is recorded in the blob store once the Python gate passed.
@@ -994,14 +1005,16 @@ async def _request_method_of(*, run_request: RunRequest, body: bytes, blob_store
         return None
     request_method = with_resources(request_method=request_method, resources=decode_bundle_resources(resources=run_request.resources))
     ensure_method_holds_a_bundle(request_method=request_method, label="This method")
-    ensure_python_allowed(request_method=request_method, label="This method", origin=CustomCodeOrigin.BUNDLE)
+    await ensure_python_allowed_async(
+        request_method=request_method, label="This method", origin=CustomCodeOrigin.BUNDLE, caller_identity=caller_identity
+    )
     await record_request_method(request_method=request_method, blob_store=blob_store)
     return request_method
 
 
 @asynccontextmanager
 async def _run_source(
-    *, run_request: RunRequest, body: bytes, blob_scope: str, caller_id: str, selects_entry: bool = True
+    *, run_request: RunRequest, body: bytes, blob_scope: str, caller_identity: CallerIdentity, selects_entry: bool = True
 ) -> AsyncGenerator[_ResolvedRunSource, None]:
     """Resolve the request's run source: a method tree (`files`, `bundle_b64` or a `method_ref`), or the inline contents.
 
@@ -1013,7 +1026,8 @@ async def _run_source(
     (`select_tree_entry`): the `main_pipe` of the manifest at the tree's root, in a domain exporting it, or, in a
     method with no manifest, the one `main_pipe` its bundles declare. A `method_ref` is fetched and read
     from its commit's git objects (`pipelex_api.method_source`), its provenance riding back so the routes can put it on
-    the response, and is counted against `caller_id`, the caller the request's authentication binds (`MethodFetches`).
+    the response, and is fetched for `caller_identity`, the caller of the request (`get_request_caller_identity`): it is counted
+    against its user (`MethodFetches`), and the work policy is told it.
     The directory is removed when the run returns. `selects_entry` False leaves `pipe_code` as the caller named it, None
     included, for a route that loads nothing, `/start`, whose worker selects the entry pipe as it loads the method.
 
@@ -1027,17 +1041,27 @@ async def _run_source(
     method_provenance: MethodProvenance | None = None
     method_label = REQUEST_METHOD_LABEL
     if run_request.method_ref is not None:
-        fetched = await fetched_method_async(method_ref=run_request.method_ref, caller_id=caller_id)
+        fetched = await fetched_method_async(method_ref=run_request.method_ref, caller_id=caller_identity.user_id)
         request_method: RequestMethod | None = fetched.request_method
         ensure_method_holds_a_bundle(request_method=fetched.request_method, label=f"Method package {fetched.label}")
-        ensure_python_allowed(request_method=fetched.request_method, label=f"Method package {fetched.label}", origin=CustomCodeOrigin.PACKAGE)
+        await ensure_python_allowed_async(
+            request_method=fetched.request_method,
+            label=f"Method package {fetched.label}",
+            origin=CustomCodeOrigin.PACKAGE,
+            caller_identity=caller_identity,
+        )
         method_provenance = fetched.provenance
         method_label = fetched.label
     else:
-        request_method = await _request_method_of(run_request=run_request, body=body, blob_store=RunnerBlobStore.make_for_scope(scope=blob_scope))
+        request_method = await _request_method_of(
+            run_request=run_request,
+            body=body,
+            blob_store=RunnerBlobStore.make_for_scope(scope=blob_scope),
+            caller_identity=caller_identity,
+        )
     if request_method is None:
         submitted_files = decode_bundle_resources(resources=run_request.resources)
-        ensure_submitted_python_allowed(submitted_files=submitted_files, label="This method")
+        await ensure_submitted_python_allowed_async(submitted_files=submitted_files, label="This method", caller_identity=caller_identity)
         yield _ResolvedRunSource(
             mthds_contents=run_request.mthds_contents,
             library_dirs=None,
@@ -1125,7 +1149,7 @@ async def execute(request: Request) -> JSONResponse:
     blob_scope = resolve_blob_scope(request, read_scope=scopes.read_scope)
     # A binding names a file by hash: one the caller's own blobs do not hold is refused before the method is fetched.
     await require_bound_templates_held(blob_scope=blob_scope, template_bindings=extras.template_bindings)
-    async with _run_source(run_request=run_request, body=body, blob_scope=blob_scope, caller_id=get_request_user_id(request)) as source:
+    async with _run_source(run_request=run_request, body=body, blob_scope=blob_scope, caller_identity=get_request_caller_identity(request)) as source:
         runner = ApiRunner(
             user_id=get_request_user_id(request),
             storage_scope=scopes.storage_scope,
@@ -1252,7 +1276,7 @@ async def start(
     # its `start` returns (`OrchestratorProtocol`), so the temporary directory a tree was written into is removed once
     # it has. No entry pipe is selected here, which would parse every bundle: the worker selects it as it loads the method.
     async with _run_source(
-        run_request=run_request, body=body, blob_scope=blob_scope, caller_id=get_request_user_id(request), selects_entry=False
+        run_request=run_request, body=body, blob_scope=blob_scope, caller_identity=get_request_caller_identity(request), selects_entry=False
     ) as source:
         if source.library_dirs is None and not source.mthds_contents:
             # A pipe code sent alone names a pipe registered in this process's library, which `/execute` runs; a started

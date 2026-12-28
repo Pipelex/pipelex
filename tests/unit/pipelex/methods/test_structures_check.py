@@ -21,6 +21,9 @@ from pipelex.methods.structures_check import (
     scan_structured_content_sources,
     structured_content_class_names_in_source,
 )
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
+from tests.helpers.recording_work_policy import recording_work_policy
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -265,3 +268,27 @@ class TestStructuresCheck:
     def test_only_an_unedited_structures_projection_is_exempt(self, source: str) -> None:
         assert not is_generated_structures_module(source=source)
         assert scan_structured_content_sources(sources={"structures/structures.py": source}) != []
+
+    @pytest.mark.parametrize(
+        ("source", "class_names"),
+        [
+            pytest.param("class Note:\n    pass\n", [], id="name-not-spelled"),
+            # Python reads this first letter as an ordinary S.
+            pytest.param("class Note(\U0001d5b2tructuredContent):\n    pass\n", ["Note"], id="name-spelled-with-another-letter"),
+        ],
+    )
+    def test_only_a_source_that_can_name_the_base_is_parsed(self, source: str, class_names: list[str]) -> None:
+        with recording_work_policy() as policy:
+            assert structured_content_class_names_in_source(source=source, filename="note.py") == class_names
+        assert len(policy.requests) == len(class_names)
+
+    def test_the_sources_of_one_scan_are_stated_together(self, tmp_path: Path) -> None:
+        source = "class Note(StructuredContent):\n    pass\n"
+        sources_by_dir = {tmp_path / "one": {"a.py": source, "b.py": source}, tmp_path / "two": {"c.py": source}}
+        with recording_work_policy() as policy, pytest.raises(MethodStructuresRefusedError):
+            ensure_no_structured_content_in_library_sources(sources_by_dir=sources_by_dir)
+        assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.ITEMS) == [1, 2, 3]
+        assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.BYTES) == [len(source), 2 * len(source), 3 * len(source)]
+
+        with recording_work_policy(limits={WorkPlace.PYTHON_PARSE: 2 * len(source)}), pytest.raises(WorkRefusedError):
+            ensure_no_structured_content_in_library_sources(sources_by_dir=sources_by_dir)

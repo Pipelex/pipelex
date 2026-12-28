@@ -5,7 +5,8 @@ begins, a path leaving its tree, a callback URL aimed at a private address, a re
 (`pipelex.errors.security_event`), which names whose request it was by those labels, as `run.extras.<key>`. So they are
 read off the body as soon as it is parsed, before any field is refused: by `JsonBodyRoute` for every route declaring a
 typed body, `/validate`, `/resolve`, `/codegen`, `/pipe-io` and `/v1/blobs/missing` among them, and by the run routes,
-which parse their raw body themselves. The exception handlers read them back (`_run_extras_of`).
+which parse their raw body themselves. The exception handlers read them back (`bound_run_extras`), and so does whoever
+does work for the request's caller before its run or validation exists (`get_request_caller_identity`).
 
 Only labels that pass the runtime's own rules on their own are bound (`pipelex.system.run_extras.validate_run_extras`),
 so the event never carries a value the runtime would refuse, and a body whose labels are refused binds none: that
@@ -52,3 +53,11 @@ def bind_run_extras(*, request: Request, body: Any) -> None:
         body: Its parsed JSON body.
     """
     request.state.run_extras = validated_run_extras_or_none(body=body)
+
+
+def bound_run_extras(request: Request) -> dict[str, str] | None:
+    """The labels the request's body named, its `analytics_groups`, when they were bound on the request.
+
+    `None` for a request with no JSON body, or a body naming no labels or labels that did not validate.
+    """
+    return getattr(request.state, "run_extras", None)

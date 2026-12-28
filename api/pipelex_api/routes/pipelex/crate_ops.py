@@ -48,6 +48,7 @@ from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.method_entry import loaded_entry_candidates, select_entry
 from pipelex.pipeline.resolve_bundle import resolve_crate_from_method_dir
+from pipelex.system.caller_identity import scoped_caller_identity
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 from pydantic import BaseModel, Field
 
@@ -55,6 +56,7 @@ from pipelex_api.client_disconnect import abandon_when_client_disconnects
 from pipelex_api.exceptions import RunnerRequestError
 from pipelex_api.method_tree_request import RequestMethod, WrittenMethod, manifest_of, written_method
 from pipelex_api.routes.pipelex.method_selection import select_request_method
+from pipelex_api.routes.pipelex.pipeline import get_request_caller_identity
 from pipelex_api.schemas.models import MethodTreeRequest
 
 #: What a route makes of a resolved method, in the worker thread that holds it loaded.
@@ -214,7 +216,11 @@ async def _select_and_project(
     )
     # The load holds every count the method declares to the request's maximum, else the deployment's, as a validation
     # or a run of the same request would: the worker thread reads it from its copy of this context.
-    with scoped_max_declared_item_count(maximum=request_data.max_declared_item_count):
+    # The caller is read from it too, by the questions the work policy is asked.
+    with (
+        scoped_caller_identity(caller_identity=get_request_caller_identity(request)),
+        scoped_max_declared_item_count(maximum=request_data.max_declared_item_count),
+    ):
         return await run_method_load(
             _project_written_method,
             request_method=selected.request_method,

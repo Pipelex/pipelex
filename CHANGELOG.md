@@ -5,6 +5,7 @@
 ### Added
 
 - **A plugin can answer before costly work is done**: a plugin may claim the new work policy with `registrar.claim_work_policy(...)`. The runtime asks it, with what the work is about to spend and for whom, and it lets the work pass or refuses it with a reason and advice, which the caller receives as `pipelex.deployment.work_refused`, HTTP 422. A runtime without such a plugin behaves as before. This adds the question alone: each place that asks it has its own entry when it starts asking. See `docs/under-the-hood/work-policy-plugins.md`.
+- **A work policy is asked while a method loads and is validated**: a plugin that claims the work policy is now asked before a method's structure classes are built, before the Python it ships is parsed, before close names are looked for, before concepts are given what they inherit in a resolved crate, before misplaced hints are reported, before the forms and the contracts of its pipes are written, before a run's files are checked against the steps reading them, and before the example files of its manifest are read. On the API server it is told the request's caller. A runtime without such a plugin refuses nothing. The places and their amounts are listed in `docs/under-the-hood/work-policy-plugins.md`.
 
 ### Changed
 
@@ -59,6 +60,12 @@
 - **The rows of one table share one second of pattern searching**: a `PipeStructure` step that reads a workbook or a CSV file into a concept with a `pattern` field searched each row's values on their own. The rows now share the second a generated output has, and the step is refused at the first row past it. The structure a web search returns and the output a `PipeFunc` step brings back from a sandbox share a second the same way.
 - **A pattern's counted repetitions are counted as the engine reads them**: a few repetitions, such as those of a group that matches nothing, were left out of the 10,000 positions a pattern may be written out to. They now count, and a pattern past the bound is refused as `malformed`, like any other.
 - **Rebuilding a class from its JSON schema no longer makes other schemas wait**: a worker that receives a structured generation as a schema rebuilds its class once, and other threads asking for another schema waited meanwhile. A default repeated on several fields is now searched once for its pattern, and the defaults of one schema share one second of searching.
+- **A method with long names or many inherited fields takes less memory**: a construct's nested fields, a resolved crate's fingerprint and the schemas of pipes sharing an output concept are no longer written out again for each place that repeats them. The results are the same.
+- **A warning about a misplaced hint quotes the start of a very long name**: the message writes the first 200 characters of a concept, field, pipe or input name, and the warning still locates it by the whole name.
+- **A refusal of many file inputs lists the first 1,000**: a run given more files that its steps cannot read is told how many more there are, where each was written out.
+- **An example file a manifest names several times is read once**: it is reported once too, under the first spelling of its path.
+- **The kept structure classes of a method count by their fields**: in `[interpreter.crate_class_cache] max_classes`, a class now counts as one for every 20 fields it holds, or part of them, so a few very wide classes no longer keep as much memory as many ordinary ones. A class of an ordinary concept still counts as one.
+- **Python files that declare no structure class are checked faster**: a file that never names `StructuredContent` is no longer parsed for that check, and the API server runs the check in a worker thread.
 
 ## [v0.148.1] - 2026-12-27
 

@@ -244,8 +244,8 @@ class MethodLimitsConfig(ConfigModel):
 class CrateClassCacheConfig(ConfigModel):
     """`[interpreter.crate_class_cache]`: the concepts and structure classes this process keeps per crate it loaded.
 
-    `max_classes` bounds the classes kept over all crates, the least recently used crate leaving first; zero keeps none,
-    so every load of a crate builds its classes again. See `pipelex/libraries/crate_class_cache.py`.
+    `max_classes` bounds the classes kept over all crates, one of many fields counting as several, the least recently used
+    crate leaving first; zero keeps none, so every load of a crate builds its classes again. See `pipelex/libraries/crate_class_cache.py`.
     """
 
     max_classes: int = Field(ge=0)

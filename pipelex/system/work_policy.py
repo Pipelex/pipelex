@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pipelex.system.caller_identity import CallerIdentity, get_current_caller_identity
 from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.telemetry.workflow_execution import get_workflow_execution
 
 
 class WorkPlace(StrEnum):
@@ -43,6 +44,37 @@ class WorkPlace(StrEnum):
 
     # Fetching a method package from its repository. BYTES: the size of the files fetched. ITEMS: how many files.
     METHOD_PACKAGE_FETCH = "method_package_fetch"
+
+    # Building the structure classes of a library's concepts, its packages' included. ITEMS: the concepts built, each with the
+    # fields and hints it holds and the concepts it refines, those it inherits counted again at each concept.
+    CONCEPT_CLASSES = "concept_classes"
+
+    # Parsing the Python a method ships, without running it. BYTES: the source parsed. ITEMS: the files parsed.
+    PYTHON_PARSE = "python_parse"
+
+    # Finding the declared names close to those that name nothing. ITEMS: the pairs of a missing name and a declared one.
+    CLOSE_NAMES = "close_names"
+
+    # Writing a crate where each concept holds what it inherits. ITEMS: the JSON values of the fields and hints copied to the
+    # concepts inheriting them, at each. CHARACTERS: their texts and keys, counted the same way.
+    CRATE_NORMALIZATION = "crate_normalization"
+
+    # Reporting the hints a method misplaces. ITEMS: the warnings written. CHARACTERS: their messages and the names locating them.
+    HINT_WARNINGS = "hint_warnings"
+
+    # Describing the forms of a method's pipes, its input forms and its output forms each in all. ITEMS: the JSON values
+    # their descriptors write, at each place that holds them. CHARACTERS: their texts and keys, counted the same way.
+    PIPE_FORMS = "pipe_forms"
+
+    # Writing the input and output schemas of a method's pipes. ITEMS: the JSON values written, at each place that holds them.
+    # CHARACTERS: their texts and keys, counted the same way.
+    PIPE_IO_CONTRACTS = "pipe_io_contracts"
+
+    # Checking a run's input files against the steps that read them. ITEMS: the pairs of one file and one step reading it.
+    FILE_INPUT_CHECKS = "file_input_checks"
+
+    # Reading the example files a method's manifest names. ITEMS: the files read. BYTES: their size.
+    MANIFEST_EXAMPLES = "manifest_examples"
 
 
 class WorkMeasure(StrEnum):
@@ -111,6 +143,15 @@ work_policy_slot = WorkPolicySlot()
 def has_work_policy() -> bool:
     """Whether a plugin answers in this process, so a place can skip measuring what only the question needs."""
     return work_policy_slot.current() is not None
+
+
+def is_work_policy_askable() -> bool:
+    """Whether a plugin answers in this process and the current code may ask it, which workflow code that replays may not.
+
+    For a place reached both from a process that runs a pipe and from an orchestrator's workflow code, such as a pipe
+    controller: it skips the count and the question together.
+    """
+    return has_work_policy() and get_workflow_execution() is None
 
 
 def check_work(

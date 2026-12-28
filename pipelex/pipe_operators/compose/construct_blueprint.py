@@ -9,7 +9,7 @@ This module defines how to compose StructuredContent objects from working memory
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any, Self, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 
 from pydantic import BaseModel, ConfigDict, SerializationInfo, SerializerFunctionWrapHandler, field_validator, model_serializer, model_validator
 
@@ -19,6 +19,9 @@ from pipelex.tools.jinja2.exceptions import Jinja2DetectVariablesError
 from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_required_variables
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.misc.string_utils import find_private_path_segment, get_root_from_dotted_path
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 class ConstructFieldMethod(StrEnum):
@@ -237,27 +240,29 @@ class ConstructBlueprint(BaseModel):
         """Return list of all top-level field names."""
         return list(self.fields.keys())
 
-    def field_templates(self) -> list[tuple[str, str]]:
-        """Return every template of this construct, nested constructs included, with its dotted field path.
+    def iter_field_templates(self, *, parent_path: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], str]]:
+        """Every template of this construct, nested constructs included, with the path of its field.
 
-        Returns:
-            (field_path, template) pairs, in field order, a nested construct's fields after its own path.
+        One path is held at a time, as its field names, which the construct holds already: a path written out for every
+        template would copy a nested construct's name once per template under it.
+
+        Args:
+            parent_path: The field names leading to this construct, when it is nested in another.
+
+        Yields:
+            The path of a field and its template, in field order, a nested construct's fields after its own path.
         """
-        templates: list[tuple[str, str]] = []
         for field_name, field_blueprint in self.fields.items():
+            field_path = (*parent_path, field_name)
             match field_blueprint.method:
                 case ConstructFieldMethod.TEMPLATE:
                     if field_blueprint.template:
-                        templates.append((field_name, field_blueprint.template))
+                        yield field_path, field_blueprint.template
                 case ConstructFieldMethod.NESTED:
                     if field_blueprint.nested:
-                        templates.extend(
-                            (f"{field_name}.{nested_path}", nested_template)
-                            for nested_path, nested_template in field_blueprint.nested.field_templates()
-                        )
+                        yield from field_blueprint.nested.iter_field_templates(parent_path=field_path)
                 case ConstructFieldMethod.FROM_VAR | ConstructFieldMethod.FIXED:
                     pass
-        return templates
 
     def get_required_variables(self) -> set[str]:
         """Extract the root names of every variable this construct reads from working memory.

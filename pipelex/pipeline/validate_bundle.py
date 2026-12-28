@@ -33,7 +33,7 @@ from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.libraries.method_tree_listing import MethodTreeListing
 from pipelex.libraries.method_trees import LibraryBundleFile, library_bundle_files_of, read_tree_bundle_as_listed, read_tree_file_as_listed
 from pipelex.libraries.pipe.exceptions import EntryPipeNotFoundError
-from pipelex.libraries.pipe.pipe_suggestions import close_pipe_refs, declared_pipe_refs
+from pipelex.libraries.pipe.pipe_suggestions import close_pipe_refs_of_names, declared_pipe_refs
 from pipelex.methods.fetch_on_miss import fetching_off_the_load
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipelexBundleBlueprint
@@ -49,6 +49,7 @@ from pipelex.pipeline.validate_bundle_translation import (
     withholding_host_library_files_off_the_loop,
 )
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
+from pipelex.system.python_parse_work import PythonParseWork
 from pipelex.tools.jinja2.jinja2_parsing import sharing_template_parses
 
 PYTHON_SUFFIX = ".py"
@@ -147,7 +148,7 @@ def _pipes_to_dry_run(loaded_pipes: list[PipeAbstract], *, dry_run_pipe_codes: l
         msg = f"Pipe(s) {missing_str} not found in the bundle. Check for typos and make sure they are declared in the bundle."
         # The bundle-scoped wording stays the raise site's own, more precise here than the class's library-lookup message.
         loaded_refs = [pipe.pipe_ref for pipe in loaded_pipes]
-        suggestions = list(dict.fromkeys(ref for code in sorted(missing) for ref in close_pipe_refs(name=code, pipe_refs=loaded_refs)))
+        suggestions = close_pipe_refs_of_names(names=sorted(missing), pipe_refs=loaded_refs)
         raise EntryPipeNotFoundError(msg).with_params(pipe=", ".join(sorted(missing)), suggestions=suggestions)
     return selected
 
@@ -482,8 +483,10 @@ def _ensure_tree_python_parses(*, tree: MethodTree) -> None:
 
     Raises:
         ValidateBundleError: One item per Python file that is not UTF-8 text or does not parse, located on its line.
+        WorkRefusedError: The work policy refuses the Python the tree holds.
     """
     items: list[PipelexBundleBlueprintValidationErrorData] = []
+    parse_work = PythonParseWork()
     for tree_path in tree.tree_paths:
         if not tree_path.endswith(PYTHON_SUFFIX):
             continue
@@ -494,6 +497,7 @@ def _ensure_tree_python_parses(*, tree: MethodTree) -> None:
                 _tree_python_item(tree_path=tree_path, finding="not UTF-8 text", message=f"The Python file '{tree_path}' is not UTF-8 text.")
             )
             continue
+        parse_work.before_parse(source=source)
         try:
             ast.parse(source, filename=tree_path)
         except SyntaxError as exc:

@@ -602,7 +602,8 @@ async def prepare_pipe_job(
         file_inputs = collect_file_inputs(working_memory)
         # Refuse the run now, rather than at the step that would fail mid-run, when a file input is
         # certain to reach a pipe whose model cannot read its format.
-        foreseen_conversions = check_file_inputs_against_consumers(
+        foreseen_conversions = await run_method_derivation(
+            check_file_inputs_against_consumers,
             consumers_by_slot=consumers_by_slot,
             file_inputs=file_inputs,
             can_convert_documents=get_optional_document_converter() is not None,

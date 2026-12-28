@@ -12,7 +12,8 @@ The user comes from `request.state.user`, which the auth layer sets; a tiny midd
 for it here. The groups come from the body and are refused at the wire exactly as on a run.
 """
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+import base64
+from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ from pipelex.pipeline.validate_in_process import validate_bundles_in_process
 from pipelex.plugins.bundle_validator_registry import BundleValidatorRegistry
 from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.storage_scope import SINGLE_TENANT_USER_ID
+from pipelex.system.work_policy import WorkPlace, WorkRefusal, WorkRequest, work_policy_slot
 from pytest_mock import MockerFixture
 
 from pipelex_api.api_config import ApiConfig
@@ -42,6 +44,10 @@ _MODE = "temporal"
 _USER_ID = "user_42"
 _GROUPS = {"organization": "org_acme", "workspace": "ws-42"}
 _METHOD_REF = f"{STUB_METHOD_ADDRESS}@v0.1.0"
+
+# Names the base of structure classes without declaring one, so the check of a method's Python parses it and accepts it.
+_NOTES_MODULE = '"""Notes about StructuredContent."""\n'
+_NOTES_BASE64 = base64.b64encode(_NOTES_MODULE.encode()).decode("ascii")
 
 _BAD_GROUPS = [
     pytest.param({"Organization": "org_acme"}, id="type-not-snake-case"),
@@ -192,3 +198,38 @@ class TestValidationCallerIdentity:
         body = assert_problem(response, status=422, code="request.invalid")
         assert sorted(field.split(".")[0] for field in problem_items_fields(body)) == ["allow_signatures", "analytics_groups"]
         assert validator.caller_identities == []
+
+
+class TestWorkPolicyCaller:
+    """The work policy is told whose request it is wherever a route loads a method, before a run or a validation states it."""
+
+    @pytest.fixture(name="requests")
+    def requests_fixture(self, mocker: MockerFixture) -> Generator[list[WorkRequest], None, None]:
+        """Record what a policy is asked, on a deployment accepting Python in a method."""
+        mocker.patch("pipelex_api.method_tree_request.is_pipe_func_sandbox_hosted", return_value=True)
+        requests: list[WorkRequest] = []
+
+        def record(request: WorkRequest, /) -> WorkRefusal | None:
+            requests.append(request)
+            return None
+
+        previous = work_policy_slot.current()
+        work_policy_slot.install(policy=record)
+        yield requests
+        work_policy_slot.reset()
+        if previous is not None:
+            work_policy_slot.install(policy=previous)
+
+    @pytest.mark.parametrize(
+        ("path", "body"),
+        [
+            pytest.param("/v1/validate", {"files": {"main.mthds": VALID_MTHDS, "notes.py": _NOTES_MODULE}}, id="validate-a-tree"),
+            pytest.param("/v1/validate", {"mthds_contents": [VALID_MTHDS], "resources": {"notes.py": _NOTES_BASE64}}, id="validate-contents"),
+            pytest.param("/v1/resolve", {"files": {"main.mthds": VALID_MTHDS, "notes.py": _NOTES_MODULE}}, id="resolve"),
+        ],
+    )
+    def test_the_python_of_a_method_is_stated_for_the_requests_caller(self, requests: list[WorkRequest], path: str, body: dict[str, Any]) -> None:
+        # Whatever the answer: the contents arm then refuses a file no step names.
+        _build_client(user_id=_USER_ID).post(path, json={**body, "analytics_groups": _GROUPS})
+        assert any(request.place == WorkPlace.PYTHON_PARSE for request in requests)
+        assert all(request.caller_identity == CallerIdentity(user_id=_USER_ID, extras=_GROUPS) for request in requests)

@@ -9,6 +9,9 @@ from pipelex.config import get_config
 from pipelex.pipeline import pipeline_run_setup as pipeline_run_setup_module
 from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup
 from pipelex.system.caller_identity import CallerIdentity, get_current_caller_identity
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkPlace
+from tests.helpers.recording_work_policy import recording_work_policy
 
 _MINIMAL_MTHDS = """
 domain = "prs_caller_identity"
@@ -54,3 +57,28 @@ class TestPipelineRunSetupCallerIdentity:
         run_caller = CallerIdentity(user_id="user-42", extras={"organization": "org_acme"})
         assert callers == {"acquire_library_async": run_caller, "prepare_pipe_job": run_caller}
         assert get_current_caller_identity() is None
+
+    async def test_the_work_policy_is_asked_about_the_io_artifacts_before_the_run(self) -> None:
+        """The artifacts are built once the run ended, too late to refuse them, so a run that writes them asks at its setup."""
+
+        async def set_up(*, generate_graph: bool) -> None:
+            await pipeline_run_setup(
+                storage_scope="test/scope",
+                read_scope=None,
+                user_id="user-42",
+                execution_config=get_config().interpreter.pipeline_execution.with_execution_overrides(generate_graph=generate_graph),
+                mthds_contents=[_MINIMAL_MTHDS],
+                pipe_code="echo_subject",
+                inputs={"subject": "a subject"},
+            )
+
+        artifact_places = {WorkPlace.PIPE_FORMS, WorkPlace.PIPE_IO_CONTRACTS}
+        with recording_work_policy() as policy:
+            await set_up(generate_graph=False)
+        assert not artifact_places & {request.place for request in policy.requests}
+
+        with recording_work_policy(limits={WorkPlace.PIPE_FORMS: 1}) as policy, pytest.raises(WorkRefusedError):
+            await set_up(generate_graph=True)
+        artifact_requests = [request for request in policy.requests if request.place in artifact_places]
+        assert {request.place for request in artifact_requests} == artifact_places
+        assert all(request.caller_identity == CallerIdentity(user_id="user-42") for request in artifact_requests)

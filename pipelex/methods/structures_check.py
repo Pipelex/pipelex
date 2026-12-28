@@ -41,6 +41,7 @@ from pydantic import BaseModel, ConfigDict
 
 from pipelex.codegen.stamp import compute_content_hash, parse_stamped
 from pipelex.methods.exceptions import MethodStructuresRefusedError
+from pipelex.system.python_parse_work import PythonParseWork
 
 STRUCTURE_BASE_CLASS_NAME = "StructuredContent"
 
@@ -99,7 +100,7 @@ class StructuredContentViolation(BaseModel):
     class_names: list[str]
 
 
-def structured_content_class_names_in_source(*, source: str, filename: str) -> list[str]:
+def structured_content_class_names_in_source(*, source: str, filename: str, parse_work: PythonParseWork | None = None) -> list[str]:
     """Class names declared in one Python source whose bases resolve to `StructuredContent`.
 
     This is the one walk both refusals run, over the text itself, so the fetch-time scan of a
@@ -108,13 +109,24 @@ def structured_content_class_names_in_source(*, source: str, filename: str) -> l
     into the process. That includes a source nested deeply enough to exhaust the parser, which
     Python's own import rejects the same way.
 
+    An ASCII source that never spells the base's name declares nothing either, and is not parsed: every base the walk
+    matches is spelled by that name, in the class statement or in the import that gives it another. A source holding any
+    other character is parsed whatever it spells, since Python reads some of those characters as ASCII letters.
+
     Args:
         source: The Python source text.
         filename: The name reported by the parser, never shown to a caller.
+        parse_work: What the scan the source belongs to has parsed so far; None when it is scanned alone.
 
     Returns:
         The declared subclass names, in source order; empty when the source does not parse.
+
+    Raises:
+        WorkRefusedError: The work policy refuses the Python the scan parses in all, this source included.
     """
+    if source.isascii() and STRUCTURE_BASE_CLASS_NAME not in source:
+        return []
+    (parse_work or PythonParseWork()).before_parse(source=source)
     try:
         tree = ast.parse(source, filename=filename)
     except (SyntaxError, ValueError):
@@ -140,11 +152,11 @@ def is_generated_structures_module(*, source: str) -> bool:
     return parsed.stamp.target.is_python_structures and parsed.stamp.content_hash == compute_content_hash(parsed.body)
 
 
-def _refused_class_names(*, source: str, filename: str) -> list[str]:
+def _refused_class_names(*, source: str, filename: str, parse_work: PythonParseWork) -> list[str]:
     """The structure classes a source would be refused for: none for the generated projection, else the walk's."""
     if is_generated_structures_module(source=source):
         return []
-    return structured_content_class_names_in_source(source=source, filename=filename)
+    return structured_content_class_names_in_source(source=source, filename=filename, parse_work=parse_work)
 
 
 def scan_structured_content_classes(*, package_dir: Path) -> list[StructuredContentViolation]:
@@ -163,6 +175,7 @@ def scan_structured_content_classes(*, package_dir: Path) -> list[StructuredCont
         One violation per offending file, with the subclass names it declares.
     """
     violations: list[StructuredContentViolation] = []
+    parse_work = PythonParseWork()
     for py_file in sorted(package_dir.rglob("*.py")):
         relative = py_file.relative_to(package_dir)
         if any(part in _SKIPPED_DIR_NAMES for part in relative.parts):
@@ -171,13 +184,13 @@ def scan_structured_content_classes(*, package_dir: Path) -> list[StructuredCont
             source = py_file.read_text(encoding="utf-8")
         except (OSError, ValueError):
             continue
-        class_names = _refused_class_names(source=source, filename=str(py_file))
+        class_names = _refused_class_names(source=source, filename=str(py_file), parse_work=parse_work)
         if class_names:
             violations.append(StructuredContentViolation(relative_path=relative.as_posix(), class_names=class_names))
     return violations
 
 
-def scan_structured_content_sources(*, sources: Mapping[str, str]) -> list[StructuredContentViolation]:
+def scan_structured_content_sources(*, sources: Mapping[str, str], parse_work: PythonParseWork | None = None) -> list[StructuredContentViolation]:
     """Scan Python sources, keyed by relative path, for `StructuredContent` subclasses.
 
     The sandbox-hosted loader calls this on the text of every Python file of the trees it lists
@@ -186,13 +199,15 @@ def scan_structured_content_sources(*, sources: Mapping[str, str]) -> list[Struc
 
     Args:
         sources: POSIX relative path to source text, as the sandbox-hosted loader reads it.
+        parse_work: What the check the sources belong to has parsed so far; None when they are checked alone.
 
     Returns:
         One violation per offending source, ordered by relative path.
     """
+    parse_work = parse_work or PythonParseWork()
     violations: list[StructuredContentViolation] = []
     for relative_path in sorted(sources):
-        class_names = _refused_class_names(source=sources[relative_path], filename=relative_path)
+        class_names = _refused_class_names(source=sources[relative_path], filename=relative_path, parse_work=parse_work)
         if class_names:
             violations.append(StructuredContentViolation(relative_path=relative_path, class_names=class_names))
     return violations
@@ -242,8 +257,9 @@ def ensure_no_structured_content_in_library_sources(*, sources_by_dir: Mapping[P
             The message names the rule and teaches the fix.
     """
     violations: list[StructuredContentViolation] = []
+    parse_work = PythonParseWork()
     for sources in sources_by_dir.values():
-        for violation in scan_structured_content_sources(sources=sources):
+        for violation in scan_structured_content_sources(sources=sources, parse_work=parse_work):
             # Two directories shipping the same file would otherwise be listed twice.
             if violation not in violations:
                 violations.append(violation)
