@@ -55,6 +55,19 @@ class TestGraphValues:
         assert lifted.data is None
         assert stuff_data == {"d_report": {"title": "the returned value"}}
 
+    @pytest.mark.parametrize("is_recorded_with_gaps_first", [True, False])
+    def test_keeps_the_list_with_its_gaps_whichever_copy_came_last(self, *, is_recorded_with_gaps_first: bool) -> None:
+        """A pipe reading a list as `X[]` is handed the items that exist, under the digest of the list it was made from."""
+        gap = {"_absent": True, "variable_name": "pages", "kind": "declared_absent", "reason": "Nothing to keep."}
+        with_gaps: dict[str, Any] = {"items": [{"text": "one"}, gap]}
+        without_gaps: dict[str, Any] = {"items": [{"text": "one"}]}
+        stuff_data: dict[str, IOData] = {}
+
+        for data in [with_gaps, without_gaps] if is_recorded_with_gaps_first else [without_gaps, with_gaps]:
+            lift_io_data(io_spec=IOSpec(name="pages", digest="d_pages", data=data), stuff_data=stuff_data)
+
+        assert stuff_data == {"d_pages": with_gaps}
+
     def test_returns_an_item_without_data_unchanged(self) -> None:
         stuff_data: dict[str, IOData] = {}
         item = IOSpec(name="report", digest="d_report")

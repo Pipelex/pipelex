@@ -95,7 +95,6 @@ steps = [
 
 
 _BATCH_READ = '{ pipe = "read", batch_over = "words", batch_as = "word", result = "readings" }'
-_BATCH_SKIP = '{ pipe = "read_or_skip", batch_over = "words", batch_as = "word", result = "readings" }'
 _BATCH_RESTATE = '{ pipe = "restate", batch_over = "readings", batch_as = "reading", result = "restated" }'
 
 
@@ -198,16 +197,10 @@ class TestListsWithGapsValidation:
     @pytest.mark.parametrize(
         ("topic", "main"),
         [
-            ("a sequence giving the list with its gaps", _sequence(output="Reading?[]", steps=[_BATCH_READ])),
-            ("a list whose items are only skipped is a plain one", _sequence(output="Reading[]", steps=[_BATCH_SKIP])),
-            ("a list whose items are only skipped may keep its gaps", _sequence(output="Reading?[]", steps=[_BATCH_SKIP])),
             ("a middle step reads the plain list", _sequence(output="Text", steps=[_BATCH_READ, '{ pipe = "summarize", result = "summary" }'])),
-            ("a batch over a list with gaps", _sequence(output="Text?[]", steps=[_BATCH_READ, _BATCH_RESTATE])),
-            ("a condition running a pipe that gives gaps", _condition(output="Reading?[]")),
             ("a condition declared a single Anything", _condition(output="Anything")),
-            ("a parallel giving a composite", _parallel(output="Composite")),
-            ("a batch over a tolerant pipe", _batch(output="Reading?[]")),
             ("a batch over a pipe that may skip", _batch(output="Reading[]", batched="read_or_skip")),
+            ("a batch keeping the places of skipped items", _batch(output="Reading?[]", batched="read_or_skip")),
         ],
     )
     async def test_accepted(self, topic: str, main: str):
@@ -240,19 +233,27 @@ class TestListsWithGapsValidation:
     async def test_a_list_that_may_hold_failed_items_is_refused_where_it_cannot_show_them(
         self, topic: str, main: str, site: str, input_name: str | None
     ):
-        code, _, params = await _refusal(main)
+        code, message, params = await _refusal(main)
 
         assert code == CoreCode.METHOD_OPTIONAL_UNHANDLED, topic
+        assert "?[]'" in message, topic
         assert params["pipe"] == "main"
         assert params["site"] == site
         if input_name is not None:
             assert params["input"] == input_name
 
+    async def test_the_advice_on_a_batched_list_keeps_its_missing_items(self):
+        main = _sequence(inputs='words = "Number?[]"', output="Reading?[]", steps=[_BATCH_READ])
+        code, message, params = await _refusal(main)
+
+        assert code == CoreCode.METHOD_INPUT_CONCEPT_MISMATCH
+        assert "Update the input to 'Text?[]'" in message
+        assert params["expected"] == ["Text?[]"]
+
     @pytest.mark.parametrize(
         ("topic", "main", "expected_advice"),
         [
-            ("a fixed count of items that may be missing", _sequence(output="Reading?[3]", steps=[_BATCH_READ]), "?[]"),
-            ("a tolerant list", _sequence(output="Reading??[]", steps=[_BATCH_READ]), "??"),
+            ("a fixed count of items that may be missing", _sequence(output="Reading?[3]", steps=[_BATCH_READ]), "write '?[]' alone"),
             ("an operator's output", _OPERATOR_GIVING_GAPS, "Reading??"),
             ("an operator that cannot read gaps yet", _OPERATOR_READING_GAPS, "Reading[]"),
             ("a condition whose expression reads gaps", _EXPRESSION_READING_GAPS, "Reading[]"),

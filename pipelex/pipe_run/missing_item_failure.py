@@ -9,6 +9,7 @@ declared `??` further up may tolerate it again.
 
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from pipelex import log
 from pipelex.base_exceptions import PipelexUnexpectedError
 from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.pipe_run.exceptions import MissingItemFailureError, PipeRouterError
@@ -90,6 +91,17 @@ def leave_gaps_out(*, content: "ListContent[Any]", list_label: str, giving_pipe_
             preamble=_missing_item_preamble(item_number=item_number, list_label=list_label),
             giving_pipe_code=giving_pipe_code,
             pipe_run_params=pipe_run_params,
+        )
+    if content.has_gaps:
+        log.debug(
+            "Left the missing items out of a list",
+            fields={
+                "pipe_code": giving_pipe_code,
+                "list": list_label,
+                "missing_items": {
+                    item_number: item.reason for item_number, item in enumerate(content.items, start=1) if isinstance(item, GapContent)
+                },
+            },
         )
     return content.without_gaps()
 

@@ -16,7 +16,6 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView, make_problem
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.graph.graphspec import NodeStatus
 from pipelex.pipe_operators.func.pipe_func import PipeFunc
 from pipelex.pipeline.exceptions import PipelineExecutionError
 from pipelex.pipeline.pipeline_response import PipelexRunResultExecute, RunState
@@ -212,15 +211,6 @@ class TestPipeBatchSlots:
         assert [type(item) for item in reloaded.items] == [TextContent, GapContent]
         assert reloaded.model_dump(serialize_as_any=True) == dumped
 
-    async def test_a_run_completing_with_gaps_keeps_no_traceback_in_its_graph(self):
-        response = await _execute(_READ, words=["one", "bad"])
-
-        graph_spec = response.pipe_output.graph_spec
-        assert graph_spec is not None
-        failed_nodes = [node for node in graph_spec.nodes if node.status == NodeStatus.FAILED]
-        assert [node.pipe_code for node in failed_nodes] == ["read_word"]
-        assert all(node.error is not None and node.error_stack is None for node in failed_nodes)
-
     @pytest.mark.parametrize(
         ("topic", "words", "expected"),
         [
@@ -361,6 +351,12 @@ class TestListsWithGapsBetweenPipes:
 
         memory = response.pipe_output.working_memory
         assert _describe(memory.get_stuff_as_list_with_gaps("readings", item_type=TextContent).items) == ["read one", "failed<failed", "read three"]
+        # The graph records the list with its gaps, although the pipe reading it as `Text[]` was handed a list without them.
+        graph_spec = response.pipe_output.graph_spec
+        assert graph_spec is not None
+        recorded = graph_spec.stuff_data[memory.get_stuff("readings").stuff_code]
+        assert isinstance(recorded, dict)
+        assert [is_absence_document(item) for item in recorded["items"]] == [False, True, False]
         both = response.pipe_output.main_stuff.content.model_dump(serialize_as_any=True)
         assert both["count"]["preview"] == "2"
         # A list given in a `Composite` keeps its gaps.

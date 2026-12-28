@@ -284,7 +284,8 @@ class InputShaper:
             gaps_by_index[idx] = GapContent(record=AbsenceRecord(variable_name=variable_name, kind=AbsenceKind.NOT_PROVIDED, reason=reason))
 
         existing_values = [item for idx, item in enumerate(item_values) if idx not in gaps_by_index]
-        if not existing_values:
+        names_a_concept = isinstance(value, DictStuff) or cls._is_envelope_dict(value)
+        if not existing_values and not names_a_concept:
             return StuffFactory.make_stuff(
                 concept=stuff_spec.concept, content=ListContent[StuffContent](items=list(gaps_by_index.values())), name=variable_name
             )
@@ -315,7 +316,8 @@ class InputShaper:
         """The provided list holding these items instead of its own, in the form it was provided in."""
 
         def in_the_form_of(*, content: Any) -> Any:
-            return ListContent[StuffContent](items=items) if isinstance(content, ListContent) else items
+            # A prebuilt list says what it holds by its items alone, so one left with none is given as an empty array.
+            return ListContent[StuffContent](items=items) if isinstance(content, ListContent) and items else items
 
         if isinstance(value, DictStuff):
             return value.model_copy(update={"content": in_the_form_of(content=value.content)})

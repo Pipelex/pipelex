@@ -91,6 +91,16 @@ class TestListWithGaps:
         held = cast("ListContent[StuffContent]", cast("Any", hydrated.get_stuff("both").content).captions)
         assert held.gaps == [_GAP]
 
+    def test_a_list_held_in_a_list_crosses_a_transport_with_the_class_of_its_items(self) -> None:
+        memory = WorkingMemory()
+        nested = ListContent[StuffContent](items=[_list_with_a_gap(), _GAP])
+        memory.add_new_stuff(name="nested", stuff=_stuff(nested, name="nested", concept_code=NativeConceptCode.ANYTHING))
+
+        hydrated = cast("ListContent[StuffContent]", hydrate_working_memory(memory.dump_for_transport()).get_stuff("nested").content)
+
+        assert hydrated.items[1] == _GAP
+        assert cast("ListContent[StuffContent]", hydrated.items[0]).items == _list_with_a_gap().items
+
     def test_a_document_breaking_the_standard_is_no_gap(self) -> None:
         with pytest.raises(ValidationError):
             GapContent.model_validate({"_absent": True, "variable_name": "x", "kind": "failed", "reason": "no problem stated"})

@@ -1046,6 +1046,15 @@ def _encode_content_with_class_markers(content: StuffContent) -> dict[str, Any]:
     """
     if isinstance(content, GapContent):
         return content.model_dump()
+    if isinstance(content, ListContent):
+        # A list held in a list: it says nothing of its items' class, so each carries its own markers, and it is marked by
+        # the class it is rebuilt as, never by one parametrized with its items', which no registry holds.
+        nested_items = cast("list[StuffContent]", content.items)  # pyright: ignore[reportUnknownMemberType]
+        return {
+            "items": [_encode_content_with_class_markers(item) for item in nested_items],
+            "__pipelex_class__": ListContent.__name__,
+            "__pipelex_module__": ListContent.__module__,
+        }
     if isinstance(content, CompositeContent):
         content_dict = _encode_composite_for_transport(content)
     else:
