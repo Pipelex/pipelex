@@ -75,7 +75,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" != "refs/heads/main" ]] && [[ ! "$GITHUB_REF" =~ ^refs/heads/pre-release/v ]]; then
+          # `pre-release/v*` names a branch with no further slash, here and below.
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]] && [[ ! "$GITHUB_REF" =~ ^refs/heads/pre-release/v[^/]+$ ]]; then
             echo "::error::Publishing is allowed only from main or pre-release/v*. Got: $GITHUB_REF"
             exit 1
           fi
@@ -102,7 +103,7 @@ jobs:
           # ships from: `main`, or a `pre-release/v*` branch. Comparing the commit with the
           # branch answers `ahead` when the branch holds it and more, `identical` when it is the head.
           BRANCHES=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/pre-release/v" --jq '.[].ref' \
-            | sed 's#^refs/heads/##')
+            | sed 's#^refs/heads/##' | { grep -E '^pre-release/v[^/]+$' || true; })
           MERGED_INTO=""
           while read -r BRANCH; do
             [ -n "$BRANCH" ] || continue

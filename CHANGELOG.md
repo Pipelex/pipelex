@@ -5,6 +5,7 @@
 ### Fixed
 
 - **The work policy hears of all that a run keeps in memory**: the new place `run_memory` states the values and the characters that the run's steps gave and that it read from stored texts, added up from step to step, in workflow code as well. A host that runs a batch's branch as a workflow of its own calls `ask_to_hold_result` on the output it receives. With no plugin answering, nothing is measured and nothing changes.
+- **The publish checks name the exact branches a release ships from**: `publish-pypi.yml` and `publish-docker-hub.yml` accept `main` and a `pre-release/v*` branch whose name holds no further slash, such as `pre-release/v1.2.3rc1`.
 
 ## [v0.150.0] - 2026-12-28
 
