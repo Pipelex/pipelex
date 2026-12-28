@@ -22,7 +22,7 @@ own blueprints live in `binding_concept_resolvers`; this module never maps a Pyt
 """
 
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr
 from typing_extensions import override
@@ -149,6 +149,34 @@ class WalkableConcept(BaseModel):
     @property
     def field_names(self) -> list[str]:
         return [walkable_field.name for walkable_field in self.fields]
+
+
+class ClassWalk(NamedTuple):
+    """A concept whose structure is a Python class, as the walk read it, and the class it was read from."""
+
+    structure_class: type
+    walkable_concept: WalkableConcept
+
+
+class ClassConceptMatch(NamedTuple):
+    """The one concept whose structure is a class, or why the class names none, when none or several concepts are."""
+
+    concept_ref: str | None
+    underivable_reason: str | None
+
+
+class ClassBackedConcepts:
+    """What the walks made in one state of the library read of the concepts whose structure is a Python class.
+
+    The class registry can change without the library, so a kept walk is read back only while its concept's structure is
+    still the very class it was read from. Which concepts a class is the structure of follows from the library alone.
+    """
+
+    def __init__(self) -> None:
+        # By library key.
+        self.walks: dict[str, ClassWalk] = {}
+        # By the class's name and the alias of the package walked in, None for the host's concepts.
+        self.concept_matches: dict[tuple[str, str | None], ClassConceptMatch] = {}
 
 
 class ConceptWalkResolver(Protocol):

@@ -1,9 +1,11 @@
 import re
+from collections.abc import Iterator, Mapping
 from typing import Any, TypeVar, cast, get_args
 
 from pydantic import ValidationError
 from pydantic_core import ErrorDetails
 from pydantic_core.core_schema import CoreSchemaType
+from typing_extensions import override
 
 from pipelex import log
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
@@ -127,23 +129,70 @@ def _main_pipe_strip_is_safe(*, offending_code: str, stripped_code: str, bluepri
     return (offending_code in pipe_keys) != (stripped_code in pipe_keys)
 
 
+class RawBundleConcepts(Mapping[str, ConceptBlueprint | str]):
+    """The concepts a raw bundle dict declares, by domain-qualified ref, each read only once it is looked up.
+
+    A concept whose declaration does not validate is held as undeclared. The iteration goes over every declared ref,
+    those of such concepts included.
+    """
+
+    def __init__(self, *, blueprint_dict: dict[str, Any], domain: str) -> None:
+        raw_concepts = blueprint_dict.get(PIPELEX_BUNDLE_BLUEPRINT_CONCEPT_FIELD)
+        self._raw_concepts = cast("dict[Any, Any]", raw_concepts) if isinstance(raw_concepts, dict) else {}
+        self._ref_prefix = f"{domain}."
+
+    @override
+    def __getitem__(self, concept_ref: str) -> ConceptBlueprint | str:
+        if not concept_ref.startswith(self._ref_prefix):
+            raise KeyError(concept_ref)
+        raw_concept = self._raw_concepts[concept_ref.removeprefix(self._ref_prefix)]
+        if isinstance(raw_concept, str):
+            return raw_concept
+        try:
+            return ConceptBlueprint.model_validate(raw_concept)
+        except ValidationError as exc:
+            raise KeyError(concept_ref) from exc
+
+    @override
+    def __iter__(self) -> Iterator[str]:
+        return (f"{self._ref_prefix}{concept_code}" for concept_code in self._raw_concepts if isinstance(concept_code, str))
+
+    @override
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+
+def make_raw_bundle_concept_resolver(*, blueprint_dict: dict[str, Any]) -> BlueprintConceptWalkResolver | None:
+    """What reads the concepts of a raw bundle dict for the walks its errors ask for, ``None`` when it declares no domain.
+
+    The parser makes one for all the errors of a bundle, so that each concept is read once at most. A template reads a
+    single-field native's pinned field (`$data.text` on a `Text`), which a binding refuses as a leaf, so the walk is told
+    to read those natives through their field.
+    """
+    domain = blueprint_dict.get(PIPELEX_BUNDLE_BLUEPRINT_DOMAIN_FIELD)
+    if not isinstance(domain, str):
+        return None
+    return BlueprintConceptWalkResolver(
+        concept_blueprints=RawBundleConcepts(blueprint_dict=blueprint_dict, domain=domain), walks_single_field_natives=True
+    )
+
+
 def _redundant_input_unwalkable_reason(
     *,
     dotted_input_name: str,
     pipe_code: str | None,
     domain: str | None,
     blueprint_dict: dict[str, Any],
+    concept_resolver: BlueprintConceptWalkResolver | None,
 ) -> str | None:
     """Why a redundant dotted input's path cannot be read through its root's declared concept, or ``None`` when it can.
 
     Deleting the dotted key leaves the root typed by its own declaration, which the deletion is safe for only when
     that concept holds the field the key named. The raise site sees the `inputs` table alone, so the check is made
     here, on the raw bundle dict, by the binding walk over the bundle's own concepts and the natives: a concept the
-    bundle does not declare cannot be walked, and the deletion is then not proven safe. A template reads a
-    single-field native's pinned field (`$data.text` on a `Text`), which a binding refuses as a leaf, so the walk is
-    told to read those natives through their field.
+    bundle does not declare cannot be walked, and the deletion is then not proven safe.
     """
-    if pipe_code is None or domain is None:
+    if pipe_code is None or domain is None or concept_resolver is None:
         return "the pipe or its domain is unknown"
     raw_pipes = blueprint_dict.get(PIPELEX_BUNDLE_BLUEPRINT_PIPE_FIELD)
     raw_pipe = cast("dict[str, Any]", raw_pipes).get(pipe_code) if isinstance(raw_pipes, dict) else None
@@ -156,25 +205,12 @@ def _redundant_input_unwalkable_reason(
         parsed_root_spec = parse_concept_with_multiplicity(raw_root_spec)
     except PipeVariableMultiplicityError:
         return f"the root '{root_name}' is declared as '{raw_root_spec}', which is not a concept"
-    concept_blueprints: dict[str, ConceptBlueprint | str] = {}
-    raw_concepts = blueprint_dict.get(PIPELEX_BUNDLE_BLUEPRINT_CONCEPT_FIELD)
-    if isinstance(raw_concepts, dict):
-        for concept_code, raw_concept in cast("dict[Any, Any]", raw_concepts).items():
-            if not isinstance(concept_code, str):
-                continue
-            if isinstance(raw_concept, str):
-                concept_blueprints[f"{domain}.{concept_code}"] = raw_concept
-                continue
-            try:
-                concept_blueprints[f"{domain}.{concept_code}"] = ConceptBlueprint.model_validate(raw_concept)
-            except ValidationError:
-                continue
     root_concept_ref = qualify_concept_ref(concept_ref=parsed_root_spec.concept_ref_or_code, domain_code=domain)
     try:
         derive_binding(
             path=dotted_input_name,
             root=BindingRoot(concept_ref=root_concept_ref, multiplicity=parsed_root_spec.multiplicity),
-            resolver=BlueprintConceptWalkResolver(concept_blueprints=concept_blueprints, walks_single_field_natives=True),
+            resolver=concept_resolver,
         )
     except BindingPathUnresolvedError as exc:
         return str(exc)
@@ -352,6 +388,7 @@ def categorize_blueprint_validation_error(
     error: ErrorDetails,
     *,
     blueprint_dict: dict[str, Any],
+    concept_resolver: BlueprintConceptWalkResolver | None = None,
 ) -> PipelexBundleBlueprintValidationErrorData | None:
     """Categorize a BLUEPRINT validation error into structured error data.
 
@@ -363,6 +400,8 @@ def categorize_blueprint_validation_error(
     Args:
         error: Pydantic error from PipelexBundleBlueprint.model_validate()
         blueprint_dict: The blueprint dict being validated (for context extraction)
+        concept_resolver: What reads the dict's concepts (``make_raw_bundle_concept_resolver``), for a caller
+            categorizing every error of one bundle; one is made for this error alone when none is given
 
     Returns:
         PipelexBundleBlueprintValidationErrorData with all relevant fields populated, or None for concept union noise
@@ -418,6 +457,7 @@ def categorize_blueprint_validation_error(
                 pipe_code=wrapped_pipe_error.pipe_code or pipe_code,
                 domain=domain,
                 blueprint_dict=blueprint_dict,
+                concept_resolver=concept_resolver or make_raw_bundle_concept_resolver(blueprint_dict=blueprint_dict),
             )
         return PipelexBundleBlueprintValidationErrorData(
             error_type=wrapped_pipe_error.error_type,

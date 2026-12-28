@@ -133,22 +133,23 @@ def resolve_concepts_from_crate(crate: LibraryCrate) -> ResolvedLibrary:
 def _make_wire_shapes(*, concepts: list[ResolvedConcept]) -> list[ResolvedConcept]:
     """The wire shape of every concept whose wire shape differs from its loaded one, in the order of `concepts`.
 
-    The set starts at the storable natives and grows to a fixed point over every concept reaching one of its members
-    through its refinement base or a field type.
+    The set starts at the storable natives and takes in every concept reaching one of its members through its refinement
+    base or a field type: each member is followed once, to the concepts that name it.
     """
+    referrers_by_ref: dict[str, set[str]] = {}
+    for concept in concepts:
+        reached_refs: set[str] = {concept.base_ref} if concept.base_ref is not None else set()
+        for concept_field in concept.fields:
+            reached_refs.update(_type_concept_refs(resolved_type=concept_field.resolved_type))
+        for reached_ref in reached_refs:
+            referrers_by_ref.setdefault(reached_ref, set()).add(concept.concept_ref)
+
     wire_shaped_refs = {concept.concept_ref for concept in concepts if concept.stored_value_wire_fields is not None}
-    is_growing = True
-    while is_growing:
-        is_growing = False
-        for concept in concepts:
-            if concept.concept_ref in wire_shaped_refs:
-                continue
-            reached_refs: set[str] = {concept.base_ref} if concept.base_ref is not None else set()
-            for concept_field in concept.fields:
-                reached_refs.update(_type_concept_refs(resolved_type=concept_field.resolved_type))
-            if reached_refs & wire_shaped_refs:
-                wire_shaped_refs.add(concept.concept_ref)
-                is_growing = True
+    refs_to_follow = list(wire_shaped_refs)
+    while refs_to_follow:
+        new_refs = referrers_by_ref.get(refs_to_follow.pop(), set()) - wire_shaped_refs
+        wire_shaped_refs |= new_refs
+        refs_to_follow.extend(new_refs)
 
     wire_shapes: list[ResolvedConcept] = []
     for concept in concepts:
