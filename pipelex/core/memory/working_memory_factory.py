@@ -232,7 +232,7 @@ class WorkingMemoryFactory(BaseModel):
             snake_case_field_names=SNAKE_CASE_FIELD_NAMES,
             pascal_case_field_names=PASCAL_CASE_FIELD_NAMES,
         )
-        return DryRunFactory.build_mock(factory=mock_factory, factory_use_construct=True)
+        return DryRunFactory.build_mock(mock_factory, factory_use_construct=True)
 
     @classmethod
     def make_mock_stuff(

@@ -98,7 +98,7 @@ class DryRunFactory:
         # e.g., "mock_abcd.MockCdef"
 
     @classmethod
-    def build_mock(cls, *, factory: type[ModelFactory[BaseModelTypeVar]], **build_values: Any) -> BaseModelTypeVar: ...
+    def build_mock(cls, factory: type[ModelFactory[BaseModelTypeVar]], /, **build_values: Any) -> BaseModelTypeVar: ...
 
     @classmethod
     def make_dry_run_factory(
@@ -283,7 +283,7 @@ def make_mock_content(cls, typed_named_stuff_spec: TypedNamedStuffSpec) -> Stuff
         snake_case_field_names=SNAKE_CASE_FIELD_NAMES,
         pascal_case_field_names=PASCAL_CASE_FIELD_NAMES,
     )
-    return DryRunFactory.build_mock(factory=mock_factory, factory_use_construct=True)
+    return DryRunFactory.build_mock(mock_factory, factory_use_construct=True)
 ```
 
 The `factory_use_construct=True` flag bypasses `field_validator` and `model_validator` during object creation, preventing validation errors from generated nested values.

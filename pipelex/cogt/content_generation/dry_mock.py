@@ -184,7 +184,7 @@ def report_mock_usage_llm_job(job_metadata: JobMetadata, *, llm_setting: LLMSett
     )
 
 
-def build_mock_object(model_class: type[BaseModelTypeVar], **field_values: Any) -> BaseModelTypeVar:
+def build_mock_object(model_class: type[BaseModelTypeVar], /, **field_values: Any) -> BaseModelTypeVar:
     """Build one mock instance of ``model_class`` via the dry-run polyfactory.
 
     Runs validators so the mock is valid; fields with format constraints
@@ -201,7 +201,7 @@ def build_mock_object(model_class: type[BaseModelTypeVar], **field_values: Any) 
     (:func:`~pipelex.core.pipes.declared_item_count.spend_dry_run_mock_items`).
     """
     spend_dry_run_mock_items(count=1, slot=f"a dry run's mock '{model_class.__name__}' object")
-    return DryRunFactory.build_mock(factory=DryRunFactory.make_dry_run_factory(model_class), **field_values)
+    return DryRunFactory.build_mock(DryRunFactory.make_dry_run_factory(model_class), **field_values)
 
 
 def build_mock_objects(model_class: type[BaseModelTypeVar], *, count: int) -> list[BaseModelTypeVar]:
@@ -219,7 +219,7 @@ def build_mock_objects(model_class: type[BaseModelTypeVar], *, count: int) -> li
     factory = DryRunFactory.make_dry_run_factory(model_class)
     # One scope for the list, so its items draw one after the other and differ.
     with ensured_mock_draws(type_name=model_class.__name__):
-        return [DryRunFactory.build_mock(factory=factory) for _ in range(count)]
+        return [DryRunFactory.build_mock(factory) for _ in range(count)]
 
 
 def _nb_list_items(object_assignment: ObjectAssignment) -> int:

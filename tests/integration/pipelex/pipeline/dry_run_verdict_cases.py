@@ -128,6 +128,26 @@ template = "{% for index_line in range(1, tally.count + 1) %}{{ 1 / tally.share 
 """
 )
 
+_ROW_FIELD = """
+domain = "verdicts"
+description = "The machines of a workbook"
+main_pipe = "read_machines"
+
+[concept.Machine]
+description = "A machine"
+
+[concept.Machine.structure]
+serial = { type = "text", description = "The serial number", required = true }
+__FIELD__ = { type = "integer", description = "Which one", required = true }
+
+[pipe.read_machines]
+type = "PipeStructure"
+description = "Read the machines"
+inputs = { workbook = "Document" }
+output = "Machine[]"
+row_field = "__FIELD__"
+"""
+
 
 class DryRunVerdictCases:
     VALID: ClassVar[dict[str, str]] = {
@@ -135,6 +155,8 @@ class DryRunVerdictCases:
         "loop-to-a-converted-number": _LOOP.replace("__LIMIT__", "(limit.number | int)"),
         "parallel": _PARALLEL,
         "batch": _BATCH,
+        "row-field-named-factory": _ROW_FIELD.replace("__FIELD__", "factory"),
+        "row-field-named-model-class": _ROW_FIELD.replace("__FIELD__", "model_class"),
     }
     INVALID: ClassVar[dict[str, str]] = {"refused-call-between-two-days": _REFUSED_CALL_BETWEEN_DAYS}
 
@@ -144,8 +166,8 @@ async def validation_outcome(*, bundle: str) -> dict[str, Any]:
     mocks: list[str] = []
     build_mock = DryRunFactory.build_mock
 
-    def recording_build_mock(**build_values: Any) -> Any:
-        mock = build_mock(**build_values)
+    def recording_build_mock(*args: Any, **build_values: Any) -> Any:
+        mock = build_mock(*args, **build_values)
         mocks.append(f"{type(mock).__name__} {mock.model_dump(mode='json')}")
         return mock
 

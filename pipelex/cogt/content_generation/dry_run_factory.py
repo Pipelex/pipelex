@@ -920,8 +920,10 @@ class DryRunFactory:
         return result
 
     @classmethod
-    def build_mock(cls, *, factory: type[ModelFactory[BaseModelTypeVar]], **build_values: Any) -> BaseModelTypeVar:
+    def build_mock(cls, factory: type[ModelFactory[BaseModelTypeVar]], /, **build_values: Any) -> BaseModelTypeVar:
         """Build one mock from a factory of `make_dry_run_factory`: the one place that does.
+
+        The factory is given by position alone, since a pinned field may bear any name, `factory` included.
 
         A class whose validator refuses its mock is given a few others, in fixed other orders (`first_accepted_mock`), so
         whether it gets one is the same on every dry run.
