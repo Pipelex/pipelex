@@ -47,6 +47,7 @@ from typing_extensions import override
 
 from pipelex import log
 from pipelex.core.method_trees.exceptions import TreeModuleExcludedError, TreeModuleShadowingError, TreePythonError, TreePythonHeldError
+from pipelex.system.python_parse_work import PythonParseWork
 from pipelex.tools.typing.module_inspector import SourceOnlyLoader, drop_module_dirs_inserted_under
 
 #: The module the runtime generates from a method's concepts, which a tree may ship itself (the shadowing exception).
@@ -62,6 +63,8 @@ _T = TypeVar("_T")
 _passed_module_name_checks: ContextVar[set[Hashable] | None] = ContextVar("passed_module_name_checks", default=None)
 #: What was read of trees' modules inside `sharing_tree_python_checks`, by tree and tree path, or None outside it.
 _read_tree_modules: ContextVar[dict[Hashable, Any] | None] = ContextVar("read_tree_modules", default=None)
+#: What was parsed of trees' modules inside `sharing_tree_python_checks`, or None outside it.
+_module_parse_work: ContextVar[PythonParseWork | None] = ContextVar("module_parse_work", default=None)
 
 
 def tree_label_holding(*, tree_path: str) -> str:
@@ -174,6 +177,11 @@ def read_tree_module(*, tree: MethodTree, tree_path: str, read: Callable[[], _T]
     return cast("_T", read_modules[module_key])
 
 
+def tree_module_parse_work() -> PythonParseWork:
+    """What the library load under way has parsed of its trees' modules, or a new count outside `sharing_tree_python_checks`."""
+    return _module_parse_work.get() or PythonParseWork()
+
+
 def check_tree_module_names(*, top_level_modules: Mapping[str, str], tree_label: str, root: Path | None, checks_this_process: bool) -> None:
     """Refuse a tree whose top-level module shares its name with a standard-library module or one importable outside the tree.
 
@@ -228,9 +236,11 @@ def sharing_tree_python_checks() -> Generator[None, None, None]:
         return
     checks_token = _passed_module_name_checks.set(set())
     modules_token = _read_tree_modules.set({})
+    parse_work_token = _module_parse_work.set(PythonParseWork())
     try:
         yield
     finally:
+        _module_parse_work.reset(parse_work_token)
         _read_tree_modules.reset(modules_token)
         _passed_module_name_checks.reset(checks_token)
 

@@ -46,6 +46,7 @@ from pipelex.language.intent_hints import (
 from pipelex.libraries.concept_value_kinds import CrateConceptKinds
 from pipelex.libraries.crate_qualification import QualifiedCrateContent
 from pipelex.pipe_machinery.pipe_blueprint import InputSlotBlueprint
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 from pipelex.validation_error_types import HintLintErrorType
 
 MAX_HINT_FINDINGS_PER_SITE = 5
@@ -64,11 +65,20 @@ identify the entry the author wrote, short enough that a whole document pasted i
 cannot inflate the warning payload."""
 
 
+MAX_DECLARED_NAME_LENGTH = 200
+"""How much of a declared name a message quotes to say where a hint is. Longer than any ordinary name, a domain's included, since
+the item locates its site by the whole names."""
+
+
 def elide_authored_token(*, token: str) -> str:
     """An authored token, cut to a length a diagnostic can quote (an elided one ends in an ellipsis)."""
     if len(token) <= MAX_AUTHORED_TOKEN_LENGTH:
         return token
     return f"{token[:MAX_AUTHORED_TOKEN_LENGTH]}..."
+
+
+def _elide_declared_name(*, name: str) -> str:
+    return name if len(name) <= MAX_DECLARED_NAME_LENGTH else f"{name[:MAX_DECLARED_NAME_LENGTH]}..."
 
 
 def build_hint_warnings(qualified: QualifiedCrateContent) -> list[ValidationErrorItem]:
@@ -81,6 +91,9 @@ def build_hint_warnings(qualified: QualifiedCrateContent) -> list[ValidationErro
     Returns:
         Advisory items in deterministic order: concepts (by qualified ref, fields in authored
         order), then pipes (by qualified ref, the pipe's own hints, then its slots in authored order).
+
+    Raises:
+        WorkRefusedError: The work policy refuses the items the crate's hints call for.
     """
     linter = _HintLinter(qualified=qualified)
     return linter.lint()
@@ -91,6 +104,9 @@ class _HintLinter:
         self._concepts = qualified.concepts
         self._pipes = qualified.pipes
         self._kinds = CrateConceptKinds(concepts=qualified.concepts)
+        # What the items reported so far come to, as the work policy is told.
+        self._item_count = 0
+        self._item_characters = 0
 
     def lint(self) -> list[ValidationErrorItem]:
         warnings: list[ValidationErrorItem] = []
@@ -105,7 +121,7 @@ class _HintLinter:
                         hints=value.hints,
                         site_kind=self._concept_site_kind(concept_ref),
                         site=_HintSite.CONCEPT,
-                        site_desc=f"concept '{concept_ref}'",
+                        site_desc=f"concept '{_elide_declared_name(name=concept_ref)}'",
                         domain_code=domain_code,
                         concept_code=concept_code,
                     )
@@ -120,7 +136,7 @@ class _HintLinter:
                                 site_kind=self._field_site_kind(field),
                                 site=_HintSite.FIELD,
                                 field_shape=self._field_shape(field=field),
-                                site_desc=f"field '{field_name}' of concept '{concept_ref}'",
+                                site_desc=f"field '{_elide_declared_name(name=field_name)}' of concept '{_elide_declared_name(name=concept_ref)}'",
                                 domain_code=domain_code,
                                 concept_code=concept_code,
                                 field_name=field_name,
@@ -136,7 +152,7 @@ class _HintLinter:
                         hints=blueprint.hints,
                         site_kind=HintSiteValueKind.OTHER,
                         site=_HintSite.PIPE,
-                        site_desc=f"pipe '{pipe_ref}'",
+                        site_desc=f"pipe '{_elide_declared_name(name=pipe_ref)}'",
                         domain_code=domain_code,
                         pipe_code=pipe_code,
                     )
@@ -148,7 +164,7 @@ class _HintLinter:
                             hints=slot_value.hints,
                             site_kind=self._slot_site_kind(slot_value.concept),
                             site=_HintSite.SLOT,
-                            site_desc=f"input '{slot_name}' of pipe '{pipe_ref}'",
+                            site_desc=f"input '{_elide_declared_name(name=slot_name)}' of pipe '{_elide_declared_name(name=pipe_ref)}'",
                             domain_code=domain_code,
                             pipe_code=pipe_code,
                             variable_names=[slot_name],
@@ -251,8 +267,9 @@ class _HintLinter:
             elif known_part.is_held_once and part_holders is not None and field_name is not None:
                 first_holder = part_holders.setdefault(known_part, field_name)
                 if first_holder != field_name:
+                    holder_name = _elide_declared_name(name=first_holder)
                     duplicate_part_message = (
-                        f"Part word '{known_part}' on {site_desc} is already held by field '{first_holder}': one field of a structure "
+                        f"Part word '{known_part}' on {site_desc} is already held by field '{holder_name}': one field of a structure "
                         f"at most is its {known_part}. The entry is preserved."
                     )
                     findings.append((HintLintErrorType.HINT_DUPLICATE_PART, duplicate_part_message, PART_HINT_KEY))
@@ -274,6 +291,8 @@ class _HintLinter:
                     f"vocabulary ({', '.join(vocabulary)}). The entry is preserved; consumers ignore it."
                 )
                 findings.append((unknown_type, unknown_pipe_word_message, pipe_key))
+        # Each item names its site by its declarations' whole names, so a long name is written once per finding on what it holds.
+        self._before_reporting(findings=findings, site_names=[domain_code, concept_code, pipe_code, field_name, *(variable_names or [])])
         return [
             ValidationErrorItem(
                 category=ValidationErrorCategory.BLUEPRINT_VALIDATION,
@@ -288,6 +307,22 @@ class _HintLinter:
             )
             for error_type, message, hint_key in findings
         ]
+
+    def _before_reporting(self, *, findings: list[tuple[HintLintErrorType, str, str]], site_names: list[str | None]) -> None:
+        """Say that these findings are about to be reported, each with the names locating its site.
+
+        Raises:
+            WorkRefusedError: The work policy refuses the items reported in all, these included.
+        """
+        if not findings or not is_work_policy_askable():
+            return
+        name_characters = sum(len(name) for name in site_names if name is not None)
+        self._item_count += len(findings)
+        self._item_characters += sum(len(message) + len(hint_key) + name_characters for _, message, hint_key in findings)
+        check_work(
+            place=WorkPlace.HINT_WARNINGS,
+            amounts={WorkMeasure.ITEMS: self._item_count, WorkMeasure.CHARACTERS: self._item_characters},
+        )
 
     # ---- Site classification (spec: Applicability) ------------------------------------------------
 

@@ -16,6 +16,7 @@ from pipelex.cogt.content_generation.assignment_models import TableReadAssignmen
 from pipelex.cogt.content_generation.read_authorization import authorize_assignment_reads
 from pipelex.config import fetch_max_bytes, table_reading_limits
 from pipelex.runtime_hub import get_storage_provider
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.tools.misc.filetype_utils import UNKNOWN_FILE_TYPE, describe_file_format
 from pipelex.tools.tabular.exceptions import CsvError, TableFileTypeUnsupportedError
 from pipelex.tools.tabular.table_reader import locate_table_error, read_table_records, table_format_key_of, table_format_of
@@ -38,6 +39,7 @@ async def read_table_of_document(*, table_read_assignment: TableReadAssignment) 
         MissingDependencyError: The document is a workbook and openpyxl, the `tabular` extra, is not installed.
         UriContentTooLargeError: The stored or local document is past `[runtime.network] max_fetch_bytes`, refused unread.
         RemoteFileFetchError: The document could not be fetched, or serves more than that cap.
+        WorkRefusedError: The work policy refuses the entries of the workbook's archive, or the text of its filled formulas.
     """
     authorize_assignment_reads(job_metadata=table_read_assignment.job_metadata, uri_references=table_read_assignment.referenced_uris())
     input_name = table_read_assignment.input_name
@@ -49,9 +51,12 @@ async def read_table_of_document(*, table_read_assignment: TableReadAssignment) 
     )
     # Telling a workbook from another zip opens the archive, which costs its number of entries, so it runs on a worker thread
     # as the parsing below does.
-    format_key = await asyncio.to_thread(
-        table_format_key_of, raw_bytes=raw_bytes, mime_type=table_read_assignment.mime_type, file_name=table_read_assignment.file_name
-    )
+    # A worker's activity runs this leaf with no caller current: the work policy is asked for the run's, here and below.
+    caller_identity = CallerIdentity.make_from_run_metadata(run_metadata=table_read_assignment.job_metadata.run_metadata)
+    with scoped_caller_identity(caller_identity=caller_identity):
+        format_key = await asyncio.to_thread(
+            table_format_key_of, raw_bytes=raw_bytes, mime_type=table_read_assignment.mime_type, file_name=table_read_assignment.file_name
+        )
     table_format = table_format_of(format_key=format_key)
     if table_format is None:
         subject = f"Input '{input_name}'" if input_name is not None else "The document"
@@ -69,17 +74,18 @@ async def read_table_of_document(*, table_read_assignment: TableReadAssignment) 
     try:
         # Parsing a workbook is CPU-bound and can take seconds, so it runs on a worker thread rather than blocking the
         # event loop; `to_thread` copies the context, which keeps the run's logging context on that thread.
-        return await asyncio.to_thread(
-            read_table_records,
-            raw_bytes=raw_bytes,
-            table_format=table_format,
-            field_names=table_read_assignment.field_names,
-            row_field=table_read_assignment.row_field,
-            table_selector=table_read_assignment.table_selector,
-            binding=TableBinding.STEP,
-            limits=table_reading_limits(),
-            input_name=input_name,
-        )
+        with scoped_caller_identity(caller_identity=caller_identity):
+            return await asyncio.to_thread(
+                read_table_records,
+                raw_bytes=raw_bytes,
+                table_format=table_format,
+                field_names=table_read_assignment.field_names,
+                row_field=table_read_assignment.row_field,
+                table_selector=table_read_assignment.table_selector,
+                binding=TableBinding.STEP,
+                limits=table_reading_limits(),
+                input_name=input_name,
+            )
     except CsvError as exc:
         # The codec names the file by the input it was given as; the problem names and locates the input as well.
         locate_table_error(table_error=exc, input_name=input_name)

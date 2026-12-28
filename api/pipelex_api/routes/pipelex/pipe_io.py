@@ -8,6 +8,8 @@ from pipelex.pipeline.exceptions import MethodEntryError, ValidateBundleError
 from pipelex.pipeline.input_form import InputForm, OutputForm
 from pipelex.pipeline.pipe_io_contracts import PipeIOContracts
 from pipelex.pipeline.validate_bundle import build_pending_signatures
+from pipelex.pipeline.validate_bundle_translation import translate_to_validate_bundle_error
+from pipelex.system.exceptions import WorkRefusedError
 from pydantic import BaseModel, Field
 
 from pipelex_api.json_body import JsonBodyRoute
@@ -208,7 +210,8 @@ def _method_default(*, resolution: ResolvedMethod, request_data: PipeIORequest) 
     examples = list(manifest.examples) if manifest is not None else []
     try:
         return _MethodDefault(pipe=select_default_pipe(method_label=resolution.method_label, manifest=manifest), examples=examples)
-    except MethodEntryError:
+    except (MethodEntryError, WorkRefusedError):
+        # The work policy refuses only the close names a refusal of the entry would have suggested.
         if not names_pipe and not request_data.all_pipes:
             raise
         return _MethodDefault(pipe=None, examples=examples)
@@ -226,7 +229,12 @@ def _pipe_io_response(*, resolution: ResolvedMethod, request_data: PipeIORequest
     described_pipes = get_own_pipes() if request_data.all_pipes or selected is None else [selected.pipe]
     # Raises `PipeIOContractError` when a pipe's input or output JSON Schema cannot be rendered;
     # it reaches the global handler as a no-verdict 500, exactly as on `/validate`.
-    artifacts = build_pipe_io_artifacts(described_pipes)
+    # Artifacts the work policy refuses are the method's to make smaller, the invalid verdict `/validate` gives.
+    try:
+        artifacts = build_pipe_io_artifacts(described_pipes)
+    except WorkRefusedError:
+        with translate_to_validate_bundle_error():
+            raise
     pending_signatures = build_pending_signatures(get_pipe_library().get_pipes_dict())
     report = PipeIOValidReport(
         pipe_ref=pipe_ref,

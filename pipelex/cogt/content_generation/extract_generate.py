@@ -7,6 +7,7 @@ from pipelex.cogt.extract.extract_output import ExtractOutput
 from pipelex.core.pipes.declared_item_count import dry_leaf_limits
 from pipelex.core.stuffs.page_content import PageContent
 from pipelex.runtime_hub import get_extract_worker
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 
 
 async def extract_gen_pages(extract_assignment: ExtractAssignment) -> ExtractOutput:
@@ -38,8 +39,10 @@ async def extract_gen_pages_and_store(
         # A worker's activity runs this leaf with no scope open: its run's limits come from its job's metadata.
         with dry_leaf_limits(run_max_declared_item_count=extract_assignment.job_metadata.run_metadata.max_declared_item_count):
             return dry_extract_page_contents(extract_assignment)
-    extract_output = await extract_gen_pages(extract_assignment)
-    return await generated_content_factory.make_page_contents(
-        storage_scope=extract_assignment.job_metadata.run_metadata.storage_scope,
-        extract_output=extract_output,
-    )
+    # A worker's activity runs this leaf with no caller current: the work policy is asked for the run's.
+    with scoped_caller_identity(caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=extract_assignment.job_metadata.run_metadata)):
+        extract_output = await extract_gen_pages(extract_assignment)
+        return await generated_content_factory.make_page_contents(
+            storage_scope=extract_assignment.job_metadata.run_metadata.storage_scope,
+            extract_output=extract_output,
+        )

@@ -83,6 +83,7 @@ from pipelex.pipe_run.pipe_run_params import BatchParams
 from pipelex.pipeline.exceptions import FileInputWalkBudgetError, PipelineInputFormatUnsupportedError
 from pipelex.pipeline.input_normalizer import IdentifiedFileInput
 from pipelex.runtime_hub import get_model_deck
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 from pipelex.tools.misc.filetype_utils import PDF_FORMAT_KEY, UNKNOWN_FILE_TYPE, describe_file_format, describe_format_keys
 from pipelex.tools.misc.path_scoped_memo import PathScopedMemo
 from pipelex.tools.tabular.table_reader import table_format_named_by
@@ -395,6 +396,10 @@ class _ConsumerRefusal(NamedTuple):
     model_param: str | None
 
 
+#: How many of the violations it found a refusal writes out, before it says how many more there are.
+MAX_REFUSALS_WRITTEN = 1000
+
+
 def check_file_inputs_against_consumers(
     *, consumers_by_slot: dict[str, list[FileInputConsumer]], file_inputs: list[IdentifiedFileInput], can_convert_documents: bool
 ) -> list[ForeseenConversion]:
@@ -404,9 +409,12 @@ def check_file_inputs_against_consumers(
     liftable step may never run, so it is left to the operator's own check. A consumer that asks for page views needs a
     PDF whatever its model reads; beyond that, a file of a known format is compared with what the model reads, a model
     that could not be resolved being opaque, and a web-page model given an http(s) URL fetching the page itself. Every
-    violation is collected and reported together. When the runtime converts documents, an Office file a certain consumer
-    will read as its PDF is accepted, and returned. A `PipeDocGen` step filling an input's file as its template is left to
-    the check of the templates a run supplies, which judges the file from its bytes rather than its label.
+    violation is counted, and the first ones are written out together (`MAX_REFUSALS_WRITTEN`). When the runtime converts
+    documents, an Office file a certain consumer will read as its PDF is accepted, and returned. A `PipeDocGen` step filling
+    an input's file as its template is left to the check of the templates a run supplies, which judges the file from its
+    bytes rather than its label.
+
+    Every file is compared with every consumer of its input, so asynchronous code runs this in a worker thread.
 
     Args:
         consumers_by_slot: The consumers of the run's entry pipe, by entry input slot (`collect_file_input_consumers`).
@@ -419,11 +427,16 @@ def check_file_inputs_against_consumers(
 
     Raises:
         PipelineInputFormatUnsupportedError: If any file input is certain to reach a consumer that cannot take it.
+        WorkRefusedError: The work policy refuses the comparisons.
     """
     foreseen_conversions: list[ForeseenConversion] = []
     if not file_inputs:
         return foreseen_conversions
-    refusals: list[_ConsumerRefusal] = []
+    if is_work_policy_askable():
+        comparison_count = sum(len(consumers_by_slot.get(str(file_input.path[0]), [])) for file_input in file_inputs)
+        check_work(place=WorkPlace.FILE_INPUT_CHECKS, amounts={WorkMeasure.ITEMS: comparison_count})
+    written_refusals: list[_ConsumerRefusal] = []
+    refusal_count = 0
     # The code's parameters name one violation, the first, which the message lists among the others: its file is named
     # by the root input, as `input`, and the path down to it, as the location's `field`.
     first_violation: tuple[IdentifiedFileInput, _ConsumerRefusal] | None = None
@@ -456,11 +469,17 @@ def check_file_inputs_against_consumers(
             )
             if refusal is None:
                 continue
-            refusals.append(refusal)
+            refusal_count += 1
+            if refusal_count <= MAX_REFUSALS_WRITTEN:
+                written_refusals.append(refusal)
             if first_violation is None:
                 first_violation = (file_input, refusal)
     if first_violation is not None:
-        msg = " ".join([*(refusal.sentence for refusal in refusals), *dict.fromkeys(refusal.advice for refusal in refusals)])
+        sentences = [refusal.sentence for refusal in written_refusals]
+        unwritten_count = refusal_count - len(written_refusals)
+        if unwritten_count:
+            sentences.append(f"And {unwritten_count} more of the same kind.")
+        msg = " ".join([*sentences, *dict.fromkeys(refusal.advice for refusal in written_refusals)])
         violating_input, first_refusal = first_violation
         raise PipelineInputFormatUnsupportedError(msg, input_name=str(violating_input.path[0]), field=violating_input.display_path).with_params(
             format=first_refusal.format_param, model=first_refusal.model_param

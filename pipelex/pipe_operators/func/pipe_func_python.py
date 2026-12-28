@@ -33,7 +33,7 @@ from mthds.method_tree.exceptions import MethodTreeRefusedError
 from mthds.method_tree.models import MethodTree
 from mthds.method_tree.python_modules import locate_function
 
-from pipelex.core.method_trees.tree_python import TREE_PYTHON_HOLD, import_held_tree_module, read_tree_module
+from pipelex.core.method_trees.tree_python import TREE_PYTHON_HOLD, import_held_tree_module, read_tree_module, tree_module_parse_work
 from pipelex.pipe_operators.func.exceptions import PipeFuncFunctionError
 from pipelex.pipe_operators.func.function_name import split_function_name
 from pipelex.pipe_operators.func.pipe_func_definition_check import ModuleIndex, function_violation, module_index_of
@@ -60,6 +60,7 @@ def locate_in_tree(*, function_name: str, tree: MethodTree, read_file: Callable[
 
     Raises:
         PipeFuncFunctionError: The tree holds no such module, or holds it twice.
+        WorkRefusedError: The work policy refuses the modules the library load parses in all, this one included.
     """
     import_path = split_function_name(function_name=function_name)
     try:
@@ -69,7 +70,9 @@ def locate_in_tree(*, function_name: str, tree: MethodTree, read_file: Callable[
 
     def index_module() -> ModuleIndex | str:
         source_bytes = read_file(location.module) if read_file is not None else tree.file_location(location.module).read_bytes()
-        return module_index_of(source=_decoded_source(source_bytes=source_bytes, module_label=location.module), module_label=location.module)
+        source = _decoded_source(source_bytes=source_bytes, module_label=location.module)
+        tree_module_parse_work().before_parse(source=source)
+        return module_index_of(source=source, module_label=location.module)
 
     return PipeFuncModuleSource(
         module_name=import_path.module_name,

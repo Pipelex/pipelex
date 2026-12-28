@@ -207,3 +207,13 @@ class TestConstructBlueprintValidation:
         """Empty construct should raise an error."""
         with pytest.raises(ValueError, match="empty"):
             ConstructBlueprint.make_from_raw({})
+
+    def test_field_templates_come_in_field_order_with_their_path(self):
+        construct = ConstructBlueprint.make_from_raw(
+            {
+                "title": {"template": "Order $order.id"},
+                "count": 3,
+                "address": {"city": {"template": "$order.city"}, "country": "France", "contact": {"mail": {"template": "$order.mail"}}},
+            }
+        )
+        assert [path for path, _ in construct.iter_field_templates()] == [("title",), ("address", "city"), ("address", "contact", "mail")]

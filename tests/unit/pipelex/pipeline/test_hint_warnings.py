@@ -13,7 +13,7 @@ from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipeBlueprintUnion
 from pipelex.pipe_machinery.pipe_blueprint import InputSlotBlueprint
 from pipelex.pipe_operators.llm.pipe_llm_blueprint import PipeLLMBlueprint
-from pipelex.pipeline.hint_warnings import MAX_AUTHORED_TOKEN_LENGTH, MAX_HINT_FINDINGS_PER_SITE, build_hint_warnings
+from pipelex.pipeline.hint_warnings import MAX_AUTHORED_TOKEN_LENGTH, MAX_DECLARED_NAME_LENGTH, MAX_HINT_FINDINGS_PER_SITE, build_hint_warnings
 from pipelex.pipeline.validation_errors import warning_problem_items
 from pipelex.validation_error_types import HintLintErrorType
 
@@ -366,3 +366,14 @@ class TestHintLintOrdering:
             ("method.hint_invalid", {"reason": "unknown_key", "hint": "typo"}, {"field": "concept.Invoice.structure.total"}),
             ("method.hint_invalid", {"reason": "unknown_key", "hint": "typo"}, {"pipe": "summarize", "input": "invoice"}),
         ]
+
+
+class TestHintLintLongNames:
+    def test_a_message_quotes_the_start_of_a_very_long_name(self):
+        """The message says where the hint is by the start of the name; the item locates it by the whole name."""
+        long_code = "Essay" + "s" * 1000
+        warnings = _lint(_crate({f"docs.{long_code}": ConceptBlueprint(description="an essay", hints={"emphasis": "strong"})}))
+        assert len(warnings) == 1
+        assert f"'{f'docs.{long_code}'[:MAX_DECLARED_NAME_LENGTH]}...'" in warnings[0].message
+        assert long_code not in warnings[0].message
+        assert warnings[0].concept_code == long_code

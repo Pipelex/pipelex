@@ -12,13 +12,17 @@ from pipelex.errors.problem import ProblemView
 from pipelex.kernel.document_conversion_ops import ConversionReason
 from pipelex.pipeline.exceptions import PipelineInputFormatUnsupportedError
 from pipelex.pipeline.file_input_consumers import (
+    MAX_REFUSALS_WRITTEN,
     FileConsumerKind,
     FileInputConsumer,
     ForeseenConversion,
     check_file_inputs_against_consumers,
 )
 from pipelex.pipeline.input_normalizer import FileInputKind, IdentifiedFileInput
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.uri.resolved_uri import UriKind
+from tests.helpers.recording_work_policy import recording_work_policy
 
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PDF_MIME = "application/pdf"
@@ -274,3 +278,29 @@ class TestFileInputConversionCheck:
         )
 
         assert foreseen == []
+
+    def test_a_refusal_of_many_files_writes_the_first_ones_and_counts_the_rest(self):
+        with pytest.raises(PipelineInputFormatUnsupportedError) as exc_info:
+            check_file_inputs_against_consumers(
+                consumers_by_slot={"report": [_consumer(asks_for_page_views=True, readable_formats=PDF_ONLY_FORMATS)]},
+                file_inputs=[_file_input(mime_type=DOCX_MIME)] * (MAX_REFUSALS_WRITTEN + 7),
+                can_convert_documents=False,
+            )
+
+        message = exc_info.value.message
+        assert message.count("asks for page views") == MAX_REFUSALS_WRITTEN
+        assert "And 7 more of the same kind." in message
+
+    def test_the_comparisons_are_stated_before_the_first(self):
+        """Each file is compared with every step its input reaches."""
+        consumers_by_slot = {"report": [_consumer(asks_for_page_views=True, readable_formats=PDF_ONLY_FORMATS)] * 3, "note": []}
+        with recording_work_policy() as policy, pytest.raises(PipelineInputFormatUnsupportedError):
+            check_file_inputs_against_consumers(
+                consumers_by_slot=consumers_by_slot, file_inputs=[_file_input(mime_type=DOCX_MIME)] * 2, can_convert_documents=False
+            )
+        assert policy.amounts_at(place=WorkPlace.FILE_INPUT_CHECKS, measure=WorkMeasure.ITEMS) == [6]
+
+        with recording_work_policy(limits={WorkPlace.FILE_INPUT_CHECKS: 5}), pytest.raises(WorkRefusedError):
+            check_file_inputs_against_consumers(
+                consumers_by_slot=consumers_by_slot, file_inputs=[_file_input(mime_type=DOCX_MIME)] * 2, can_convert_documents=False
+            )

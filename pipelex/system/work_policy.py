@@ -85,6 +85,60 @@ class WorkPlace(StrEnum):
     # waiting for their turn in the process, this one included.
     METHOD_FETCH_QUEUE = "method_fetch_queue"
 
+    # Reading the text of a PDF with the built-in extraction. ITEMS: the pages of the document. CHARACTERS: those the pages read
+    # hold, the next one's included, with what lies outside a page's edges, which is read and left out. SECONDS: the time the
+    # pages read so far took.
+    PDF_TEXT = "pdf_text"
+
+    # Keeping the images of one extraction, read from a PDF or named by an extraction model's answer. ITEMS: the images, each place
+    # that shows one counted. BYTES: what they hold, the same image counted once. SECONDS: the time taken to read or fetch them so far.
+    EXTRACTED_IMAGES = "extracted_images"
+
+    # Reading the files one printed document names: images, stylesheets, fonts. ITEMS: the files, the next one included. BYTES: what
+    # those read hold.
+    PRINT_FILES = "print_files"
+
+    # Printing a document. ITEMS: how many prints this caller has working or waiting in the process, this one included.
+    DOCUMENT_PRINTS = "document_prints"
+
+    # Opening a zip archive, such as an Office file. ITEMS: the entries its directory lists, or a few more.
+    ARCHIVE_ENTRIES = "archive_entries"
+
+    # Writing the formulas a workbook states once for several cells in each of those cells. BYTES: the text written, the next
+    # cell's included.
+    FILLED_FORMULAS = "filled_formulas"
+
+    # Building the structure classes of a library's concepts, its packages' included. ITEMS: the concepts built, each with the
+    # fields and hints it holds and the concepts it refines, those it inherits counted again at each concept.
+    CONCEPT_CLASSES = "concept_classes"
+
+    # Parsing the Python a method ships, without running it. BYTES: the source parsed. ITEMS: the files parsed.
+    PYTHON_PARSE = "python_parse"
+
+    # Finding the declared names close to those that name nothing. ITEMS: the pairs of a missing name and a declared one.
+    CLOSE_NAMES = "close_names"
+
+    # Writing a crate where each concept holds what it inherits. ITEMS: the JSON values of the fields and hints copied to the
+    # concepts inheriting them, at each. CHARACTERS: their texts and keys, counted the same way.
+    CRATE_NORMALIZATION = "crate_normalization"
+
+    # Reporting the hints a method misplaces. ITEMS: the warnings written. CHARACTERS: their messages and the names locating them.
+    HINT_WARNINGS = "hint_warnings"
+
+    # Describing the forms of a method's pipes, its input forms and its output forms each in all. ITEMS: the JSON values
+    # their descriptors write, at each place that holds them. CHARACTERS: their texts and keys, counted the same way.
+    PIPE_FORMS = "pipe_forms"
+
+    # Writing the input and output schemas of a method's pipes. ITEMS: the JSON values written, at each place that holds them.
+    # CHARACTERS: their texts and keys, counted the same way.
+    PIPE_IO_CONTRACTS = "pipe_io_contracts"
+
+    # Checking a run's input files against the steps that read them. ITEMS: the pairs of one file and one step reading it.
+    FILE_INPUT_CHECKS = "file_input_checks"
+
+    # Reading the example files a method's manifest names. ITEMS: the files read. BYTES: their size.
+    MANIFEST_EXAMPLES = "manifest_examples"
+
     # Numbering the images and documents one prompt presents. ITEMS: how many the prompt references, a file listed twice counted twice,
     # with the images the `with_images` filter found once its templates are rendered.
     PROMPT_FILES = "prompt_files"
@@ -112,6 +166,8 @@ class WorkMeasure(StrEnum):
     BYTES = "bytes"
     CHARACTERS = "characters"
     ITEMS = "items"
+    # Whole seconds the work has already taken, for work whose end nothing tells beforehand.
+    SECONDS = "seconds"
     # The values of a tree of values: each object, list, mapping, mapping key and scalar it holds.
     VALUES = "values"
 
