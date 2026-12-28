@@ -24,14 +24,28 @@ from markupsafe import Markup
 from mthds.protocol.problem.registry import CoreCode, ProblemDomain
 from typing_extensions import override
 
+from pipelex.core.concepts.concept_factory import ConceptFactory
+from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.stuffs.composite_content import CompositeContent
+from pipelex.core.stuffs.json_content import JSONContent
+from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.markdown_content import MarkdownContent
+from pipelex.core.stuffs.stuff_artefact import StuffArtefact
+from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
+from pipelex.pipe_run.result_line import as_template_value
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateBudgetError
 from pipelex.tools.jinja2.jinja2_environment import make_jinja2_env_without_loader
 from pipelex.tools.jinja2.jinja2_filters import markdown_to_html
 from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
-from pipelex.tools.jinja2.jinja2_render_budget import DEFAULT_RENDER_BUDGET_UNITS, RenderBudget, RenderBudgetExceededError, active_render_budget
+from pipelex.tools.jinja2.jinja2_render_budget import (
+    DEFAULT_RENDER_BUDGET_UNITS,
+    RenderBudget,
+    RenderBudgetExceededError,
+    active_render_budget,
+    data_text_bound,
+)
 from pipelex.tools.jinja2.jinja2_render_charging import CHARGED_MARK, INTERNAL_FILTERS, RENDER_BUDGET_KEY
 from pipelex.tools.jinja2.jinja2_render_costs import FILTER_COSTS, PLAIN_VALUE_METHOD_COSTS, REFUSED_PLAIN_VALUE_METHODS, TEST_COSTS
 from pipelex.tools.jinja2.jinja2_rendering import render_jinja2_async
@@ -145,7 +159,40 @@ _AMPLIFIERS = [
     pytest.param("{{ range(0, 2305843009213693951 * 100000, 2305843009213693951) | unique | list | length }}", id="colliding_integers"),
     pytest.param("{{ range(2 ** 70, 2 ** 70 + 3) | list }}", id="range_of_wide_integers"),
     pytest.param("{{ ('9' * 4000) | int }}", id="int_filter_wide"),
+    pytest.param("{{ ('x\\r' * 10000) | indent(100000) }}", id="indent_carriage_returns"),
+    pytest.param("{{ ('x\\r' * 10000) | wordwrap(79, wrapstring='y' * 100000) }}", id="wordwrap_carriage_returns"),
+    pytest.param("{{ range(5000) | join([0] * 60000) }}", id="join_filter_list_separator"),
+    pytest.param("{{ ([{'a': [0] * 100000}] * 1000) | sum('a', []) | length }}", id="sum_of_an_attribute"),
+    pytest.param("{{ ([{'a,b': 1, 'a': 'a' * 1000000, 'b': 1}] * 1000) | sort(attribute='a,b') | length }}", id="sort_by_two_attributes"),
+    pytest.param("{{ [1, 2, 3] | sort(attribute=',' * 1000000) | length }}", id="sort_by_many_attributes"),
+    pytest.param("{{ ([{}] * 1000) | groupby('x', default='a' * 1000000) | length }}", id="groupby_default"),
+    pytest.param("{{ ([0] * 1000) | tojson(indent='x' * 500000) | length }}", id="tojson_text_indent"),
+    pytest.param("{{ {'k' * 100000: range(5000) | list} | pprint | length }}", id="pprint_long_key"),
+    pytest.param("{{ {'k' * 100000: 'a ' * 5000} | pprint | length }}", id="pprint_long_key_over_words"),
+    pytest.param("{{ 1 | round(3000000, 'ceil') }}", id="round_precision"),
+    pytest.param("{{ 1 | round(-10000000) }}", id="round_negative_precision"),
+    pytest.param("{{ ('.' * 20000 ~ 'a.') | urlize | length }}", id="urlize_punctuation"),
+    pytest.param("{{ ('ab: ' * 50000) | urlize(extra_schemes=['ab:'] * 1000) | length }}", id="urlize_schemes"),
+    pytest.param("{{ ('ab: ' * 50000) | urlize(none, false, none, none, ['ab:'] * 1000) | length }}", id="urlize_schemes_by_position"),
+    pytest.param("{{ ('&gt;' * 5000 ~ 'a&gt;') | safe | urlize | length }}", id="urlize_escaped_brackets"),
+    pytest.param("{{ ('\\n' * 20000 ~ ' \\n') | urlize | length }}", id="urlize_newlines"),
+    pytest.param("{{ ('a' * 1000000).strip('b' * 1000000 ~ 'a') | length }}", id="strip_many_characters"),
+    pytest.param("{{ ('a' * 1000000) | trim('b' * 1000000 ~ 'a') | length }}", id="trim_many_characters"),
+    pytest.param("{{ ('a' * 200000).rfind('ab' ~ 'a' * 50000) }}", id="rfind_long_text"),
+    pytest.param("{{ (' ' * 200000) | wordwrap(1) }}", id="wordwrap_spaces"),
+    pytest.param("{{ ('a\\xa0' * 100000) | wordwrap(1) | length }}", id="wordwrap_unbreakable_spaces"),
+    pytest.param("{% set s = 'a' * 1000000 %}{{ s.startswith((s[2:] ~ 'ba',) * 100000) }}", id="startswith_many_prefixes"),
+    pytest.param("{{ lipsum(n=15000, min=99, max=100) | length }}", id="lipsum_drawn_words"),
+    pytest.param("{{ '{0!r:.1}'.format(['x' * 1000000] * 500) }}", id="str_format_conversion"),
+    pytest.param(
+        "{% set ns = namespace(one=[0], each=[]) %}{% for i in range(150) %}{% set ns.one = [ns.one] %}{% set ns.each = [ns.one] + ns.each %}"
+        "{% endfor %}{{ ns.each | tojson(indent=10000) | length }}",
+        id="tojson_indented_chain",
+    ),
 ]
+
+# Two equal values that share their parts at every level, small to build and long to go through.
+_NESTED = "{% set ns = namespace(a=[1], b=[1]) %}{% for i in range(20) %}{% set ns.a = [ns.a, ns.a] %}{% set ns.b = [ns.b, ns.b] %}{% endfor %}"
 
 # Steps that are cheap one at a time and overdraw a small budget when repeated. Each is sized so that
 # only the charge it exercises can overdraw: its loop alone, at 64 units an element, stays well inside.
@@ -210,7 +257,39 @@ _REPEATED_STEPS = [
     pytest.param("{% for i in range(5000) %}{% set s = 'abc'.upper() %}{% endfor %}", id="method_calls_in_loop"),
     pytest.param("{% for i in range(5000) %}{% set s = [i] | first %}{% endfor %}", id="filter_calls_in_loop"),
     pytest.param("{% for i in range(10000) %}{% set t = i is odd %}{% endfor %}", id="test_calls_in_loop"),
+    # What an operation converts to text is spent, whatever its result holds of it.
+    pytest.param("{% set b = ['x' * 1000] * 100 %}{% for i in range(20) %}{% set s = '%.0s' % (b,) %}{% endfor %}", id="percent_cut_in_loop"),
+    pytest.param("{% set b = ['x' * 1000] * 100 %}{% for i in range(20) %}{% set s = '%.0s' | format(b) %}{% endfor %}", id="format_cut_in_loop"),
+    pytest.param("{% set b = [['x' * 1000] * 10] %}{% for i in range(200) %}{% set s = b | wordcount %}{% endfor %}", id="wordcount_in_loop"),
+    pytest.param("{% set b = [['x' * 1000] * 100] %}{% for i in range(20) %}{% set s = b | trim(\"[]'x, \") %}{% endfor %}", id="trim_in_loop"),
+    pytest.param(
+        "{% set b = ['x' * 1000] * 100 %}{% for i in range(20) %}{% set s = '{!s:.0}'.format(b) %}{% endfor %}", id="str_format_cut_in_loop"
+    ),
+    pytest.param("{% set r = range(10000) %}{% for i in range(20) %}{% if 1.5 in r %}{% endif %}{% endfor %}", id="in_range"),
+    pytest.param("{% set r = range(10000) %}{% for i in range(20) %}{% if 1.5 in r == true %}{% endif %}{% endfor %}", id="in_range_chained"),
+    pytest.param("{% set r = range(10000) %}{% for i in range(20) %}{% if i / 3 in r == true %}{% endif %}{% endfor %}", id="in_range_computed"),
+    pytest.param(
+        "{% set d = {1: 'x' * 4000} %}{% set t = 'x' * 4000 ~ '' %}{% for i in range(300) %}{% if t in d.values() %}{% endif %}{% endfor %}",
+        id="in_dict_values",
+    ),
+    pytest.param(_NESTED + "{% for x in [ns.a, ns.b] %}{{ loop.changed(x) }}{% endfor %}", id="loop_changed"),
+    pytest.param(_NESTED + "{{ ns.a is in(seq=[ns.b]) }}", id="in_test_named_argument"),
+    pytest.param(_NESTED + "{{ ns.a is in([ns.b] | reverse) }}", id="in_test_lazy"),
+    pytest.param(_NESTED + "{{ ns.a in ([ns.b] | reverse) }}", id="in_lazy"),
+    pytest.param(_NESTED + "{{ [1] in ([ns.b] | reverse) == true }}{{ [ns.a][0] in ([ns.b] | reverse) == true }}", id="in_lazy_chained"),
+    pytest.param(
+        "{% block b %}" + "{% if x %}{% endif %}" * 1000 + "{% endblock %}{% for i in range(200) %}{% set s = self.b() %}{% endfor %}",
+        id="block_body",
+    ),
 ]
+
+
+def _nested_list(*, depth: int, length: int) -> list[Any]:
+    """A list of `length` numbers held in `depth` lists, one inside the other."""
+    nested: list[Any] = [1] * length
+    for _ in range(depth):
+        nested = [nested]
+    return nested
 
 
 def _text_content(text: str) -> TextContent:
@@ -226,6 +305,34 @@ _DATA_AMPLIFIERS = [
     pytest.param("{{ ('{a}' * 20000).format_map({'a': doc}) | length }}", id="format_map"),
     pytest.param("{{ links | urlize(target='t' * 2000) | length }}", id="urlize"),
     pytest.param("{{ (blob * 200000000) | length }}", id="bytes_repetition"),
+    pytest.param("{{ ('%(text)s' * 20000) % artefact }}", id="percent_reading_fields"),
+    pytest.param("{{ ([composite] * 400) | string | length }}", id="composite_parts"),
+    pytest.param("{{ nested_json }}", id="indented_json"),
+]
+
+# Operations that read every element of a value of the run's data, repeated.
+_DATA_SCANS = [
+    pytest.param("{% for i in range(20) %}{% if 'x' in listed %}{% endif %}{% endfor %}", id="in_list_content"),
+    pytest.param("{% for i in range(20) %}{% if listed.short_desc %}{% endif %}{% endfor %}", id="computed_property"),
+    pytest.param("{% for i in range(20) %}{% if listed['short_desc'] %}{% endif %}{% endfor %}", id="computed_property_by_item"),
+    pytest.param("{% for i in range(20) %}{% if composite == same_composite %}{% endif %}{% endfor %}", id="composite_equality"),
+    pytest.param("{% for i in range(20) %}{% if record == same_record %}{% endif %}{% endfor %}", id="record_equality"),
+]
+
+# Every operation that hashes the tuple `key`, whose elements are hashed again each time.
+_KEY_HASHINGS = [
+    pytest.param("{{ {key: 1} | length }}", id="dict_literal"),
+    pytest.param("{{ dict([(key, 1)]) | length }}", id="dict_call"),
+    pytest.param("{{ dict([[key, 1]] | reverse) | length }}", id="dict_call_lazy"),
+    pytest.param("{{ dict([[1, key] | reverse]) | length }}", id="dict_call_lazy_pair"),
+    pytest.param("{% set ns = namespace([(key, 1)]) %}", id="namespace_call"),
+    pytest.param("{{ {}.get(key) }}", id="dict_get"),
+    pytest.param("{{ {}[key] }}", id="item_read"),
+    pytest.param("{{ record.get(key) }}", id="record_get"),
+    pytest.param("{{ ({}.keys() - [key]) | length }}", id="keys_difference"),
+    pytest.param("{{ ({}.keys() - ([key] | reverse)) | length }}", id="keys_difference_lazy"),
+    pytest.param("{{ ({}.keys() - []).union([key]) | length }}", id="set_union"),
+    pytest.param("{{ ({}.keys() - []).union([key] | reverse) | length }}", id="set_union_lazy"),
 ]
 
 # Ordering filters over long strings that share a prefix: few elements, each comparison scans them all.
@@ -248,6 +355,7 @@ _FIXED_READS = [
     pytest.param("{% for i in range(100) %}{% if doc is defined and doc is string %}y{% endif %}{% endfor %}", id="tests"),
     pytest.param("{% macro m(x) %}.{% endmacro %}{% for i in range(100) %}{{ m(doc) }}{% endfor %}", id="macro_argument"),
     pytest.param("{% for i in range(100) %}{{ doc.startswith('x') }}{{ doc | default('d') | length }}{% endfor %}", id="startswith_and_default"),
+    pytest.param("{% for i in range(100) %}{{ i in numbers }}{{ 0 <= i in numbers }}{% endfor %}", id="integer_in_range"),
 ]
 
 # Templates that must render exactly as Jinja's stock sandbox renders them.
@@ -329,6 +437,86 @@ _UNCHANGED = [
         "|{{ ['b', 'A'] | min }}|{{ {'b': 1, 'A': 2} | dictsort(by='value') }}",
         id="orderings",
     ),
+    pytest.param(
+        "{{ [{'a': 2, 'b': 1}, {'a': 1, 'b': 2}, {'a': 1, 'b': 1}] | sort(attribute='a,b') }}|{{ [[1, 'B'], [1, 'a']] | sort(attribute='0,1') }}"
+        "|{{ [{'a': {'b': 2}}, {'a': {'b': 1}}] | sort(attribute='a.b') }}|{{ [{'k': 'x'}, {}] | groupby('k', default='A') | list }}"
+        "|{{ [{'a': [1]}, {'a': [2]}] | sum('a', []) }}|{{ [{'a': 1}, {'a': 2}] | sum(attribute='a') }}",
+        id="orderings_and_sums_by_attributes",
+    ),
+    pytest.param(
+        "{{ dict([('a', 1), ['b', 2], 'cd']) }}|{{ dict({'a': 1}, b=2) }}|{{ dict([[1, 'a'] | reverse]) }}|{{ dict([((1, 2), 3)] | reverse) }}"
+        "|{{ namespace([('a', 1)]).a }}|{{ namespace({'a': 1}, b=2).b }}|{{ dict() }}|{{ {(1, (2, 3)): x, 'k': 1}[(1, (2, 3))] }}",
+        id="dicts_from_pairs",
+    ),
+    pytest.param(
+        "{{ {'a': 1, 'b': 2}.keys() - ['a'] }}|{{ {(1, 2): 1}.keys() - ([(1, 2)] | reverse) }}|{{ ({'a': 1}.keys() - []).union(['a'] | reverse) }}"
+        "|{{ {(1, 2): 3}.get((1, 2)) }}|{{ {}.get((1, 2), 'd') }}",
+        id="keys_and_sets",
+    ),
+    pytest.param(
+        "{{ 1.0 in range(3) }}|{{ 'a' in range(3) }}|{{ 2 in {'a': 2}.values() }}|{{ ('a', 2) in {'a': 2}.items() }}|{{ 'a' in {'a': 2}.keys() }}"
+        "|{{ 1 in ([1, 2] | reverse) == true }}|{{ 1 < 2 in [2] }}"
+        "|{{ 2 is in(seq=[1, 2]) }}|{{ 2 is in([1, 2] | reverse) }}|{{ 'b' not in 'abc' == true }}",
+        id="more_membership",
+    ),
+    pytest.param(
+        "{% set drawn = [1, 2, 3, 4] | reverse %}{{ 3 in drawn }}{{ drawn | list }}|{% for v in [1, 1, 2] %}{{ loop.changed(v) }}{% endfor %}",
+        id="membership_stops_at_the_first_match",
+    ),
+    pytest.param(
+        "{{ '{0!r:.3}|{0!s}|{0!a}'.format('é<b>') }}|{{ '{!r}'.format([1, x]) }}|{{ '%r %a %s %.2s %5.1f %%' % (x, 'é', [x], 'abc', 1.25) }}"
+        "|{{ '%(a)s %(b)r' % {'a': [1], 'b': x} }}|{{ '%s' | format([1]) }}",
+        id="conversions",
+    ),
+    pytest.param(
+        "{{ [1, [2]] | tojson(indent='--') }}|{{ [1, [2]] | tojson(indent=2) }}|{{ {'key': [1] * 30, 'b': 'word ' * 30} | pprint }}"
+        "|{{ [1, 2] | join([0]) }}|{{ 'a\\rb\\nc' | indent(2, true) }}|{{ '  aaa   bbb ccccc' | wordwrap(3) }}",
+        id="indentation_and_separators",
+    ),
+    pytest.param(
+        "{{ 15.5 | round(-1) }}|{{ 1234 | round(-2) }}|{{ 1.234 | round(2, 'ceil') }}|{{ 1.239 | round(2, 'floor') }}|{{ 'xxaxx'.strip('x') }}"
+        "|{{ 'xaxbx' | trim('x') }}|{{ 'abab'.rfind('ab') }}|{{ 'a-b-c'.rsplit('-', 1) }}|{{ 'a-b'.rpartition('-') }}"
+        "|{{ 'abc'.startswith(('x', 'a')) }}|{{ 'abc'.endswith('c') }}",
+        id="rounding_and_stripping",
+    ),
+    pytest.param(
+        "{{ '(see http://a.com/x_(y)). ftp:b, <a.org>...' | urlize }}|{{ 'ab:c d' | urlize(extra_schemes=['ab:']) }}|{{ [1] | urlize }}",
+        id="links",
+    ),
+    pytest.param("{% block b %}{{ x }}{% endblock %}|{{ self.b() }}", id="blocks"),
+    pytest.param(
+        "{% set lazy = [1, 2] | reverse %}{{ lazy is eq(lazy) }}|{{ lazy is ne(lazy) }}|{{ 2 in lazy == lazy }}|{{ lazy | list }}",
+        id="lazy_operands",
+    ),
+    pytest.param(
+        "{% set held = ({}.keys() - []).union([1]) %}{% for name in ['isdisjoint', 'issuperset', 'issubset', 'intersection', 'union'] %}"
+        "{% set lazy = [3, 2, 1] | reverse %}{{ held[name](lazy) }}{{ lazy | list }}|{% endfor %}",
+        id="lazy_set_operands",
+    ),
+    pytest.param(
+        "{% for key, rows in [[1], [2, 3]] | groupby(-2, default=0) %}{{ key }}{{ rows }}{% endfor %}|{{ [[2, 1], [1, 2]] | sort(attribute=-1) }}",
+        id="negative_indices",
+    ),
+]
+
+# Operations on values close to the small budget, each costing about what it reads or writes.
+_LINEAR_OPERATIONS = [
+    pytest.param("{% for i in range(5) %}{{ none in (rows | reverse) }}{% endfor %}", id="none_in_a_lazy_sequence"),
+    pytest.param("{{ data[:2] in data }}", id="in_bytes"),
+    pytest.param("{{ '{!r}'.format(accented) | length }}", id="format_repr"),
+    pytest.param("{{ ('%r' % accented) | length }}", id="percent_repr"),
+    pytest.param("{{ [line] | tojson(indent='    ') | length }}", id="tojson_text_indent"),
+    pytest.param("{{ [line] | tojson(indent=40) | length }}", id="tojson_indent"),
+    pytest.param("{% for i in range(20) %}{{ 0 <= i + 1 in numbers == numbers }}{% endfor %}", id="integer_in_a_chained_range"),
+    pytest.param("{{ line.rfind(line) }}|{{ line.rfind(line * 2) }}", id="rfind_as_long_as_the_text"),
+]
+
+# Conversions to text that write several characters for each one a container holds.
+_ESCAPING_CONVERSIONS = [
+    pytest.param("{% for i in range(4) %}{{ '%.0a' % ([accented],) }}{% endfor %}", id="percent_ascii"),
+    pytest.param("{% for i in range(4) %}{{ '{0!a:.0}'.format([accented]) }}{% endfor %}", id="format_ascii"),
+    pytest.param("{% for i in range(4) %}{{ '%.0r' % ([controls],) }}{% endfor %}", id="percent_repr"),
+    pytest.param("{% for i in range(4) %}{{ '%.0s' % ([controls],) }}{% endfor %}", id="percent_text"),
 ]
 
 
@@ -395,6 +583,18 @@ class _Document:
         self.text = text
 
 
+class _CountedHash:
+    """A value counting how many times it is hashed."""
+
+    def __init__(self) -> None:
+        self.hash_count = 0
+
+    @override
+    def __hash__(self) -> int:
+        self.hash_count += 1
+        return 1
+
+
 class _Opaque:
     """An object of the run's data whose `repr` fails, as nothing a template does should call it."""
 
@@ -425,9 +625,46 @@ class TestRenderBudget:
             "doc": _text_content("x" * 10_000),
             "links": _text_content("a.com " * 10_000),
             "blob": b"x",
+            "artefact": StuffArtefact(
+                StuffFactory.make_stuff(
+                    concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.TEXT),
+                    content=_text_content("x" * 10_000),
+                    name="doc",
+                )
+            ),
+            "composite": CompositeContent.model_validate({"part": ["x" * 100] * 100}),
+            "nested_json": JSONContent(json_obj={"nested": _nested_list(depth=300, length=4000)}),
         }
         template = PipelexTemplateEnvironment(render_budget_units=_SMALL_BUDGET).from_string(template_source)
         assert _refused_render_peak_bytes(lambda: template.render(**context)) < 4 * _SMALL_BUDGET
+
+    @pytest.mark.parametrize("template_source", _DATA_SCANS)
+    def test_going_through_run_data_is_charged_at_every_time(self, template_source: str) -> None:
+        texts = [str(index) for index in range(10_000)]
+        context: dict[str, Any] = {
+            "listed": ListContent(items=[_text_content(text) for text in texts]),
+            "composite": CompositeContent.model_validate({"part": texts}),
+            "same_composite": CompositeContent.model_validate({"part": list(texts)}),
+            "record": as_template_value(value={"part": texts}),
+            "same_record": as_template_value(value={"part": list(texts)}),
+        }
+        with pytest.raises(RenderBudgetExceededError):
+            _render(template_source, budget=_SMALL_BUDGET, **context)
+
+    @pytest.mark.parametrize("template_source", _KEY_HASHINGS)
+    @pytest.mark.parametrize("is_async", [False, True])
+    def test_a_tuple_key_is_charged_before_it_is_hashed(self, template_source: str, is_async: bool) -> None:
+        element = _CountedHash()
+        context: dict[str, Any] = {"key": ((element,) * 1000,) * 1000, "record": as_template_value(value={"a": 1})}
+        with pytest.raises(RenderBudgetExceededError):
+            _render(template_source, budget=_SMALL_BUDGET, is_async=is_async, **context)
+        assert element.hash_count == 0
+
+    def test_ordinary_run_data_is_estimated_close_to_its_text(self) -> None:
+        # The estimate of a value counts the indentation of its lines, and stays near the text it renders to.
+        rows = [{"name": f"row {index}", "tags": ["a", "b"]} for index in range(1000)]
+        content = JSONContent(json_obj={"rows": rows})
+        assert len(content.rendered_plain()) <= data_text_bound(content, limit=DEFAULT_RENDER_BUDGET_UNITS) <= 10 * len(content.rendered_plain())
 
     def test_rendering_with_images_is_estimated_item_by_item(self) -> None:
         template = make_jinja2_env_without_loader(TemplateCategory.LLM_PROMPT, enable_async=False).from_string(
@@ -610,8 +847,29 @@ class TestRenderBudget:
 
     @pytest.mark.parametrize("template_source", _FIXED_READS)
     def test_reading_part_of_a_large_value_stays_cheap(self, template_source: str) -> None:
-        context: dict[str, Any] = {"doc": "x" * 2_000_000, "lookup": {f"k{index}": index for index in range(100_000)}}
+        context: dict[str, Any] = {"doc": "x" * 2_000_000, "lookup": {f"k{index}": index for index in range(100_000)}, "numbers": range(10**9)}
         assert _render(template_source, **context) == _render_stock(template_source, **context)
+
+    @pytest.mark.parametrize("template_source", _LINEAR_OPERATIONS)
+    def test_a_linear_operation_costs_about_what_it_reads(self, template_source: str) -> None:
+        context: dict[str, Any] = {
+            "rows": [["x" * 10_000] for _ in range(100)],
+            "data": bytes(300_000),
+            "accented": "é\n" * 100_000,
+            "line": "x" * 60_000,
+            "numbers": range(100_000),
+        }
+        assert _render(template_source, budget=_SMALL_BUDGET, **context) == _render_stock(template_source, **context)
+
+    @pytest.mark.parametrize("template_source", _ESCAPING_CONVERSIONS)
+    def test_a_conversion_is_charged_for_the_escapes_it_writes(self, template_source: str) -> None:
+        with pytest.raises(RenderBudgetExceededError):
+            _render(template_source, budget=_SMALL_BUDGET, accented="é" * 80_000, controls="\x01" * 80_000)
+
+    def test_pretty_printing_is_refused_before_its_text_is_split(self) -> None:
+        template = PipelexTemplateEnvironment(render_budget_units=_SMALL_BUDGET).from_string("{{ held | pprint | length }}")
+        held = {"key": "ab " * 500_000}
+        assert _refused_render_peak_bytes(lambda: template.render(held=held)) < _SMALL_BUDGET
 
     @pytest.mark.parametrize("is_async", [False, True])
     def test_comparing_objects_never_takes_their_repr(self, is_async: bool) -> None:
@@ -668,6 +926,20 @@ class TestRenderBudget:
 
         env = PipelexTemplateEnvironment(finalize=blank_none)
         assert env.from_string("{{ nothing }}|{{ none }}|{{ 1 }}").render(nothing=None) == "||1"
+
+    @pytest.mark.parametrize(
+        "template_source",
+        ["{% block one %}{{ body }}{% endblock %}", "{% macro one() %}{{ body }}{% endmacro %}{% set made = one() %}{{ made }}"],
+    )
+    def test_a_body_prints_nothing_of_its_own_through_the_caller_s_finalize(self, template_source: str) -> None:
+        printed: list[object] = []
+
+        def record(value: object) -> object:
+            printed.append(value)
+            return value
+
+        assert PipelexTemplateEnvironment(finalize=record).from_string(template_source).render(body="text") == "text"
+        assert set(printed) == {"text"}
 
     def test_finalize_assigned_after_construction_is_refused(self) -> None:
         env = PipelexTemplateEnvironment()
