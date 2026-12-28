@@ -43,8 +43,8 @@ A dry run gives the same method the same mock values every time: on every valida
 The values are chosen so that an ordinary template works with them:
 
 - Numbers are small, whole and positive, so a loop up to a number iterates and a division by it succeeds. A bounded field gets a value its bounds allow.
-- Numbers and dates increase in the order the structure declares them, so a loop from `first_day` to `last_day` iterates when `first_day` is declared first.
-- The steps of a sequence, the branches of a parallel and the items of a batch get different values, even when they run the same pipe.
+- Numbers and dates increase in the order the structure declares them, so a loop from `first_day` to `last_day` iterates when `first_day` is declared first. The mock inputs of a method increase in the order its main pipe declares them.
+- The steps of a sequence, the branches of a parallel and the items of a batch get different values, even when they run the same pipe. A number or a date without bounds is never the same in an input and in a step's output.
 
 ### What a Dry Run Does Not Reach
 

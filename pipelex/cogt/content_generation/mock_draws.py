@@ -20,9 +20,10 @@ of one run draw each from its own seed but are ranked together, so no two share 
 **The first rank comes from the place too.** Two mocks holding the same number would make a template dividing by their
 difference fail on every dry run, and a seed of its own for each mock leaves that to luck. So the steps of a sequence, the
 branches of a parallel and the items of a batch start from one same number, each adding its own place among them, and
-their mocks start at consecutive ranks (`_PlaceNumbers`).
+their mocks start at consecutive ranks (`_PlaceNumbers`). The mock inputs of a run take numbers no output takes.
 
-**A class whose validator refuses its mock is given a few others** (`first_accepted_mock`), the first with its values decreasing.
+**A class whose validator refuses its mock is given a few others** (`first_accepted_mock`), the first with its values decreasing, the last
+with larger numbers.
 """
 
 import random
@@ -44,9 +45,15 @@ _MockT = TypeVar("_MockT")
 _SEED: Final[str] = "pipelex-dry-run-mock"
 """What every seed starts with. Changing it draws every mock of every method again."""
 
-RANK_SPACING = 5
-"""How far apart the numbers of consecutive ranks are where they are spaced (`MockRank.spaced`). Siblings that hold numbers
-of one rank take each another of the numbers in between, as five is prime and they are weighted by less."""
+_OUTPUT_OFFSETS: Final[range] = range(5)
+"""Which of the numbers between two spaced ranks a pipe's output takes. Siblings that hold numbers of one rank take each another
+of them, as five is prime and they are weighted by less."""
+
+_INPUT_OFFSETS: Final[range] = range(_OUTPUT_OFFSETS.stop, _OUTPUT_OFFSETS.stop + 2)
+"""Which of them a run's mock input takes: never one a pipe's output does, so a template may divide by their difference."""
+
+RANK_SPACING: Final[int] = _INPUT_OFFSETS.stop
+"""How far apart the numbers of consecutive ranks are where they are spaced (`MockRank.spaced`)."""
 
 _FIRST_SPACED_RANKS = 6
 """How many ranks the numbers of a mock may start from where they are spaced, before what its place adds."""
@@ -58,8 +65,12 @@ _FIRST_TEXTS = 4
 """How many of a site's texts a mock may start from, before what its place adds. A text is drawn after all those before it, so
 the few that a mock passes over are drawn for nothing."""
 
-_MOCK_TRIES = 10
-"""How many mocks of a class are built before the class is held to refuse them all."""
+_SHUFFLED_TRIES = 8
+"""How many of the mocks built after a refused one take their ranks in an order drawn at random."""
+
+_RETRY_SCALES: Final[tuple[int, ...]] = tuple(1 + RANK_SPACING * times for times in (1, 15, 150, 1_500))
+"""What the numbers of the last mocks built after a refused one are multiplied by: about ten to ten thousand. One more than a
+multiple of the spacing keeps an output's number apart from every input's."""
 
 _RETRY_RANKS = 20
 """How many ranks a mock built again takes in another order: more values than an ordinary mock holds of one kind."""
@@ -130,8 +141,8 @@ class MockValueKind(StrEnum):
     DURATION = "duration"
 
 
-# Which of the numbers between two ranks a rank takes: fixed draws, so numbers spaced by ranks are not evenly apart.
-_SPACED_OFFSETS: Final[tuple[int, ...]] = tuple(seeded_random(place=("spaced offsets",)).choices(range(RANK_SPACING), k=997))
+# Which offset a rank takes: fixed draws, so numbers spaced by ranks are not evenly apart.
+_SPACED_OFFSETS: Final[tuple[int, ...]] = tuple(seeded_random(place=("spaced offsets",)).choices(_OUTPUT_OFFSETS, k=997))
 
 
 class _PlaceNumbers(NamedTuple):
@@ -142,14 +153,16 @@ class _PlaceNumbers(NamedTuple):
         number: The numbers of the place's segments, added up: siblings hold consecutive ones.
         tilt: The same numbers, each weighted by its depth. It tells apart two places whose numbers add up to the same, such
             as the second item of the first step and the first item of the second.
+        offsets: The numbers between two spaced ranks the place takes.
     """
 
     shared: int
     number: int
     tilt: int
+    offsets: range = _OUTPUT_OFFSETS
 
     @classmethod
-    def of(cls, *, segments: tuple[str, ...], mock_names: tuple[str | None, ...]) -> "_PlaceNumbers":
+    def of(cls, *, segments: tuple[str, ...], mock_names: tuple[str | None, ...], offsets: range) -> "_PlaceNumbers":
         """The numbers of the place at `segments`. A mock under no controller has no sibling, and `mock_names` place it.
 
         The pipe of a condition's outcome stands where the condition does, whose siblings are its own.
@@ -159,7 +172,8 @@ class _PlaceNumbers(NamedTuple):
         return cls(
             shared=_shared_number(place=shared_place),
             number=sum(number for _, number in numbered),
-            tilt=sum((1 + depth % (RANK_SPACING - 1)) * number for depth, (_, number) in enumerate(numbered)),
+            tilt=sum((1 + depth % (len(_OUTPUT_OFFSETS) - 1)) * number for depth, (_, number) in enumerate(numbered)),
+            offsets=offsets,
         )
 
 
@@ -175,25 +189,32 @@ class MockRank(NamedTuple):
         place: The numbers of the place, whose `number` the values before this one are added to.
         nb_sought: How many distinct values the collection being filled asks for, 0 outside one (`seeking_distinct_values`).
         nb_repeats: How many values that collection drew it already held.
+        scale: What a spaced number is multiplied by, where its site's bounds allow the product.
     """
 
     place: _PlaceNumbers
     nb_sought: int
     nb_repeats: int
+    scale: int
+
+    @property
+    def nb_offsets(self) -> int:
+        """How many values one turn holds before the turns start over (`spaced`)."""
+        return len(self.place.offsets)
 
     def among(self, *, count: int) -> int:
         """This rank's place among `count` choices: another for each next rank, until they start over."""
         return (self.place.shared % min(count, _FIRST_DENSE_RANKS) + self.place.number) % count
 
     def spaced(self, *, nb_turns: int) -> tuple[int, int, int]:
-        """This rank's turn among `nb_turns`, its offset below `RANK_SPACING` in that turn, and how many times the turns started over.
+        """This rank's turn among `nb_turns`, its offset below `RANK_SPACING` in that turn, and how many earlier ranks had both.
 
-        No two ranks of a place share a turn and an offset until the turns started over `RANK_SPACING` times, nor do two
-        siblings' in the same turn unless their places are `RANK_SPACING` apart.
+        No two ranks of a place share a turn and an offset until the turns started over `nb_offsets` times, nor do two
+        siblings' in the same turn unless their places are as many apart, nor an input's and an output's ever.
         """
         nb_laps, turn = divmod(self.place.shared % _FIRST_SPACED_RANKS + self.place.number, nb_turns)
         offset = _SPACED_OFFSETS[(self.place.shared + turn) % len(_SPACED_OFFSETS)]
-        return turn, (offset + self.place.tilt + nb_laps) % RANK_SPACING, nb_laps
+        return turn, self.place.offsets[(offset + self.place.tilt + nb_laps) % self.nb_offsets], nb_laps // self.nb_offsets
 
 
 class _Retry(NamedTuple):
@@ -203,11 +224,13 @@ class _Retry(NamedTuple):
         try_number: Which mock of the class this is, the refused one being 0.
         nb_taken_before: What the scope had given out before the refused one (`MockRanks.nb_taken`).
         order: The order the ranks of each kind are given out in.
+        scale: What the mock's numbers are multiplied by (`MockRank.scale`).
     """
 
     try_number: int
     nb_taken_before: dict[Hashable, int]
     order: list[int]
+    scale: int
 
 
 class MockRanks:
@@ -228,13 +251,16 @@ class MockRanks:
 
     def take(self, *, kind: MockValueKind) -> MockRank:
         nb_before = self._count(key=kind)
+        scale = 1
         if self._retry is not None:
+            if kind is MockValueKind.NUMBER:
+                scale = self._retry.scale
             order = self._retry.order
             nb_before_mock = self._retry.nb_taken_before.get(kind, 0)
             turn, index_order = divmod(nb_before - nb_before_mock, len(order))
             nb_before = nb_before_mock + turn * len(order) + order[index_order]
         place = self._place._replace(number=self._place.number + nb_before)
-        return MockRank(place=place, nb_sought=self._nb_sought, nb_repeats=self._nb_repeats)
+        return MockRank(place=place, nb_sought=self._nb_sought, nb_repeats=self._nb_repeats, scale=scale)
 
     def take_text_number(self, *, site: Hashable) -> int:
         """The number of the next text of a site, the one after the site's text the mock took last."""
@@ -299,7 +325,9 @@ def scoped_site_texts(*, site: Hashable, make: Callable[[], _T]) -> _T:
 
 
 @contextmanager
-def scoped_mock_draws(*, slot: str, type_name: str, pipe_code: str | None = None, dry_run_place: tuple[str, ...] = ()) -> Generator[None, None, None]:
+def scoped_mock_draws(
+    *, slot: str, type_name: str, pipe_code: str | None = None, dry_run_place: tuple[str, ...] = (), is_run_input: bool = False
+) -> Generator[None, None, None]:
     """Seed what the block draws from where its mock stands, and rank its values (`MockRanks`).
 
     Opened by whatever builds a mock, or a list of them, which draw one after the other from the same generator. A scope
@@ -311,10 +339,13 @@ def scoped_mock_draws(*, slot: str, type_name: str, pipe_code: str | None = None
         pipe_code: The code of the pipe the mock is an output of, `None` for a run's input.
         dry_run_place: Where that pipe runs, from its job's metadata (`JobMetadata.dry_run_place`), so each of its runs
             in one dry run has mocks of its own.
+        is_run_input: Whether the mocks are the inputs of a run, whose numbers and dates are never those of an output where
+            their site states no bounds.
     """
     mock_names = (pipe_code, slot, type_name)
     random_token = _scoped_random.set(seeded_random(place=(*mock_names, *dry_run_place)))
-    ranks = _scoped_mock_ranks.get() or MockRanks(place=_PlaceNumbers.of(segments=dry_run_place, mock_names=mock_names))
+    offsets = _INPUT_OFFSETS if is_run_input else _OUTPUT_OFFSETS
+    ranks = _scoped_mock_ranks.get() or MockRanks(place=_PlaceNumbers.of(segments=dry_run_place, mock_names=mock_names, offsets=offsets))
     ranks_token = _scoped_mock_ranks.set(ranks)
     try:
         yield
@@ -343,12 +374,25 @@ def seeking_distinct_values(*, count: int) -> Generator[Callable[[], None], None
         yield ranks.note_repeat
 
 
+def _retry_orders(*, seed: int) -> Generator[tuple[list[int], int], None, None]:
+    """The order of the ranks and the scale of the numbers of each mock built after a refused one."""
+    increasing = list(range(_RETRY_RANKS))
+    decreasing = increasing[::-1]
+    yield decreasing, 1
+    for index_try in range(_SHUFFLED_TRIES):
+        yield seeded_random(place=(seed, "order", index_try)).sample(increasing, k=_RETRY_RANKS), 1
+    for scale in _RETRY_SCALES:
+        yield increasing, scale
+        yield decreasing, scale
+
+
 def first_accepted_mock(*, build: Callable[[], _MockT], refusal: type[Exception]) -> _MockT:
     """The mock `build` gives, or the first of a few others when its class raises `refusal` on it.
 
-    A validator may want the opposite of what a mock gives, such as a `discount` at most the `price` declared before it. The
-    second mock has the values of each kind decreasing, and those after it in orders drawn at random. Each draws from
-    a seed following from the first one's draws, so the outcome is the same on every dry run. Called in a scope.
+    A validator may want the opposite of what a mock gives, such as a `discount` at most the `price` declared before it, or a
+    larger number, such as a salary of at least a thousand. The second mock has the values of each kind decreasing, those
+    after it in orders drawn at random, and the last ones have larger and larger numbers, increasing then decreasing. Each
+    draws from a seed following from the first one's draws, so the outcome is the same on every dry run. Called in a scope.
 
     Raises:
         The first mock's refusal, when the class refuses them all.
@@ -360,14 +404,10 @@ def first_accepted_mock(*, build: Callable[[], _MockT], refusal: type[Exception]
     except refusal as exc:
         first_refusal = exc
     seed = MOCK_RANDOM.getrandbits(64)
-    for try_number in range(1, _MOCK_TRIES):
-        retry_random = seeded_random(place=(seed, try_number))
-        order = list(reversed(range(_RETRY_RANKS)))
-        if try_number > 1:
-            retry_random.shuffle(order)
-        random_token = _scoped_random.set(retry_random)
+    for try_number, (order, scale) in enumerate(_retry_orders(seed=seed), start=1):
+        random_token = _scoped_random.set(seeded_random(place=(seed, try_number)))
         try:
-            with ranks.building_again(retry=_Retry(try_number=try_number, nb_taken_before=nb_taken_before, order=order)):
+            with ranks.building_again(retry=_Retry(try_number=try_number, nb_taken_before=nb_taken_before, order=order, scale=scale)):
                 return build()
         except refusal:
             continue

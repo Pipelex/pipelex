@@ -21,6 +21,8 @@ from tests.helpers.mock_scopes import separate_mock_scopes
 
 _BUILDS = 200
 
+_OPEN_UNIT_RANGE: Any = Annotated[int | float, Field(gt=0, lt=1)]
+
 
 class _Lap(StructuredContent):
     entry_count: int
@@ -175,6 +177,27 @@ class TestMockNumbersAndDates:
         values = _built_values(annotation=Annotated[annotation, Field(**constraints)])
         assert all(type(value) is annotation for value in values)
         assert set(values) == expected
+
+    @pytest.mark.parametrize(
+        "annotation",
+        [
+            pytest.param(_OPEN_UNIT_RANGE, id="annotated-union"),
+            pytest.param(_OPEN_UNIT_RANGE | None, id="optional"),
+            pytest.param(Annotated[int | float | None, Field(ge=0, le=1)], id="closed-range"),
+            pytest.param(Annotated[int | float, Field(gt=-1, lt=1)], id="only-zero-inside"),
+        ],
+    )
+    def test_an_integer_or_number_field_with_no_whole_number_inside_takes_a_fraction(self, annotation: Any) -> None:
+        for value in _built_values(annotation=annotation):
+            assert type(value) is float
+            assert -1 < value < 1
+            assert value != 0
+
+    def test_an_integer_or_number_field_with_a_whole_number_inside_takes_it(self) -> None:
+        assert {type(value) for value in _built_values(annotation=Annotated[int | float, Field(ge=0, le=10)])} == {int}
+
+    def test_a_negative_multiple_allows_what_its_opposite_does(self) -> None:
+        assert set(_built_values(annotation=Annotated[int, Field(ge=11, le=21, multiple_of=-5)])) == {15, 20}
 
     def test_a_minimum_is_not_the_mock_of_a_multiple_either(self) -> None:
         for value in _built_values(annotation=Annotated[int, Field(ge=1000, multiple_of=10)]):

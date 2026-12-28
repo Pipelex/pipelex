@@ -120,11 +120,11 @@ The factory of a class is made once and kept on the class itself, keyed by the t
 
 A template may loop up to a number, index with it, or divide by it or by its difference from another. `mock_number` (`contract_fact_mocks.py`) and `temporal_mocks.py` give values that such a template can take:
 
-- **A number is whole, positive and small.** With no bound it lies in `MOCK_NUMBER_WINDOW`, which starts at 2 so that a loop up to it iterates more than once. The first numbers of a mock are among the lowest, so a few nested loops stay far below a template's render budget. A field that takes both whole and fractional numbers is given a whole one.
+- **A number is whole, positive and small.** With no bound it lies in `MOCK_NUMBER_WINDOW`, which starts at 2 so that a loop up to it iterates more than once. The first numbers of a mock are among the lowest, so a few nested loops stay far below a template's render budget. A field that takes both whole and fractional numbers is given a whole one, or a fraction when its bounds have no whole number inside but zero.
 - **Bounds move the window to the nearest numbers they allow.** Where they hold few whole numbers, a mock takes those strictly inside them, as a template may divide by the distance to a bound: 0 to 10 gives 1 to 9. When fewer than five are inside, too few to tell a mock from its neighbours, the bounds join them, then the other negative numbers: 1 to 5 gives 1 to 5. A range with no whole number inside but zero gives a fraction where the field takes one, so a score from 0 to 1 is never 0 nor 1. Zero comes last: a mock is zero only when the bounds allow nothing else. An infinite bound bounds nothing.
 - **A date is counted from a fixed day**, never from today, and so are a datetime and pydantic's past and future dates.
 - **Values increase in the order the structure declares them.** A mock ranks its numbers, dates, datetimes, times and durations, each kind apart, and turns each rank into a value. A `first_day` declared before `last_day` comes before it, so a loop over the days between them iterates. The values of a nested structure are ranked where it stands, and a later item of a list holds greater values than the one before it. A kind starts over from its lowest values once it has used all those it takes, so in a narrow range a later number may be lower than an earlier one.
-- **The mock inputs of a run are ranked together**, in the order the pipe declares them, so no two of them share an unbounded number.
+- **The mock inputs of a run are ranked together**, in the order the pipe declares them, so no two of them share an unbounded number. No output of a pipe shares one with them either: the values of consecutive ranks are `RANK_SPACING` apart, and an input and an output take different ones of the numbers in between.
 
 A field's `examples` and its mock format come before all of these: a field with examples takes one of them.
 
@@ -162,13 +162,13 @@ Two mocks that held the same number would make a template dividing by their diff
 - **Never call the `random` module.** A provider draws from `MOCK_RANDOM`, or from `MOCK_FAKER` for Faker's values, which read the generator of the mock being built. A test refuses a module of the mock path that imports `random`.
 - **Never depend on the order of a set**, which follows Python's string hashes and changes with each process, **nor on the clock**.
 - **Take numbers and dates by rank**, through `mock_number` or `temporal_mocks`.
-- **Open a scope around a mock built at a new place**: `scoped_mock_draws(...)`, with the pipe's code and its `dry_run_place`. Scopes opened inside another keep their own seed and share its ranks.
+- **Open a scope around a mock built at a new place**: `scoped_mock_draws(...)`, with the pipe's code and its `dry_run_place`, or with `is_run_input=True` for the inputs of a run. Scopes opened inside another keep their own seed and share its ranks.
 
 ---
 
 ## When a Class Refuses Its Mock
 
-The class of a generated object runs its validators, and one may want the opposite of what a mock gives, such as a `discount` at most the `price` declared before it. `DryRunFactory.build_mock` then builds a few others: first one whose values of each kind decrease in declaration order, then some whose values come in other orders. The orders are seeded as well, so a class gets the same mock, or the same refusal, on every dry run. A class that refuses them all raises `DryRunMockBuildError`, which names the remedy: declare `examples` or `mock_format` on the constrained fields.
+The class of a generated object runs its validators, and one may want the opposite of what a mock gives, such as a `discount` at most the `price` declared before it. `DryRunFactory.build_mock` then builds a few others: first one whose values of each kind decrease in declaration order, then some whose values come in other orders, and at last some whose unbounded numbers are about ten to ten thousand times larger, for a validator wanting a salary of at least 1000. The orders are seeded as well, so a class gets the same mock, or the same refusal, on every dry run. A class that refuses them all raises `DryRunMockBuildError`, which names the remedy: declare `examples` or `mock_format` on the constrained fields.
 
 ---
 

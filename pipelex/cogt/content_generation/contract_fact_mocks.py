@@ -97,7 +97,7 @@ MOCK_NUMBER_WINDOW = range(2, 2 + _WINDOW_RANKS * RANK_SPACING)
 """Where a mock number lies when its site's bounds allow it. It starts at 2, so a loop up to the number iterates more than
 once. The first numbers of a mock are its lowest ones, so a few nested loops stay far below a template's render budget."""
 
-_LEAST_SPACED_RANKS = 18
+_LEAST_SPACED_RANKS = 13
 """How many spaced ranks a site's bounds must leave for its numbers to be spaced. Where they leave fewer, its numbers follow
 one another."""
 
@@ -317,6 +317,12 @@ def _whole_numbers_inside(*, facts: Mapping[str, Any]) -> tuple[int | None, int 
     return least, greatest
 
 
+def holds_whole_number_inside(*, facts: Mapping[str, Any]) -> bool:
+    """Whether a whole number other than zero lies strictly between the site's bounds."""
+    least, greatest = _whole_numbers_inside(facts=facts)
+    return least is None or greatest is None or (least <= greatest and (least, greatest) != (0, 0))
+
+
 def _finite_bounds(*, facts: Mapping[str, Any]) -> dict[str, Any]:
     """The site's bounds alone, an infinite one left out, since it bounds nothing."""
     bounds = {key: facts[key] for key in (*_LOWER_BOUND_KEYS, *_UPPER_BOUND_KEYS) if key in facts}
@@ -383,12 +389,16 @@ def _ranked_number(*, bounds: Mapping[str, Any], rank: MockRank, takes_fractions
     """The number of a rank between the site's bounds."""
     least_inside, greatest_inside = _whole_numbers_inside(facts=bounds)
     start = MOCK_NUMBER_WINDOW.start if least_inside is None else max(MOCK_NUMBER_WINDOW.start, least_inside)
-    nb_turns = max(_WINDOW_RANKS, math.ceil(rank.nb_sought / RANK_SPACING))
+    # A whole number of ranks past the window's start, so a run's input and an output differ whatever lower bound each has.
+    start += (MOCK_NUMBER_WINDOW.start - start) % RANK_SPACING
+    nb_turns = max(_WINDOW_RANKS, math.ceil(rank.nb_sought / rank.nb_offsets))
     if greatest_inside is not None:
         nb_turns = min(nb_turns, (greatest_inside - start + 1) // RANK_SPACING)
-    if nb_turns >= _LEAST_SPACED_RANKS and nb_turns * RANK_SPACING >= rank.nb_sought:
+    if nb_turns >= _LEAST_SPACED_RANKS and nb_turns * rank.nb_offsets >= rank.nb_sought:
         turn, offset, _ = rank.spaced(nb_turns=nb_turns)
-        return start + turn * RANK_SPACING + offset
+        number = start + turn * RANK_SPACING + offset
+        scaled = number * rank.scale
+        return scaled if greatest_inside is None or scaled <= greatest_inside else number
     usual, others = _whole_choices(facts=bounds, nb_sought=rank.nb_sought)
     nb_usual, nb_others = (sum(len(numbers) for numbers in sequences) for sequences in (usual, others))
     is_bounded_below = any(key in bounds for key in _LOWER_BOUND_KEYS)

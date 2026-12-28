@@ -63,8 +63,8 @@ def mock_datetime(*, start: datetime = _START, bounds: Mapping[str, datetime] | 
 
 def mock_time() -> time:
     """A time of day, in a later hour for each next rank, starting over past midnight, and at another minute for each day over."""
-    hour, offset, nb_days = take_mock_rank(kind=MockValueKind.TIME).spaced(nb_turns=_HOURS_PER_DAY)
-    nb_seconds, minutes = divmod(nb_days // RANK_SPACING, _MINUTES_PER_OFFSET)
+    hour, offset, nb_repeats = take_mock_rank(kind=MockValueKind.TIME).spaced(nb_turns=_HOURS_PER_DAY)
+    nb_seconds, minutes = divmod(nb_repeats, _MINUTES_PER_OFFSET)
     return time(hour=hour, minute=offset * _MINUTES_PER_OFFSET + minutes, second=nb_seconds % 60)
 
 

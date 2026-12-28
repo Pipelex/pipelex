@@ -128,6 +128,86 @@ template = "{% for index_line in range(1, tally.count + 1) %}{{ 1 / tally.share 
 """
 )
 
+_BRANCH_AND_INPUT = """
+domain = "verdicts"
+description = "Quotes against a budget"
+main_pipe = "compare_with_budget"
+
+[concept.Quote]
+description = "A quote"
+
+[concept.Quote.structure]
+price = { type = "number", description = "The price", required = true }
+due_day = { type = "date", description = "The due day", required = true }
+
+[pipe.compare_with_budget]
+type = "PipeSequence"
+description = "How far each quote is from the budget"
+inputs = { topic = "Text", budget = "Number", deadline = "Date" }
+output = "Text"
+steps = [{ pipe = "quote_both", result = "quotes" }, { pipe = "write_ratio", result = "ratio" }]
+
+[pipe.quote_both]
+type = "PipeParallel"
+description = "Ask both sellers"
+inputs = { topic = "Text" }
+output = "Composite"
+branches = [{ pipe = "quote_left", result = "left" }, { pipe = "quote_right", result = "right" }]
+add_each_output = true
+
+[pipe.quote_left]
+type = "PipeLLM"
+description = "Ask the left seller"
+inputs = { topic = "Text" }
+output = "Quote"
+prompt = "Quote for $topic"
+
+[pipe.quote_right]
+type = "PipeLLM"
+description = "Ask the right seller"
+inputs = { topic = "Text" }
+output = "Quote"
+prompt = "Another quote for $topic"
+
+[pipe.write_ratio]
+type = "PipeCompose"
+description = "Divide by each difference"
+inputs = { left = "Quote", right = "Quote", budget = "Number", deadline = "Date" }
+output = "Text"
+template = '''
+{{ 100 / (left.price - budget.number) }} {{ 100 / (right.price - budget.number) }}
+{{ 100 / (left.due_day - deadline.date).days }} {{ 100 / (right.due_day - deadline.date).days }}
+'''
+"""
+
+# The first step reads the input the sequence declares last.
+_INPUTS_READ_IN_ANOTHER_ORDER = """
+domain = "verdicts"
+description = "A range written"
+main_pipe = "write_range"
+
+[pipe.write_range]
+type = "PipeSequence"
+description = "Write the range"
+inputs = { start = "Number", end = "Number" }
+output = "Text"
+steps = [{ pipe = "describe_end", result = "note" }, { pipe = "write_ratio", result = "ratio" }]
+
+[pipe.describe_end]
+type = "PipeLLM"
+description = "Describe the end"
+inputs = { end = "Number" }
+output = "Text"
+prompt = "Describe $end"
+
+[pipe.write_ratio]
+type = "PipeCompose"
+description = "Divide by the length of the range, or by nothing when it is empty"
+inputs = { start = "Number", end = "Number", note = "Text" }
+output = "Text"
+template = "{{ note }} {{ 100 / ([end.number - start.number, 0] | max) }}"
+"""
+
 _ROW_FIELD = """
 domain = "verdicts"
 description = "The machines of a workbook"
@@ -155,6 +235,8 @@ class DryRunVerdictCases:
         "loop-to-a-converted-number": _LOOP.replace("__LIMIT__", "(limit.number | int)"),
         "parallel": _PARALLEL,
         "batch": _BATCH,
+        "branches-and-inputs": _BRANCH_AND_INPUT,
+        "inputs-read-in-another-order": _INPUTS_READ_IN_ANOTHER_ORDER,
         "row-field-named-factory": _ROW_FIELD.replace("__FIELD__", "factory"),
         "row-field-named-model-class": _ROW_FIELD.replace("__FIELD__", "model_class"),
     }

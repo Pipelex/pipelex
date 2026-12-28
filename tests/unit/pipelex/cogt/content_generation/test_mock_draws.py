@@ -14,12 +14,13 @@ from types import ModuleType
 from typing import Annotated, Any, Self
 
 import pytest
-from pydantic import UUID1, BaseModel, Field, model_validator
+from pydantic import UUID1, AfterValidator, BaseModel, Field, create_model, model_validator
 from pytest_mock import MockerFixture
 
 from pipelex.cogt.content_generation import contract_fact_mocks, dry_mock, dry_run_factory, mock_draws, temporal_mocks
 from pipelex.cogt.content_generation.assignment_models import LLMAssignment, ObjectAssignment
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
+from pipelex.cogt.content_generation.contract_fact_mocks import mock_number
 from pipelex.cogt.content_generation.dry_mock import (
     build_mock_object,
     build_mock_objects,
@@ -29,7 +30,8 @@ from pipelex.cogt.content_generation.dry_mock import (
     dry_search_gen_structured_object,
 )
 from pipelex.cogt.content_generation.exceptions import DryRunMockBuildError
-from pipelex.cogt.content_generation.mock_draws import scoped_mock_draws
+from pipelex.cogt.content_generation.mock_draws import MockValueKind, scoped_mock_draws
+from pipelex.cogt.content_generation.temporal_mocks import mock_date, mock_datetime, mock_duration, mock_time
 from pipelex.cogt.llm.llm_prompt import LLMPrompt
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.core.concepts.concept_factory import ConceptFactory
@@ -146,6 +148,18 @@ class _Period(StructuredContent):
         return self
 
 
+class _SalaryRange(StructuredContent):
+    least: int
+    greatest: int
+
+    @model_validator(mode="after")
+    def _greatest_is_above_the_least(self) -> Self:
+        if self.greatest <= self.least:
+            msg = "The greatest salary is not above the least"
+            raise ValueError(msg)
+        return self
+
+
 class _Refusing(StructuredContent):
     count: int
 
@@ -158,6 +172,31 @@ class _Refusing(StructuredContent):
 def _rating_at(*, dry_run_place: tuple[str, ...], pipe_code: str = "rate") -> dict[str, Any]:
     with scoped_mock_draws(slot="a rating", type_name="Rating", pipe_code=pipe_code, dry_run_place=dry_run_place):
         return build_mock_object(_Rating).model_dump()
+
+
+_PLACES: tuple[tuple[str, ...], ...] = (
+    (),
+    *((f"step_{step}",) for step in range(1, 7)),
+    *((f"step_{step}", f"{kind}_{number}") for step in range(1, 7) for kind in ("step", "branch", "item") for number in range(1, 5)),
+    ("step_1", "branch_2", "item_3"),
+)
+
+
+def _ranked_values(*, facts: dict[str, Any]) -> dict[MockValueKind, set[Any]]:
+    """Many values of each kind drawn in the open scope, enough for the kinds to start over."""
+    draws: dict[MockValueKind, Callable[[], Any]] = {
+        MockValueKind.NUMBER: lambda: mock_number(facts=facts),
+        MockValueKind.DATE: mock_date,
+        MockValueKind.DATETIME: mock_datetime,
+        MockValueKind.TIME: mock_time,
+        MockValueKind.DURATION: mock_duration,
+    }
+    return {kind: {draw() for _ in range(150)} for kind, draw in draws.items()}
+
+
+def _ranked_values_of_the_inputs(*, facts: dict[str, Any]) -> dict[MockValueKind, set[Any]]:
+    with scoped_mock_draws(slot="the inputs", type_name="Test", is_run_input=True):
+        return _ranked_values(facts=facts)
 
 
 def _mock_in_another_process(*, hash_seed: str) -> str:
@@ -336,6 +375,17 @@ class TestMockDraws:
         counts = [_rating_at(dry_run_place=(f"step_{step}", f"item_{item}"))["count"] for step in (1, 2) for item in (1, 2)]
         assert len(set(counts)) == len(counts)
 
+    @pytest.mark.parametrize("facts", [{}, {"minimum": 0}, {"minimum": 10}, {"maximum": 1000}, {"minimum": 0, "maximum": 100}])
+    def test_an_output_holds_no_number_of_an_input(self, facts: dict[str, Any]) -> None:
+        """A template divides by the difference between an output's value and an input's."""
+        inputs = _ranked_values_of_the_inputs(facts=facts)
+        assert len(inputs) == len(MockValueKind)
+        for place in _PLACES:
+            with scoped_mock_draws(slot="an output", type_name="Test", pipe_code="a_pipe", dry_run_place=place):
+                outputs = _ranked_values(facts=facts)
+            for kind, values in outputs.items():
+                assert values.isdisjoint(inputs[kind]), (kind, place)
+
     @pytest.mark.parametrize("place", [("outcome_step_1",), ("outcome_1",), ("default",)])
     def test_an_outcome_stands_where_its_condition_does(self, place: tuple[str, ...]) -> None:
         after = _rating_at(dry_run_place=("step_2",))
@@ -357,7 +407,21 @@ class TestMockDraws:
         builds = mocker.spy(_Refusing, "__init__")
         with pytest.raises(DryRunMockBuildError):
             build_mock_object(_Refusing)
-        assert 1 < builds.call_count <= 10
+        assert 1 < builds.call_count <= 20
+
+    @pytest.mark.parametrize("least_salary", [300, 1_000, 15_000])
+    def test_a_class_wanting_larger_numbers_gets_them(self, least_salary: int) -> None:
+        def accept(value: int) -> int:
+            if value < least_salary:
+                msg = "The salary is too low"
+                raise ValueError(msg)
+            return value
+
+        salary = Annotated[int, AfterValidator(accept)]
+        model = create_model("Position", __base__=_SalaryRange, least=(salary, ...), greatest=(salary, ...), level=(Annotated[int, Field(le=9)], ...))
+        for _ in separate_mock_scopes(count=50):
+            position = build_mock_object(model)
+            assert least_salary <= position.least < position.greatest
 
     def test_a_list_built_with_no_tally_open_draws_each_text_once(self, mocker: MockerFixture) -> None:
         """A validation builds its mock inputs before any pipe run opens a tally."""

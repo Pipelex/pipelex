@@ -294,7 +294,7 @@ class WorkingMemoryFactory(BaseModel):
         )
 
     @classmethod
-    @scoped_mock_draws(slot="the mock inputs of a run", type_name="WorkingMemory")
+    @scoped_mock_draws(slot="the mock inputs of a run", type_name="WorkingMemory", is_run_input=True)
     def make_mock_inputs(cls, needed_inputs: list[TypedNamedStuffSpec]) -> "WorkingMemory":
         """Create a WorkingMemory with mock objects for the needed inputs.
 

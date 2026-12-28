@@ -7,7 +7,7 @@ import types
 import typing
 import wave
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -24,7 +24,7 @@ from polyfactory.utils.predicates import is_union
 from pydantic import BaseModel, ValidationError, create_model
 from pydantic.fields import FieldInfo
 
-from pipelex.cogt.content_generation.contract_fact_mocks import mock_number, mock_provider, mock_text
+from pipelex.cogt.content_generation.contract_fact_mocks import holds_whole_number_inside, mock_number, mock_provider, mock_text
 from pipelex.cogt.content_generation.exceptions import DryRunMockBuildError
 from pipelex.cogt.content_generation.mock_draws import (
     MOCK_FAKER,
@@ -177,7 +177,7 @@ class _SeededUsableValues:
         cls, field_meta: FieldMeta, field_build_parameters: Any | None = None, build_context: Any | None = None
     ) -> Any:
         return super().get_field_value(  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
-            _without_fractional_arm(field_meta=field_meta), field_build_parameters=field_build_parameters, build_context=build_context
+            _with_one_number_type(field_meta=field_meta), field_build_parameters=field_build_parameters, build_context=build_context
         )
 
     @classmethod
@@ -185,19 +185,16 @@ class _SeededUsableValues:
         cls, annotation: Any, field_meta: FieldMeta, field_build_parameters: Any | None = None, build_context: Any | None = None
     ) -> Any:
         constraints = cast("dict[str, Any]", field_meta.constraints or {})
-        bounds: dict[str, Any] = {
-            fact_key: bound
-            for name, fact_key in _BOUND_FACTS.items()
-            # An infinite bound bounds nothing.
-            if (bound := constraints.get(name)) is not None and not (isinstance(bound, float) and not math.isfinite(bound))
-        }
+        bounds = _bounds(constraints=constraints)
         if isinstance(annotation, type):
             if issubclass(annotation, int | float):
                 multiple = constraints.get("multiple_of")
                 if multiple is None:
                     number = mock_number(facts=bounds, takes_fractions=issubclass(annotation, float))
                 else:
-                    # As many times the multiple as the bounds allow, the bounds being counted in multiples too.
+                    # As many times the multiple as the bounds allow, the bounds being counted in multiples too. A negative
+                    # multiple allows what its opposite does.
+                    multiple = abs(multiple)
                     bounds_in_multiples = {key: Fraction(bound) / Fraction(multiple) for key, bound in bounds.items()}
                     number = mock_number(facts=bounds_in_multiples, takes_fractions=False) * multiple
                 return float(number) if issubclass(annotation, float) else number
@@ -287,10 +284,20 @@ def _distinct_values(*, draw: Callable[[], Any], count: int) -> list[Any]:
 _BARE_CONTAINER_ITEMS = 2
 
 
-def _without_fractional_arm(*, field_meta: FieldMeta) -> FieldMeta:
-    """A field taking either a whole or a fractional number, as the `number` of a `Number` does, as one taking whole numbers alone.
+def _bounds(*, constraints: Mapping[str, Any]) -> dict[str, Any]:
+    """The bounds a field's constraints state, under the keys of the contract facts stating them. An infinite one bounds nothing."""
+    return {
+        fact_key: bound
+        for name, fact_key in _BOUND_FACTS.items()
+        if (bound := constraints.get(name)) is not None and not (isinstance(bound, float) and not math.isfinite(bound))
+    }
 
-    A whole number is valid wherever a fractional one is, while a loop or an index refuses a float, even a whole one.
+
+def _with_one_number_type(*, field_meta: FieldMeta) -> FieldMeta:
+    """A field taking either a whole or a fractional number, as the `number` of a `Number` does, as one taking one of them alone.
+
+    A loop or an index refuses a float, even a whole one, so the field takes a whole number, unless its bounds have none inside
+    but zero.
     """
     children = field_meta.children or []
     if not {int, float} <= {child.annotation for child in children if isinstance(child.annotation, type)}:
@@ -298,9 +305,12 @@ def _without_fractional_arm(*, field_meta: FieldMeta) -> FieldMeta:
     # The children of a container are its items, or its keys and values, each of its own type.
     if not is_union(field_meta.annotation) and not is_union(unwrap_annotation(field_meta.annotation)):
         return field_meta
-    whole_field_meta = copy.copy(field_meta)
-    whole_field_meta.children = [child for child in children if child.annotation is not float]
-    return whole_field_meta
+    # The bounds are stated on each type of the union, never on the union.
+    bounds = _bounds(constraints=next(child.constraints or {} for child in children if child.annotation is int))
+    left_out = float if holds_whole_number_inside(facts=bounds) else int
+    narrowed_field_meta = copy.copy(field_meta)
+    narrowed_field_meta.children = [child for child in children if child.annotation is not left_out]
+    return narrowed_field_meta
 
 
 class _FactoryPartsKept:
