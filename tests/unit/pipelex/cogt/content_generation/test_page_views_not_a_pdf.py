@@ -23,6 +23,9 @@ from pipelex.errors.problem import ProblemView
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.pdf.exceptions import PdfDocumentUnreadableError
+from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
+from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME
+from pipelex.tools.uri.exceptions import UriContentTooLargeError
 from tests.cases import DocumentTestCases
 
 DOCX_DATA_URL = "data:application/octet-stream;base64," + base64.b64encode(Path(DocumentTestCases.DOCX_FILE_PATH_1).read_bytes()).decode("ascii")
@@ -182,3 +185,18 @@ class TestPageViewsNotAPdf:
 
         assert calls == ["render", "extract"]
         assert pages[0].page_view == page_view
+
+    async def test_a_stored_pdf_past_the_fetch_cap_is_refused_naming_its_input(self, mocker: MockerFixture):
+        storage_provider = InMemoryStorageProvider({"scope/assets/report.pdf": b"%PDF-1.7 a short report"})
+        mocker.patch("pipelex.tools.pdf.pypdfium2_renderer.get_storage_provider", return_value=storage_provider)
+        mocker.patch("pipelex.tools.pdf.pypdfium2_renderer.fetch_max_bytes", return_value=10)
+
+        with pytest.raises(UriContentTooLargeError) as exc_info:
+            await render_page_views_and_store(
+                render_assignment=_render_assignment(input_name="report", document_uri=f"{PIPELEX_STORAGE_SCHEME}scope/assets/report.pdf"),
+                generated_content_factory=mocker.MagicMock(),
+            )
+
+        problem = exc_info.value.to_problem(view=ProblemView.CALLER).to_wire()
+        assert problem["code"] == CoreCode.INPUT_TOO_LARGE
+        assert problem.get("params") == {"input": "report", "limit": 10, "size": 23, "unit": "bytes"}, problem
