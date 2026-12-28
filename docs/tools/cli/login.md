@@ -31,7 +31,7 @@ The key is never printed. The `.env` file is readable and writable by you only (
 - When the key cannot be checked, because the hosted API cannot be reached, answers anything else, or `PIPELEX_BASE_URL` is not an origin, it is saved anyway, with a warning saying why it was not checked. It keeps the API it was meant for as an accepted key does, unless `PIPELEX_BASE_URL` is not an origin, in which case the file's base URL is left as it is.
 - A value that does not start with `plx_sk_` is refused before any check.
 
-**A `.env` in the working directory wins.** Pipelex loads the `.env` of the directory a command runs in after `~/.pipelex/.env`, so a `PIPELEX_API_KEY` line there, even an empty one, is what commands run in that directory send. When that file sets another value than the key just saved, `pipelex login` names it, without printing either value: remove the line from it. Both files also win over your shell, since each `.env` Pipelex loads replaces the variables it sets: a `PIPELEX_API_KEY` exported in your shell is read only when neither file sets it.
+**A `.env` in the working directory wins.** Once you [trust the folder](../../configuration/project-trust.md) a command runs in, Pipelex loads its `.env` after `~/.pipelex/.env`, so a `PIPELEX_API_KEY` line there, even an empty one, is what commands run in that directory send. When that file sets another value than the key just saved, `pipelex login` names it, without printing either value: remove the line from it. Both files also win over your shell, since each `.env` Pipelex loads replaces the variables it sets: a `PIPELEX_API_KEY` exported in your shell is read only when neither file sets it.
 
 **The handover is protected.** Each login sends the Studio a random `state` value along with the port, and the Studio sends it back with the key. A request to the port that does not carry this login's `state` is refused and its key discarded: any page open in your browser can send a request to a local port, so a key that arrives without it did not come from the page this login opened. The command says so in the terminal and keeps waiting.
 
@@ -69,7 +69,7 @@ pipelex login --paste
 
 On a machine where no browser can reach a local port, such as a remote server over SSH or a CI job, create a key in the Pipelex Studio on any machine, then paste it at the prompt. The key is not shown as you type. It goes through the same check and is saved the same way. Name the key when you create it in the Studio, since `--label` is refused with `--paste`.
 
-In CI, you can also skip the file entirely and set `PIPELEX_API_KEY` as a secret of the job. The job's value is read as long as no `.env` file Pipelex loads, in the home configuration directory or in the working directory, sets the variable.
+In CI, you can also skip the file entirely and set `PIPELEX_API_KEY` as a secret of the job. The job's value is read as long as no `.env` file Pipelex loads, in the home configuration directory or in the working directory when it is [trusted](../../configuration/project-trust.md), sets the variable.
 
 ## Other Apps and APIs
 

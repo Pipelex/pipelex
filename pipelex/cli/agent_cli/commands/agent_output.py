@@ -50,6 +50,7 @@ from pipelex.pipeline.fixes.fix_loop import FixBundleResult
 from pipelex.pipeline.fixes.fix_render import format_fix_progress_markdown
 from pipelex.pipeline.validation_errors import problem_item_of
 from pipelex.pipeline.validation_render import build_fix_command, count_applicable_fixes
+from pipelex.system.configuration.ignored_project_files import IgnoredProjectFiles, note_ignored_project_files_reported
 from pipelex.system.usage_stats.usage_stats_client import note_command_error
 from pipelex.system.usage_stats.usage_stats_contract import UsageStatsError
 from pipelex.system.usage_stats.usage_stats_runs import usage_stats_error_of_problem
@@ -103,6 +104,50 @@ def use_agent_cli_error_format(*, error_format: CliOutputFormat | None, output_f
     """
     resolved = error_format or _agent_cli_root_error_format.get() or output_format or CliOutputFormat.JSON
     _agent_cli_error_format.set(resolved)
+
+
+# -------------------------------------------------------------------------------------------------
+# The project files ignored because their folder is not trusted
+# -------------------------------------------------------------------------------------------------
+
+# What this invocation has yet to say it ignored. It waits for the outcome, because the error stream holds one problem and
+# nothing else: a failure carries it as a member of that problem, and any other end is followed by one warning on stderr.
+_held_ignored_project_files: ContextVar[IgnoredProjectFiles | None] = ContextVar("agent_cli_ignored_project_files", default=None)
+
+
+def hold_ignored_project_files(*, ignored: IgnoredProjectFiles | None) -> None:
+    """Keep what the invocation ignored until its outcome is known, and keep the boot from logging it."""
+    _held_ignored_project_files.set(ignored)
+    if ignored is not None:
+        note_ignored_project_files_reported(ignored=ignored)
+
+
+def _take_ignored_project_files() -> dict[str, Any]:
+    """What the invocation ignored and has not said, as the member of a problem or of a warning; empty when nothing."""
+    ignored = _held_ignored_project_files.get()
+    if ignored is None:
+        return {}
+    _held_ignored_project_files.set(None)
+    return {
+        "ignored_project_files": {
+            "paths": [str(path) for path in ignored.paths],
+            "message": ignored.message,
+            "trust_command": ignored.trust_command,
+        }
+    }
+
+
+def warn_of_ignored_project_files() -> None:
+    """After a command that printed no problem, warn on stderr of the project files it ignored, in the error stream's form."""
+    member = _take_ignored_project_files()
+    if not member:
+        return
+    message = member["ignored_project_files"]["message"]
+    match get_agent_cli_error_format():
+        case CliOutputFormat.JSON:
+            print(clean_json_dumps({"warning": True, "message": message, **member}), file=sys.stderr)
+        case CliOutputFormat.MARKDOWN:
+            print(f"> **Warning**: {message}", file=sys.stderr)
 
 
 # -------------------------------------------------------------------------------------------------
@@ -345,12 +390,13 @@ def _print_problem(
     The Markdown lists ``markdown_extras`` under its Details when they are given, in place of ``extras``, for a command
     whose own members the footer already says in prose, and prints ``tip``, which the JSON problem never carries.
     """
+    ignored_member = _take_ignored_project_files()
     match get_agent_cli_error_format():
         case CliOutputFormat.JSON:
-            print(clean_json_dumps(problem_payload(problem=problem, message=message, extras=extras), indent=2), file=sys.stderr)
+            print(clean_json_dumps(problem_payload(problem=problem, message=message, extras={**extras, **ignored_member}), indent=2), file=sys.stderr)
         case CliOutputFormat.MARKDOWN:
             shown_extras = extras if markdown_extras is None else markdown_extras
-            markdown = render_problem_markdown(problem=problem, message=message, extras=shown_extras, tip=tip)
+            markdown = render_problem_markdown(problem=problem, message=message, extras={**shown_extras, **ignored_member}, tip=tip)
             if markdown_footer:
                 markdown = f"{markdown}\n\n{markdown_footer}"
             print(markdown, file=sys.stderr)
