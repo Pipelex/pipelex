@@ -280,6 +280,31 @@ class TestContractFactMocks:
             assert mock_text(facts=facts) == facts["examples"][0]
         assert clock.searched_texts == facts["examples"]
 
+    @pytest.mark.parametrize(
+        ("pattern", "min_length", "max_length"),
+        [
+            pytest.param("^[0-9]+$", 12, None, id="digits"),
+            pytest.param("^[A-Z0-9]+$", 12, 20, id="capitals-and-digits"),
+            pytest.param("^[A-Z]{2}[0-9]{2}[A-Z0-9]+$", 15, 34, id="account-number"),
+            pytest.param("^(?:AB)+$", 30, None, id="repeated-group"),
+            pytest.param("^[A-Z]+-[0-9]+$", 40, 40, id="one-length-over-two-repeats"),
+            pytest.param("^[0-9]+$", 500, 500, id="one-length"),
+            pytest.param("^[a-z]+(-[a-z]+)*$", 50, 60, id="nested-repeats"),
+        ],
+    )
+    def test_an_open_repeat_reaches_the_shortest_length(self, pattern: str, min_length: int, max_length: int | None) -> None:
+        facts: dict[str, Any] = {"pattern": pattern, "min_length": min_length}
+        if max_length is not None:
+            facts["max_length"] = max_length
+        for _ in separate_mock_scopes(count=10):
+            assert constraint_break_message(value=mock_text(facts=facts), facts=facts) is None
+
+    def test_a_shortest_length_costing_too_many_steps_is_not_drawn(self) -> None:
+        """The steps of a draw are bounded whatever the length asked for: a text that repeats nothing thousands of times is not drawn."""
+        with scoped_dry_run_mock_budget() as tally:
+            mock_text(facts={"pattern": "^(?:(?:(){50}){50}[0-9])+$", "min_length": 5000})
+        assert tally.draw_steps < 2_000_000
+
     def test_a_site_no_draw_honours_is_drawn_for_once(self) -> None:
         """Its draws are the same for every mock, so the first text it gives is the text of all of them."""
         facts = {"pattern": "^(?:(?:(){50}){20}){3}[a-z]{4}(?<!.)$"}

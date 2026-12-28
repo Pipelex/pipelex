@@ -17,7 +17,8 @@ multiply when repeats nest, so each site's draws are planned from the longest te
 generator takes to draw it, the generator's repeat limit lowered until that text fits the site's `max_length` and
 `MAX_PATTERN_DRAW_LENGTH` and those steps `_PATTERN_DRAW_STEPS`, and fewer draws made of a pattern whose texts are long or
 take many steps (`_pattern_draw_plan`). A second set of draws, at the highest repeat limit whose draws fit
-`MAX_PATTERN_DRAW_LENGTH`, keeps within reach the texts a site's `min_length` asks for (`_pattern_draw_plans`). A
+`MAX_PATTERN_DRAW_LENGTH`, keeps within reach the texts a site's `min_length` asks for, and a third repeats open repeats
+about as many times as that length takes (`_pattern_draw_plans`). A
 character class is drawn from by its character's place among its members, never by listing every character of its
 ranges, so a wide class costs a draw no more than a narrow one (`_ClassDrawingRegexFactory`). The candidates stop at
 the first one whose search against the pattern passes its time limit.
@@ -36,8 +37,7 @@ possessive repeats `a++` and conditionals `(?(1)…|…)`: the first two are dra
 falls back to the site's examples and plain candidates, never crashing the dry run.
 
 A number mock is small, whole and positive unless the site's bounds or examples say otherwise, since a template may loop
-up to it, index with it or divide by it, and strictly inside the bounds where it can be, since a template may divide by its
-distance to one (`mock_number`). It keeps an integer exact: an example is returned as it is written, and the bounds are
+up to it, index with it or divide by it (`mock_number`). It keeps an integer exact: an example is returned as it is written, and the bounds are
 compared as integers, so a bound past a float's precision, such as `9007199254740993`, is honoured.
 """
 
@@ -45,6 +45,7 @@ import importlib
 import math
 import re
 import threading
+from bisect import bisect_left
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import lru_cache
@@ -123,7 +124,7 @@ _PATTERN_DRAW_CHARACTERS = 200_000
 """The most characters a site's draws in a row without a new text may hold together, so a pattern whose texts are long is drawn from fewer times."""
 
 _DRAW_PLANS_KEPT = 1024
-"""How many sites' draw plans are kept, each planned from the site's pattern and longest text alone."""
+"""How many sites' draw plans are kept, each planned from the site's pattern and its shortest and longest text alone."""
 
 _SATURATED_LENGTH = 1 << 62
 """Where the estimate of a draw's length stops counting: past any bound it is compared with."""
@@ -147,11 +148,13 @@ class _DrawPlan(NamedTuple):
         repeat_limit: The most times the generator repeats an open repeat beyond its lower count.
         nb_draws: How many draws to make in a row without a new text that honours the site.
         draw_steps: The most steps one draw takes, reading the pattern included.
+        is_near_limit: Whether an open repeat is repeated about `repeat_limit` times, rather than up to it.
     """
 
     repeat_limit: int
     nb_draws: int
     draw_steps: int
+    is_near_limit: bool = False
 
 
 class _CharacterClass(NamedTuple):
@@ -181,8 +184,9 @@ class _ClassDrawingRegexFactory(RegexFactory):
     each process, and which are put in a fixed one here.
     """
 
-    def __init__(self, *, generator_random: "Random", limit: int) -> None:
+    def __init__(self, *, generator_random: "Random", limit: int, is_near_limit: bool = False) -> None:
         super().__init__(random=generator_random, limit=limit)
+        self._is_near_limit = is_near_limit
         # Keyed by the identity of the parsed class, which the entry holds so the identity is never reused; each draw
         # parses the pattern anew, so the classes are dropped when it ends.
         self._read_classes: dict[int, tuple[Any, _CharacterClass]] = {}
@@ -199,6 +203,10 @@ class _ClassDrawingRegexFactory(RegexFactory):
         # An empty group draws nothing however many times it is repeated, so its turns are not taken.
         if not len(value):
             return ""
+        if self._is_near_limit:
+            # One more or one less, so the lengths of several repeats add up to any length around the one asked for.
+            nb_repeats = max(start_range, min(end_range, self._limit + self._random.randint(-1, 1)))
+            return super()._handle_repeat(nb_repeats, nb_repeats, value)
         return super()._handle_repeat(start_range, end_range, value)
 
     @override
@@ -477,24 +485,54 @@ def _pattern_draw_plan(*, parsed: Any, pattern_length: int, longest: int) -> _Dr
         steps = _draw_steps(items=parsed, repeat_limit=repeat_limit)
         if steps > _PATTERN_DRAW_STEPS:
             continue
-        nb_draws = min(
-            _PATTERN_DRAWS,
-            max(1, _PATTERN_DRAW_CHARACTERS // max(longest_draw, 1)),
-            max(1, _PATTERN_DRAWS_STEPS // max(steps, 1)),
-        )
         # The generator reads the whole pattern again for each draw.
-        return _DrawPlan(repeat_limit=repeat_limit, nb_draws=nb_draws, draw_steps=steps + pattern_length)
+        return _DrawPlan(repeat_limit=repeat_limit, nb_draws=_nb_draws(longest_draw=longest_draw, steps=steps), draw_steps=steps + pattern_length)
     return None
 
 
+def _nb_draws(*, longest_draw: int, steps: int) -> int:
+    """How many draws in a row a plan makes without a new text, fewer when its draws are long or take many steps."""
+    return min(
+        _PATTERN_DRAWS,
+        max(1, _PATTERN_DRAW_CHARACTERS // max(longest_draw, 1)),
+        max(1, _PATTERN_DRAWS_STEPS // max(steps, 1)),
+    )
+
+
+def _long_draw_plan(*, parsed: Any, pattern_length: int, shortest: int) -> _DrawPlan | None:
+    """How to draw texts about `shortest` long, `None` when no number of repeats reaches it, or when a draw would take too many steps.
+
+    Each open repeat is repeated about as many times as the least repeat limit whose longest draw reaches `shortest`, since the
+    generator, repeating it any number of times up to that limit, would seldom reach a length the site also bounds above.
+    """
+    if _longest_draw(items=parsed, repeat_limit=shortest, group_lengths={}) < shortest:
+        return None
+    repeat_limit = bisect_left(range(shortest), shortest, key=lambda limit: _longest_draw(items=parsed, repeat_limit=limit, group_lengths={}))
+    if repeat_limit == 0:
+        # Every draw is that long already.
+        return None
+    steps = _draw_steps(items=parsed, repeat_limit=repeat_limit + 1)
+    if steps > _PATTERN_DRAW_STEPS:
+        return None
+    longest_draw = _longest_draw(items=parsed, repeat_limit=repeat_limit + 1, group_lengths={})
+    return _DrawPlan(
+        repeat_limit=repeat_limit,
+        nb_draws=_nb_draws(longest_draw=longest_draw, steps=steps),
+        draw_steps=steps + pattern_length,
+        is_near_limit=True,
+    )
+
+
 @lru_cache(maxsize=_DRAW_PLANS_KEPT)
-def _pattern_draw_plans(*, pattern: str, longest: int) -> tuple[_DrawPlan, ...]:
-    """How to draw from a pattern for a site whose texts are at most `longest` long: first draws that all fit the site,
-    then, with a higher repeat limit, draws that may not. Planned once for the texts of a site.
+def _pattern_draw_plans(*, pattern: str, shortest: int, longest: int) -> tuple[_DrawPlan, ...]:
+    """How to draw from a pattern for a site whose texts are from `shortest` to `longest` long: first draws that all fit the
+    site, then, with a higher repeat limit, draws that may not. Planned once for the texts of a site.
 
     Fitting every draw to the site lowers the repeat limit for every repeat at once, which can leave out the texts that
     reach a `min_length`, as `b{2,3}c{2,3}` drawn no longer than five never draws five characters. The second plan draws
     with the highest repeat limit whose draws fit `MAX_PATTERN_DRAW_LENGTH`, its draws too long for the site left out.
+
+    A third plan draws texts about `shortest` long (`_long_draw_plan`), and comes first when the others reach no such text.
     """
     try:
         parsed = _PATTERN_PARSER.parse(_generator_dialect(pattern=pattern))
@@ -505,6 +543,10 @@ def _pattern_draw_plans(*, pattern: str, longest: int) -> tuple[_DrawPlan, ...]:
         plan = _pattern_draw_plan(parsed=parsed, pattern_length=len(pattern), longest=longest_draw_allowed)
         if plan is not None and all(plan.repeat_limit != planned.repeat_limit for planned in plans):
             plans.append(plan)
+    long_plan = _long_draw_plan(parsed=parsed, pattern_length=len(pattern), shortest=shortest)
+    if long_plan is not None:
+        is_reached = any(_longest_draw(items=parsed, repeat_limit=plan.repeat_limit, group_lengths={}) >= shortest for plan in plans)
+        plans.insert(len(plans) if is_reached else 0, long_plan)
     return tuple(plans)
 
 
@@ -571,15 +613,17 @@ class _SiteTexts:
             return
         pattern = self._facts.get(ContractFactKey.PATTERN)
         if isinstance(pattern, str) and not self._is_complete:
-            self._plans.extend(_pattern_draw_plans(pattern=pattern, longest=self._longest))
+            self._plans.extend(_pattern_draw_plans(pattern=pattern, shortest=self._shortest, longest=self._longest))
 
     def _draw(self, *, plans: deque[_DrawPlan]) -> None:
         """Make one draw from the first plan, and drop the plan once it gives no new text."""
         plan = plans[0]
         pattern = self._facts[ContractFactKey.PATTERN]
         if self._generator is None:
-            place = (*(self._facts.get(key) for key in _SITE_FACT_KEYS), plan.repeat_limit)
-            self._generator = _ClassDrawingRegexFactory(generator_random=seeded_random(place=place), limit=plan.repeat_limit)
+            place = (*(self._facts.get(key) for key in _SITE_FACT_KEYS), plan.repeat_limit, plan.is_near_limit)
+            self._generator = _ClassDrawingRegexFactory(
+                generator_random=seeded_random(place=place), limit=plan.repeat_limit, is_near_limit=plan.is_near_limit
+            )
         # Refused before anything changes, so a site that a dry run's budget stopped is not held to have no other text.
         spend_dry_run_mock_draw_steps(count=plan.draw_steps)
         self._nb_steps += plan.draw_steps
