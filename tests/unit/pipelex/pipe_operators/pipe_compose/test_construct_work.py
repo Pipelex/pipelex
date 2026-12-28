@@ -1,0 +1,168 @@
+"""What a construct step renders and rebuilds, shared by its fields and stated to the work policy as one total."""
+
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from pydantic import model_validator
+
+from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.structured_content import StructuredContent
+from pipelex.core.stuffs.stuff_content import StuffContent
+from pipelex.core.stuffs.stuff_factory import StuffFactory
+from pipelex.interpreter_hub import get_native_concept
+from pipelex.pipe_operators.compose.construct_blueprint import ConstructBlueprint
+from pipelex.pipe_operators.compose.structured_content_composer import StructuredContentComposer
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
+from pipelex.tools.templating.templating_style import TagStyle, TemplatingStyle
+from pipelex.tools.templating.text_format import TextFormat
+from tests.helpers.recording_work_policy import recording_work_policy
+
+_STYLE = TemplatingStyle(tag_style=TagStyle.NO_TAG, text_format=TextFormat.PLAIN)
+
+
+class _Draft(StructuredContent):
+    title: str
+    parts: list[str]
+
+
+class _Chapter(StructuredContent):
+    title: str
+    parts: list[str]
+
+
+class _Price(StructuredContent):
+    amount: int
+
+
+class _PriceInCents(StructuredContent):
+    amount: int
+    currency: str = "EUR"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _to_cents(cls, values: dict[str, Any]) -> dict[str, Any]:
+        values["amount"] *= 100
+        return values
+
+
+class _Quote(StructuredContent):
+    prices: list[_PriceInCents]
+
+
+class _Folder(StructuredContent):
+    first: _Chapter
+    second: _Chapter
+
+
+class _Shelf(StructuredContent):
+    folder: _Folder
+
+
+class _Letter(StructuredContent):
+    greeting: str
+    closing: str
+
+
+class _Mail(StructuredContent):
+    subject: str
+    letter: _Letter
+
+
+def _composer(*, blueprint: dict[str, object], output_class: type[StuffContent], contents: dict[str, StuffContent]) -> StructuredContentComposer:
+    memory = WorkingMemory()
+    for name, content in contents.items():
+        stuff = StuffFactory.make_stuff(concept=get_native_concept(NativeConceptCode.ANYTHING), content=content, name=name)
+        memory.add_new_stuff(name=name, stuff=stuff)
+    return StructuredContentComposer(
+        templating_style=_STYLE,
+        construct_blueprint=ConstructBlueprint.make_from_raw(blueprint),
+        working_memory=memory,
+        output_class=output_class,
+    )
+
+
+@pytest.mark.asyncio(loop_scope="class")
+class TestConstructWork:
+    @pytest.fixture(autouse=True)
+    def empty_library(self, load_empty_library: Callable[[], str]) -> None:
+        load_empty_library()
+
+    async def test_two_fields_reading_one_value_share_the_value_built_from_it(self) -> None:
+        """A value built once as another class serves every field asking for that class, as a value of that class does."""
+        composer = _composer(
+            blueprint={"first": {"from": "draft"}, "second": {"from": "draft"}},
+            output_class=_Folder,
+            contents={"draft": _Draft(title="One", parts=["a", "b"])},
+        )
+        with recording_work_policy() as policy:
+            folder = await composer.compose()
+
+        assert isinstance(folder, _Folder)
+        assert folder.first == _Chapter(title="One", parts=["a", "b"])
+        assert folder.second is folder.first
+        assert len(policy.amounts_at(place=WorkPlace.CONSTRUCT_COPIES, measure=WorkMeasure.VALUES)) == 1
+
+    async def test_the_values_rebuilt_are_stated_as_the_total_of_the_step(self) -> None:
+        """The fields of a nested table add to the total of the construct holding it."""
+        drafts = {name: _Draft(title=name, parts=["a", "b"]) for name in ("one", "two")}
+        composer = _composer(
+            blueprint={"folder": {"first": {"from": "one"}, "second": {"from": "two"}}},
+            output_class=_Shelf,
+            contents=dict(drafts),
+        )
+        with recording_work_policy() as policy:
+            await composer.compose()
+        amounts = policy.amounts_at(place=WorkPlace.CONSTRUCT_COPIES, measure=WorkMeasure.VALUES)
+        assert len(amounts) == 2
+        assert amounts[1] == 2 * amounts[0]
+
+    async def test_a_refusal_to_rebuild_reaches_the_caller(self) -> None:
+        composer = _composer(
+            blueprint={"first": {"from": "draft"}, "second": {"from": "draft"}},
+            output_class=_Folder,
+            contents={"draft": _Draft(title="One", parts=["a"] * 100)},
+        )
+        with recording_work_policy(limits={WorkPlace.CONSTRUCT_COPIES: 50}), pytest.raises(WorkRefusedError) as exc_info:
+            await composer.compose()
+        assert exc_info.value.place == WorkPlace.CONSTRUCT_COPIES
+
+    async def test_a_value_of_the_fields_own_class_is_never_counted(self) -> None:
+        chapter = _Chapter(title="One", parts=["a"])
+        composer = _composer(
+            blueprint={"first": {"from": "chapter"}, "second": {"from": "chapter"}}, output_class=_Folder, contents={"chapter": chapter}
+        )
+        with recording_work_policy() as policy:
+            folder = await composer.compose()
+        assert isinstance(folder, _Folder)
+        assert folder.first is folder.second
+        assert policy.requests == []
+
+    async def test_the_texts_rendered_are_stated_as_the_total_of_the_step(self) -> None:
+        composer = _composer(
+            blueprint={"subject": {"template": "Hello"}, "letter": {"greeting": {"template": "Dear reader"}, "closing": {"template": "Bye"}}},
+            output_class=_Mail,
+            contents={},
+        )
+        with recording_work_policy() as policy:
+            await composer.compose()
+        assert policy.amounts_at(place=WorkPlace.CONSTRUCT_TEXTS, measure=WorkMeasure.ITEMS) == [1, 1, 2, 2, 3, 3]
+        assert policy.amounts_at(place=WorkPlace.CONSTRUCT_TEXTS, measure=WorkMeasure.CHARACTERS) == [0, 5, 5, 16, 16, 19]
+
+    async def test_an_item_s_validator_that_edits_its_input_runs_once_on_each_item(self) -> None:
+        """The check that an item fits its class leaves nothing of itself in the item the output is built from."""
+        composer = _composer(
+            blueprint={"prices": {"from": "prices"}},
+            output_class=_Quote,
+            contents={"prices": ListContent[_Price](items=[_Price(amount=2), _Price(amount=3)])},
+        )
+        with recording_work_policy() as policy:
+            quote = await composer.compose()
+
+        assert isinstance(quote, _Quote)
+        assert [price.amount for price in quote.prices] == [200, 300]
+        # Each item is written out to check it, then for the output: two items of two values, twice.
+        assert policy.amounts_at(place=WorkPlace.CONSTRUCT_COPIES, measure=WorkMeasure.VALUES) == [8]

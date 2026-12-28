@@ -16,6 +16,8 @@ from pipelex.pipe_operators.doc_gen.pipe_doc_gen import PipeDocGen
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.resolve_bundle import resolve_crate_from_method_dir
 from pipelex.pipeline.validate_bundle import ValidateBundleResult, validate_bundle
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.integration.pipelex.pipes.operator.pipe_doc_gen.cases import PipeDocGenCases
 from tests.integration.pipelex.pipes.operator.pipe_doc_gen.doc_gen_helpers import (
     METHOD_MANIFEST,
@@ -54,6 +56,20 @@ async def _load_method(*, load: str, method_dir: Path, bundle_path: Path) -> Non
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeDocGenTemplateFiles:
+    @pytest.mark.usefixtures("stub_engines")
+    async def test_describing_the_inputs_asks_the_work_policy(self, tmp_path: Path) -> None:
+        """Checking an office template describes the step's inputs, whose size is stated as they add up; a refusal is the bundle's to fix."""
+        (tmp_path / "invoice.docx").write_bytes(b"docx")
+        bundle_path = write_bundle(directory=tmp_path, step_fields=_DOCX_TEMPLATE_STEP)
+        with recording_work_policy() as policy:
+            await validate_bundle(mthds_file_path=bundle_path)
+        assert min(policy.amounts_at(place=WorkPlace.INPUT_SHAPES, measure=WorkMeasure.ITEMS)) > 1
+        assert min(policy.amounts_at(place=WorkPlace.INPUT_SHAPES, measure=WorkMeasure.CHARACTERS)) > 1
+
+        with recording_work_policy(limits={WorkPlace.INPUT_SHAPES: 1}), pytest.raises(ValidateBundleError) as exc_info:
+            await validate_bundle(mthds_file_path=bundle_path)
+        assert only_problem_item(exc_info.value).code == PipelexErrorCode.DEPLOYMENT_WORK_REFUSED
+
     @pytest.mark.usefixtures("stub_engines")
     @pytest.mark.parametrize(
         ("template_file", "expected_code", "expected"),

@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:88e8061a2c6e3f476e311fd1ddc4273ddbed58c47dcfe04e19afe6dbe28290f2"
+digest = "sha256:704d278174e21c9017537d84b401e17f0b4270b195fc192f185337bf1f0f7c00"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T02:24:29Z"
-rationale = "clean-pass: only the docstring of CrateClassCacheConfig and the comment of max_classes changed, saying that a class of many fields counts as several; no field or default changed, so no migration is needed, and library-config.md says it"
+reviewed_at = "2026-12-28T03:26:39Z"
+rationale = "clean-pass: beside the repeated-characters setting merged from dev, only the docstring of CrateClassCacheConfig and the comment of max_classes changed, and library-config.md says the same of them"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "clean-pass: only the docstring of CrateClassCacheConfig and the com
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:1087bef63054459a58b6d6ec361798da7982fc7d"
+"pipelex/pipelex.toml" = "blob:2b75eb4f9521c64a4db19bc332f0f8edd803931d"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:0aaf2e340a139bfcb98ce9de7e2c5632626f439b"

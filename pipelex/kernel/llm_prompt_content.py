@@ -149,6 +149,8 @@ async def render_llm_prompt(
         storage_provider: The storage provider that resolves a storage URI, required when the memory holds one.
 
     Raises:
+        WorkRefusedError: The work policy refuses the files the prompt references, or a text a value is written as. It is
+            told the ambient caller, which a leaf running with no pipe around it makes current first.
         UriReadRefusedError: A stored value's URL is outside the run's read scope.
         StorageNotConfiguredError: A stored value is a storage URI and no storage provider is given.
         Jinja2TemplateInvalidError: A template cannot render as written, located on its prompt field.

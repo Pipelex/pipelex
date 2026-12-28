@@ -28,7 +28,7 @@ class ImageRegistry:
 
     def __init__(self) -> None:
         self._images: list[Any] = []
-        self._image_urls: set[str] = set()
+        self._index_by_url: dict[str, int] = {}
         # The input each image was first registered from, by its index, when the registering knew it.
         self._input_names: dict[int, str] = {}
         self._registering_input_name: str | None = None
@@ -76,22 +76,17 @@ class ImageRegistry:
 
         Note: If the image URL was already registered, returns the existing index.
         """
-        index = self._index_of(image=image)
+        index = self._index_by_url.get(image.url)
         if index is None:
+            index = len(self._images)
             self._images.append(image)
-            self._image_urls.add(image.url)
-            index = len(self._images) - 1
+            self._index_by_url[image.url] = index
         input_name = self._registering_input_name
         if input_name is None and self._input_name_by_url is not None:
             input_name = self._input_name_by_url.get(image.url)
         if input_name is not None:
             self._input_names.setdefault(index, input_name)
         return index
-
-    def _index_of(self, *, image: Any) -> int | None:
-        if image.url not in self._image_urls:
-            return None
-        return next(index for index, existing in enumerate(self._images) if existing.url == image.url)
 
     def get_image_placeholder(self, image: Any) -> str | None:
         """Return the placeholder string for a registered image.
@@ -103,10 +98,10 @@ class ImageRegistry:
             The placeholder string (e.g., "[Image 1]") if the image is registered,
             or None if the image is not in the registry.
         """
-        for index, existing in enumerate(self._images):
-            if existing.url == image.url:
-                return f"[Image {index + 1}]"
-        return None
+        url = image.url
+        # A template prints values of any class through here, and one that is no image may hold anything as its `url`.
+        index = self._index_by_url.get(url) if isinstance(url, str) else None
+        return f"[Image {index + 1}]" if index is not None else None
 
     def make_finalize(self) -> Callable[[Any], Any]:
         """Create a Jinja2 finalize function that converts registered images to placeholders.
@@ -127,6 +122,11 @@ class ImageRegistry:
             return value
 
         return finalize
+
+    @property
+    def image_count(self) -> int:
+        """How many images are registered, each URL once."""
+        return len(self._images)
 
     @property
     def images(self) -> list[Any]:

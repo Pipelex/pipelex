@@ -6,6 +6,7 @@ from pipelex.core.stuffs.stuff_content import StuffContent, StuffContentType
 from pipelex.tools.jinja2.image_registry import ImageRegistry
 from pipelex.tools.jinja2.image_renderable import ImageRenderable
 from pipelex.tools.misc.pretty import MAX_RENDER_DEPTH, PrettyPrinter, require_rich_for_rendering
+from pipelex.tools.misc.structured_text import writing_parts_of_one_text
 from pipelex.tools.templating.text_format import TextFormat
 
 if TYPE_CHECKING:
@@ -108,14 +109,15 @@ class ListContent(StuffContent, Generic[StuffContentType]):
     @override
     def rendered_markdown(self, *, level: int = 1, is_pretty: bool = False) -> str:
         rendered = ""
-        if self._single_class_name == "TextContent":
-            for item in self.items:
-                rendered += f" • {item.rendered_markdown(level=level, is_pretty=is_pretty)}\n"
-        else:
-            for item_index, item in enumerate(self.items):
-                rendered += f"\n • item #{item_index + 1}:\n\n"
-                rendered += item.rendered_markdown(level=level, is_pretty=is_pretty)
-                rendered += "\n"
+        with writing_parts_of_one_text():
+            if self._single_class_name == "TextContent":
+                for item in self.items:
+                    rendered += f" • {item.rendered_markdown(level=level, is_pretty=is_pretty)}\n"
+            else:
+                for item_index, item in enumerate(self.items):
+                    rendered += f"\n • item #{item_index + 1}:\n\n"
+                    rendered += item.rendered_markdown(level=level, is_pretty=is_pretty)
+                    rendered += "\n"
         return rendered
 
     # -------------------------------------------------------------------------------------
@@ -129,14 +131,15 @@ class ListContent(StuffContent, Generic[StuffContentType]):
     @override
     async def rendered_markdown_async(self, *, level: int = 1, is_pretty: bool = False) -> str:
         rendered = ""
-        if self._single_class_name == "TextContent":
-            for item in self.items:
-                rendered += f" • {await item.rendered_markdown_async(level=level, is_pretty=is_pretty)}\n"
-        else:
-            for item_index, item in enumerate(self.items):
-                rendered += f"\n • item #{item_index + 1}:\n\n"
-                rendered += await item.rendered_markdown_async(level=level, is_pretty=is_pretty)
-                rendered += "\n"
+        with writing_parts_of_one_text():
+            if self._single_class_name == "TextContent":
+                for item in self.items:
+                    rendered += f" • {await item.rendered_markdown_async(level=level, is_pretty=is_pretty)}\n"
+            else:
+                for item_index, item in enumerate(self.items):
+                    rendered += f"\n • item #{item_index + 1}:\n\n"
+                    rendered += await item.rendered_markdown_async(level=level, is_pretty=is_pretty)
+                    rendered += "\n"
         return rendered
 
     def render_with_images(
@@ -147,13 +150,14 @@ class ListContent(StuffContent, Generic[StuffContentType]):
     ) -> str:
         """Render each item with images."""
         parts: list[str] = []
-        for item in self.items:
-            if isinstance(item, ImageRenderable):  # pyright: ignore[reportUnnecessaryIsInstance]
-                rendered = item.render_with_images(registry=registry, text_format=text_format)
-            else:
-                rendered = item.rendered_markdown()
-            if rendered:
-                parts.append(rendered)
+        with writing_parts_of_one_text():
+            for item in self.items:
+                if isinstance(item, ImageRenderable):  # pyright: ignore[reportUnnecessaryIsInstance]
+                    rendered = item.render_with_images(registry=registry, text_format=text_format)
+                else:
+                    rendered = item.rendered_markdown()
+                if rendered:
+                    parts.append(rendered)
         return "\n".join(parts)
 
     @override
@@ -178,9 +182,10 @@ class ListContent(StuffContent, Generic[StuffContentType]):
         table.add_column("No.", style="yellow", justify="center", width=6)
         table.add_column("Content", style="white")
 
-        for item_index, item in enumerate(self.items):
-            item_number = str(item_index + 1)
-            item_content = item.rendered_pretty(depth=depth + 1)
-            table.add_row(item_number, item_content)
+        with writing_parts_of_one_text():
+            for item_index, item in enumerate(self.items):
+                item_number = str(item_index + 1)
+                item_content = item.rendered_pretty(depth=depth + 1)
+                table.add_row(item_number, item_content)
 
         return table

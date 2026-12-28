@@ -1,9 +1,12 @@
-import functools
+import hashlib
 import re
+import sys
 from enum import StrEnum
 from re import Match
 
 from pipelex.cogt.templating.exceptions import TemplateSigilSyntaxError
+from pipelex.tools.jinja2.template_limits import REWRITTEN_TEMPLATES_CACHE_BYTES, REWRITTEN_TEMPLATES_CACHE_ENTRY_BYTES
+from pipelex.tools.misc.byte_budget_cache import ByteBudgetCache
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 
 
@@ -159,8 +162,12 @@ def validate_template_sigils(template: str, *, declared_inputs: set[str]) -> Non
 # How many rewritten templates `rewrite_template_sigils` keeps, the least recently used released first.
 _REWRITTEN_TEMPLATES_KEPT = 512
 
+# The rewrites kept, keyed by a digest of the template, within a byte budget (`template_limits.py`).
+_REWRITTEN_TEMPLATES: ByteBudgetCache[bytes, str] = ByteBudgetCache(
+    budget_bytes=REWRITTEN_TEMPLATES_CACHE_BYTES, entry_bytes=REWRITTEN_TEMPLATES_CACHE_ENTRY_BYTES, max_entries=_REWRITTEN_TEMPLATES_KEPT
+)
 
-@functools.lru_cache(maxsize=_REWRITTEN_TEMPLATES_KEPT)
+
 def rewrite_template_sigils(template: str) -> str:
     r"""Apply the sigil rewrites without validation.
 
@@ -173,13 +180,19 @@ def rewrite_template_sigils(template: str) -> str:
     Use this at render time, when the template has already been validated at load time —
     there's no point re-running the validator.
 
-    The rewrite of each template is kept, keyed by the template's text, for the `_REWRITTEN_TEMPLATES_KEPT` most
-    recently rewritten: a pipe rewrites the same template at every render.
+    The rewrite of each template is kept (`_REWRITTEN_TEMPLATES`), the least recently used released first: a pipe
+    rewrites the same template at every render.
     """
+    key = hashlib.sha256(template.encode("utf-8", "surrogatepass")).digest()
+    kept_rewrite = _REWRITTEN_TEMPLATES.get(key=key)
+    if kept_rewrite is not None:
+        return kept_rewrite
     prepared = _normalize_and_escape(template)
     prepared = _DOLLAR_SIGIL_PATTERN.sub(_replace_dollar_sigil, prepared)
     prepared = _AT_SIGIL_PATTERN.sub(_replace_at_sigil, prepared)
-    return prepared.replace(_AT_ESCAPE_SENTINEL, "@").replace(_DOLLAR_ESCAPE_SENTINEL, "$")
+    rewrite = prepared.replace(_AT_ESCAPE_SENTINEL, "@").replace(_DOLLAR_ESCAPE_SENTINEL, "$")
+    _REWRITTEN_TEMPLATES.keep(key=key, value=rewrite, weight=sys.getsizeof(rewrite))
+    return rewrite
 
 
 def preprocess_template(template: str, *, declared_inputs: set[str] | None = None) -> str:
