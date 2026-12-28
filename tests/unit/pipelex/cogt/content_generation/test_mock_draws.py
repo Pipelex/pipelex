@@ -116,6 +116,8 @@ class _Rating(StructuredContent):
     stars: Annotated[int, Field(ge=1, le=5)]
     score: Annotated[float, Field(ge=0, le=1)]
     rank: Annotated[int, Field(ge=1, le=10)]
+    level: Annotated[int, Field(ge=0, le=6)]
+    balance: Annotated[int, Field(ge=-3, le=3)]
     reference: Annotated[str, Field(pattern=r"^T-[0-9]{2}$")]
 
 

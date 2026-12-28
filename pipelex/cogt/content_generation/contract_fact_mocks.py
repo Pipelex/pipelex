@@ -100,6 +100,10 @@ _LEAST_SPACED_RANKS = 18
 """How many spaced ranks a site's bounds must leave for its numbers to be spaced. Where they leave fewer, its numbers follow
 one another."""
 
+_ENOUGH_CHOICES = 5
+"""How many whole numbers a mock chooses among, where its site's bounds hold as many: with five, siblings fewer than five
+apart hold different ones."""
+
 _FRACTIONS = 9
 """How many numbers are told apart in a range that holds no whole one but zero."""
 
@@ -321,37 +325,35 @@ def _finite_bounds(*, facts: Mapping[str, Any]) -> dict[str, Any]:
 def _whole_choices(*, facts: Mapping[str, Any], nb_sought: int) -> tuple[list[Sequence[int]], list[Sequence[int]]]:
     """The whole numbers a mock takes between bounds that hold few, then those left for a collection asking for them all.
 
-    A mock takes those strictly inside the bounds, from 2 up when some are, else 1, else the greatest of the negative ones,
-    and the bounds of the same sign after them. When only zero is inside, it takes the bounds. The others come last, zero
-    after them all: it is a mock's number only when the bounds allow nothing else.
+    The numbers come in groups: those strictly inside the bounds, the positive ones or else the greatest negative ones, then
+    the bounds of the same sign, then the other negative ones. A mock takes the first groups alone, as soon as they hold
+    `_ENOUGH_CHOICES`, so it keeps clear of the bounds wherever that leaves enough to tell siblings apart. Zero comes after
+    them all: it is a mock's number only when the bounds allow nothing else.
     """
     least_inside, greatest_inside = _whole_numbers_inside(facts=facts)
     least, greatest = _whole_bounds(facts=facts)
     if greatest is None or greatest_inside is None:
         msg = "The whole numbers of a site with no upper bound are spaced, never listed"
         raise ValueError(msg)
-    nb_negatives = max(_NEGATIVE_NUMBERS, nb_sought)
-    start = MOCK_NUMBER_WINDOW.start if least_inside is None else max(MOCK_NUMBER_WINDOW.start, least_inside)
-    if greatest_inside >= start:
-        inside = range(start, greatest_inside + 1)
-    elif greatest_inside == 1 and (least_inside is None or least_inside <= 1):
-        inside = range(1, 2)
+    if greatest_inside >= 1:
+        inside = range(1 if least_inside is None else max(1, least_inside), greatest_inside + 1)
     else:
         stop = min(greatest_inside, -1) + 1
-        lowest = stop - nb_negatives
+        lowest = stop - max(_NEGATIVE_NUMBERS, nb_sought)
         inside = range(lowest if least_inside is None else max(lowest, least_inside), stop)
     ends = [bound for bound in dict.fromkeys((greatest, least)) if bound and bound not in inside and (not inside or (bound > 0) == (inside[0] > 0))]
-    usual: list[Sequence[int]] = [inside, ends]
 
     def is_left(*, number: int) -> bool:
-        return (least is None or number >= least) and number <= greatest and not any(number in numbers for numbers in usual)
+        return (least is None or number >= least) and number <= greatest and number not in inside and number not in ends
 
-    highest_negative = min(greatest, -1)
-    if any(highest_negative in numbers for numbers in usual):
-        highest_negative = min(number for number in (inside[0] if inside else highest_negative, *ends) if number < 0) - 1
-    lowest_negative = highest_negative - nb_sought + 1
+    highest_negative = min(greatest, -1, *(number - 1 for number in (*inside[:1], *ends) if number < 0))
+    lowest_negative = highest_negative - max(_ENOUGH_CHOICES, nb_sought) + 1
     negatives = range(highest_negative, (lowest_negative if least is None else max(lowest_negative, least)) - 1, -1)
-    return usual, [[number for number in (1,) if is_left(number=number)], negatives, [number for number in (0,) if is_left(number=number)]]
+    groups: list[Sequence[int]] = [inside, ends, [number for number in (1,) if is_left(number=number)], negatives]
+    nb_groups = 1
+    while nb_groups < len(groups) and sum(len(group) for group in groups[:nb_groups]) < _ENOUGH_CHOICES:
+        nb_groups += 1
+    return groups[:nb_groups], [*groups[nb_groups:], [number for number in (0,) if is_left(number=number)]]
 
 
 def _nth_of(*, sequences: Sequence[Sequence[int]], index: int) -> int:
@@ -431,9 +433,10 @@ def mock_number(*, facts: Mapping[str, Any], kind: MockValueKind = MockValueKind
     `MOCK_NUMBER_WINDOW`, and greater than the numbers of the mock before it (`mock_draws`).
 
     Bounds that exclude the window's start move the window to the nearest numbers they allow. When they hold few numbers,
-    those are taken one after the other before starting over (`_whole_choices`): bounds from 0 to 1 give a fraction, and
-    those from -10 to 0 a negative number. The number is zero only when the site allows nothing else, or when a
-    collection holds every other number already, since a template may divide by it.
+    those are taken one after the other before starting over (`_whole_choices`): bounds from 0 to 10 give 1 to 9, those from
+    0 to 1 a fraction, and those from -10 to 0 a negative number. A template may divide by a number or by its distance to a
+    bound, so the number is a bound only when few others are inside, and zero only when the site allows nothing else. A
+    collection takes them too once it holds every other number.
 
     Args:
         facts: The site's contract facts, or its bounds under the keys of the facts that state them.

@@ -110,19 +110,23 @@ class TestMockNumbersAndDates:
             pytest.param({"maximum": 1_000_000_000}, MOCK_NUMBER_WINDOW, id="maximum-past-the-window"),
             pytest.param({"minimum": 0, "maximum": 1_000_000_000}, MOCK_NUMBER_WINDOW, id="both-around-the-window"),
             pytest.param({"minimum": 1, "maximum": 5}, range(1, 6), id="narrow-range"),
+            pytest.param({"minimum": 0, "maximum": 3}, range(1, 4), id="narrow-range-from-zero"),
+            pytest.param({"minimum": 0, "maximum": 6}, range(1, 6), id="just-enough-inside"),
+            pytest.param({"minimum": 0, "maximum": 10}, range(1, 10), id="enough-inside"),
+            pytest.param({"minimum": 1, "maximum": 10}, range(2, 10), id="enough-above-one"),
             pytest.param({"exclusive_minimum": 2, "exclusive_maximum": 5}, range(3, 5), id="exclusive-bounds"),
             pytest.param({"minimum": 2.5, "maximum": 4.5}, range(3, 5), id="fractional-bounds"),
             pytest.param({"minimum": 1900, "maximum": 2100}, range(1901, 2100), id="range-above-the-window"),
             pytest.param({"minimum": 1000}, range(1001, 1001 + len(MOCK_NUMBER_WINDOW)), id="minimum-above-the-window"),
             pytest.param({"exclusive_minimum": 1000}, range(1001, 1001 + len(MOCK_NUMBER_WINDOW)), id="exclusive-minimum-above-the-window"),
             pytest.param({"minimum": 0, "maximum": 2}, range(1, 3), id="one-inside"),
-            pytest.param({"minimum": -10, "maximum": 0}, range(-10, 0), id="negative-range"),
+            pytest.param({"minimum": -10, "maximum": 0}, range(-9, 0), id="negative-range"),
             pytest.param({"maximum": 0}, range(-24, 0), id="nothing-above-zero"),
-            pytest.param({"minimum": -5, "maximum": 5}, range(2, 6), id="range-around-zero"),
-            pytest.param({"maximum": -5}, range(-29, -4), id="maximum-below-the-window"),
+            pytest.param({"minimum": -5, "maximum": 5}, range(1, 6), id="range-around-zero"),
+            pytest.param({"maximum": -5}, range(-29, -5), id="maximum-below-the-window"),
         ],
     )
-    def test_a_bounded_number_is_whole_and_never_zero(self, facts: dict[str, Any], allowed: range) -> None:
+    def test_a_bounded_number_is_whole_and_clear_of_its_bounds_where_enough_are_inside(self, facts: dict[str, Any], allowed: range) -> None:
         for _ in separate_mock_scopes(count=_BUILDS):
             number = mock_number(facts=facts)
             assert isinstance(number, int)
@@ -183,6 +187,9 @@ class TestMockNumbersAndDates:
             pytest.param({"minimum": 1, "maximum": 3}, {1, 2, 3}, id="three"),
             pytest.param({"minimum": 0, "maximum": 2}, {1, 2}, id="never-zero"),
             pytest.param({"minimum": 4, "maximum": 5}, {4, 5}, id="bounds-alone"),
+            pytest.param({"minimum": 1, "maximum": 5}, {1, 2, 3, 4, 5}, id="five"),
+            pytest.param({"minimum": 0, "maximum": 10}, set(range(1, 10)), id="enough-inside"),
+            pytest.param({"minimum": -3, "maximum": 3}, {-3, -2, -1, 1, 2, 3}, id="few-around-zero"),
         ],
     )
     def test_consecutive_numbers_are_all_taken_before_one_twice(self, facts: dict[str, Any], expected: set[int]) -> None:
@@ -317,7 +324,7 @@ class TestMockNumbersAndDates:
             pytest.param(PastDate, date(2025, 1, 1), date(2025, 12, 31), id="past-date"),
             pytest.param(FutureDate, date(2100, 1, 1), date(2101, 1, 1), id="future-date"),
             pytest.param(Annotated[date, Field(ge=date(2031, 5, 1), lt=date(2031, 5, 4))], date(2031, 5, 1), date(2031, 5, 3), id="bounded-date"),
-            pytest.param(Annotated[date, Field(le=date(2001, 1, 1))], date(2000, 12, 8), date(2001, 1, 1), id="date-with-an-early-end"),
+            pytest.param(Annotated[date, Field(le=date(2001, 1, 1))], date(2000, 12, 8), date(2000, 12, 31), id="date-with-an-early-end"),
             pytest.param(
                 Annotated[datetime, Field(gt=_moment(year=2031, offset=UTC))],
                 _moment(year=2031, offset=UTC),
