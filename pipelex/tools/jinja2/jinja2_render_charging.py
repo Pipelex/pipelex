@@ -27,9 +27,9 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 from jinja2 import pass_context
 from jinja2.environment import Template
-from jinja2.runtime import Context, LoopContext, Macro, markup_join, str_join
+from jinja2.runtime import Context, LoopContext, Macro, Undefined, markup_join, str_join
 from jinja2.sandbox import SandboxedEscapeFormatter, SandboxedFormatter, safe_range
-from jinja2.utils import generate_lorem_ipsum
+from jinja2.utils import Namespace, generate_lorem_ipsum
 from markupsafe import Markup, escape
 from typing_extensions import override
 
@@ -40,6 +40,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     ELEMENT_UNITS,
     ESCAPE_FACTOR,
     NODE_UNITS,
+    RENDERED_DATA_HOOK,
     STEP_UNITS,
     BudgetKind,
     DescribedOperation,
@@ -49,12 +50,14 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     charged_iterable,
     check_int_result,
     compare_weight,
+    compared_if_lazy,
     data_text_bound,
     describe_operation,
     is_data_object,
     loop_body_units,
     produced_size,
     refuse_int_result,
+    repr_size,
     size_of,
     spending_from,
     text_size,
@@ -68,14 +71,17 @@ from pipelex.tools.jinja2.jinja2_render_costs import (
     CostInputs,
     OperationCost,
     comparison_units,
+    elements_hash_units,
     escaped_text_size,
     format_field_units,
+    hash_units,
     lipsum_units,
     percent_format_units,
+    range_scan_units,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sized
+    from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence, Sized
 
     from jinja2.environment import Environment
 
@@ -222,6 +228,15 @@ class _ChargedFormatter(SandboxedFormatter):
         self._text_sizes: dict[int, int] = {}
 
     @override
+    def convert_field(self, value: Any, conversion: Any) -> Any:
+        # `!r`, `!s` and `!a` convert the value in full before its spec, which may cut the text, formats it.
+        if conversion is not None and not (conversion == "s" and isinstance(value, str)):
+            limit = self._budget.remaining
+            units = text_size(value, limit=limit) if conversion == "s" else repr_size(value, limit=limit)
+            self._budget.charge(units=units, operation=_FORMATTING, kind=BudgetKind.PAD)
+        return super().convert_field(value, conversion)
+
+    @override
     def format_field(self, value: Any, format_spec: str) -> Any:
         budget = self._budget
         estimate = format_field_units(value=value, spec=format_spec, limit=budget.remaining, escaping=self._escaping, memo=self._text_sizes)
@@ -298,6 +313,51 @@ def _call_inputs_units(*, obj: Any, plain_method: tuple[Any, OperationCost] | No
     return _inputs_units(values=args, keywords=kwargs, step=CALL_UNITS)
 
 
+_HASHING_KEYS: Final = "reading the keys of a dict"
+
+
+def _charge_hashing(*, budget: RenderBudget, units: int) -> None:
+    budget.charge(units=units, operation=_HASHING_KEYS, kind=BudgetKind.LOOP)
+
+
+def _charged_pairs(*, pairs: Iterable[object], budget: RenderBudget) -> Iterator[object]:
+    """The key and value pairs a dict is built from, each tuple key charged for its hash before the dict takes it."""
+    for pair in pairs:
+        held: object = pair
+        if not isinstance(held, (str, list, tuple)) and hasattr(type(held), "__iter__"):
+            # A pair may be any iterable, and one drawn to look at its key could not be drawn again.
+            held = tuple(cast("Iterable[object]", charged_if_lazy(value=held, budget=budget)))
+        if isinstance(held, (list, tuple)):
+            for key in cast("Sequence[object]", held)[:1]:
+                _charge_hashing(budget=budget, units=hash_units(key, limit=budget.remaining))
+        yield held
+
+
+def _with_charged_hashing(*, obj: Any, args: tuple[Any, ...], kwargs: dict[str, Any], budget: RenderBudget) -> tuple[Any, ...]:
+    """The arguments of a call, those it hashes charged first: a tuple does not keep its hash, so every element of it,
+    nested ones included, is hashed again at every call.
+    """
+    if isinstance(obj, type):
+        # `dict(pairs)` and `namespace(pairs)` hash the key of every pair. A mapping has names for keys.
+        if issubclass(obj, (dict, Namespace)) and len(args) == 1:
+            pairs: object = args[0]
+            if not isinstance(pairs, (str, Undefined)) and hasattr(type(pairs), "__iter__") and not hasattr(pairs, "keys"):
+                return (_charged_pairs(pairs=cast("Iterable[object]", pairs), budget=budget),)
+        return args
+    bound_to: object = getattr(obj, "__self__", None)
+    if isinstance(bound_to, (set, frozenset)):
+        # A set's operation hashes every element of the collections it takes, which it draws to the end.
+        return tuple(list(argument) if hasattr(argument, "__next__") else argument for argument in args)
+    if isinstance(bound_to, LoopContext):
+        if getattr(obj, "__name__", "") == "changed":
+            # `loop.changed(value)` compares the value with the one of the turn before.
+            budget.charge(units=compare_weight(args, limit=budget.remaining), operation="a comparison", kind=BudgetKind.LOOP)
+    elif getattr(type(bound_to), RENDERED_DATA_HOOK, None) is not None:
+        # A wrapper of the run's data looks its argument up like a dict.
+        _charge_hashing(budget=budget, units=sum(hash_units(argument, limit=budget.remaining) for argument in (*args, *kwargs.values())))
+    return args
+
+
 def charged_call(*, context: Context, obj: Any, args: tuple[Any, ...], kwargs: dict[str, Any], operation: Callable[[], DescribedOperation]) -> Any:
     """Make a call the sandbox has allowed, charging it to the render's budget.
 
@@ -318,6 +378,7 @@ def charged_call(*, context: Context, obj: Any, args: tuple[Any, ...], kwargs: d
         kwargs = {name: charged_if_lazy(value=argument, budget=budget) for name, argument in kwargs.items()}
     if cost.materializes and args and not isinstance(args[0], (str, list, tuple, dict, set, frozenset)):
         args = (list(args[0]), *args[1:])
+    args = _with_charged_hashing(obj=obj, args=args, kwargs=kwargs, budget=budget)
     estimate = 0
     if isinstance(obj, SandboxedStrFormat):
         return _finish(budget=budget, result=obj.format_charged(args=args, kwargs=kwargs, budget=budget), operation=operation, kind=BudgetKind.PAD)
@@ -413,6 +474,12 @@ def charged_binop(*, context: Context, operator: str, left: Any, right: Any, com
     describe = _OPERATOR_DESCRIPTIONS[operator]
     kind = _OPERATOR_KINDS[operator]
     budget.charge(units=STEP_UNITS + size_of(left) + size_of(right), operation=describe, kind=kind)
+    if operator == "-" and not isinstance(left, (int, float)):
+        # Between sets or a dict's views, every element of both sides is hashed.
+        if hasattr(right, "__next__"):
+            right = list(charged_if_lazy(value=right, budget=budget))
+        units = elements_hash_units(elements=left, limit=budget.remaining) + elements_hash_units(elements=right, limit=budget.remaining)
+        budget.charge(units=units, operation=describe, kind=kind)
     if operator in _ESTIMATED_OPERATORS:
         estimate = _estimate_binop(operator=operator, left=left, right=right, limit=budget.remaining, describe=describe)
         budget.afford(units=estimate, operation=describe, kind=kind)
@@ -519,8 +586,17 @@ def charged_test(*, name: str, function: Callable[..., Any]) -> Callable[..., An
         budget = render_budget_of(context)
         # A test reads its value only when it compares it or scans its text, both charged below.
         units = _inputs_units(values=args, keywords=kwargs)
-        if cost.comparison is not None and args:
-            units += comparison_units(operator=cost.comparison, left=value, right=args[0], limit=budget.remaining)
+        if cost.comparison is not None and (args or kwargs):
+            # What the value is compared with comes first, or by its name.
+            compared: Any
+            if args:
+                compared = compared_if_lazy(value=args[0], left=value, budget=budget)
+                args = (compared, *args[1:])
+            else:
+                name = next(iter(kwargs))
+                compared = compared_if_lazy(value=kwargs[name], left=value, budget=budget)
+                kwargs = {**kwargs, name: compared}
+            units += comparison_units(operator=cost.comparison, left=value, right=compared, limit=budget.remaining)
         elif cost.scans_text and isinstance(value, str):
             units += len(value)
         elif cost.scans_text and is_data_object(value=value):
@@ -607,6 +683,7 @@ COMPARE_FILTER: Final = "_pipelex_charged_comparison"
 COMPARED_FILTER: Final = "_pipelex_charged_operand"
 SLICED_FILTER: Final = "_pipelex_charged_slice"
 LITERAL_FILTER: Final = "_pipelex_charged_literal"
+KEY_FILTER: Final = "_pipelex_charged_key"
 PRINTED_BLOCK_FILTER: Final = "_pipelex_printed_block"
 BODY_FILTER: Final = "_pipelex_charged_body"
 
@@ -645,8 +722,10 @@ def _loop_turn_units(*, loop: LoopContext) -> int:
 
 @pass_context
 def charged_body(context: Context, body_nodes: int) -> str:
-    """The first thing a macro's or a call block's body runs: charge the `body_nodes` nodes of the body, and print nothing."""
-    render_budget_of(context).charge(units=NODE_UNITS * body_nodes, operation="running a macro's body", kind=BudgetKind.LOOP)
+    """The first thing a body that is called runs, a macro's, a call block's or a block's: charge the `body_nodes` nodes of
+    the body, and print nothing.
+    """
+    render_budget_of(context).charge(units=NODE_UNITS * body_nodes, operation="running the body of a macro or a block", kind=BudgetKind.LOOP)
     return ""
 
 
@@ -668,17 +747,29 @@ def charged_comparison(context: Context, left: Any, operator: str, right: Any) -
     """`left <operator> right`, one comparison, charged for what comparing the two can cost."""
     budget = render_budget_of(context)
     if operator in {"in", "notin"}:
-        right = charged_if_lazy(value=right, budget=budget)
+        right = compared_if_lazy(value=right, left=left, budget=budget)
     units = STEP_UNITS + comparison_units(operator=operator, left=left, right=right, limit=budget.remaining)
     budget.charge(units=units, operation="a comparison", kind=BudgetKind.LOOP)
     return _COMPARISONS[operator](left, right)
 
 
 @pass_context
-def charged_operand(context: Context, value: Any) -> Any:
-    """An operand of a chained comparison (`a < b < c`), charged for everything comparing it can cost."""
+def charged_operand(context: Context, value: Any, looked_through: bool = False, *sought: Any) -> Any:
+    """An operand of a chained comparison (`a < b < c`), charged for everything comparing it can cost.
+
+    `looked_through` marks an operand `in` looks through, and `sought` holds what it looks for there when the template
+    names it, since any other expression cannot be evaluated a second time to tell.
+    """
     budget = render_budget_of(context)
-    budget.charge(units=STEP_UNITS + compare_weight(value, limit=budget.remaining), operation="a comparison", kind=BudgetKind.LOOP)
+    units = STEP_UNITS
+    if looked_through:
+        if sought:
+            value = compared_if_lazy(value=value, left=sought[0], budget=budget)
+            units += comparison_units(operator="in", left=sought[0], right=value, limit=budget.remaining)
+        else:
+            value = compared_if_lazy(value=value, budget=budget)
+            units += range_scan_units(scanned=value)
+    budget.charge(units=units + compare_weight(value, limit=budget.remaining), operation="a comparison", kind=BudgetKind.LOOP)
     return value
 
 
@@ -695,22 +786,19 @@ def charged_literal(context: Context, value: Any) -> Any:
     """A list, tuple or dict a template writes out (`[a, b]`, `(a, b)`, `{k: v}`), charged once built.
 
     A literal holds as many elements as the template's source writes, so it is charged after it is
-    built, for its storage and its elements, and a dict also for hashing its tuple keys, which Python
-    does again at every build, since a tuple does not keep its hash.
+    built, for its storage and its elements. A dict's keys are charged before it hashes them (`charged_key`).
     """
     budget = render_budget_of(context)
-    units = STEP_UNITS + produced_size(value)
-    budget.charge(
-        units=units + tuple_keys_weight(literal=value, limit=budget.remaining), operation="building a list, a tuple or a dict", kind=BudgetKind.LOOP
-    )
+    budget.charge(units=STEP_UNITS + produced_size(value), operation="building a list, a tuple or a dict", kind=BudgetKind.LOOP)
     return value
 
 
-def tuple_keys_weight(*, literal: object, limit: int) -> int:
-    """What hashing a dict's tuple keys costs: every element, nested ones included, at every hash."""
-    if not isinstance(literal, dict):
-        return 0
-    return sum(compare_weight(key, limit=limit) for key in cast("dict[object, object]", literal) if isinstance(key, tuple))
+@pass_context
+def charged_key(context: Context, key: Any) -> Any:
+    """A key of a dict a template writes out, charged before the dict hashes it, which it does at every build for a tuple."""
+    budget = render_budget_of(context)
+    _charge_hashing(budget=budget, units=hash_units(key, limit=budget.remaining))
+    return key
 
 
 @pass_context
@@ -740,6 +828,7 @@ INTERNAL_FILTERS: Final[dict[str, Callable[..., Any]]] = {
     COMPARED_FILTER: charged_operand,
     SLICED_FILTER: charged_slice,
     LITERAL_FILTER: charged_literal,
+    KEY_FILTER: charged_key,
     PRINTED_BLOCK_FILTER: printed_block,
     BODY_FILTER: charged_body,
 }

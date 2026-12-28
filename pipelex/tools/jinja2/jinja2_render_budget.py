@@ -31,6 +31,7 @@ to text is charged for its time before it runs, wherever a template sets it off 
 
 from __future__ import annotations
 
+import itertools
 import sys
 from collections.abc import AsyncIterator, Iterator, Sized
 from contextlib import contextmanager
@@ -43,6 +44,7 @@ from jinja2.utils import Namespace
 from markupsafe import Markup
 from mthds.protocol.problem.registry import PipeTemplateBudgetExceededOperation
 from pydantic import BaseModel
+from typing_extensions import override
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterable, Callable, Collection, Generator, Iterable
@@ -109,6 +111,9 @@ _POINTER_UNITS: Final = 8
 
 # The exact types that are never lazy and never awaitable, checked first on the hot paths.
 EAGER_TYPES: Final[frozenset[type]] = frozenset({str, Markup, int, float, bool, type(None), list, tuple, dict, set, frozenset, range})
+
+# The values that hold no other, whatever a walk is measuring.
+_LEAF_TYPES: Final[frozenset[type]] = frozenset({str, int, float, bool, type(None)})
 
 # The key, value and item views of a dict, which print every element they show.
 _DICT_VIEW_TYPES: Final[tuple[type, ...]] = (type(_EMPTY_DICT.keys()), type(_EMPTY_DICT.values()), type(_EMPTY_DICT.items()))
@@ -390,6 +395,35 @@ def charged_if_lazy(*, value: Any, budget: RenderBudget) -> Any:
     return charged_iterable(iterable=value, budget=budget)
 
 
+class ComparedIterator(ChargedIterator[_ElementT]):
+    """A `ChargedIterator` whose elements `in` compares one after the other with `left`, each comparison charged as its
+    element is drawn: at most the lighter of the two, or the element's own weight when `left` is not known.
+    """
+
+    __slots__ = ("_left_weight",)
+
+    def __init__(self, *, iterable: Iterable[_ElementT], budget: RenderBudget, left: object = None) -> None:
+        super().__init__(iterable=iterable, budget=budget)
+        self._left_weight = budget.total if left is None else compare_weight(left, limit=budget.total)
+
+    @override
+    def __next__(self) -> _ElementT:
+        element = super().__next__()
+        limit = min(self._left_weight, self._budget.remaining)
+        weight = compare_weight(element, limit=limit)
+        self._budget.charge(units=min(weight, self._left_weight), operation=_DRAWING, kind=BudgetKind.LOOP)
+        return element
+
+
+def compared_if_lazy(*, value: Any, budget: RenderBudget, left: object = None) -> Any:
+    """Wrap `value`, which `in` looks through for `left`, when it is lazy; hand anything else back as it is."""
+    if type(value) in EAGER_TYPES or not is_lazy(value):
+        return value
+    if hasattr(value, "__aiter__"):
+        return charged_if_lazy(value=value, budget=budget)
+    return ComparedIterator(iterable=value, budget=budget, left=left)
+
+
 def _children(*, value: Any) -> Iterator[object] | None:
     """The elements a walk visits under `value`, or None when `value` is a leaf."""
     if isinstance(value, dict):
@@ -423,6 +457,8 @@ def _walk(
     container_units: Callable[[object], int],
     limit: int,
     children: Callable[..., Iterator[object] | None] = _children,
+    leaf_lines: Callable[[object], int] | None = None,
+    indents: Callable[[object], Iterator[int]] | None = None,
 ) -> int:
     """Add up a value's units over the containers under it, without recursing and stopping past `limit`.
 
@@ -430,14 +466,22 @@ def _walk(
     the same big string a hundred thousand times costs a hundred thousand times the string, while the
     walk visits the string once. A container reached again while it is being totalled is a cycle, and
     counts a step.
+
+    A text that indents each line by the depth it sits at grows with its lines times their depth. `indents` gives what
+    a container indents each of its elements by, in the order `children` gives them, and `leaf_lines` the lines a leaf
+    is written on, a container adding the two its brackets take: every line under an element is then counted that
+    indentation at every level above it. The two are given together or not at all.
     """
     totals: dict[int, int] = {}
+    # The lines each value totalled is written on, kept only when `indents` is given.
+    line_counts: dict[int, int] = {}
     in_progress: set[int] = set()
     root_children = children(value=root)
     if root_children is None:
         return leaf_units(root)
-    # Each frame is the container, the elements left to visit, and the running total.
-    frames: list[list[Any]] = [[root, root_children, container_units(root)]]
+    # Each frame is the container, the elements left to visit, and the running total; then, when `indents` is given,
+    # the lines so far, the indentations of the elements left, and that of the element being visited.
+    frames: list[list[Any]] = [[root, root_children, container_units(root), 2, None if indents is None else indents(root), 0]]
     in_progress.add(id(root))
     while frames:
         frame = frames[-1]
@@ -450,27 +494,40 @@ def _walk(
             totals[id(finished)] = finished_total
             if not frames:
                 return finished_total
-            parent_total: int = frames[-1][2] + finished_total
-            frames[-1][2] = parent_total
+            parent = frames[-1]
+            if indents is not None:
+                line_counts[id(finished)] = frame[3]
+                parent[3] += frame[3]
+                parent[2] += parent[5] * frame[3]
+            parent_total: int = parent[2] + finished_total
+            parent[2] = parent_total
             if parent_total > limit:
                 return parent_total
             continue
         child_id = id(child)
         known = totals.get(child_id)
+        if indents is not None:
+            frame[5] = next(frame[4])
         if known is not None:
             frame[2] += known
         elif child_id in in_progress:
             frame[2] += ELEMENT_UNITS
         else:
-            grandchildren = children(value=child)
+            grandchildren = None if type(child) in _LEAF_TYPES else children(value=child)
             if grandchildren is None:
                 units = leaf_units(child)
                 totals[child_id] = units
                 frame[2] += units
+                if leaf_lines is not None:
+                    line_counts[child_id] = leaf_lines(child)
             else:
                 in_progress.add(child_id)
-                frames.append([child, grandchildren, container_units(child)])
+                frames.append([child, grandchildren, container_units(child), 2, None if indents is None else indents(child), 0])
                 continue
+        if indents is not None:
+            lines = line_counts.get(child_id, 1)
+            frame[3] += lines
+            frame[2] += frame[5] * lines
         running_total: int = frame[2]
         if running_total > limit:
             return running_total
@@ -570,8 +627,20 @@ def _data_children(*, value: object) -> Iterator[object] | None:
     if rendered_value_form is not None:
         return _dict_children(value=cast("dict[Any, Any]", rendered_value_form(value)))
     if isinstance(value, BaseModel):
-        return iter(vars(value).values())
+        return _model_parts(model=value)
     return _children(value=value)
+
+
+def _model_parts(*, model: BaseModel) -> Iterator[object]:
+    """The values a model holds: its fields, and the extra fields pydantic keeps apart from them, where a composite
+    holds its parts.
+    """
+    extra = model.model_extra
+    return itertools.chain(vars(model).values(), extra.values() if extra else ())
+
+
+def _model_part_count(*, model: BaseModel) -> int:
+    return len(vars(model)) + len(model.model_extra or ())
 
 
 def _data_leaf_units(value: Any) -> int:
@@ -592,10 +661,24 @@ def _data_leaf_units(value: Any) -> int:
 def _data_container_units(value: Any) -> int:
     # A field's name and its separators, a list's bullet, a table's cell: what a rendering writes around each part.
     if isinstance(value, BaseModel) and getattr(type(value), RENDERED_DATA_HOOK, None) is None:
-        return ELEMENT_UNITS * len(vars(value))
+        return ELEMENT_UNITS * _model_part_count(model=value)
     if isinstance(value, (list, tuple, dict, set, frozenset, *_DICT_VIEW_TYPES)):
         return ELEMENT_UNITS * len(cast("Sized", value))
     return ELEMENT_UNITS
+
+
+# The widest indentation a rendering of the run's data adds to a line for each container it sits in: four spaces in a
+# JSON dump, two in a Markdown list.
+_DATA_INDENT: Final[int] = 4
+
+
+def _data_leaf_lines(value: Any) -> int:
+    return value.count("\n") + 1 if isinstance(value, str) else 1
+
+
+def _data_indents(container: object) -> Iterator[int]:
+    # A wrapper renders its data as it is, at the depth it sits at itself.
+    return itertools.repeat(0 if getattr(type(container), RENDERED_DATA_HOOK, None) is not None else _DATA_INDENT)
 
 
 def data_text_bound(value: object, *, limit: int) -> int:
@@ -606,8 +689,18 @@ def data_text_bound(value: object, *, limit: int) -> int:
     such steps renders exponentially more text than it holds objects. The estimate follows the rendering: each part is
     totalled once and counted at every reference to it (see `_walk`), so it takes time proportional to the objects
     held, while its total grows like the text, and a conversion too long for the budget is refused before it starts.
+    Every line is counted with the indentation of the containers it sits in, which a deeply nested value repeats on
+    each of its lines.
     """
-    return _walk(root=value, leaf_units=_data_leaf_units, container_units=_data_container_units, limit=limit, children=_data_children)
+    return _walk(
+        root=value,
+        leaf_units=_data_leaf_units,
+        container_units=_data_container_units,
+        limit=limit,
+        children=_data_children,
+        leaf_lines=_data_leaf_lines,
+        indents=_data_indents,
+    )
 
 
 def _no_units(value: object) -> int:  # ruff: ignore[unused-function-argument]
@@ -617,7 +710,7 @@ def _no_units(value: object) -> int:  # ruff: ignore[unused-function-argument]
 def _conversion_container_units(value: Any) -> int:
     # Converting an object dumps it and walks its fields; a list or a dict, its elements.
     if isinstance(value, BaseModel) and getattr(type(value), RENDERED_DATA_HOOK, None) is None:
-        return DATA_OBJECT_UNITS + DATA_FIELD_UNITS * len(vars(value))
+        return DATA_OBJECT_UNITS + DATA_FIELD_UNITS * _model_part_count(model=value)
     if isinstance(value, (list, tuple, dict, set, frozenset, *_DICT_VIEW_TYPES)):
         return ELEMENT_UNITS * len(cast("Sized", value))
     return ELEMENT_UNITS
@@ -635,6 +728,18 @@ def data_conversion_units(value: object, *, limit: int) -> int:
 
 
 _CONVERTING: Final = "converting a value of the run's data to text"
+_CONVERTING_VALUE: Final = "converting a value to text"
+
+
+def charge_text_conversion(*, units: int, kind: BudgetKind = BudgetKind.OUTPUT) -> None:
+    """Charge the render running now for a text of `units` characters that an operation converts a value to on its way.
+
+    An operation's result is charged once it exists, and tells nothing of a text the operation built and then cut or
+    counted, such as the list behind `'%.0s' % items`. Outside any render nothing is charged.
+    """
+    budget = active_render_budget()
+    if budget is not None:
+        budget.charge(units=units, operation=_CONVERTING_VALUE, kind=kind)
 
 
 def charge_data_conversion(*, value: object, budget: RenderBudget | None = None) -> None:
@@ -673,6 +778,17 @@ def _data_text_size(*, value: object, limit: int, memo: dict[int, int] | None) -
         if memo is not None:
             memo[id(value)] = known
     return known
+
+
+def repr_size(value: Any, *, limit: int) -> int:
+    """Estimate the length of `repr(value)` or `ascii(value)`, stopping once past `limit`."""
+    if not isinstance(value, str):
+        # What a list holding the value prints it as.
+        return text_size([value], limit=limit)
+    if value.isascii() and value.isprintable():
+        return len(value) + value.count("\\") + value.count("'") + 2
+    # A character that does not print takes up to ten, `\U0001f600`.
+    return 10 * len(value) + 2
 
 
 def text_size(value: Any, *, limit: int, memo: dict[int, int] | None = None) -> int:
@@ -735,6 +851,30 @@ def _charge_held_data_models(*, value: object, limit: int) -> None:
     budget.charge(units=units, operation=_CONVERTING, kind=BudgetKind.OUTPUT)
 
 
+# The spaces `str.isspace` knows beyond ASCII's are rare in text: a text holding any other character counts them all.
+def _printed_lines(value: Any) -> int:
+    """At most the lines `pprint` prints a leaf on: it may break a text after each run of spaces, and bytes every four."""
+    if isinstance(value, str):
+        return len(value.split()) + 1
+    return len(cast("Sized", value)) // 4 + 1 if isinstance(value, (bytes, bytearray)) else 1
+
+
+def _printed_indents(container: object) -> Iterator[int]:
+    if not isinstance(container, dict):
+        # A frozen set is indented past its name.
+        return itertools.repeat(len("frozenset({"))
+    keys = cast("dict[object, object]", container)
+    # `_dict_children` gives the keys, then the values: an item's value starts past its key and the colon after it.
+    return itertools.chain(itertools.repeat(0, len(keys)), (repr_size(key, limit=sys.maxsize) + 3 for key in keys))
+
+
+def key_indentation_units(value: object, *, limit: int) -> int:
+    """Estimate the indentation `pprint` writes past the keys of the dicts in `value`, stopping past `limit`: a line
+    under an item of a dict starts past that item's key, whatever its length, and past those above it.
+    """
+    return _walk(root=value, leaf_units=_no_units, container_units=_no_units, limit=limit, leaf_lines=_printed_lines, indents=_printed_indents)
+
+
 def _repr_conversion_units(*, leaf: Any, limit: int) -> int:
     """The time taking the `repr` of a container's element takes: a model's, walked by its fields as `repr` reads them."""
     if not isinstance(leaf, BaseModel):
@@ -743,9 +883,14 @@ def _repr_conversion_units(*, leaf: Any, limit: int) -> int:
 
 
 def _compare_children(*, value: object) -> Iterator[object] | None:
-    # Two pydantic models are equal when their fields are, so a model is walked like a dict of its fields.
+    # Two pydantic models are equal when their fields are, so a model is walked like a dict of its fields, and a wrapper
+    # with an equality of its own compares the data it wraps.
     if isinstance(value, BaseModel):
-        return iter(vars(value).values())
+        return _model_parts(model=value)
+    value_type = type(value)
+    rendered_data = getattr(value_type, RENDERED_DATA_HOOK, None)
+    if rendered_data is not None and value_type.__eq__ is not object.__eq__:
+        return iter((rendered_data(value),))
     return _children(value=value)
 
 
@@ -763,7 +908,7 @@ def _compare_container_units(value: Any) -> int:
     if isinstance(value, (list, tuple, dict, set, frozenset)):
         return 8 * len(cast("Sized", value))
     if isinstance(value, BaseModel):
-        return 8 * len(vars(value))
+        return 8 * _model_part_count(model=value)
     return 0
 
 

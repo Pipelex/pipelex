@@ -26,15 +26,22 @@ from pydantic import BaseModel
 
 from pipelex.tools.jinja2.jinja2_filters import escape_script_tag, markdown_to_formatted, markdown_to_html, tag, text_format
 from pipelex.tools.jinja2.jinja2_render_budget import (
+    CALL_UNITS,
     ELEMENT_UNITS,
     ESCAPE_FACTOR,
+    READ_UNITS,
+    RENDERED_DATA_HOOK,
     STEP_UNITS,
+    BudgetKind,
     charge_data_conversion,
+    charge_text_conversion,
     compare_weight,
     data_text_bound,
     escaped_length,
     is_data_object,
     json_string_length,
+    key_indentation_units,
+    repr_size,
     text_size,
 )
 from pipelex.tools.jinja2.jinja2_with_images_filter import with_images
@@ -75,7 +82,9 @@ class CostEstimate(Protocol):
 class OperationCost(NamedTuple):
     """How the budget treats one method or filter beyond charging its inputs and its result.
 
-    - `estimate`: the size of the result, checked before the operation runs.
+    - `estimate`: the size of the result, checked before the operation runs. An operation that converts a
+      value to text on its way to a result that may hold little of it charges that text itself, where the
+      estimate measures it (`charge_text_conversion`).
     - `work`: what the operation spends beyond reading its inputs, such as the comparisons of a sort,
       charged before it runs.
     - `materializes`: a lazy input (a filter's value, a method's first argument) is drawn into a list
@@ -184,11 +193,17 @@ def _percent_directives(*, template: str) -> Iterator[_PercentDirective]:
 
 
 def percent_format_units(*, template: str, arguments: Any, limit: int, escaping: bool) -> int:
-    """Estimate the result of `template % arguments`: its text, every width and precision, every argument."""
+    """Estimate the result of `template % arguments`: its text, every width and precision, every argument.
+
+    Every directive is charged for the time it takes and for the text it converts its argument to, since a precision
+    may then cut that text to nothing (`'%.0s' % items`).
+    """
     factor = ESCAPE_FACTOR if escaping else 1
     positional: list[Any] = list(cast("tuple[Any, ...]", arguments)) if isinstance(arguments, tuple) else [arguments]
-    mapping: Mapping[Any, Any] = cast("Mapping[Any, Any]", arguments) if isinstance(arguments, Mapping) else {}
+    # Python reads a keyed directive from anything with items, a value of the run's data included.
+    mapping: Any = None if isinstance(arguments, (tuple, str)) or not hasattr(type(cast("object", arguments)), "__getitem__") else arguments
     total = len(template)
+    converted = 0
     position = 0
     memo: dict[int, int] = {}
     for spec in _percent_directives(template=template):
@@ -201,14 +216,25 @@ def percent_format_units(*, template: str, arguments: Any, limit: int, escaping:
                 total += abs(star) if isinstance(star, int) else 0
             elif part:
                 total += _digits_value(digits=part, limit=limit)
+        argument: Any
         if spec.key is not None:
-            argument = mapping.get(spec.key)
+            # A key the arguments do not hold fails here as it would fail the formatting.
+            argument = mapping[spec.key] if mapping is not None else None
+            converted += ELEMENT_UNITS if isinstance(arguments, dict) else READ_UNITS
         else:
             argument = positional[position] if position < len(positional) else None
             position += 1
-        total += factor * text_size(argument, limit=limit, memo=memo)
-        if total > limit:
-            return total
+            converted += ELEMENT_UNITS
+        if spec.conversion in {"r", "a"}:
+            text_units = repr_size(argument, limit=limit)
+        else:
+            text_units = text_size(argument, limit=limit, memo=memo)
+        total += factor * text_units
+        if escaping or spec.conversion != "s" or not isinstance(argument, str):
+            converted += text_units
+        if total > limit or converted > limit:
+            return max(total, converted)
+    charge_text_conversion(units=converted, kind=BudgetKind.PAD)
     return total
 
 
@@ -241,6 +267,40 @@ _LINE_BREAKS: Final = _ASCII_LINE_BREAKS + "\x85  "
 
 def _count_any(*, text: str, characters: str) -> int:
     return sum(text.count(character) for character in characters)
+
+
+def _line_count(*, text: str) -> int:
+    """At most the lines `str.splitlines()` cuts `text` into."""
+    return _count_any(text=text, characters=_ASCII_LINE_BREAKS if text.isascii() else _LINE_BREAKS) + 1
+
+
+def _strip_scan_units(*, length: int, characters: Any) -> int:
+    """What stripping `characters` off a text of `length` characters can cost: each one stripped is looked for among them."""
+    if not isinstance(characters, str):
+        return 0
+    # Characters of one byte are searched dozens at a time, wider ones close to one at a time.
+    return length * len(characters) // (32 if characters.isascii() else 1)
+
+
+def _stripping_work(*, inputs: CostInputs) -> int:
+    return _strip_scan_units(length=_length(value=inputs.value), characters=inputs.arg(index=0, name="chars"))
+
+
+def _reverse_search_work(*, inputs: CostInputs) -> int:
+    # Searching from the end compares the whole of what is looked for wherever its first character stands.
+    needle = inputs.arg(index=0, name="sep")
+    if not isinstance(inputs.value, str) or not isinstance(needle, str) or not needle:
+        return 0
+    return inputs.value.count(needle[0]) * len(needle) // 4
+
+
+def _affix_work(*, inputs: CostInputs) -> int:
+    # `startswith` and `endswith` compare the text with every one of a tuple of affixes.
+    affixes = inputs.arg(index=0, name="prefix")
+    if not isinstance(affixes, tuple):
+        return 0
+    text_length = _length(value=inputs.value)
+    return sum(8 + min(_length(value=affix), text_length) for affix in cast("tuple[Any, ...]", affixes))
 
 
 def _padded_width(*, inputs: CostInputs) -> int:
@@ -300,11 +360,15 @@ def _value_text(*, value: Any, limit: int) -> str | None:
     # An object of the run's data is estimated without converting it, so that one rendering to far more text than
     # `limit` is refused before it is converted, and the time its conversion takes is charged before it runs.
     if not is_data_object(value=value):
-        return None if text_size(value, limit=limit) > limit else str(value)
-    if data_text_bound(value, limit=limit) > limit:
+        if text_size(value, limit=limit) > limit:
+            return None
+    elif data_text_bound(value, limit=limit) > limit:
         return None
-    charge_data_conversion(value=value)
-    return str(value)
+    else:
+        charge_data_conversion(value=value)
+    text = str(value)
+    charge_text_conversion(units=len(text))
+    return text
 
 
 def _joined_units(*, items: Any, separator: str, limit: int, escaping: bool) -> int:
@@ -371,8 +435,7 @@ def _split_pieces(*, inputs: CostInputs) -> int:
 def _split_lines(*, inputs: CostInputs) -> int:
     if not isinstance(inputs.value, str):
         return _length(value=inputs.value)
-    pieces = _count_any(text=inputs.value, characters=_ASCII_LINE_BREAKS if inputs.value.isascii() else _LINE_BREAKS) + 1
-    return len(inputs.value) + ELEMENT_UNITS * pieces
+    return len(inputs.value) + ELEMENT_UNITS * _line_count(text=inputs.value)
 
 
 def _stripping_tags_work(*, inputs: CostInputs) -> int:
@@ -396,12 +459,44 @@ def _set_operands(*, inputs: CostInputs) -> int:
     return _length(value=inputs.value) * ELEMENT_UNITS + sum(ELEMENT_UNITS * _length(value=operand) for operand in inputs.args)
 
 
+def hash_units(value: Any, *, limit: int) -> int:
+    """What hashing `value` costs, stopping past `limit`: a tuple hashes every element again each time, nested ones
+    included, while any other value a template holds keeps its hash or takes a step.
+    """
+    return compare_weight(value, limit=limit) if isinstance(value, tuple) else 0
+
+
+def elements_hash_units(*, elements: Any, limit: int) -> int:
+    """What putting `elements` in a set costs in hashing, stopping past `limit`."""
+    if not isinstance(elements, Collection) or isinstance(elements, str):
+        return 0
+    total = 0
+    for element in cast("Collection[Any]", elements):
+        total += hash_units(element, limit=limit)
+        if total > limit:
+            break
+    return total
+
+
+def _set_hashing_work(*, inputs: CostInputs) -> int:
+    total = 0
+    for operand in inputs.args:
+        total += elements_hash_units(elements=operand, limit=inputs.limit)
+        if total > inputs.limit:
+            break
+    return total
+
+
+def _key_hashing_work(*, inputs: CostInputs) -> int:
+    return hash_units(inputs.arg(index=0, name="key"), limit=inputs.limit)
+
+
 _STR_METHOD_COSTS: Final[dict[str, OperationCost]] = {
     "capitalize": LINEAR,
     "casefold": LINEAR,
     "center": OperationCost(estimate=_padded_width),
     "count": LINEAR,
-    "endswith": CONSTANT,
+    "endswith": OperationCost(work=_affix_work, reads_value=False),
     "expandtabs": OperationCost(estimate=_expanded_tabs),
     "find": LINEAR,
     "index": LINEAR,
@@ -420,21 +515,21 @@ _STR_METHOD_COSTS: Final[dict[str, OperationCost]] = {
     "join": OperationCost(estimate=_joined, materializes=True),
     "ljust": OperationCost(estimate=_padded_width),
     "lower": LINEAR,
-    "lstrip": LINEAR,
+    "lstrip": OperationCost(work=_stripping_work),
     "partition": LINEAR,
     "removeprefix": LINEAR,
     "removesuffix": LINEAR,
     "replace": OperationCost(estimate=_replaced),
-    "rfind": LINEAR,
-    "rindex": LINEAR,
+    "rfind": OperationCost(work=_reverse_search_work),
+    "rindex": OperationCost(work=_reverse_search_work),
     "rjust": OperationCost(estimate=_padded_width),
-    "rpartition": LINEAR,
-    "rsplit": OperationCost(estimate=_split_pieces),
-    "rstrip": LINEAR,
+    "rpartition": OperationCost(work=_reverse_search_work),
+    "rsplit": OperationCost(estimate=_split_pieces, work=_reverse_search_work),
+    "rstrip": OperationCost(work=_stripping_work),
     "split": OperationCost(estimate=_split_pieces),
     "splitlines": OperationCost(estimate=_split_lines),
-    "startswith": CONSTANT,
-    "strip": LINEAR,
+    "startswith": OperationCost(work=_affix_work, reads_value=False),
+    "strip": OperationCost(work=_stripping_work),
     "swapcase": LINEAR,
     "title": LINEAR,
     "translate": OperationCost(estimate=_translated),
@@ -460,7 +555,7 @@ _TIME_METHOD_COSTS: Final[dict[str, OperationCost]] = {
     "strftime": OperationCost(estimate=_formatted_time),
 }
 
-_SET_OPERATION_COST: Final = OperationCost(estimate=_set_operands)
+_SET_OPERATION_COST: Final = OperationCost(estimate=_set_operands, work=_set_hashing_work)
 
 _FROZENSET_METHOD_COSTS: Final[dict[str, OperationCost]] = {
     "copy": LINEAR,
@@ -554,7 +649,11 @@ PLAIN_VALUE_METHOD_COSTS: Final[dict[type, dict[str, OperationCost]]] = {
     timedelta: {"total_seconds": LINEAR},
     list: {"copy": LINEAR, **dict.fromkeys(("count", "index"), _SEARCH_COST)},
     tuple: dict.fromkeys(("count", "index"), _SEARCH_COST),
-    dict: {"copy": LINEAR, **dict.fromkeys(("get", "items", "keys", "values"), CONSTANT)},
+    dict: {
+        "copy": LINEAR,
+        "get": OperationCost(work=_key_hashing_work, reads_value=False),
+        **dict.fromkeys(("items", "keys", "values"), CONSTANT),
+    },
     set: _FROZENSET_METHOD_COSTS,
     frozenset: _FROZENSET_METHOD_COSTS,
 }
@@ -584,31 +683,71 @@ def comparison_units(*, operator: str, left: Any, right: Any, limit: int) -> int
     """Estimate what comparing `left` with `right` costs, for `in`, `not in` and the ordering operators.
 
     `x in text` scans the text. `x in mapping` hashes `x`. `x in sequence` compares `x` with every
-    element, each comparison costing at most the lighter of the two. An ordering operator or an
-    equality stops at the end of the lighter operand.
+    element, each comparison costing at most the lighter of the two, and so does `x in` any other value
+    Python looks through one element at a time, such as a range or a dict's values. An ordering operator
+    or an equality stops at the end of the lighter operand.
     """
     if operator in {"in", "notin"}:
         if isinstance(right, str):
             return len(right) + (len(left) if isinstance(left, str) else 0)
-        if isinstance(right, (dict, set, frozenset)):
+        if isinstance(right, _HASHED_CONTAINER_TYPES):
             return compare_weight(left, limit=limit)
-        if isinstance(right, (list, tuple)):
-            elements = cast("Sequence[Any]", right)
-            left_weight = compare_weight(left, limit=limit)
-            total = 8 * len(elements)
-            weights: dict[int, int] = {}
-            for element in elements:
-                weight = weights.get(id(element))
-                if weight is None:
-                    weight = min(compare_weight(element, limit=left_weight), left_weight)
-                    weights[id(element)] = weight
-                total += weight
-                if total > limit:
-                    return total
-            return total
-        return STEP_UNITS
+        if isinstance(right, range):
+            # Python computes whether a range holds an integer, and looks for any other value in it.
+            return STEP_UNITS if type(left) in {int, bool} else range_scan_units(scanned=right)
+        if isinstance(right, (list, tuple, _DICT_VALUES_TYPE)):
+            return _scan_units(elements=cast("Collection[Any]", right), left=left, element_units=8, limit=limit)
+        return _data_scan_units(left=left, right=right, limit=limit)
     left_weight = compare_weight(left, limit=limit)
     return min(left_weight, compare_weight(right, limit=left_weight))
+
+
+_EMPTY_DICT: Final[dict[object, object]] = {}
+_DICT_VALUES_TYPE: Final[type] = type(_EMPTY_DICT.values())
+_HASHED_CONTAINER_TYPES: Final[tuple[type, ...]] = (dict, set, frozenset, type(_EMPTY_DICT.keys()), type(_EMPTY_DICT.items()))
+
+
+def range_scan_units(*, scanned: Any) -> int:
+    """What looking through a range costs, which makes each of its integers: nothing for any other value."""
+    return 16 * len(scanned) if isinstance(scanned, range) else 0
+
+
+def _scan_units(*, elements: Collection[Any], left: Any, element_units: int, limit: int) -> int:
+    """What comparing `left` with every one of `elements` costs, at `element_units` a comparison besides their weights."""
+    left_weight = compare_weight(left, limit=limit)
+    total = element_units * len(elements)
+    if left_weight <= 8:
+        # No element makes comparing it with a number or a short text cost more than a step.
+        return total + left_weight * len(elements)
+    weights: dict[int, int] = {}
+    for element in elements:
+        if total > limit:
+            break
+        weight = weights.get(id(element))
+        if weight is None:
+            weight = min(compare_weight(element, limit=left_weight), left_weight)
+            weights[id(element)] = weight
+        total += weight
+    return total
+
+
+def _data_scan_units(*, left: Any, right: Any, limit: int) -> int:
+    """What `left in right` costs when `right` is a value of the run's data, looked through as its class iterates it.
+
+    A wrapper answers for the names of the data it wraps (`RENDERED_DATA_HOOK`), and a model for its elements, a list
+    content's items or its fields.
+    """
+    rendered_data = getattr(type(cast("object", right)), RENDERED_DATA_HOOK, None)
+    if rendered_data is not None:
+        data = rendered_data(right)
+        name_count = len(vars(data)) + len(data.model_extra or ()) if isinstance(data, BaseModel) else 0
+        return STEP_UNITS + ELEMENT_UNITS * name_count + compare_weight(left, limit=limit)
+    if isinstance(right, BaseModel):
+        # Comparing two models costs several steps of its own.
+        return STEP_UNITS + _scan_units(elements=list(cast("Iterable[Any]", iter(right))), left=left, element_units=ELEMENT_UNITS, limit=limit)
+    if is_data_object(value=right) and isinstance(right, Sized):
+        return STEP_UNITS + len(right) * (ELEMENT_UNITS + compare_weight(left, limit=limit))
+    return STEP_UNITS
 
 
 ########################################################################################
@@ -618,6 +757,21 @@ def comparison_units(*, operator: str, left: Any, right: Any, limit: int) -> int
 
 def _text(*, inputs: CostInputs) -> int:
     return text_size(inputs.value, limit=inputs.limit)
+
+
+def _converted_text(*, inputs: CostInputs) -> int:
+    """The text a filter converts its value to before working on it, charged as it is measured unless the value is text."""
+    text = text_size(inputs.value, limit=inputs.limit)
+    if text <= inputs.limit and not isinstance(inputs.value, str):
+        charge_text_conversion(units=text)
+    return text
+
+
+def _trimmed(*, inputs: CostInputs) -> int:
+    text = _converted_text(inputs=inputs)
+    # The search for each stripped character is work the trimmed text does not show, so it is charged here.
+    charge_text_conversion(units=_strip_scan_units(length=text, characters=inputs.arg(index=0, name="chars")))
+    return text
 
 
 def escaped_text_size(value: Any, *, limit: int) -> int:
@@ -643,41 +797,66 @@ def _url_encoded_text(*, inputs: CostInputs) -> int:
     return 12 * text_size(inputs.value, limit=inputs.limit)
 
 
-def _nesting_depth(*, value: Any, limit: int) -> int:
-    """How deep containers nest under `value`, stopping past `limit`."""
-    deepest = 0
-    pending: list[tuple[Any, int]] = [(value, 1)]
-    seen: set[int] = set()
-    while pending:
-        current, depth = pending.pop()
-        identity = id(current)
-        if identity in seen or not isinstance(current, (list, tuple, dict, set, frozenset)):
-            continue
-        seen.add(identity)
-        deepest = max(deepest, depth)
-        if deepest > limit:
-            return deepest
-        children = cast("dict[Any, Any]", current).values() if isinstance(current, dict) else cast("Collection[Any]", current)
-        pending.extend((child, depth + 1) for child in children)
-    return deepest
+def _nesting_depth(*, value: Any) -> int:
+    """How deep containers nest under `value`: the longest path, a container held at several depths counting at each.
+
+    Walked without recursion, each container once; one that holds itself counts once on its path.
+    """
+    if not isinstance(value, _NESTING_TYPES):
+        return 0
+    depths: dict[int, int] = {}
+    in_progress: set[int] = {id(cast("object", value))}
+    # Each frame is the container, its elements left to visit, and the depth of the deepest one visited.
+    frames: list[list[Any]] = [[value, _nested_containers(container=value), 0]]
+    while True:
+        frame = frames[-1]
+        child = next(frame[1], None)
+        if child is None:
+            frames.pop()
+            depth: int = frame[2] + 1
+            if not frames:
+                return depth
+            identity = id(frame[0])
+            in_progress.discard(identity)
+            depths[identity] = depth
+            frames[-1][2] = max(frames[-1][2], depth)
+        elif id(child) in depths:
+            frame[2] = max(frame[2], depths[id(child)])
+        elif id(child) not in in_progress:
+            in_progress.add(id(child))
+            frames.append([child, _nested_containers(container=child), 0])
+
+
+_NESTING_TYPES: Final[tuple[type, ...]] = (list, tuple, dict, set, frozenset)
+
+
+def _nested_containers(*, container: Any) -> Iterator[Any]:
+    elements = cast("dict[object, object]", container).values() if isinstance(container, dict) else cast("Collection[object]", container)
+    for element in elements:
+        if isinstance(element, _NESTING_TYPES):
+            yield cast("object", element)
 
 
 def _indented_serialisation(*, value: Any, indent: int, limit: int) -> int:
     # Every line of an indented dump is indented once per level it sits at, and a character outside
     # ASCII can take twelve.
     text = text_size(value, limit=limit)
-    return 12 * text + indent * text * _nesting_depth(value=value, limit=limit)
+    return 12 * text + indent * text * _nesting_depth(value=value)
 
 
 def _tojson(*, inputs: CostInputs) -> int:
     if isinstance(inputs.value, str):
         return json_string_length(inputs.value)
     indent = inputs.arg(index=0, name="indent")
-    return _indented_serialisation(value=inputs.value, indent=indent if isinstance(indent, int) and indent > 0 else 0, limit=inputs.limit)
+    # The indentation is a number of spaces, or the text itself, escaped like the rest of the dump.
+    width = json_string_length(indent) if isinstance(indent, str) else indent if isinstance(indent, int) else 0
+    return _indented_serialisation(value=inputs.value, indent=max(width, 0), limit=inputs.limit)
 
 
 def _pprint(*, inputs: CostInputs) -> int:
-    return _indented_serialisation(value=inputs.value, indent=1, limit=inputs.limit)
+    # An item of a dict is printed on lines indented past its key, besides one space for each level.
+    serialisation = _indented_serialisation(value=inputs.value, indent=1, limit=inputs.limit)
+    return serialisation + key_indentation_units(inputs.value, limit=inputs.limit)
 
 
 def _materialized(*, inputs: CostInputs) -> int:
@@ -699,7 +878,7 @@ def _indented(*, inputs: CostInputs) -> int:
     width = inputs.arg(index=0, name="width", default=4)
     indentation = len(width) if isinstance(width, str) else width if isinstance(width, int) else 0
     text = text_size(inputs.value, limit=inputs.limit)
-    lines = inputs.value.count("\n") + 1 if isinstance(inputs.value, str) else text + 1
+    lines = _line_count(text=inputs.value) if isinstance(inputs.value, str) else text + 1
     return text + lines * max(indentation, 0)
 
 
@@ -714,25 +893,28 @@ def _wrapped(*, inputs: CostInputs) -> int:
     width = _wrap_width(inputs=inputs)
     wrap_string = inputs.arg(index=2, name="wrapstring")
     separator_length = len(wrap_string) if isinstance(wrap_string, str) else 1
-    lines = len(inputs.value) // width + inputs.value.count("\n") + 1
+    # Two lines following each other hold more than one width between them.
+    lines = 2 * len(inputs.value) // width + _line_count(text=inputs.value)
     return len(inputs.value) + lines * separator_length
 
 
-_WORD: Final = re.compile(r"\S+")
+# What `textwrap` never breaks a line inside of, unless it is longer than the width: a run of the spaces it
+# knows, which are ASCII's, or of anything else.
+_WRAPPED_CHUNK: Final = re.compile(r"[\t\n\x0b\x0c\r ]+|[^\t\n\x0b\x0c\r ]+")
 
 
 def _wrapping_work(*, inputs: CostInputs) -> int:
-    # textwrap cuts a word longer than the width one piece at a time, copying the rest each time, so this
-    # is spent at every call rather than only checked.
+    # textwrap cuts a word or a run of spaces longer than the width one piece at a time, copying the rest each
+    # time, so this is spent at every call rather than only checked.
     text = inputs.value
     width = _wrap_width(inputs=inputs)
     if not isinstance(text, str) or not inputs.arg(index=1, name="break_long_words", default=True) or width >= len(text):
         return 0
     total = 0
-    for word in _WORD.finditer(text):
-        word_length = word.end() - word.start()
-        if word_length > width:
-            total += word_length * (word_length // width)
+    for chunk in _WRAPPED_CHUNK.finditer(text):
+        chunk_length = chunk.end() - chunk.start()
+        if chunk_length > width:
+            total += chunk_length * (chunk_length // width)
             if total > inputs.limit:
                 return total
     return total
@@ -750,8 +932,11 @@ def _replaced_filter(*, inputs: CostInputs) -> int:
 
 
 def _joined_filter(*, inputs: CostInputs) -> int:
-    separator = inputs.arg(index=0, name="d", default="")
-    return _joined_units(items=inputs.value, separator=separator if isinstance(separator, str) else "", limit=inputs.limit, escaping=inputs.escaping)
+    # The filter converts its separator to text.
+    separator = _value_text(value=inputs.arg(index=0, name="d", default=""), limit=inputs.limit)
+    if separator is None:
+        return inputs.limit + 1
+    return _joined_units(items=inputs.value, separator=separator, limit=inputs.limit, escaping=inputs.escaping)
 
 
 def _formatted_filter(*, inputs: CostInputs) -> int:
@@ -775,31 +960,42 @@ def _sliced(*, inputs: CostInputs) -> int:
     return ELEMENT_UNITS * (_length(value=inputs.value) + 2 * max(slices if isinstance(slices, int) else 0, 0))
 
 
-def _summed_elements(*, inputs: CostInputs) -> int | None:
-    """How many elements summing sequences ends with, or None when the sum is of numbers."""
+class _SummedSequences(NamedTuple):
+    """What summing sequences makes: the elements it ends with, and those it copies on the way."""
+
+    elements: int
+    copied: int
+
+
+def _summed_sequences(*, inputs: CostInputs) -> _SummedSequences | None:
+    """What `sum(attribute, start)` adds up when it adds sequences, or None when the sum is of numbers."""
     start = inputs.arg(index=1, name="start", default=0)
     value = inputs.value
     if isinstance(start, (int, float)) or not isinstance(value, Collection):
         return None
-    total = _length(value=start)
+    attribute = inputs.arg(index=0, name="attribute")
+    path = _attribute_path(attribute=attribute)
+    elements = _length(value=start)
+    copied = 0
     for item in cast("Collection[Any]", value):
-        total += _length(value=item)
-    return total
+        elements += _length(value=_attribute_of(value=item, path=path, environment=inputs.environment))
+        # Adding a sequence copies the running total.
+        copied += elements
+    return _SummedSequences(elements=elements, copied=copied)
 
 
 def _summed(*, inputs: CostInputs) -> int:
-    elements = _summed_elements(inputs=inputs)
-    if elements is None:
+    summed = _summed_sequences(inputs=inputs)
+    if summed is None:
         return ELEMENT_UNITS * _length(value=inputs.value)
-    return (8 + ELEMENT_UNITS) * elements
+    return (8 + ELEMENT_UNITS) * summed.elements
 
 
 def _summing_work(*, inputs: CostInputs) -> int:
-    # Adding sequences copies the running total at every step: the square of their length.
-    elements = _summed_elements(inputs=inputs)
-    if elements is None:
+    summed = _summed_sequences(inputs=inputs)
+    if summed is None:
         return 0
-    return 8 * elements * (_length(value=inputs.value) + 1)
+    return 8 * (summed.copied + summed.elements)
 
 
 def _url_linked(*, inputs: CostInputs) -> int:
@@ -811,35 +1007,85 @@ def _url_linked(*, inputs: CostInputs) -> int:
     return 2 * ESCAPE_FACTOR * text + (text // 2 + 1) * per_link
 
 
+# The characters `urlize` moves out of a link when they end a word, a `>` being escaped by then, and the shortest word
+# whose scan for them can cost more than the word itself.
+_LINK_TAIL: Final = re.compile(r"(?:[)>.,]|&gt;)+")
+_SCANNED_WORD: Final = re.compile(r"\S{16,}")
+_LINK_TAIL_ENDS: Final = (")", ">", ".", ",")
+_LINK_BRACKETS: Final = (("(", ")"), ("<", ">"), ("&lt;", "&gt;"))
+
+
+def _linking_work(*, inputs: CostInputs) -> int:
+    """What `urlize` spends on the words of its text besides writing them.
+
+    It looks for the punctuation ending a word from every character of the runs of punctuation inside it, moves the
+    brackets that balance those of the link out of that ending one at a time, copying it each time, and compares every
+    piece of the text no other rule links, spaces included, with each of the extra schemes.
+    """
+    text = _value_text(value=inputs.value, limit=inputs.limit)
+    if text is None:
+        return inputs.limit + 1
+    schemes = inputs.arg(index=5, name="extra_schemes")
+    pieces = 2 * _count_any(text=text, characters=_ASCII_WHITESPACE if text.isascii() else _WHITESPACE) + 1
+    total = 16 * pieces * _length(value=schemes)
+    for word_match in _SCANNED_WORD.finditer(text):
+        word = word_match.group()
+        if not word.endswith(_LINK_TAIL_ENDS):
+            continue
+        tail_length = 0
+        for tail in _LINK_TAIL.finditer(word):
+            tail_length = tail.end() - tail.start()
+            if tail.end() < len(word):
+                total += 16 * tail_length * tail_length
+        ending = word[len(word) - tail_length :]
+        for opening, closing in _LINK_BRACKETS:
+            total += min(word.count(opening), ending.count(closing)) * tail_length // 16
+        if total > inputs.limit:
+            break
+    return total
+
+
 def _counted_words(*, inputs: CostInputs) -> int:
     # The words are found as a list before they are counted.
-    text = text_size(inputs.value, limit=inputs.limit)
+    text = _converted_text(inputs=inputs)
     return text + ELEMENT_UNITS * (text // 2 + 1)
 
 
-def _attribute_of(*, value: Any, attribute: Any, environment: Any) -> Any:
-    """What `value.attribute` holds, down a dotted path: a dict's item, a list's element or a pydantic
-    model's field, read without running any code, and anything else read the way the filter itself reads
-    it, through the environment's `getitem`, which applies the sandbox's checks. Without an environment, or
-    where nothing is found, the value stands for itself.
+def _attribute_path(*, attribute: Any) -> list[Any]:
+    """The steps a filter's `attribute` argument takes from an item, as Jinja splits it: a text at its dots, a run of
+    digits standing for a number, and any other value as one step.
+    """
+    if attribute is None:
+        return []
+    if isinstance(attribute, str):
+        return [int(part) if part.isdigit() else part for part in attribute.split(".")]
+    return [attribute]
+
+
+def _attribute_of(*, value: Any, path: list[Any], environment: Any, default: Any = None) -> Any:
+    """What a filter reads at `path` from `value`: a dict's item, a list's element or a pydantic model's field, read
+    without running any code, and anything else read the way the filter itself reads it, through the environment's
+    `getitem`, which applies the sandbox's checks and charges the read. Where nothing is found, `default` takes its
+    place, and the path goes on from there as Jinja has it, or the value found last stands for the rest without one.
     """
     current: object = value
-    for part in str(attribute).split("."):
-        key: object = int(part) if part.isdigit() else part
+    for part in path:
         found: object = _MISSING
-        if isinstance(current, dict):
-            found = cast("dict[object, object]", current).get(key, _MISSING)
-        elif isinstance(current, (list, tuple)) and isinstance(key, int):
+        if isinstance(current, dict) and isinstance(part, (str, int)):
+            found = cast("dict[object, object]", current).get(part, _MISSING)
+        elif isinstance(current, (list, tuple)) and isinstance(part, int):
             sequence = cast("Sequence[object]", current)
-            found = sequence[key] if key < len(sequence) else _MISSING
-        elif isinstance(current, BaseModel):
-            found = vars(current).get(part, _MISSING)
+            found = sequence[part] if part < len(sequence) else _MISSING
+        elif isinstance(current, BaseModel) and isinstance(part, str) and vars(current).get(part) is not None:
+            found = vars(current)[part]
         elif environment is not None:
-            found = environment.getitem(current, key)
+            found = environment.getitem(current, part)
             if isinstance(found, Undefined):
                 found = _MISSING
         if found is _MISSING:
-            return cast("object", current)
+            if default is None:
+                return cast("object", current)
+            found = default
         current = found
     return current
 
@@ -847,30 +1093,57 @@ def _attribute_of(*, value: Any, attribute: Any, environment: Any) -> Any:
 _MISSING: Final = object()
 
 
-def _ordering_units(*, items: Any, attribute: Any, case_sensitive: Any, comparisons: Callable[..., int], limit: int, environment: Any = None) -> int:
+def _ordering_units(
+    *,
+    items: Any,
+    attribute: Any,
+    case_sensitive: Any,
+    comparisons: Callable[..., int],
+    limit: int,
+    environment: Any = None,
+    default: Any = None,
+    splits_on_commas: bool = False,
+) -> int:
     """What ordering `items` costs: `comparisons(n)` comparisons, each weighing the heaviest key.
 
-    Keys that are not compared case-sensitively are lowered first, one copy each.
+    Keys that are not compared case-sensitively are lowered first, one copy each. `default` stands for the key of an
+    item that lacks the attribute. With `splits_on_commas`, a text attribute names several, separated by commas: an
+    item's key is then the list of them, compared one after the other.
     """
     if not isinstance(items, Collection):
         return STEP_UNITS
     collection = cast("Collection[Any]", items)
     count = len(collection)
+    names: list[Any] = [attribute]
+    path_units = 0
+    if isinstance(attribute, str):
+        # Splitting the attribute and reading each of its steps from every item is counted before either is done.
+        name_count = attribute.count(",") + 1 if splits_on_commas else 1
+        step_count = attribute.count(".") + name_count
+        path_units = 2 * ELEMENT_UNITS * (step_count - 1) + ELEMENT_UNITS * count * (name_count - 1)
+        if path_units + count * step_count * READ_UNITS > limit:
+            return limit + 1
+        names = attribute.split(",") if splits_on_commas else [attribute]
+    paths = [_attribute_path(attribute=name) for name in names]
     heaviest = 0
     lowered = 0
-    weights: dict[int, int] = {}
+    # Each key weighed is kept beside its weight, since one read by running code may live no longer than its read.
+    weights: dict[int, tuple[Any, int]] = {}
     for item in collection:
-        key = item if attribute is None else _attribute_of(value=item, attribute=attribute, environment=environment)
-        weight = weights.get(id(key))
-        if weight is None:
-            weight = compare_weight(key, limit=limit)
-            weights[id(key)] = weight
-        heaviest = max(heaviest, weight)
-        if not case_sensitive and isinstance(key, str):
-            lowered += len(key)
+        item_weight = 8 * (len(paths) - 1)
+        for path in paths:
+            key = _attribute_of(value=item, path=path, environment=environment, default=default)
+            known = weights.get(id(key))
+            if known is None:
+                known = (key, compare_weight(key, limit=limit))
+                weights[id(key)] = known
+            item_weight += known[1]
+            if not case_sensitive and isinstance(key, str):
+                lowered += len(key)
+        heaviest = max(heaviest, item_weight)
         if heaviest > limit or lowered > limit:
             return limit + 1
-    return ELEMENT_UNITS * count + comparisons(count=count) * heaviest + lowered
+    return path_units + ELEMENT_UNITS * count + comparisons(count=count) * heaviest + lowered
 
 
 def _sorting_comparisons(*, count: int) -> int:
@@ -887,7 +1160,7 @@ def _grouping_comparisons(*, count: int) -> int:
 
 
 def _sorting_work(*, inputs: CostInputs) -> int:
-    # `sort(reverse, case_sensitive, attribute)`
+    # `sort(reverse, case_sensitive, attribute)`, the only ordering that takes several attributes.
     return _ordering_units(
         items=inputs.value,
         attribute=inputs.arg(index=2, name="attribute"),
@@ -895,6 +1168,7 @@ def _sorting_work(*, inputs: CostInputs) -> int:
         comparisons=_sorting_comparisons,
         limit=inputs.limit,
         environment=inputs.environment,
+        splits_on_commas=True,
     )
 
 
@@ -924,6 +1198,7 @@ def _grouping_work(*, inputs: CostInputs) -> int:
         comparisons=_grouping_comparisons,
         limit=inputs.limit,
         environment=inputs.environment,
+        default=inputs.arg(index=1, name="default"),
     )
 
 
@@ -986,11 +1261,26 @@ def _rendered_with_images(*, inputs: CostInputs) -> int:
     return total
 
 
+def _rounding_work(*, inputs: CostInputs) -> int:
+    """What `round(precision, method)` spends on the power of ten it computes in full: `10 ** precision` to round up or
+    down, and `10 ** -precision` to round an integer to a negative precision.
+    """
+    precision = inputs.arg(index=0, name="precision", default=0)
+    if not isinstance(precision, int):
+        return 0
+    if inputs.arg(index=1, name="method", default="common") == "common":
+        digits = -precision if precision < 0 and isinstance(inputs.value, int) else 0
+    else:
+        digits = abs(precision)
+    # Measured: the time grows a little faster than the number of digits to the power of one and a half.
+    return digits * math.isqrt(digits) // 4
+
+
 _FILTERS: Final = cast("dict[str, Callable[..., Any]]", jinja2.filters.FILTERS)
 
 # A filter that converts its value to text (`str(value)`) before working on it, estimated on that text so
-# that a container is refused before it is converted.
-_CONVERTS_TO_TEXT: Final = OperationCost(estimate=_text)
+# that a container is refused before it is converted, and charged for it whatever the result holds of it.
+_CONVERTS_TO_TEXT: Final = OperationCost(estimate=_converted_text)
 
 # The cost of every filter the environment can register, keyed by the filter function itself: Pipelex
 # registers its own `format` under the name Jinja's has.
@@ -1027,7 +1317,7 @@ FILTER_COSTS: Final[dict[Callable[..., Any], OperationCost]] = {
     _FILTERS["rejectattr"]: LINEAR,
     _FILTERS["replace"]: OperationCost(estimate=_replaced_filter),
     _FILTERS["reverse"]: OperationCost(estimate=_reversed),
-    _FILTERS["round"]: LINEAR,
+    _FILTERS["round"]: OperationCost(work=_rounding_work),
     _FILTERS["safe"]: OperationCost(estimate=_text),
     _FILTERS["select"]: LINEAR,
     _FILTERS["selectattr"]: LINEAR,
@@ -1038,12 +1328,12 @@ FILTER_COSTS: Final[dict[Callable[..., Any], OperationCost]] = {
     _FILTERS["sum"]: OperationCost(estimate=_summed, work=_summing_work, materializes=True),
     _FILTERS["title"]: _CONVERTS_TO_TEXT,
     _FILTERS["tojson"]: OperationCost(estimate=_tojson),
-    _FILTERS["trim"]: _CONVERTS_TO_TEXT,
+    _FILTERS["trim"]: OperationCost(estimate=_trimmed),
     _FILTERS["truncate"]: LINEAR,
     _FILTERS["unique"]: OperationCost(estimate=_materialized, work=_deduplicating_work, materializes=True),
     _FILTERS["upper"]: _CONVERTS_TO_TEXT,
     _FILTERS["urlencode"]: OperationCost(estimate=_url_encoded_text),
-    _FILTERS["urlize"]: OperationCost(estimate=_url_linked),
+    _FILTERS["urlize"]: OperationCost(estimate=_url_linked, work=_linking_work),
     _FILTERS["wordcount"]: OperationCost(estimate=_counted_words),
     _FILTERS["wordwrap"]: OperationCost(estimate=_wrapped, work=_wrapping_work),
     _FILTERS["xmlattr"]: OperationCost(estimate=_escaped_text),
@@ -1117,7 +1407,8 @@ TEST_COSTS: Final[dict[Callable[..., Any], TestCost]] = {
 
 
 def lipsum_units(*, inputs: CostInputs) -> int:
-    """Estimate `lipsum(n, html, min, max)`: `n` paragraphs of up to `max` words of a dozen characters.
+    """Estimate `lipsum(n, html, min, max)`: `n` paragraphs of up to `max` words, each drawn at random and punctuated by
+    two more draws, which takes about as long as a call.
 
     Every paragraph costs a step even when its bounds leave it no word, and the call spends the estimate
     rather than only checking it, since generating the text is work as well as an allocation.
@@ -1126,4 +1417,4 @@ def lipsum_units(*, inputs: CostInputs) -> int:
     fewest = inputs.arg(index=2, name="min", default=20)
     most = inputs.arg(index=3, name="max", default=100)
     words = max(fewest if isinstance(fewest, int) else 0, most if isinstance(most, int) else 0, 0)
-    return max(paragraphs if isinstance(paragraphs, int) else 0, 0) * (16 * words + ELEMENT_UNITS)
+    return max(paragraphs if isinstance(paragraphs, int) else 0, 0) * (CALL_UNITS * words + ELEMENT_UNITS)
