@@ -11,7 +11,7 @@ imports it only where it is installed.
 
 import io
 import zipfile
-from typing import IO, TYPE_CHECKING, Any, Literal, cast
+from typing import IO, TYPE_CHECKING, Any, cast
 
 from mthds.protocol.problem.registry import InputTooLargeUnit
 from openpyxl.formula.translate import Translator
@@ -104,12 +104,13 @@ class _WorkbookPackage:
         self._archive = archive
         self.filename = archive.filename
 
-    def read(self, *, name: str) -> bytes:
+    # openpyxl calls these two with the part's name alone, by position.
+    def read(self, name: str) -> bytes:  # kw-only: ignore
         content = self._archive.read(name)
         return _with_plain_number_formats(styles=content) if name == ARC_STYLE else content
 
-    def open(self, *, name: str, mode: Literal["r"] = "r") -> IO[bytes]:
-        return self._archive.open(name, mode)
+    def open(self, name: str) -> IO[bytes]:  # kw-only: ignore
+        return self._archive.open(name)
 
     def close(self) -> None:
         self._archive.close()
