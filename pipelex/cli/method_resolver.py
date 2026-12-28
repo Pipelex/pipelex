@@ -30,6 +30,7 @@ from pipelex.methods.structures_check import (
 )
 from pipelex.mthds_parsing.helpers import is_pipelex_file
 from pipelex.system.environment import get_pipelexpath_dirs
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.usage_stats.usage_stats_contract import UsageStatsMethodSource
 from pipelex.system.usage_stats.usage_stats_runs import declare_method_source
 from pipelex.tools.misc.exceptions import TomlError
@@ -131,7 +132,7 @@ def resolve_method_from_ref(ref_str: str) -> InstalledMethod:
 
     Uses a temporary directory that persists for the duration of the CLI process, so the
     fetched files remain available for subsequent steps. Failures raise the typed
-    ``MethodRefError`` family — presentation is the caller's concern: the human CLI
+    ``MethodRefError`` family, and ``WorkRefusedError`` when a work policy refuses the fetch — presentation is the caller's concern: the human CLI
     renders them through ``resolve_method_target``, the agent CLI shapes them into its
     structured error envelope.
 
@@ -144,6 +145,7 @@ def resolve_method_from_ref(ref_str: str) -> InstalledMethod:
     Raises:
         MethodRefError: On a parse, fetch, location, bounds, or refusal failure
             (the concrete subclass names which).
+        WorkRefusedError: The work policy refuses the clone or the package's files.
     """
     method_ref = parse_method_ref(ref_str)
 
@@ -208,6 +210,7 @@ def resolve_method_target(
     Raises:
         typer.Exit: On resolution errors with user-friendly messages.
         MethodRefError: On a method-reference failure, when ``raise_ref_errors`` is True.
+        WorkRefusedError: The work policy refuses the fetch, when ``raise_ref_errors`` is True.
     """
     method: InstalledMethod
     if looks_like_method_ref(method_name):
@@ -217,7 +220,7 @@ def resolve_method_target(
         else:
             try:
                 method = resolve_method_from_ref(method_name)
-            except MethodRefError as exc:
+            except (MethodRefError, WorkRefusedError) as exc:
                 typer.secho(str(exc), fg=typer.colors.RED, err=True)
                 raise typer.Exit(1) from exc
     elif is_local_path(method_name):

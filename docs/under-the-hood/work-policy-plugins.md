@@ -62,21 +62,26 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 
 ### The places that ask
 
-Each place states the totals below, for one load or validation of a method unless its row says otherwise.
+| place | when it asks, and what its amounts count |
+| --- | --- |
+| `method_repository_clone` | Before git starts to download from the repository of a method package, and several times a second while it does. `bytes` is what git has downloaded so far, compressed as it was sent, so `0` at first. A refusal stops the download. |
+| `method_package_fetch` | Once the package is found in its repository. First `items`, the files it holds, before any is downloaded; then `items` and `bytes`, their size as written, before any is written. |
+| `method_fetch_queue` | Before a package missing while a method loads waits for its turn to be fetched. `items` is how many such fetches the caller has running or waiting in this process, this one included. |
+| `concept_classes` | Before the structure classes of a method's concepts are built, once for each package loaded with it and once for the method. A method whose classes the process kept from an earlier load asks nothing. `items`: the concepts built, each with the fields and hints it holds and the concepts it refines. A concept refining another holds its fields too, so they are counted again for it. |
+| `python_parse` | Before each Python file a method ships is parsed, without being run: when it is checked for structure classes, when its syntax is checked, and when a `PipeFunc` step looks for its function. Each of the three adds up its own files. `bytes`: the source parsed. `items`: the files parsed. |
+| `close_names` | Before the declared names close to a name that names nothing are looked for, to suggest them. `items`: the pairs compared, each missing name with every declared one. |
+| `crate_normalization` | Before each concept is given what it inherits, in the crate that `/v1/resolve`, `/v1/codegen` and `/v1/pipe-io` read. `items`: the JSON values of the fields and hints copied to the concepts inheriting them, at each. `characters`: their texts and keys. |
+| `hint_warnings` | Before the misplaced hints of one concept, field, pipe or input are reported. `items`: the warnings of the method. `characters`: their messages and the names locating them. |
+| `pipe_forms` | Before the input or output form of each pipe is kept. The input forms and the output forms are two totals. `items`: the JSON values the forms write, a concept two pipes share counted at both. `characters`: their texts and keys. |
+| `pipe_io_contracts` | Before the JSON schema of each input and output is written in the contracts of the pipes. `items`: the JSON values the schemas write, at each place holding them. `characters`: their texts and keys. |
+| `file_input_checks` | Before the files given to a run are checked against the steps that read them. `items`: the pairs of a file and a step reading its input. |
+| `manifest_examples` | Before the example files a method's manifest names are read. `items`: the files. `bytes`: their size. |
 
-| place | asked before | what the amounts count |
-| --- | --- | --- |
-| `concept_classes` | The structure classes of a method's concepts are built, once for each package loaded with it and once for the method. A method whose classes the process kept from an earlier load asks nothing. | `items`: the concepts built, each with the fields and hints it holds and the concepts it refines. A concept refining another holds its fields too, so they are counted again for it. |
-| `python_parse` | Each Python file a method ships is parsed, without being run: when it is checked for structure classes, when its syntax is checked, and when a `PipeFunc` step looks for its function. Each of the three adds up its own files. | `bytes`: the source parsed. `items`: the files parsed. |
-| `close_names` | The declared names close to a name that names nothing are looked for, to suggest them. | `items`: the pairs compared, each missing name with every declared one. |
-| `crate_normalization` | Each concept is given what it inherits, in the crate that `/v1/resolve`, `/v1/codegen` and `/v1/pipe-io` read. | `items`: the JSON values of the fields and hints copied to the concepts inheriting them, at each. `characters`: their texts and keys. |
-| `hint_warnings` | The misplaced hints of one concept, field, pipe or input are reported. | `items`: the warnings of the method. `characters`: their messages and the names locating them. |
-| `pipe_forms` | The input or output form of each pipe is described. The input forms and the output forms are two totals. | `items`: the JSON values the forms write, a concept two pipes share counted at both. `characters`: their texts and keys. |
-| `pipe_io_contracts` | The JSON schema of each input and output is written in the contracts of the pipes. | `items`: the JSON values the schemas write, at each place holding them. `characters`: their texts and keys. |
-| `file_input_checks` | The files given to a run are checked against the steps that read them. | `items`: the pairs of a file and a step reading its input. |
-| `manifest_examples` | The example files a method's manifest names are read. | `items`: the files. `bytes`: their size. |
+`method_repository_clone` and `method_package_fetch` are asked by every fetch: a package a method calls by address, a `method_ref` sent to the API server, and a method named by address at the command line. That last one is fetched before Pipelex boots, so no plugin holds the policy yet and the fetch goes on.
 
-A run that keeps its graph writes `pipe_forms` and `pipe_io_contracts` once it has ended, too late to refuse them, so its setup asks both questions before the run starts.
+Where a load holds a copy of a pinned tag and the policy refuses to check the tag again, that copy is used, as when the repository cannot be reached.
+
+The places a method asks while it loads or is validated, from `concept_classes` to `manifest_examples`, state the totals of that one load or validation. A run that keeps its graph writes `pipe_forms` and `pipe_io_contracts` once it has ended, too late to refuse them, so its setup asks both questions before the run starts.
 
 ### What a policy must hold to
 

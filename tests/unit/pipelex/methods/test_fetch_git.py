@@ -10,6 +10,7 @@ from pytest_mock import MockerFixture
 from pipelex.base_exceptions import PipelexConfigError
 from pipelex.methods.fetch_git import METHOD_FETCH_TOKENS_ENV_VAR, isolated_git_environment, method_fetch_tokens
 from pipelex.methods.fetching import clone_default_branch
+from pipelex.methods.repository_clone import RepositoryClone
 
 _ACME_URL = "https://github.com/acme/methods.git"
 _OTHER_URL = "https://github.com/someone-else/methods.git"
@@ -114,6 +115,6 @@ class TestFetchGit:
         user_config.write_text(f'[url "file://{tmp_path}/elsewhere/"]\n\tinsteadOf = {clone_url}\n', encoding="utf-8")
         mocker.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(user_config)})
 
-        clone_default_branch(clone_url=clone_url, destination=tmp_path / "clone")
+        clone_default_branch(repository=RepositoryClone(clone_url=clone_url, clone_dir=tmp_path / "clone", timeout_seconds=60))
 
         assert (tmp_path / "clone" / ".git").is_dir()

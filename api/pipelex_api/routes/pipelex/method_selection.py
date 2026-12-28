@@ -69,7 +69,7 @@ async def select_request_method(
     """
     caller_identity = get_request_caller_identity(request)
     if method_ref is not None:
-        fetched = await fetched_method_async(method_ref=method_ref, caller_id=caller_identity.user_id)
+        fetched = await fetched_method_async(method_ref=method_ref, caller_identity=caller_identity)
         package_label = f"Method package {fetched.label}"
         ensure_method_holds_a_bundle(request_method=fetched.request_method, label=package_label)
         await ensure_python_allowed_async(

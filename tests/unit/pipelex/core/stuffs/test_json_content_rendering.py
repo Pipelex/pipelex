@@ -139,6 +139,17 @@ class TestJSONContentRendering:
         # Should contain the data
         assert "John" in output or "apple" in output
 
+    async def test_rendered_html_writes_a_key_the_same_way_as_a_field_and_as_a_column(self):
+        """A key holding `&`, `<` or `>` renders as written, whether it names an object's field or a column of a table of objects."""
+        output = await JSONContent(json_obj={"R&D <2025>": [{"cost > 10": 1, "n": "a"}, {"cost > 10": 2, "n": "b"}]}).rendered_html_async()
+
+        assert output == (
+            "<table ><tr><th>R&amp;D &lt;2025&gt;</th><td>"
+            "<table ><thead><tr><th>cost &gt; 10</th><th>n</th></tr></thead>"
+            "<tbody><tr><td>1</td><td>a</td></tr><tr><td>2</td><td>b</td></tr></tbody></table>"
+            "</td></tr></table>"
+        )
+
     async def test_rendered_html_empty(self):
         """Test HTML rendering of empty JSON."""
         json_obj: dict[str, Any] = {}
