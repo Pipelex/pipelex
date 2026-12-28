@@ -40,6 +40,12 @@
 - **A document's address is a link in HTML only when it is a web address**: the HTML of a `Document` output links an address starting with `http://` or `https://`, and writes any other, such as a storage reference or a local path, as text.
 - **A generated `Text`, `Markdown`, `Html` or `JSON` value holds its value**: a structured answer that gives a `url` in its place, a field the model is never asked for, no longer passes for one that matches its structure. An input may still give a URL.
 - **A log record holding half of an emoji is written**: the `json` sink dropped a record whose text held a character UTF-8 cannot encode, as a text cut in the middle of an emoji does, and the `gcp` sink lost the records sent with it. Both now write such a character as its escape, `\ud83d`.
+- **The graph and the Mermaid diagram of a wide batch are built faster**: the time to build them grew with the square of the number of items of a `PipeBatch`, and now grows with the number of items. The graph and the diagram are the same as before.
+- **A batch over many files starts its branches faster**: each pipe of a run copied the record of every file the caller gave, and now shares it.
+- **The stack trace of a failed pipe is cut faster when its chain of exceptions is long**: the graph keeps the same part of it.
+- **A stored text that several values of a step name is loaded once**: the content generator's `load_stored_texts` and `check_input_contracts` now receive one reference per URL, where they received one per value, and the text is kept on every value naming the URL. A host runtime that records the leaf's answer to replay it, such as a workflow engine, takes this version while no run is in flight.
+- **A trace event with many values too large for its DynamoDB row is written faster**: the event was serialized again for each value left out of it. The values left out are the same.
+- **The Langfuse span of a pipe whose output repeats its shared parts past the limits ends as a failure**: the output is held to `max_repeated_values` and `max_repeated_characters` before the span records it. The span was marked as a success and held the whole output, while the pipe failed with `pipelex.deployment.repeated_values_over_limit`.
 
 ## [v0.148.1] - 2026-12-27
 
