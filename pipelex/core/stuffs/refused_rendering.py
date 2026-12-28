@@ -29,5 +29,10 @@ async def rendered_or_refusal(*, render: Awaitable[str], is_html: bool) -> str:
         return await render
     except WorkRefusedError as exc:
         log.warning("The work policy refused to render a run's output", fields=error_fields(exc=exc))
-        refusal = f"{exc.reason} {exc.advice}"
-        return f"<p>{html.escape(refusal)}</p>" if is_html else f"{refusal}\n"
+        return refusal_text(refusal=exc, is_html=is_html)
+
+
+def refusal_text(*, refusal: WorkRefusedError, is_html: bool) -> str:
+    """What a person reads in place of a text the work policy refused: its reason and its advice."""
+    text = f"{refusal.reason} {refusal.advice}"
+    return f"<p>{html.escape(text)}</p>" if is_html else f"{text}\n"

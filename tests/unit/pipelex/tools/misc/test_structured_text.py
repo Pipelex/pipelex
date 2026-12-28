@@ -1,10 +1,12 @@
 """Writing a value as indented text: the same text as before, measured as it grows."""
 
 import json
+from collections.abc import ItemsView
 from typing import Any
 
 import pytest
 from kajson.json_encoder import UniversalJSONEncoder
+from typing_extensions import override
 
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
@@ -71,3 +73,18 @@ class TestStructuredText:
             assert indented_json_or_compact(nested, indent=2) == json.dumps(nested)
             with writing_json_compactly():
                 assert indented_json(nested, indent=4) == json.dumps(nested)
+
+    def test_a_wide_value_is_refused_before_all_of_it_is_converted(self) -> None:
+        """What each value is certain to write counts as it is converted, so a refusal leaves the rest unread."""
+        read_keys: list[str] = []
+
+        class _Row(dict[str, Any]):
+            @override
+            def items(self) -> ItemsView[str, Any]:
+                read_keys.append("row")
+                return super().items()
+
+        rows = [_Row(name="x" * 100, size=index) for index in range(10_000)]
+        with recording_work_policy(limits={WorkPlace.STRUCTURED_TEXT: 100_000}), pytest.raises(WorkRefusedError):
+            convert_to_markdown(rows)
+        assert 0 < len(read_keys) < 2_000

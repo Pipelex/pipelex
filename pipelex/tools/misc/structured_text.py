@@ -30,8 +30,23 @@ class StructuredText:
         self._separator = separator
         self._parts: list[str] = []
         self._characters = 0
+        self._announced_characters = 0
         self._is_askable = is_work_policy_askable()
         self._asked_up_to = 0
+
+    @property
+    def is_askable(self) -> bool:
+        return self._is_askable
+
+    def announce(self, *, characters: int) -> None:
+        """Count characters the text is certain to hold, before any of it is written, while its parts are prepared.
+
+        Raises:
+            WorkRefusedError: The work policy refuses a text this long.
+        """
+        self._announced_characters += characters
+        if self._is_askable and self._announced_characters - self._asked_up_to >= _CHARACTERS_BETWEEN_QUESTIONS:
+            self._ask(characters=self._announced_characters)
 
     def write(self, *, part: str) -> None:
         """Add a part to the text.
@@ -41,7 +56,7 @@ class StructuredText:
         """
         self._characters += len(part) + (len(self._separator) if self._parts else 0)
         if self._is_askable and self._characters - self._asked_up_to >= _CHARACTERS_BETWEEN_QUESTIONS:
-            self._ask()
+            self._ask(characters=self._characters)
         self._parts.append(part)
 
     def text(self) -> str:
@@ -51,12 +66,12 @@ class StructuredText:
             WorkRefusedError: The work policy refuses a text this long.
         """
         if self._is_askable and self._characters > self._asked_up_to:
-            self._ask()
+            self._ask(characters=self._characters)
         return self._separator.join(self._parts)
 
-    def _ask(self) -> None:
-        check_work(place=WorkPlace.STRUCTURED_TEXT, amounts={WorkMeasure.CHARACTERS: self._characters})
-        self._asked_up_to = self._characters
+    def _ask(self, *, characters: int) -> None:
+        check_work(place=WorkPlace.STRUCTURED_TEXT, amounts={WorkMeasure.CHARACTERS: characters})
+        self._asked_up_to = characters
 
 
 @contextmanager

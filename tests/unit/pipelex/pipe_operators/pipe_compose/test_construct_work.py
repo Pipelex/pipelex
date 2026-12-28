@@ -1,11 +1,14 @@
 """What a construct step renders and rebuilds, shared by its fields and stated to the work policy as one total."""
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
+from pydantic import model_validator
 
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
@@ -29,6 +32,25 @@ class _Draft(StructuredContent):
 class _Chapter(StructuredContent):
     title: str
     parts: list[str]
+
+
+class _Price(StructuredContent):
+    amount: int
+
+
+class _PriceInCents(StructuredContent):
+    amount: int
+    currency: str = "EUR"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _to_cents(cls, values: dict[str, Any]) -> dict[str, Any]:
+        values["amount"] *= 100
+        return values
+
+
+class _Quote(StructuredContent):
+    prices: list[_PriceInCents]
 
 
 class _Folder(StructuredContent):
@@ -129,3 +151,15 @@ class TestConstructWork:
             await composer.compose()
         assert policy.amounts_at(place=WorkPlace.CONSTRUCT_TEXTS, measure=WorkMeasure.ITEMS) == [1, 1, 2, 2, 3, 3]
         assert policy.amounts_at(place=WorkPlace.CONSTRUCT_TEXTS, measure=WorkMeasure.CHARACTERS) == [0, 5, 5, 16, 16, 19]
+
+    async def test_an_item_s_validator_that_edits_its_input_runs_once_on_each_item(self) -> None:
+        """The check that an item fits its class leaves nothing of itself in the item the output is built from."""
+        composer = _composer(
+            blueprint={"prices": {"from": "prices"}},
+            output_class=_Quote,
+            contents={"prices": ListContent[_Price](items=[_Price(amount=2), _Price(amount=3)])},
+        )
+        quote = await composer.compose()
+
+        assert isinstance(quote, _Quote)
+        assert [price.amount for price in quote.prices] == [200, 300]

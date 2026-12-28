@@ -59,7 +59,6 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.kernel.exceptions import PromptContentError
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
 from pipelex.kernel.undeclared_prompt_files import PresentedFiles, UndeclaredFileGuard
-from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 from pipelex.tools.jinja2.document_tokens import DocumentTokens
 from pipelex.tools.jinja2.image_registry import ImageRegistry
@@ -149,7 +148,6 @@ class PromptFiles:
         # What the prompt references, counted for the work policy: its files, and how many distinct images they registered.
         self._referenced_file_count = 0
         self._referenced_image_count = 0
-        self._caller_identity: CallerIdentity | None = None
 
     @classmethod
     def make_from_references(
@@ -203,20 +201,18 @@ class PromptFiles:
         return prompt_files
 
     @classmethod
-    def make_from_registrations(cls, *, registrations: PromptFileRegistrations, caller_identity: CallerIdentity | None = None) -> Self:
+    def make_from_registrations(cls, *, registrations: PromptFileRegistrations) -> Self:
         """Rebuild the registry an operator snapshot with `to_registrations`, as it stood before any template rendered.
 
         The images are registered again in their registry order, so each takes back the index it had, and the
         documents keep the order their tokens number them. The work policy is asked here again, since the operator that
-        made the snapshot may be workflow code, which never asks it: `caller_identity` is who the prompt is for, None
-        reading the ambient caller.
+        made the snapshot may be workflow code, which never asks it.
 
         Raises:
             WorkRefusedError: the work policy refuses the files the prompt references.
         """
         prompt_files = cls(dynamic_input_names=registrations.dynamic_input_names)
-        prompt_files._caller_identity = caller_identity
-        prompt_files._count_referenced_files(added=len(registrations.image_registry_indices) + len(registrations.documents))
+        prompt_files._count_referenced_files(added=registrations.referenced_file_count)
         for image_content in registrations.images:
             prompt_files._image_registry.register_image(image_content)
         prompt_files._referenced_image_count = len(registrations.images)
@@ -239,6 +235,7 @@ class PromptFiles:
             documents=dict(self._documents),
             list_document_paths=list(self._list_document_paths),
             dynamic_input_names=list(self._dynamic_input_names),
+            referenced_file_count=self._referenced_file_count,
         )
 
     def template_params(self, *, extra_params: dict[str, Any] | None) -> dict[str, Any]:
@@ -380,7 +377,7 @@ class PromptFiles:
 
     def _ask_for_files(self, *, file_count: int) -> None:
         if file_count > 0 and is_work_policy_askable():
-            check_work(place=WorkPlace.PROMPT_FILES, amounts={WorkMeasure.ITEMS: file_count}, caller_identity=self._caller_identity)
+            check_work(place=WorkPlace.PROMPT_FILES, amounts={WorkMeasure.ITEMS: file_count})
 
     def _register_direct_image(self, *, image_reference: ImageReference, context_provider: ContextProviderAbstract) -> None:
         try:

@@ -5,6 +5,7 @@ from mthds.protocol.stuff import StuffContentAbstract
 from typing_extensions import override
 
 from pipelex.core.stuffs.exceptions import StoredValueNotLoadedError
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.tools.markdown.markdown_parser import sharing_markdown_allowance
 from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode, PrettyRenderable, pretty_print, require_rich_for_rendering
 from pipelex.tools.misc.structured_text import indented_json
@@ -141,6 +142,13 @@ class StuffContent(PrettyRenderable, CustomBaseModel, StuffContentAbstract):
         return JSON.from_data(json_data, indent=4)
 
     def pretty_print_content(self, *, title: str | None = None) -> None:
+        # A print only shows a value its step already has, so a text the work policy refuses never fails that step.
+        try:
+            self._pretty_print_content(title=title)
+        except WorkRefusedError as exc:
+            pretty_print(f"{exc.reason} {exc.advice}", title=title)
+
+    def _pretty_print_content(self, *, title: str | None) -> None:
         # The mode is read before anything is rendered: a silent printer builds nothing, and a poor one
         # prints the plain rendering rather than building a Rich tree it would only flatten again.
         match PrettyPrinter.mode:

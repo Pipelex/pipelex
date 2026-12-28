@@ -782,8 +782,9 @@ class StructuredContentComposer:
 
         converted_items: list[dict[str, Any]] = []
         for idx, item in enumerate(items):
-            validated_dump = self._validate_item_compatibility(item=item, expected_type=expected_item_type, idx=idx)
-            converted_items.append(validated_dump if validated_dump is not None else item.model_dump(exclude_none=False, serialize_as_any=True))
+            self._validate_item_compatibility(item=item, expected_type=expected_item_type, idx=idx)
+            # Written out again after the check, never the dict it validated: a validator of the item's class may edit what it is given.
+            converted_items.append(item.model_dump(exclude_none=False, serialize_as_any=True))
 
         return converted_items
 
@@ -838,16 +839,13 @@ class StructuredContentComposer:
 
         return converted_items
 
-    def _validate_item_compatibility(self, item: StuffContent, *, expected_type: type[Any], idx: int) -> dict[str, Any] | None:
+    def _validate_item_compatibility(self, item: StuffContent, *, expected_type: type[Any], idx: int) -> None:
         """Validate that an item can be converted to the expected type.
 
         Args:
             item: The item to validate
             expected_type: The expected type for the item
             idx: The item index (for error messages)
-
-        Returns:
-            The item's dump when the check had to write it out, None when the item's class settled it
 
         Raises:
             ValueError: If the item cannot be converted to the expected type
@@ -861,7 +859,7 @@ class StructuredContentComposer:
         if inspect.isclass(expected_type):
             try:
                 if isinstance(item, expected_type):
-                    return None
+                    return
             except TypeError:
                 # isinstance() failed - expected_type is not a valid type for this check
                 pass
@@ -869,7 +867,7 @@ class StructuredContentComposer:
         # Case 2: Check structural equivalence - OK
         if hasattr(actual_type, "model_fields") and hasattr(expected_type, "model_fields"):
             if are_classes_equivalent(class_1=actual_type, class_2=expected_type):
-                return None
+                return
 
         # Case 3: native scalar item type - a wrapper dump can never validate into a bare scalar,
         # so fail loudly here instead of letting Pydantic produce a cryptic downstream error.
@@ -891,7 +889,6 @@ class StructuredContentComposer:
                 formatted_error = format_validation_error_without_input(validation_error=exc, validated_type=expected_type)
                 msg = f"Cannot convert item[{idx}] from {actual_type.__name__} to {expected_type_name}: {formatted_error}"
                 raise StructuredContentComposerTypeError(msg) from exc
-        return item_dict
 
     def _convert_single_item_as_object(self, item: StuffContent, *, expected_type: type[Any], idx: int) -> StuffContent:
         """Convert a single list item while keeping it as an object.

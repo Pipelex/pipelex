@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import json
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Awaitable, NamedTuple, cast
 from urllib.parse import urlsplit
@@ -22,7 +23,7 @@ from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.core.qualified_ref_exceptions import QualifiedRefError
 from pipelex.core.stuffs.exceptions import StoredValueNotLoadedError
 from pipelex.core.stuffs.output_html import render_output_html
-from pipelex.core.stuffs.refused_rendering import render_output_json, rendered_or_refusal
+from pipelex.core.stuffs.refused_rendering import refusal_text, render_output_json, rendered_or_refusal
 from pipelex.core.stuffs.stored_value_output import (
     holds_stored_values,
     load_stored_values_of_output,
@@ -45,9 +46,10 @@ from pipelex.reporting.usage_records import dump_tokens_usage_records
 from pipelex.runtime_bridge.primitives.hydration import hydrate_content
 from pipelex.runtime_hub import get_class_registry, get_storage_provider
 from pipelex.system.error_tracking.error_report import build_operator_problem, unexpected_operator_problem
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.json_utils import clean_json_content, clean_json_dumps
-from pipelex.tools.misc.structured_text import indented_json_or_compact
+from pipelex.tools.misc.structured_text import indented_json, indented_json_or_compact
 from pipelex.tools.network.exceptions import SsrfBlockedError
 from pipelex.tools.network.name_resolver import NameOwner
 from pipelex.tools.network.ssrf_guard import SsrfGuardedTransport
@@ -600,7 +602,16 @@ class DeliveryExecutor:
         readable output for dynamic concepts the activity worker doesn't know about.
         """
         content_dict = raw_main_stuff.get("content", raw_main_stuff)
-        json_text = indented_json_or_compact(clean_json_content(content_dict), indent=2)
+        clean_content = clean_json_content(content_dict)
+        try:
+            json_text = indented_json(clean_content, indent=2)
+        except WorkRefusedError as exc:
+            # A program still loads the output, and a person reads why the text is not there.
+            log.warning("The work policy refused to render a run's output", fields=error_fields(exc=exc))
+            files["main_stuff.json"] = ResultFile(data=json.dumps(clean_content).encode("utf-8"), content_type="application/json")
+            files["main_stuff.md"] = ResultFile(data=refusal_text(refusal=exc, is_html=False).encode("utf-8"), content_type="text/markdown")
+            files["main_stuff.html"] = ResultFile(data=refusal_text(refusal=exc, is_html=True).encode("utf-8"), content_type="text/html")
+            return
         files["main_stuff.json"] = ResultFile(data=json_text.encode("utf-8"), content_type="application/json")
         files["main_stuff.md"] = ResultFile(data=f"```json\n{json_text}\n```\n".encode(), content_type="text/markdown")
         # Escape HTML-special chars: json.dumps does not escape <, >, &, so embedding

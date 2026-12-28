@@ -11,10 +11,13 @@ from pytest import CaptureFixture
 from rich.table import Table
 
 from pipelex.core.stuffs.composite_content import CompositeContent
+from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.text_content import TextContent
+from pipelex.system.work_policy import WorkPlace
 from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode, pretty_print
+from tests.helpers.recording_work_policy import REFUSAL, recording_work_policy
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -144,3 +147,12 @@ class TestPrettyPoor:
         output = remove_ansi_escape_codes(capsys.readouterr().err)
         assert "summarize_the_text" in output
         assert "object at 0x" not in output
+
+    def test_a_text_the_work_policy_refuses_prints_its_reason(self, capsys: CaptureFixture[str]) -> None:
+        """A step that succeeded never fails on the print of its output."""
+        with recording_work_policy(limits={WorkPlace.STRUCTURED_TEXT: 10}):
+            JSONContent(json_obj={"rows": [1, 2, 3]}).pretty_print_content(title="Output")
+
+        output = remove_ansi_escape_codes(capsys.readouterr().err)
+        assert REFUSAL.reason in output
+        assert "rows" not in output
