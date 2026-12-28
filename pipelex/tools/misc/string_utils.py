@@ -1,7 +1,6 @@
-import difflib
 import heapq
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 
 def has_text(text: str) -> bool:
@@ -429,8 +428,8 @@ def matches_wildcard_pattern(text: str, *, pattern: str) -> bool:
         return text == pattern
 
 
-#: The most characters two names may hold together for `close_matches` to compare them with difflib, whose comparison takes
-#: far longer than their length once they are long.
+#: The most characters two names may hold together for `close_matches` to compare them as difflib does, which takes longer
+#: than reading them.
 _DIFFLIB_COMPARED_CHARACTERS = 400
 
 
@@ -467,13 +466,111 @@ def _longest_common_subsequence_length(*, character_positions: dict[str, int], n
     return name_length - row.bit_count()
 
 
+class _DifflibScorer:
+    """Scores candidates against one name as `difflib.SequenceMatcher(b=name).ratio()` does, many times faster.
+
+    difflib takes the longest run of characters the two names share, the first one of that length, then does the same on
+    each side of it. It finds a run by going through every place of the name that holds each character of the candidate.
+    Here the places of the name where a run of characters starts are the bits of an integer, looked up by the run itself.
+    """
+
+    # As difflib does, a character found this often in a name this long starts no run, and only extends one.
+    _FREQUENT_CHARACTERS_NAME_LENGTH = 200
+
+    def __init__(self, *, name: str, character_positions: Mapping[str, int]) -> None:
+        self._name = name
+        self._character_positions = character_positions
+        if len(name) >= self._FREQUENT_CHARACTERS_NAME_LENGTH:
+            most_occurrences = len(name) // 100 + 1
+            self._character_positions = {
+                character: positions for character, positions in character_positions.items() if positions.bit_count() <= most_occurrences
+            }
+        # By length, where each run of that many characters starts in the name, read once a candidate asks for that length.
+        self._run_positions: dict[int, dict[str, int]] = {1: dict(self._character_positions)}
+
+    def score(self, *, candidate: str) -> float:
+        """How near the candidate is to the name, between 0 and 1."""
+        total_length = len(candidate) + len(self._name)
+        if not total_length:
+            return 1.0
+        name = self._name
+        matched_length = 0
+        # The parts of the two names still to compare, each with the length no run they share can exceed.
+        parts = [(0, len(candidate), 0, len(name), len(candidate))]
+        while parts:
+            candidate_start, candidate_end, name_start, name_end, longest_possible = parts.pop()
+            run_start, name_run_start, found_length = self._longest_run(
+                candidate=candidate,
+                candidate_start=candidate_start,
+                candidate_end=candidate_end,
+                name_start=name_start,
+                name_end=name_end,
+                longest_possible=min(longest_possible, candidate_end - candidate_start, name_end - name_start),
+            )
+            run_end, name_run_end = run_start + found_length, name_run_start + found_length
+            while run_start > candidate_start and name_run_start > name_start and candidate[run_start - 1] == name[name_run_start - 1]:
+                run_start -= 1
+                name_run_start -= 1
+            while run_end < candidate_end and name_run_end < name_end and candidate[run_end] == name[name_run_end]:
+                run_end += 1
+                name_run_end += 1
+            if run_end == run_start:
+                continue
+            matched_length += run_end - run_start
+            if candidate_start < run_start and name_start < name_run_start:
+                parts.append((candidate_start, run_start, name_start, name_run_start, found_length))
+            if run_end < candidate_end and name_run_end < name_end:
+                parts.append((run_end, candidate_end, name_run_end, name_end, found_length))
+        return 2.0 * matched_length / total_length
+
+    def _longest_run(
+        self, *, candidate: str, candidate_start: int, candidate_end: int, name_start: int, name_end: int, longest_possible: int
+    ) -> tuple[int, int, int]:
+        """The first of the longest runs two parts share: where it starts in the candidate and in the name, and its length."""
+        best_start, best_name_start, best_length = candidate_start, name_start, 0
+        run_start = candidate_start
+        while best_length < longest_possible and run_start + best_length < candidate_end:
+            # Only a run longer than the best one is looked for.
+            length = best_length + 1
+            within_name_part = (1 << (name_end - best_length)) - (1 << name_start)
+            positions = self._positions_of_runs(length=length).get(candidate[run_start : run_start + length], 0) & within_name_part
+            if positions:
+                while length < longest_possible and run_start + length < candidate_end:
+                    within_name_part >>= 1
+                    next_positions = self._character_positions.get(candidate[run_start + length], 0) >> length
+                    longer_positions = positions & next_positions & within_name_part
+                    if not longer_positions:
+                        break
+                    positions = longer_positions
+                    length += 1
+                best_start, best_name_start, best_length = run_start, (positions & -positions).bit_length() - 1, length
+            run_start += 1
+        return best_start, best_name_start, best_length
+
+    def _positions_of_runs(self, *, length: int) -> dict[str, int]:
+        """Where each run of `length` characters starts in the name, as the bits of an integer."""
+        known_positions = self._run_positions.get(length)
+        if known_positions is not None:
+            return known_positions
+        run_positions: dict[str, int] = {}
+        nb_usable_characters = 0
+        for position, character in enumerate(self._name):
+            nb_usable_characters = nb_usable_characters + 1 if character in self._character_positions else 0
+            if nb_usable_characters >= length:
+                start = position + 1 - length
+                run = self._name[start : position + 1]
+                run_positions[run] = run_positions.get(run, 0) | (1 << start)
+        self._run_positions[length] = run_positions
+        return run_positions
+
+
 def close_matches(*, name: str, candidates: Iterable[str], cutoff: float, max_matches: int) -> list[str]:
     """The candidates nearest a name, nearest first, as a refusal offers what its caller most likely meant.
 
-    The answer is `difflib.get_close_matches`'s. difflib's comparison of two long names is slow, so it is made only for the
-    candidates that may be offered: the characters it matches are a common subsequence of the two names, so the longest one,
-    which is quick to measure, says the most a candidate may score. The candidates are compared from the highest such score,
-    and the first that cannot enter the matches found so far ends the search.
+    The answer is `difflib.get_close_matches`'s. difflib's score is computed only for the candidates that may be offered: the
+    characters it matches are a common subsequence of the two names, so the longest one, which is quicker to measure, says
+    the most a candidate may score. The candidates are compared from the highest such score, and the first that cannot enter
+    the matches found so far ends the search.
 
     Two names of hundreds of characters are scored by the characters they share at their start and at their end, which are read
     in a time proportional to their length and still tell a name from another with a typo in it.
@@ -507,8 +604,7 @@ def close_matches(*, name: str, candidates: Iterable[str], cutoff: float, max_ma
             ranked_candidates.append((highest_score, candidate))
     ranked_candidates.sort(reverse=True)
 
-    matcher = difflib.SequenceMatcher()
-    matcher.set_seq2(name)
+    scorer = _DifflibScorer(name=name, character_positions=character_positions)
     # The best matches so far, the worst first: equal scores rank by name, as difflib ranks them.
     best_matches: list[tuple[float, str]] = []
     for highest_score, candidate in ranked_candidates:
@@ -517,8 +613,7 @@ def close_matches(*, name: str, candidates: Iterable[str], cutoff: float, max_ma
         if len(name) + len(candidate) > _DIFFLIB_COMPARED_CHARACTERS:
             score = highest_score
         else:
-            matcher.set_seq1(candidate)
-            score = matcher.ratio()
+            score = scorer.score(candidate=candidate)
         if score < cutoff:
             continue
         if len(best_matches) < max_matches:
