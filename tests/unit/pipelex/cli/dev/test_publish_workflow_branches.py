@@ -7,6 +7,7 @@ with a `gh` that answers from the test.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import sys
 from pathlib import Path
@@ -36,6 +37,10 @@ case "$*" in
   *) echo "unexpected call: $*" >&2; exit 1 ;;
 esac
 """
+
+
+#: The steps read GitHub's answers with `jq`, which a runner has and a developer's machine may not. A refused branch never gets that far.
+needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="The step reads GitHub's answers with `jq`, which is not on the PATH")
 
 
 def _step_script(*, workflow: tuple[str, str, str]) -> str:
@@ -74,6 +79,7 @@ def _run_step(*, workflow: tuple[str, str, str], started_from: str, commit_branc
 
 @pytest.mark.skipif(sys.platform == "win32", reason="The steps are bash scripts for a Linux runner")
 class TestPublishWorkflowBranches:
+    @needs_jq
     @pytest.mark.parametrize("workflow", [PYPI_WORKFLOW, DOCKER_HUB_WORKFLOW], ids=["pypi", "docker-hub"])
     @pytest.mark.parametrize("branch", ["main", "pre-release/v1.2.3rc1", "pre-release/v1.2.3-rc.1"])
     def test_a_release_branch_publishes(self, workflow: tuple[str, str, str], branch: str, tmp_path: Path) -> None:
@@ -87,11 +93,13 @@ class TestPublishWorkflowBranches:
         assert result.returncode == 1
         assert f"Got: refs/heads/{branch}" in result.stdout
 
+    @needs_jq
     def test_the_image_of_a_pre_release_can_be_retried_from_main(self, tmp_path: Path) -> None:
         result = _run_step(workflow=DOCKER_HUB_WORKFLOW, started_from="main", commit_branch="pre-release/v1.2.3-rc.1", tmp_path=tmp_path)
         assert result.returncode == 0, result.stdout + result.stderr
         assert f"{RELEASE_SHA} is on pre-release/v1.2.3-rc.1" in result.stdout
 
+    @needs_jq
     def test_the_image_of_a_commit_on_no_release_branch_is_refused(self, tmp_path: Path) -> None:
         result = _run_step(workflow=DOCKER_HUB_WORKFLOW, started_from="main", commit_branch="pre-release/v1.2.3/notes", tmp_path=tmp_path)
         assert result.returncode == 1
