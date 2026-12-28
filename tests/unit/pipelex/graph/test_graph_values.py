@@ -68,6 +68,17 @@ class TestGraphValues:
 
         assert stuff_data == {"d_pages": with_gaps}
 
+    def test_keeps_the_last_list_when_it_is_another_one(self) -> None:
+        """A dry run writes a condition's list from each of its outcomes in turn, and the condition returns the last."""
+        gap = {"_absent": True, "variable_name": "pages", "kind": "declared_absent", "reason": "Nothing to keep."}
+        returned: dict[str, Any] = {"items": [{"text": "two"}, {"text": "three"}]}
+        stuff_data: dict[str, IOData] = {}
+
+        for data in [{"items": [{"text": "one"}, gap]}, returned]:
+            lift_io_data(io_spec=IOSpec(name="pages", digest="d_pages", data=data), stuff_data=stuff_data)
+
+        assert stuff_data == {"d_pages": returned}
+
     def test_returns_an_item_without_data_unchanged(self) -> None:
         stuff_data: dict[str, IOData] = {}
         item = IOSpec(name="report", digest="d_report")

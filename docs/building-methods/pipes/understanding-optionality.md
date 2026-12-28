@@ -113,11 +113,11 @@ A batch makes such lists ([When an item gives nothing](pipe-controllers/PipeBatc
 | leaves a pipe declared `X[]`, or feeds a field of a parallel's structure | The gaps are left out, unless one of them is due to a failure: the pipe then fails with the first such failure. |
 | leaves a pipe declared `X?[]`, or is a component of a `Composite` | The gaps stay. |
 
-So a pipe in the middle of a flow reads `X[]` freely, whatever became of the items, while a list never leaves a pipe with a failure silently removed from it. To accept that a failed item is missing from the result, keep `X?[]` up to the main output, or put a pipe that reads `X[]` last.
+So a pipe in the middle of a flow reads `X[]` freely, whatever became of the items, while a list whose gap is due to a failure never leaves a pipe as `X[]` with that gap silently removed. Two lists no longer have the gap to check: the one a path past a list reads, as above, and the one joined by a [batch over a pipe that gives a list](pipe-controllers/PipeBatch.md#when-the-branch-pipe-gives-a-list_1), where a skipped run adds nothing. To accept that a failed item is missing from the result, keep `X?[]` up to the main output, or put a pipe that reads `X[]` last.
 
 **Where you may write `X?[]`.** As an output, on a `PipeSequence`, a `PipeBatch`, a `PipeCondition` or a signature. As an input, on a controller or a signature. Every other pipe reads the items that exist, so declare `X[]` there; writing `X?[]` is refused with `optional_marker_invalid`, whose message says what to declare instead. The expression of a `PipeCondition` cannot read an input declared `X?[]`, which its outcomes can.
 
-**What validation asks for.** A list may hold failed items when it comes from a batch over a pipe declared `??`, from a batch over such a list, or from a pipe or an input declared `X?[]`. The sequence, the batch or the condition giving it must then declare `X?[]`, and it cannot feed a field of a parallel's structure (`optional_not_handled`). A list whose items can only be skipped asks for nothing.
+**What validation asks for.** A list may hold failed items when it comes from a batch over a pipe declared `??`, from a batch over such a list whose pipe reads its item through a plain input, or from a pipe or an input declared `X?[]`. The sequence, the batch or the condition giving it must then declare `X?[]`, and it cannot feed a field of a parallel's structure (`optional_not_handled`). A list whose items can only be skipped asks for nothing.
 
 **In the result,** a gap is written as an absence document in the slot of the item, and its position in the array is the position of the item:
 

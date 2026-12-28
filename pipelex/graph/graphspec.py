@@ -424,9 +424,11 @@ def _items_of(*, data: IOData | None) -> list[Any] | None:
     return cast("list[Any]", items) if isinstance(items, list) else None
 
 
-def _holds_gaps(*, data: IOData | None) -> bool:
-    """Whether a recorded value is a list holding the gap of a missing item."""
-    return any(is_absence_document(item) for item in _items_of(data=data) or [])
+def _is_list_without_gaps_of(*, data: IOData, held_data: IOData | None) -> bool:
+    """Whether a recorded value is a list as a pipe reading or giving it as ``X[]`` has it, without the gaps the held one keeps."""
+    held_items = _items_of(data=held_data) or []
+    existing_items = [item for item in held_items if not is_absence_document(item)]
+    return len(existing_items) < len(held_items) and existing_items == _items_of(data=data)
 
 
 def lift_io_data(*, io_spec: IOSpec, stuff_data: dict[str, IOData]) -> IOSpec:
@@ -457,8 +459,7 @@ def lift_io_data(*, io_spec: IOSpec, stuff_data: dict[str, IOData]) -> IOSpec:
     if io_spec.data is None:
         return io_spec
     if io_spec.digest is not None:
-        held_data = stuff_data.get(io_spec.digest)
-        if not (_holds_gaps(data=held_data) and _items_of(data=io_spec.data) is not None and not _holds_gaps(data=io_spec.data)):
+        if not _is_list_without_gaps_of(data=io_spec.data, held_data=stuff_data.get(io_spec.digest)):
             stuff_data[io_spec.digest] = io_spec.data
     return io_spec.model_copy(update={"data": None})
 
