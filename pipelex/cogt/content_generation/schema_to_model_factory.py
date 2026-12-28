@@ -96,7 +96,9 @@ from pipelex.cogt.content_generation.exceptions import UnsupportedSchemaError
 from pipelex.core.concepts.contract_fact_projection import ContractFactsMetadata
 from pipelex.language.contract_facts import (
     ContractFactKey,
+    PatternSearchBudget,
     ValueFormat,
+    charging_pattern_searches_to,
     constraint_break_message,
     pattern_compile_error,
     shown_value,
@@ -926,6 +928,8 @@ class SchemaToModelFactory:
 
     _schema_cache: ClassVar[OrderedDict[str, type[BaseModel]]] = OrderedDict()
     _cache_lock: ClassVar[threading.Lock] = threading.Lock()
+    # One lock per schema being rebuilt, held by the thread rebuilding it and gone once it is done.
+    _build_locks: ClassVar[dict[str, threading.Lock]] = {}
 
     @classmethod
     def make_from_json_schema(cls, schema: dict[str, Any], *, class_name: str) -> type[BaseModel]:
@@ -943,21 +947,39 @@ class SchemaToModelFactory:
         """
         cache_key = cls._cache_key(schema=schema, class_name=class_name)
 
-        # Hold the lock for the entire call. This kills the same-schema thundering herd (N concurrent first misses
-        # each paying a full rebuild) at the cost of also serializing cache hits on other schemas behind any in-flight
-        # miss. That trade-off is acceptable because real workloads use a small bounded set of distinct schemas, each
-        # rebuilt once and cached for the process lifetime, so post-warmup contention is limited to cache lookups.
         with cls._cache_lock:
-            if cache_key in cls._schema_cache:
-                cls._schema_cache.move_to_end(cache_key)
-                return cls._schema_cache[cache_key]
+            cached_class = cls._cached_class(cache_key=cache_key)
+            if cached_class is not None:
+                return cached_class
+            build_lock = cls._build_locks.setdefault(cache_key, threading.Lock())
 
-            rebuilt_class = cls._build(schema=schema, class_name=class_name)
-            if len(cls._schema_cache) >= cls._SCHEMA_CACHE_MAX_SIZE:
-                cls._schema_cache.popitem(last=False)
-            cls._schema_cache[cache_key] = rebuilt_class
+        # Concurrent first misses on one schema wait for the thread rebuilding it, then read its class from the cache. The
+        # cache's own lock is held for lookups alone, never while a schema is rebuilt, which takes as long as its size
+        # and its defaults make it: a rebuild makes no other schema wait.
+        with build_lock:
+            with cls._cache_lock:
+                cached_class = cls._cached_class(cache_key=cache_key)
+                if cached_class is not None:
+                    return cached_class
+            try:
+                rebuilt_class = cls._build(schema=schema, class_name=class_name)
+                with cls._cache_lock:
+                    if len(cls._schema_cache) >= cls._SCHEMA_CACHE_MAX_SIZE:
+                        cls._schema_cache.popitem(last=False)
+                    cls._schema_cache[cache_key] = rebuilt_class
+            finally:
+                with cls._cache_lock:
+                    cls._build_locks.pop(cache_key, None)
 
         return rebuilt_class
+
+    @classmethod
+    def _cached_class(cls, *, cache_key: str) -> type[BaseModel] | None:
+        """The class kept for a rebuild, marked as the most recently used, or `None`. Called with the cache's lock held."""
+        cached_class = cls._schema_cache.get(cache_key)
+        if cached_class is not None:
+            cls._schema_cache.move_to_end(cache_key)
+        return cached_class
 
     @classmethod
     def _cache_key(cls, *, schema: dict[str, Any], class_name: str) -> str:
@@ -971,10 +993,15 @@ class SchemaToModelFactory:
 
     @classmethod
     def _build(cls, *, schema: dict[str, Any], class_name: str) -> type[BaseModel]:
-        """Build the class of one schema the cache does not hold, once its size is checked."""
+        """Build the class of one schema the cache does not hold, once its size is checked.
+
+        The pattern searches its defaults ask for share one budget, as those of an output do, and a default repeated on
+        several fields is searched once. A default left unchecked once the budget is spent stays as the schema writes it.
+        """
         _SchemaModelBuilder.check_size(schema=schema)
         try:
-            return _SchemaModelBuilder(schema=schema).build(class_name=class_name)
+            with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+                return _SchemaModelBuilder(schema=schema).build(class_name=class_name)
         except RecursionError as exc:
             # pydantic recurses through chained classes as it builds them and writes their schema, and may exhaust
             # Python's recursion before the definition cap is met: the schema is refused as nesting too deep, naming no

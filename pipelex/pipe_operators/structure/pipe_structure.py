@@ -30,6 +30,7 @@ from pipelex.interpreter_hub import get_concept_library, get_native_concept
 from pipelex.kernel.llm_ops import concrete_llm_model_handle, derive_structure_prompt, generate_object_content, resolve_llm_setting_for_object
 from pipelex.kernel.memory_ops import store_result
 from pipelex.kernel.templating_style_ops import resolve_templating_style
+from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.pipe_operators.pipe_operator import PipeOperator
 from pipelex.pipe_operators.shared.llm_setting_check import refuse_llm_setting_its_model_refuses
 from pipelex.pipe_operators.shared.schema_mismatch_params import filling_schema_mismatch_params
@@ -412,13 +413,15 @@ class PipeStructure(PipeOperator[PipeStructureOutput]):
                     },
                 )
         try:
-            list_content: ListContent[StuffContent] = list_content_from_table_records(
-                table_records=table_records,
-                row_model=row_model,
-                row_field=self.row_field,
-                binding=TableBinding.STEP,
-                subject=table_subject(table_format=table_records.table_format, input_name=self.source_input_name),
-            )
+            # The pattern searches of every row's fields share one budget, as those of a generated list do.
+            with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+                list_content: ListContent[StuffContent] = list_content_from_table_records(
+                    table_records=table_records,
+                    row_model=row_model,
+                    row_field=self.row_field,
+                    binding=TableBinding.STEP,
+                    subject=table_subject(table_format=table_records.table_format, input_name=self.source_input_name),
+                )
         except CsvError as exc:
             locate_table_error(table_error=exc, input_name=self.source_input_name)
             raise

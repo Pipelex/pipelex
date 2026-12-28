@@ -6,7 +6,7 @@ from packaging.version import InvalidVersion, Version
 from pydantic import ValidationError
 
 from pipelex.core.concepts.concept_factory import ConceptFactory
-from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.memory.working_memory import MAIN_STUFF_NAME, WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
 from pipelex.core.stuffs.stored_value_loader import StoredValuesBudget, load_stored_values
@@ -16,6 +16,7 @@ from pipelex.core.stuffs.stuff import Stuff
 from pipelex.errors.code_location import reported_raise_site
 from pipelex.errors.problem import DiagnosticCause, PipelexProblem, ProblemDiagnostics, ProblemView, cap_problem_text, make_problem
 from pipelex.interpreter_hub import get_current_library, get_library_manager, get_required_concept
+from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.libraries.concepts_libraries import typed_by_crate_concepts
 from pipelex.pipe_machinery.received_file_formats import checking_fetched_files
 from pipelex.pipe_operators.func.exceptions import PipeFuncRaisedError, PipeFuncTransportError
@@ -115,8 +116,7 @@ def pipe_func_execution_result_from_response(response: PipeFuncExecutionResponse
     class from that concept's ``structure_class_name`` (present for native and inline-structure
     concepts; a customer output class shipped only as .py is a known, deferred limitation).
     """
-    output_memory = hydrate_working_memory(response.output_memory_raw)
-    content = output_memory.get_main_stuff().content
+    content = _hydrate_response_output(response=response).content
     return PipeFuncExecutionResult(
         content=content,
         function_module=response.function_module,
@@ -339,6 +339,23 @@ def returned_file_paths_of_sandbox_response(*, request: PipeFuncExecutionRequest
     return returned_file_paths(content=output_stuff.content, pipe_code=request.pipe_code, output_concept_ref=output_stuff.concept.concept_ref)
 
 
+def _hydrate_response_output(*, response: PipeFuncExecutionResponse) -> Stuff:
+    """The output a response carries, its memory's main stuff, rebuilt by its concept's class.
+
+    What the function returned was never checked here before, so the pattern searches of its fields, list items included,
+    share one budget, as a generated output's do. The rest of the memory is what the call received: it is left as it is,
+    so that an input's own searches take nothing from the output's budget.
+    """
+    memory_raw = response.output_memory_raw
+    stuffs_raw: dict[str, Any] = memory_raw.get("root", {})
+    aliases: dict[str, str] = memory_raw.get("aliases", {})
+    main_stuff_name = MAIN_STUFF_NAME if MAIN_STUFF_NAME in stuffs_raw else aliases.get(MAIN_STUFF_NAME, MAIN_STUFF_NAME)
+    output_root = {main_stuff_name: stuffs_raw[main_stuff_name]} if main_stuff_name in stuffs_raw else {}
+    with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+        output_memory = hydrate_working_memory({"root": output_root, "aliases": aliases})
+    return output_memory.get_main_stuff()
+
+
 def _sandbox_output_stuff(*, request: PipeFuncExecutionRequest, response: PipeFuncExecutionResponse) -> Stuff:
     """The output a sandbox returned, typed by the concept the step declares, under the crate's concepts.
 
@@ -359,7 +376,7 @@ def _sandbox_output_stuff(*, request: PipeFuncExecutionRequest, response: PipeFu
             concept_ref_or_code=parse_concept_with_multiplicity(pipe_blueprint.output).concept_ref_or_code,
         )
     )
-    output_stuff = hydrate_working_memory(response.output_memory_raw).get_main_stuff()
+    output_stuff = _hydrate_response_output(response=response)
     if output_stuff.concept.concept_ref != declared_concept.concept_ref:
         msg = (
             f"The sandbox's response to the PipeFunc call of '{request.pipe_code}' names the concept "
