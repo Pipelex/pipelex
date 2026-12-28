@@ -23,6 +23,7 @@ from pipelex.cli.commands.init.init_usage_stats import note_init_backends, note_
 from pipelex.cli.commands.init.setup_path import describe_project_execution_shadow, find_project_execution_shadow, write_run_execution
 from pipelex.cli.commands.init.ui.backends_ui import get_backend_options_from_toml
 from pipelex.cli.commands.login.api_key_store import find_pipelex_api_key
+from pipelex.cli.project_trust import holds_untrusted_config, trust_command, trust_created_config
 from pipelex.cogt.models.deck_manifest import stamp_kit_manifests
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.hosted.client_factory import PIPELEX_API_KEY_ENV_KEY
@@ -446,53 +447,69 @@ def agent_init_cmd(
         # Resolve target directory
         target_dir = _resolve_target_dir(global_=global_)
 
-        # Step 1: Copy config files (skips inference/ directory)
-        config_files_copied = init_config(reset=True, target_dir=target_dir)
+        project_folder = None if global_ else target_dir.parent
+        if project_folder is not None and holds_untrusted_config(project_folder=project_folder):
+            agent_argument_error(
+                f"'{project_folder}' already holds a .pipelex the person has not trusted. "
+                f"Ask them to read it, then to run: {trust_command(folder=project_folder)}",
+                argument="--global",
+                reason="omitted in a project whose folder is not trusted",
+            )
 
-        # Step 1.5: Copy inference templates (init_config skips inference/)
-        _copy_inference_templates(target_dir)
+        with trust_created_config(project_folder=project_folder) as created_trust:
+            # Step 1: Copy config files (skips inference/ directory)
+            config_files_copied = init_config(reset=True, target_dir=target_dir)
 
-        # Step 1.6: Copy telemetry template. Global init seeds active defaults;
-        # project init drops in a commented-out template so it doesn't shadow
-        # the user's global telemetry settings during layered loading.
-        _copy_telemetry_template(target_dir, for_project=not global_)
+            # Step 1.5: Copy inference templates (init_config skips inference/)
+            _copy_inference_templates(target_dir)
 
-        # Step 1.7: Write where runs execute
-        write_run_execution(pipelex_toml_path=target_dir / "pipelex.toml", execution=execution)
-        note_init_execution(execution=execution)
+            # Step 1.6: Copy telemetry template. Global init seeds active defaults;
+            # project init drops in a commented-out template so it doesn't shadow
+            # the user's global telemetry settings during layered loading.
+            _copy_telemetry_template(target_dir, for_project=not global_)
 
-        result_payload: dict[str, Any] = {
-            "success": True,
-            "target_dir": str(target_dir),
-            "config_files_copied": config_files_copied,
-            "execution": execution.value,
-        }
-        match execution:
-            case RunExecution.HOSTED:
-                # Hosted runs use none of this machine's backends: the kit's inference files stay as written. The key
-                # comes from the environment, since an agent cannot sign in through a browser.
-                result_payload["api_key_set"] = find_pipelex_api_key() is not None
-            case RunExecution.LOCAL:
-                # Step 2: Configure backends
-                template_backends_path = Path(str(get_kit_configs_dir() / "inference" / "backends.toml"))
-                backends_toml_path = target_dir / "inference" / "backends.toml"
-                backends_enabled = _configure_backends(
-                    config=parsed_config, backends_toml_path=backends_toml_path, template_backends_path=template_backends_path
-                )
-                note_init_backends(backend_keys=backends_enabled)
+            # Step 1.7: Write where runs execute
+            write_run_execution(pipelex_toml_path=target_dir / "pipelex.toml", execution=execution)
+            note_init_execution(execution=execution)
 
-                # Step 3: Configure routing
-                routing_profile = _configure_routing(backends_enabled, config=parsed_config, target_dir=target_dir)
+            result_payload: dict[str, Any] = {
+                "success": True,
+                "target_dir": str(target_dir),
+                "config_files_copied": config_files_copied,
+                "execution": execution.value,
+            }
+            match execution:
+                case RunExecution.HOSTED:
+                    # Hosted runs use none of this machine's backends: the kit's inference files stay as written. The key
+                    # comes from the environment, since an agent cannot sign in through a browser.
+                    result_payload["api_key_set"] = find_pipelex_api_key() is not None
+                case RunExecution.LOCAL:
+                    # Step 2: Configure backends
+                    template_backends_path = Path(str(get_kit_configs_dir() / "inference" / "backends.toml"))
+                    backends_toml_path = target_dir / "inference" / "backends.toml"
+                    backends_enabled = _configure_backends(
+                        config=parsed_config, backends_toml_path=backends_toml_path, template_backends_path=template_backends_path
+                    )
+                    note_init_backends(backend_keys=backends_enabled)
 
-                result_payload["backends_enabled"] = backends_enabled
-                result_payload["routing_profile"] = routing_profile
+                    # Step 3: Configure routing
+                    routing_profile = _configure_routing(backends_enabled, config=parsed_config, target_dir=target_dir)
+
+                    result_payload["backends_enabled"] = backends_enabled
+                    result_payload["routing_profile"] = routing_profile
 
         # A project's own setting wins over the one just written, so a global choice it overrides is reported
         shadow = find_project_execution_shadow(
             target_config_dir=target_dir, execution=execution, project_config_dir=config_manager.project_config_dir
         )
-        if shadow is not None:
-            result_payload["warnings"] = [describe_project_execution_shadow(shadow=shadow)]
+        warnings = [describe_project_execution_shadow(shadow=shadow)] if shadow is not None else []
+        if project_folder is not None and created_trust.untrusted_because is not None:
+            warnings.append(
+                f"This configuration does not apply yet: {created_trust.untrusted_because}. "
+                f"To apply it, the person runs: {trust_command(folder=project_folder)}"
+            )
+        if warnings:
+            result_payload["warnings"] = warnings
 
         # Output result
         agent_success_formatted(result_payload, markdown_renderer=_format_init_markdown, output_format=output_format)

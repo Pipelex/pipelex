@@ -116,7 +116,7 @@ your-project/
 
 - **Flexible placement**: `.mthds` files work anywhere in your project
 - **Automatic discovery**: Pipelex scans and finds them automatically
-- **Configuration location**: `.pipelex/` stays at repository root
+- **Configuration location**: `.pipelex/` stays at repository root, and each person who clones the repository [trusts it once](../configuration/project-trust.md) for it to apply
 - **Naming convention**: Use `_struct.py` suffix for structure files
 - **Excluded directories**: `.venv`, `.git`, `__pycache__`, `node_modules` are skipped
 - **Best practice**: Keep related pipelines with their related code

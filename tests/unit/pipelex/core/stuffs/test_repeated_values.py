@@ -1,8 +1,10 @@
 """What writing a run's values out repeats of the parts they share, and the limits that bound it."""
 
+import contextlib
 from typing import Callable
 
 import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pytest_mock import MockerFixture
 
 from pipelex.config import get_config, repeated_values_limits_from_config
@@ -32,7 +34,10 @@ from pipelex.pipe_operators.llm.pipe_llm_blueprint import PipeLLMBlueprint
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.runtime_hub import RuntimeHub
 from pipelex.system.configuration.config_loader import ConfigLoader
-from pipelex.system.job_metadata import JobMetadata, RunMetadata
+from pipelex.system.job_metadata import JobMetadata, OtelContext, RunMetadata
+from pipelex.system.telemetry.otel_constants import OTelConstants, PipelexSpanAttr, SpanOutcome
+from pipelex.system.telemetry.otel_factory import OtelFactory
+from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
 from pipelex.tools.misc.toml_utils import load_toml_from_path
 
 SMALL_LIMITS = RepeatedValuesLimits(max_values=50, max_characters=500)
@@ -185,7 +190,7 @@ class TestRepeatedValues:
         empty_presence_scan = InputPresenceScan(missing_names=[], forced_absent=[], liftable=[])
         mocker.patch.object(PipeLLM, "validate_before_run", mocker.AsyncMock(return_value=empty_presence_scan))
         mocker.patch.object(PipeLLM, "validate_after_run", mocker.AsyncMock(return_value=None))
-        mocker.patch.object(PipeLLM, "live_run_pipe", mocker.AsyncMock(return_value=_memory_of(contents=[_pairs_chain(depth=10, text="abc")])))
+        mocker.patch.object(PipeLLM, "_live_run_pipe", mocker.AsyncMock(return_value=_memory_of(contents=[_pairs_chain(depth=10, text="abc")])))
         job_metadata = JobMetadata(
             run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="pytest", pipeline_run_id="test-run")
         )
@@ -198,6 +203,51 @@ class TestRepeatedValues:
             )
 
         assert exc_info.value.slot == "the output of the pipe 'combine'"
+
+    @pytest.mark.parametrize(("depth", "is_refused"), [(2, False), (10, True)], ids=["within the limits", "past the limits"])
+    @pytest.mark.asyncio(loop_scope="class")
+    async def test_a_live_pipe_s_output_is_held_to_the_limits_before_its_span_writes_it_out(
+        self,
+        mocker: MockerFixture,
+        load_empty_library: Callable[[], str],
+        span_exporter: InMemorySpanExporter,
+        depth: int,
+        is_refused: bool,
+    ) -> None:
+        """A span that records the output writes one within the limits, and ends as a failure on one past them."""
+        load_empty_library()
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=SMALL_LIMITS)
+        mocker.patch.object(TelemetryManagerAbstract, "get_langfuse_enabled", return_value=True)
+        make_output_json = mocker.spy(OtelFactory, "make_output_json")
+        pipe = PipeFactory[PipeLLM].make_from_blueprint(
+            domain_code="combining",
+            pipe_code="combine",
+            blueprint=PipeLLMBlueprint(description="Combine the parts.", output="native.Text", prompt="Combine."),
+        )
+        pipe_output = _memory_of(contents=[_pairs_chain(depth=depth, text="abc")])
+        mocker.patch.object(PipeLLM, "_live_run_pipe", mocker.AsyncMock(return_value=pipe_output))
+        job_metadata = JobMetadata(
+            run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="pytest", pipeline_run_id="test-run"),
+            otel_context=OtelContext(
+                trace_id=0x0123456789ABCDEF0123456789ABCDEF,
+                trace_name="combine",
+                trace_name_redacted="combine",
+                span_id=OTelConstants.OTEL_VIRTUAL_ROOT_PARENT_SPAN_ID,
+                is_sampled=True,
+            ),
+        )
+
+        with pytest.raises(RepeatedValuesOverLimitError) if is_refused else contextlib.nullcontext():
+            await pipe.live_run_pipe(
+                job_metadata=job_metadata,
+                working_memory=WorkingMemoryFactory.make_empty(),
+                pipe_run_params=PipeRunParamsFactory.make_run_params(),
+            )
+
+        assert make_output_json.call_count == (0 if is_refused else 1)
+        [span] = span_exporter.get_finished_spans()
+        assert span.attributes is not None
+        assert span.attributes[PipelexSpanAttr.OUTCOME] == (SpanOutcome.FAILURE if is_refused else SpanOutcome.SUCCESS)
 
     def test_the_fallback_is_the_value_the_shipped_config_sets(self) -> None:
         """The limits a process without a config is held to are the shipped defaults, so the two cannot drift apart."""

@@ -18,6 +18,8 @@ from pipelex.system.exceptions import ConfigValidationError
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 
 @pytest.mark.usefixtures("no_pipelex_home")
 class TestTheConfigLoadReportsAWrongTypedMember:

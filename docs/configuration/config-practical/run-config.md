@@ -44,7 +44,7 @@ A hosted run reads its key and its origin from the environment, never from this 
 - `PIPELEX_API_KEY` holds the Pipelex API key (`plx_sk_…`). [`pipelex login`](../../tools/cli/login.md) gets one through your browser and saves it in `~/.pipelex/.env`, which Pipelex loads at startup.
 - `PIPELEX_BASE_URL` overrides the origin, for a staging plane or a self-hosted Pipelex API server. `--base-url` on the command overrides it in turn. Either must be `scheme://host[:port]`, with no path such as `/v1`.
 
-Pipelex loads `~/.pipelex/.env`, then the `.env` of the working directory, and each file replaces the variables it sets. So for either variable, the working directory's `.env` wins over `~/.pipelex/.env`, which wins over a value exported in your shell: an exported value is read only when neither file sets the variable.
+Pipelex loads `~/.pipelex/.env`, then the `.env` of the working directory when you [trust that folder](../project-trust.md), and each file replaces the variables it sets. So for either variable, the working directory's `.env` wins over `~/.pipelex/.env`, which wins over a value exported in your shell: an exported value is read only when neither file sets the variable.
 
 ## Related Documentation
 

@@ -47,7 +47,6 @@ from pipelex.pipe_run.tolerable_failure import declares_tolerance, is_tolerable_
 from pipelex.pipe_signature.exceptions import PipeSignatureNotExecutableError
 from pipelex.pipeline.pipeline_factory import PipelineFactory
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
-from pipelex.system.entry_file_reads import EntryFileReads
 from pipelex.system.fetched_file_constraints import joined_constraints
 from pipelex.system.job_metadata import JobMetadata, OtelContext, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
@@ -1141,16 +1140,14 @@ class PipeAbstract(ABC, BaseModel):
                 await self.validate_after_run(
                     job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
                 )
-                # A pipe's output may hold one part in several places, such as two fields composed from one input: written out,
-                # as a step of the run's graph, a prompt or the run's results, it is repeated wherever it is reached. Refused
-                # here, before anything writes it, once that would pass this runtime's limits.
+                # A live run held its output to the repetition limits already, before its span wrote it out.
+                if not pipe_run_params.run_mode.is_live:
+                    self._ensure_output_repeats_within_limits(pipe_output=pipe_output)
+                # Written out as this node's output, the value joins those the run's graph records, which are held to the
+                # same limits together: admitted here, the refusal fails this node rather than its parent.
                 produced = pipe_output.working_memory.get_optional_main_stuff()
-                if produced is not None:
-                    ensure_repeats_within_limits(value=produced.content, slot=f"the output of the pipe '{self.code}'")
-                    # Written out as this node's output, it joins the values the run's graph records, which are held to
-                    # the same limits together: admitted here, the refusal fails this node rather than its parent.
-                    if graph_values is not None:
-                        graph_values.admit(stuff=produced)
+                if produced is not None and graph_values is not None:
+                    graph_values.admit(stuff=produced)
         except Exception as exc:
             # Broad catch is intentional: graph tracing must record EVERY failure mode,
             # including unexpected ones — an untraced failure is an observability hole.
@@ -1467,7 +1464,7 @@ class PipeAbstract(ABC, BaseModel):
                     pipe_code=self.code,
                     input_specs=self.inputs,
                     working_memory=working_memory,
-                    entry_file_reads=EntryFileReads(reads=job_metadata.run_metadata.entry_file_reads),
+                    entry_file_reads=job_metadata.run_metadata.entry_files,
                 ),
             )
 
@@ -1506,6 +1503,7 @@ class PipeAbstract(ABC, BaseModel):
                             output_name=output_name,
                             library_crate=library_crate,
                         )
+                    self._ensure_output_repeats_within_limits(pipe_output=pipe_output)
                 except BaseException as exc:
                     # Broad catch is intentional: the OTel span must be closed with ERROR status
                     # on any failure, a cancellation included, which is not an Exception.
@@ -1529,6 +1527,20 @@ class PipeAbstract(ABC, BaseModel):
                 )
 
         return pipe_output
+
+    def _ensure_output_repeats_within_limits(self, *, pipe_output: PipeOutput) -> None:
+        """Refuse an output whose shared parts, written out, would be repeated past this runtime's limits.
+
+        A pipe's output may hold one part in several places, such as two fields composed from one input: written out, on
+        the pipe's span, as a step of the run's graph, in a prompt or in the run's results, it is repeated wherever it is
+        reached. So it is refused before anything writes it.
+
+        Raises:
+            RepeatedValuesOverLimitError: Writing the output out would repeat more than the limits allow.
+        """
+        produced = pipe_output.working_memory.get_optional_main_stuff()
+        if produced is not None:
+            ensure_repeats_within_limits(value=produced.content, slot=f"the output of the pipe '{self.code}'")
 
     @final
     async def dry_run_pipe(
