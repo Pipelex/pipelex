@@ -7,6 +7,8 @@ a formula a file supplies.
 import re
 from collections.abc import Iterator
 
+from pipelex.tools.tabular.exceptions import UnreadableFormulaError
+
 # What a formula is made of, as openpyxl's tokenizer cuts it: a text, a part of an operand (a name, a number, a reference
 # or a quoted sheet title), an error code, which ends its operand, a bracket, which an operand holds up to the one closing
 # it, the parenthesis that makes the name before it a function's, and whatever else ends an operand.
@@ -19,10 +21,6 @@ _PIECE = re.compile(
     r"""|(?P<end>[){},; \n+\-*/^&=><%]++)"""
 )
 _BRACKET = re.compile(r"[\[\]]")
-
-
-class UnreadableFormulaError(ValueError):
-    """A formula no spreadsheet writes: a text, a sheet title or a bracket nothing closes, or an unknown error code."""
 
 
 def operand_spans(*, formula: str) -> Iterator[tuple[int, int]]:

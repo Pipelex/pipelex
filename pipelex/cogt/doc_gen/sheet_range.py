@@ -104,8 +104,8 @@ from typing import TYPE_CHECKING, Annotated, Any, Self, cast
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from pipelex.system.exceptions import MissingDependencyError
-from pipelex.tools.tabular.exceptions import CsvError, TableRangeUnclearError, TableSelectionError
-from pipelex.tools.tabular.formula_operands import UnreadableFormulaError, operand_spans
+from pipelex.tools.tabular.exceptions import CsvError, TableRangeUnclearError, TableSelectionError, UnreadableFormulaError
+from pipelex.tools.tabular.formula_operands import operand_spans
 
 try:
     from openpyxl.utils.cell import get_column_letter, range_boundaries

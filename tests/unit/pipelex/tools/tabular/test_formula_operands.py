@@ -5,7 +5,8 @@ import random
 import pytest
 from openpyxl.formula.tokenizer import Tokenizer
 
-from pipelex.tools.tabular.formula_operands import UnreadableFormulaError, operand_spans
+from pipelex.tools.tabular.exceptions import UnreadableFormulaError
+from pipelex.tools.tabular.formula_operands import operand_spans
 
 FORMULAS = [
     "=SUM(B2:B4)",

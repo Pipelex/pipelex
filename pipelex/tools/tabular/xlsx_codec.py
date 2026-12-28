@@ -63,11 +63,12 @@ from pipelex.tools.tabular.table_selector import TableSelector
 
 try:
     from openpyxl.utils.exceptions import InvalidFileException
-
-    from pipelex.tools.tabular.xlsx_loader import load_bounded_workbook
 except ImportError:
     InvalidFileException = None  # type: ignore[assignment, misc]
-    load_bounded_workbook = None  # type: ignore[assignment]
+    load_bounded_workbook = None
+else:
+    # Out of the `try`, so an import the loader fails is not reported as a missing openpyxl.
+    from pipelex.tools.tabular.xlsx_loader import load_bounded_workbook  # type: ignore[assignment]
 
 if TYPE_CHECKING:
     from openpyxl.workbook.workbook import Workbook

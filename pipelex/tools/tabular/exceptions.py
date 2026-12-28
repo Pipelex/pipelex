@@ -185,3 +185,7 @@ class TableTooLargeError(CsvError):
     @override
     def problem_params(self) -> dict[str, Any]:
         return {"input": self.input_name, "limit": self.limit, "size": self.size, "unit": self.unit}
+
+
+class UnreadableFormulaError(ValueError):
+    """A formula no spreadsheet writes: a text, a sheet title or a bracket nothing closes, or an unknown error code."""

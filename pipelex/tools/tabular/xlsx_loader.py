@@ -11,7 +11,7 @@ imports it only where it is installed.
 
 import io
 import zipfile
-from typing import TYPE_CHECKING, Any, cast
+from typing import IO, TYPE_CHECKING, Any, Literal, cast
 
 from mthds.protocol.problem.registry import InputTooLargeUnit
 from openpyxl.formula.translate import Translator
@@ -20,12 +20,12 @@ from openpyxl.reader.excel import ExcelReader
 from openpyxl.styles.numbers import BUILTIN_FORMATS, NumberFormatList, is_date_format, is_timedelta_format
 from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
 from openpyxl.worksheet._reader import FORMULA_TAG, WorkSheetParser, WorksheetReader  # ruff: ignore[import-private-name]
+from openpyxl.worksheet.hyperlink import HyperlinkList
 from openpyxl.worksheet.table import Table
 from openpyxl.xml.constants import ARC_STYLE
 from openpyxl.xml.functions import fromstring, localname, tostring
 from typing_extensions import override
 
-from pipelex.cogt.doc_gen.sheet_range import MAX_SHEET_COLUMN, MAX_SHEET_ROW
 from pipelex.tools.tabular.exceptions import CsvReadError, TableTooLargeError
 from pipelex.tools.tabular.formula_operands import operand_spans
 from pipelex.tools.tabular.table_reading_config import TableReadingConfig
@@ -75,7 +75,7 @@ class _Expansion:
         self._limits = limits
         self._subject = subject
         self._nb_cells = 0
-        self._nb_characters = 0
+        self._nb_formula_bytes = 0
 
     def add_cells(self, *, nb_cells: int) -> None:
         self._nb_cells += nb_cells
@@ -86,24 +86,33 @@ class _Expansion:
             )
             raise TableTooLargeError(msg, limit=self._limits.max_table_cells, size=self._nb_cells, unit=InputTooLargeUnit.CELLS)
 
-    def add_formula(self, *, nb_characters: int) -> None:
-        self._nb_characters += nb_characters
+    def add_formula(self, *, nb_bytes: int) -> None:
+        self._nb_formula_bytes += nb_bytes
         max_bytes = self._limits.max_workbook_uncompressed_bytes
-        if self._nb_characters > max_bytes:
+        if self._nb_formula_bytes > max_bytes:
             msg = (
-                f"{sentence_subject(subject=self._subject)} fills formulas across cells, which hold {self._nb_characters} bytes or more once "
+                f"{sentence_subject(subject=self._subject)} fills formulas across cells, which hold {self._nb_formula_bytes} bytes or more once "
                 f"written in each cell, more than the {max_bytes} a workbook is read with ([runtime.table_reading] max_workbook_uncompressed_bytes)."
             )
-            raise TableTooLargeError(msg, limit=max_bytes, size=self._nb_characters, unit=InputTooLargeUnit.BYTES)
+            raise TableTooLargeError(msg, limit=max_bytes, size=self._nb_formula_bytes, unit=InputTooLargeUnit.BYTES)
 
 
-class _WorkbookPackage(zipfile.ZipFile):
-    """A workbook's archive, whose styles are read with a plain number format in place of each of the file's own."""
+class _WorkbookPackage:
+    """The archive a workbook's reader has opened, whose styles are read with a plain number format in place of each of the file's own."""
 
-    @override
-    def read(self, name: str | zipfile.ZipInfo, pwd: bytes | None = None) -> bytes:
-        content = super().read(name, pwd)
+    def __init__(self, *, archive: zipfile.ZipFile) -> None:
+        self._archive = archive
+        self.filename = archive.filename
+
+    def read(self, *, name: str) -> bytes:
+        content = self._archive.read(name)
         return _with_plain_number_formats(styles=content) if name == ARC_STYLE else content
+
+    def open(self, *, name: str, mode: Literal["r"] = "r") -> IO[bytes]:
+        return self._archive.open(name, mode)
+
+    def close(self) -> None:
+        self._archive.close()
 
 
 def _with_plain_number_formats(*, styles: bytes) -> bytes:
@@ -139,7 +148,8 @@ class _BoundedExcelReader(ExcelReader):
 
     def __init__(self, *, raw_bytes: bytes, data_only: bool, writes_shared_formulas: bool, expansion: _Expansion, subject: str) -> None:
         super().__init__(io.BytesIO(raw_bytes), data_only=data_only, keep_links=False)
-        self.archive = _WorkbookPackage(io.BytesIO(raw_bytes))
+        # openpyxl's types ask for a `ZipFile`, of which its reader calls these methods alone.
+        self.archive = cast("Any", _WorkbookPackage(archive=self.archive))
         self._writes_shared_formulas = writes_shared_formulas
         self._expansion = expansion
         self._subject = subject
@@ -226,21 +236,23 @@ class _BoundedWorksheetReader(WorksheetReader):
 
     @override
     def bind_hyperlinks(self) -> None:
-        for link in self.parser.hyperlinks.hyperlink:
+        # One link at a time: a link to a cell below the others extends the columns the next one may cover whole.
+        for link in list(self.parser.hyperlinks.hyperlink):
             if ":" in link.ref:
-                self._expansion.add_cells(nb_cells=_nb_cells_of_range(reference=link.ref))
-        super().bind_hyperlinks()
+                self._expansion.add_cells(nb_cells=_nb_cells_of_range(reference=link.ref, worksheet=self.ws))
+            self.parser.hyperlinks = HyperlinkList(hyperlink=[link])
+            super().bind_hyperlinks()
 
 
-def _nb_cells_of_range(*, reference: str) -> int:
-    """The cells a range covers, whole columns and rows counted to the end of the sheet's grid.
+def _nb_cells_of_range(*, reference: str, worksheet: "Worksheet") -> int:
+    """The cells openpyxl makes for a range: whole columns reach the sheet's last row, and whole rows its last column.
 
     Raises:
         ValueError: The reference is no range.
     """
     min_column, min_row, max_column, max_row = range_boundaries(reference)
-    nb_columns = MAX_SHEET_COLUMN if min_column is None or max_column is None else max_column - min_column + 1
-    nb_rows = MAX_SHEET_ROW if min_row is None or max_row is None else max_row - min_row + 1
+    nb_columns = worksheet.max_column if min_column is None or max_column is None else max_column - min_column + 1
+    nb_rows = worksheet.max_row if min_row is None or max_row is None else max_row - min_row + 1
     return max(nb_columns, 0) * max(nb_rows, 0)
 
 
@@ -283,7 +295,7 @@ class _BoundedSheetParser(WorkSheetParser):
             return "="
         text, first_row, first_column = shared
         moved_text = _moved_formula(formula=text, row_offset=row - first_row, column_offset=column - first_column)
-        self._expansion.add_formula(nb_characters=len(moved_text))
+        self._expansion.add_formula(nb_bytes=len(moved_text.encode()))
         return moved_text
 
 

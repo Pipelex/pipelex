@@ -148,7 +148,7 @@ class TestXlsxLoader:
                 60,
                 id="merged-and-linked-cells",
             ),
-            pytest.param('<hyperlinks><hyperlink ref="J:J" location="A1"/></hyperlinks>', 1_048_576, id="linked-column"),
+            pytest.param('<hyperlinks><hyperlink ref="A1:Z2" location="A1"/></hyperlinks>', 52, id="linked-rows-of-cells"),
         ],
     )
     def test_merged_and_linked_cells_past_the_cell_limit_are_refused_before_they_are_made(
@@ -176,6 +176,56 @@ class TestXlsxLoader:
         raw_table = _read(raw_bytes=raw_bytes, limits=TableReadingConfig(max_workbook_uncompressed_bytes=10_000_000, max_table_cells=50))
 
         assert [row.cells for row in raw_table.rows] == [["Paper"]]
+
+    @pytest.mark.parametrize("reference", ["J:K", "J:L", "5:200"])
+    def test_a_link_over_whole_columns_or_rows_loads_as_openpyxl_loads_it(self, reference: str) -> None:
+        raw_bytes = _with_sheet_elements(
+            raw_bytes=single_table_workbook(header=["item"], rows=[["Paper"]]),
+            elements=f'<hyperlinks><hyperlink ref="{reference}" location="Expenses!A1"/></hyperlinks>',
+        )
+
+        assert [row.cells for row in _read(raw_bytes=raw_bytes, limits=TABLE_READING_FALLBACK).rows] == [["Paper"]]
+        loaded = _load(raw_bytes=raw_bytes, data_only=True)
+        assert _content(workbook=loaded) == _content(workbook=openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True))
+
+    @pytest.mark.parametrize(
+        ("links", "expected_size"),
+        [
+            pytest.param('<hyperlink ref="A40" location="A1"/><hyperlink ref="J:K" location="A1"/>', 80, id="columns-down-to-a-linked-cell"),
+            pytest.param('<hyperlink ref="Z1" location="A1"/><hyperlink ref="5:7" location="A1"/>', 78, id="rows-across-to-a-linked-cell"),
+        ],
+    )
+    def test_a_link_over_whole_columns_or_rows_counts_the_cells_the_sheet_has_by_then(self, links: str, expected_size: int) -> None:
+        raw_bytes = _with_sheet_elements(
+            raw_bytes=single_table_workbook(header=["item"], rows=[["Paper"]]), elements=f"<hyperlinks>{links}</hyperlinks>"
+        )
+
+        with pytest.raises(TableTooLargeError) as exc_info:
+            _read(raw_bytes=raw_bytes, limits=TableReadingConfig(max_workbook_uncompressed_bytes=10_000_000, max_table_cells=50))
+
+        assert exc_info.value.size == expected_size
+
+    def test_the_text_of_a_filled_formula_is_counted_in_bytes(self) -> None:
+        raw_bytes = _with_filled_formula(
+            raw_bytes=sheet_workbook(cells={"A1": "item", "A2": "Paper"}), formula=f'"{"é" * 1000}"&amp;A1', nb_cells=101
+        )
+
+        with pytest.raises(TableTooLargeError) as exc_info:
+            _read(
+                raw_bytes=raw_bytes,
+                table_selector=TableSelector(sheet_range=SheetRange()),
+                limits=TableReadingConfig(max_workbook_uncompressed_bytes=150_000, max_table_cells=50),
+            )
+
+        assert exc_info.value.unit == InputTooLargeUnit.BYTES
+
+    def test_the_archive_of_a_workbook_is_opened_once_by_a_load(self, mocker: MockerFixture) -> None:
+        raw_bytes = sheet_workbook(cells={"A1": "item"})
+        open_archive = mocker.spy(zipfile.ZipFile, "__init__")
+
+        _load(raw_bytes=raw_bytes, data_only=True)
+
+        assert open_archive.call_count == 1
 
     def test_a_filled_formula_is_held_to_the_workbook_size_once_written_in_each_cell(self) -> None:
         cells = {"A1": "item", "B1": "amount", "A2": "Paper", "B2": 2}
