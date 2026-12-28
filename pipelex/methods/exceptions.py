@@ -47,6 +47,14 @@ class MethodFetchError(MethodRefError):
 
     method_ref: str | None = None
 
+    # Why the repository itself could not be fetched, naming no package of it; None for a failure of one package.
+    repository_failure: str | None = None
+
+    def for_whole_repository(self, *, reason: str) -> Self:
+        """Say that every package of the repository, at the same tag, fails to be fetched for `reason`; returns this error."""
+        self.repository_failure = reason
+        return self
+
     def for_method_ref(self, *, method_ref: str) -> Self:
         """Name the method reference whose fetch failed, which the codes' sentences name; returns this error."""
         self.method_ref = method_ref

@@ -19,9 +19,13 @@ from pipelex.cli.method_resolver import (
 )
 from pipelex.methods.exceptions import MethodFetchError, MethodPackageNotFoundError, MethodRefParseError
 from pipelex.methods.structures_check import STRUCTURES_REFUSAL_REMEDY
+from pipelex.system.exceptions import WorkRefusedError
+from tests.helpers.method_repositories import commit_directory
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
+
+    from pipelex.methods.repository_clone import RepositoryClone
 
 FAKE_SHA = "0123456789abcdef0123456789abcdef01234567"
 
@@ -53,13 +57,22 @@ def _write_method_package(dest: Path) -> None:
     (dest / "core.mthds").write_text("# placeholder", encoding="utf-8")
 
 
+def _leave_as_cloned(clone_dir: Path) -> None:
+    """Leave `clone_dir` as a clone does: a repository holding its files in a commit, and no file written out."""
+    commit_directory(clone_dir)
+    for file_path in clone_dir.iterdir():
+        if file_path.is_file():
+            file_path.unlink()
+
+
 class TestResolveMethodTarget:
     """Tests for reference detection, fetch-backed resolution, and local-path resolution."""
 
     def _mock_clone(self, mocker: MockerFixture, dest_dir: Path) -> None:
-        def fake_clone(*, clone_url: str, destination: Path) -> None:
-            assert clone_url.endswith(".git")
-            _write_method_package(destination)
+        def fake_clone(*, repository: RepositoryClone) -> None:
+            assert repository.clone_url.endswith(".git")
+            _write_method_package(repository.clone_dir)
+            _leave_as_cloned(repository.clone_dir)
 
         mocker.patch("pipelex.methods.fetching.clone_default_branch", side_effect=fake_clone)
         mocker.patch("pipelex.methods.fetching.resolve_head_commit_sha", return_value=FAKE_SHA)
@@ -138,10 +151,11 @@ class TestResolveMethodTarget:
         """Hosted-parity: a fetched package declaring StructuredContent subclasses resolves locally with a warning."""
         dest_dir = tmp_path / "cloned"
 
-        def fake_clone(*, clone_url: str, destination: Path) -> None:
-            assert clone_url.endswith(".git")
-            _write_method_package(destination)
-            (destination / "structures.py").write_text(STRUCTURES_MODULE, encoding="utf-8")
+        def fake_clone(*, repository: RepositoryClone) -> None:
+            assert repository.clone_url.endswith(".git")
+            _write_method_package(repository.clone_dir)
+            (repository.clone_dir / "structures.py").write_text(STRUCTURES_MODULE, encoding="utf-8")
+            _leave_as_cloned(repository.clone_dir)
 
         mocker.patch("pipelex.methods.fetching.clone_default_branch", side_effect=fake_clone)
         mocker.patch("pipelex.methods.fetching.resolve_head_commit_sha", return_value=FAKE_SHA)
@@ -168,10 +182,11 @@ class TestResolveMethodTarget:
     def test_resolve_method_target_dispatches_tagged_address(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """A `@<tag>` address dispatches to the tag-clone arm."""
 
-        def fake_clone(*, clone_url: str, version_tag: str, destination: Path) -> None:
-            assert clone_url == "https://github.com/test/remote-method.git"
+        def fake_clone(*, repository: RepositoryClone, version_tag: str) -> None:
+            assert repository.clone_url == "https://github.com/test/remote-method.git"
             assert version_tag == "v0.1.0"
-            _write_method_package(destination)
+            _write_method_package(repository.clone_dir)
+            _leave_as_cloned(repository.clone_dir)
 
         mocker.patch("pipelex.methods.fetching.clone_at_version", side_effect=fake_clone)
         mocker.patch("pipelex.methods.fetching.ensure_cloned_at_tag")
@@ -183,6 +198,26 @@ class TestResolveMethodTarget:
         assert pipe_code == "test_pipe"
         assert method.provenance is not None
         assert method.provenance.tag == "v0.1.0"
+
+    def test_a_refused_fetch_is_presented_like_any_other_failure(
+        self, tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        refusal = WorkRefusedError(
+            "The repository is large. Use a smaller one.",
+            place="method_repository_clone",
+            reason="The repository is large.",
+            advice="Use a smaller one.",
+        )
+        mocker.patch("pipelex.methods.fetching.clone_default_branch", side_effect=refusal)
+        mocker.patch("pipelex.cli.method_resolver.tempfile.mkdtemp", return_value=str(tmp_path / "refused"))
+
+        with pytest.raises(typer.Exit) as exit_info:
+            resolve_method_target("github.com/test/remote-method")
+
+        assert exit_info.value.exit_code == 1
+        assert "Use a smaller one." in capsys.readouterr().err
+        with pytest.raises(WorkRefusedError):
+            resolve_method_target("github.com/test/remote-method", raise_ref_errors=True)
 
     @pytest.mark.parametrize(
         ("target", "expected"),

@@ -47,11 +47,19 @@ def _run_ls_remote(*, clone_url: str, ref_patterns: list[str], ref_str: str, tim
     except subprocess.CalledProcessError as exc:
         # One exit status covers a repository that does not exist and a host that does not answer, so the code is the
         # transient one until the fetch tells them apart (L-261015-09d338).
-        msg = f"Failed to fetch method '{ref_str}': could not reach the repository ({exc.stderr.strip()})"
-        raise MethodFetchError(msg).with_error_code(CoreCode.METHOD_FETCH_FAILED).for_method_ref(method_ref=ref_str) from exc
+        reason = f"could not reach the repository ({exc.stderr.strip()})"
+        msg = f"Failed to fetch method '{ref_str}': {reason}"
+        raise (
+            MethodFetchError(msg).with_error_code(CoreCode.METHOD_FETCH_FAILED).for_method_ref(method_ref=ref_str).for_whole_repository(reason=reason)
+        ) from exc
     except subprocess.TimeoutExpired as exc:
         msg = f"Timed out resolving method '{ref_str}' against the remote repository"
-        raise MethodFetchError(msg).with_error_code(CoreCode.METHOD_FETCH_FAILED).for_method_ref(method_ref=ref_str) from exc
+        raise (
+            MethodFetchError(msg)
+            .with_error_code(CoreCode.METHOD_FETCH_FAILED)
+            .for_method_ref(method_ref=ref_str)
+            .for_whole_repository(reason=f"the repository did not answer within {timeout_seconds:g} seconds")
+        ) from exc
 
     remote_refs: list[_RemoteRef] = []
     for line in result.stdout.strip().splitlines():

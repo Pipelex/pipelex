@@ -23,6 +23,7 @@ from pipelex.methods.structures_check import (
     describe_structured_content_violations,
     scan_structured_content_classes,
 )
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.usage_stats.usage_stats_contract import UsageStatsMethodSource
 from pipelex.system.usage_stats.usage_stats_runs import declare_method_source
 
@@ -196,6 +197,7 @@ def resolve_method_target(
     Raises:
         typer.Exit: On resolution errors with user-friendly messages.
         MethodRefError: On a method-reference failure, when ``raise_ref_errors`` is True.
+        WorkRefusedError: The work policy refuses the fetch, when ``raise_ref_errors`` is True.
     """
     method: InstalledMethod
     if looks_like_method_ref(method_name):
@@ -205,7 +207,7 @@ def resolve_method_target(
         else:
             try:
                 method = resolve_method_from_ref(method_name)
-            except MethodRefError as exc:
+            except (MethodRefError, WorkRefusedError) as exc:
                 typer.secho(str(exc), fg=typer.colors.RED, err=True)
                 raise typer.Exit(1) from exc
     elif is_local_path(method_name):

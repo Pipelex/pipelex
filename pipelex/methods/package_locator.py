@@ -108,6 +108,17 @@ def _manifest_paths(*, clone_root: Path) -> list[Path]:
     return sorted(manifest_paths)
 
 
+def ensure_manifest_count_within_ceiling(*, manifest_count: int) -> None:
+    """Refuse a repository holding more manifests than the scan considers.
+
+    Raises:
+        MethodPackageTooLargeError: `manifest_count` is over `MAX_SCANNED_MANIFESTS`.
+    """
+    if manifest_count > MAX_SCANNED_MANIFESTS:
+        msg = f"The fetched repository contains more than {MAX_SCANNED_MANIFESTS} {MANIFEST_FILENAME} manifests; refusing to scan further."
+        raise MethodPackageTooLargeError(msg).with_params(reason=MethodPackageReason.TOO_MANY_MANIFESTS, limit=MAX_SCANNED_MANIFESTS)
+
+
 def scan_packages_in_clone(*, clone_root: Path) -> PackageScan:
     """Scan a clone for packages, skipping and reporting every manifest it cannot use.
 
@@ -133,9 +144,7 @@ def scan_packages_in_clone(*, clone_root: Path) -> PackageScan:
     manifest_count = 0
     for manifest_path in _manifest_paths(clone_root=clone_root):
         manifest_count += 1
-        if manifest_count > MAX_SCANNED_MANIFESTS:
-            msg = f"The fetched repository contains more than {MAX_SCANNED_MANIFESTS} {MANIFEST_FILENAME} manifests; refusing to scan further."
-            raise MethodPackageTooLargeError(msg).with_params(reason=MethodPackageReason.TOO_MANY_MANIFESTS, limit=MAX_SCANNED_MANIFESTS)
+        ensure_manifest_count_within_ceiling(manifest_count=manifest_count)
         relative_path = manifest_path.relative_to(clone_root).as_posix()
         manifest_read = _read_manifest_text(manifest_path=manifest_path)
         if manifest_read.text is None:

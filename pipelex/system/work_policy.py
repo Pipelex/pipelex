@@ -41,8 +41,17 @@ class WorkPlace(StrEnum):
     place adds its member in the change that makes it ask, saying what each amount it states counts.
     """
 
-    # Fetching a method package from its repository. BYTES: the size of the files fetched. ITEMS: how many files.
+    # Fetching a method package from its repository. ITEMS: how many files it holds, stated before any is downloaded.
+    # BYTES: their size once written out, stated once they are downloaded, before they are written.
     METHOD_PACKAGE_FETCH = "method_package_fetch"
+
+    # Cloning the repository a method package is fetched from. BYTES: what git has stored of it so far, packed as it was
+    # sent: the commit, its directory listings, then the files brought in. Asked several times a second while git runs.
+    METHOD_REPOSITORY_CLONE = "method_repository_clone"
+
+    # Fetching on a miss a package a method calls by address. ITEMS: how many such fetches this caller has running or
+    # waiting for their turn in the process, this one included.
+    METHOD_FETCH_QUEUE = "method_fetch_queue"
 
 
 class WorkMeasure(StrEnum):
