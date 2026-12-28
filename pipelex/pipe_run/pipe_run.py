@@ -369,7 +369,7 @@ class PipeRun(PipeRunProtocol):
             )
             if trace_context.describe_pipe_io and pipe_output.graph_spec is not None:
                 # The scope of the run's caller closed with its last pipe, and the builders tell the work policy who it is.
-                with scoped_caller_identity(caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=pipe_job.job_metadata.run_metadata)):
+                with scoped_caller_identity(caller_identity=run_caller):
                     self._build_pipe_io_artifacts_on_output(pipe_output=pipe_output, pipeline_run_id=pipeline_run_id)
             set_method_sources_on_output(pipe_output=pipe_output, entry_pipe=pipe_job.pipe)
 
