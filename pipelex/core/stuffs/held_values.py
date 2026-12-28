@@ -33,17 +33,33 @@ def _parts_of(*, node: object, with_private: bool) -> list[object]:
     return list(cast("list[object]", node))
 
 
-def count_text_characters(*, value: object) -> int:
-    """Count the characters of the texts a dump of `value` writes: its texts and the keys of its mappings, again at each place that holds one."""
-    nb_characters = 0
-    pending: list[object] = [value]
+def count_written_characters(*, value: object) -> int:
+    """Count about how many characters a dump of `value` writes, again at each place that holds a part.
+
+    A text and a mapping's key count their characters, and anything else, a number or a list alike, counts one, so a long
+    list of numbers counts at least its length. Each part is walked once whatever number of places hold it, and a part
+    that holds itself counts nothing more inside itself, so the walk ends on any value.
+    """
+    if not _is_container(value=value):
+        return len(value) if isinstance(value, str) else 1
+    # Every node is held by `value` for the length of the walk, so no identity is reused.
+    characters_by_id: dict[int, int] = {}
+    pending: list[tuple[object, bool]] = [(value, False)]
     while pending:
-        node = pending.pop()
-        if isinstance(node, str):
-            nb_characters += len(node)
-        elif _is_container(value=node):
-            pending.extend(_parts_of(node=node, with_private=False))
-    return nb_characters
+        node, are_parts_counted = pending.pop()
+        if are_parts_counted:
+            nb_characters = 1
+            for part in _parts_of(node=node, with_private=False):
+                if isinstance(part, str):
+                    nb_characters += len(part)
+                else:
+                    nb_characters += characters_by_id[id(part)] if _is_container(value=part) else 1
+            characters_by_id[id(node)] = nb_characters
+        elif id(node) not in characters_by_id:
+            characters_by_id[id(node)] = 0
+            pending.append((node, True))
+            pending.extend((part, False) for part in _parts_of(node=node, with_private=False) if _is_container(value=part))
+    return characters_by_id[id(value)]
 
 
 def count_held_values(*, value: object) -> int:

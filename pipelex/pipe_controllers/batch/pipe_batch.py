@@ -33,7 +33,7 @@ from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 from pipelex.validation_error_types import PipeValidationErrorType
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Iterator, Sequence
 
     from pipelex.core.concepts.concept import Concept
     from pipelex.core.stuffs.stuff import Stuff
@@ -54,6 +54,19 @@ def names_read_by_branch(*, branch_pipe: "PipeAbstract", input_item_stuff_name: 
     read_names.update(get_root_from_dotted_path(variable) for variable in branch_pipe.required_variables())
     read_names.discard(input_item_stuff_name)
     return read_names
+
+
+def _count_branch_values(*, shared_values: int, items: "Sequence[StuffContent]") -> "Iterator[int]":
+    """How many values each branch starts with a copy of: the shared inputs' and its own item's.
+
+    Each branch copies its item apart from the others, so a part several items hold counts in each. An item the list
+    holds several times is counted once and stated for each.
+    """
+    item_values_by_id: dict[int, int] = {}
+    for item in items:
+        if id(item) not in item_values_by_id:
+            item_values_by_id[id(item)] = count_copied_values(value=item)
+        yield shared_values + item_values_by_id[id(item)]
 
 
 class PipeBatch(PipeController):
@@ -274,7 +287,7 @@ class PipeBatch(PipeController):
         if item_count > 0:
             # Before the first branch's job is built, since its memory is the first of the copies.
             copied_values_tally.ask_to_fan_out(
-                branch_count=item_count, copied_values=item_count * shared_values + count_copied_values(value=input_content.items)
+                branch_count=item_count, copied_values=_count_branch_values(shared_values=shared_values, items=input_content.items)
             )
 
         def _branch_input_item_code(*, branch_index: int) -> str:
@@ -337,16 +350,19 @@ class PipeBatch(PipeController):
         # very job the first branch then dispatches. An empty list starts nothing, so it has nothing to judge.
         first_branch_job: PipeJob | None = None
         if item_count > 0:
-            first_branch_job = _make_branch_job(branch_index=0)
-            # Before the fan-out is recorded and before any branch starts: a batch the router refuses records no width and
-            # bills no item. In-process routers answer yes without looking; a durable router may refuse a batch whose
-            # branches would pass what its run's history can hold.
-            get_pipe_router().check_batch_fits(
-                pipe_code=self.code,
-                input_list_label=batch_params.input_list_label,
-                item_count=item_count,
-                first_branch_job=first_branch_job,
-            )
+            # Counted as at work while it is built and judged, so that its copies too are asked about before they are made.
+            first_branch_values = shared_values + count_copied_values(value=input_content.items[0])
+            with copied_values_tally.live_branch(copied_values=first_branch_values):
+                first_branch_job = _make_branch_job(branch_index=0)
+                # Before the fan-out is recorded and before any branch starts: a batch the router refuses records no width and
+                # bills no item. In-process routers answer yes without looking; a durable router may refuse a batch whose
+                # branches would pass what its run's history can hold.
+                get_pipe_router().check_batch_fits(
+                    pipe_code=self.code,
+                    input_list_label=batch_params.input_list_label,
+                    item_count=item_count,
+                    first_branch_job=first_branch_job,
+                )
 
         # The batch records its width the moment it knows it fits, before it starts any item.
         self._register_fan_out(job_metadata=job_metadata, item_count=item_count, branch_pipe=sub_pipe)

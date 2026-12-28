@@ -6,6 +6,8 @@ from rich.console import Console
 from rich.text import Text
 
 from pipelex.core.stuffs import stored_value_output
+from pipelex.core.stuffs.json_content import JSONContent
+from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stored_value_output import load_stored_values_of_output, render_unloaded_output_markdown
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
@@ -70,8 +72,8 @@ class TestRunCoreStoredOutput:
         assert "not loaded" in render_unloaded_output_markdown(content=report)
         assert not Path("/nonexistent/directory/report.txt").exists()
 
-    async def test_an_output_the_work_policy_refuses_to_render_is_let_go_and_says_why(self):
-        """The values loaded to be rendered are released, and what the reader opens states the reason and what to change."""
+    async def test_an_output_the_work_policy_refuses_to_render_is_described_and_stays_readable(self):
+        """What the reader opens states the reason and what to change, while the code holding the output still reads its value."""
         storage = InMemoryStorageProvider()
         storage.root[STORED_KEY] = STORED_TEXT.encode("utf-8")
         report = _stored_report()
@@ -81,7 +83,33 @@ class TestRunCoreStoredOutput:
 
         assert policy.amounts_at(place=WorkPlace.STORED_OUTPUT_RENDERING, measure=WorkMeasure.CHARACTERS) == [len(STORED_TEXT)]
         assert not output_load.is_loaded
-        assert not report.is_loaded
+        assert report.require_text() == STORED_TEXT
         rendered = render_unloaded_output_markdown(content=report, refusal=output_load.refusal)
+        assert STORED_TEXT not in rendered
+        assert "not loaded" not in rendered
         assert REFUSAL.reason in rendered
         assert REFUSAL.advice in rendered
+
+    async def test_an_output_partly_loaded_is_asked_about_too(self):
+        """The values a failed load did read may still be printed whole."""
+        report = _stored_report()
+        report.accept_loaded_text(text=STORED_TEXT)
+        content = ListContent[TextContent](items=[report, _stored_report(url="/nonexistent/directory/report.txt")])
+
+        with recording_work_policy(limits={WorkPlace.STORED_OUTPUT_RENDERING: len(STORED_TEXT) - 1}):
+            output_load = await load_stored_values_of_output(content=content, read_scope=None, storage_provider=InMemoryStorageProvider())
+
+        assert output_load.refusal == f"{REFUSAL.reason} {REFUSAL.advice}"
+        rendered = render_unloaded_output_markdown(content=content, refusal=output_load.refusal)
+        # Both are described, the one loaded and the one that could not be.
+        assert rendered.count("- `main_stuff") == 2
+
+    async def test_a_stored_value_of_numbers_counts_each_of_them(self):
+        payload = JSONContent(url=f"pipelex-storage://{STORED_KEY}")
+        payload.accept_loaded_text(text='{"scores": [1.5, 2.5, 3.5]}')
+
+        with recording_work_policy() as policy:
+            await load_stored_values_of_output(content=payload, read_scope=None, storage_provider=InMemoryStorageProvider())
+
+        # The key, the numbers, and the object and the list holding them.
+        assert policy.amounts_at(place=WorkPlace.STORED_OUTPUT_RENDERING, measure=WorkMeasure.CHARACTERS) == [len("scores") + 3 + 2]

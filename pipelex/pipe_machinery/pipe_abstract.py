@@ -27,7 +27,7 @@ from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs, NamedSt
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.pipes.stuff_spec.stuff_spec import STUFF_SPEC_GRAPH_CONTEXT, StuffSpec
 from pipelex.core.pipes.variable_multiplicity import PresenceMarker
-from pipelex.core.stuffs.held_values import count_text_characters
+from pipelex.core.stuffs.held_values import count_written_characters
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.repeated_values import ensure_repeats_within_limits
 from pipelex.core.stuffs.stuff import Stuff
@@ -1669,7 +1669,7 @@ class PipeAbstract(ABC, BaseModel):
             needed_contents = [stuff.content for name in needed_input_names if (stuff := working_memory.get_optional_stuff(name)) is not None]
             inputs_json = make_span_content(
                 capture=SpanContentCapture(is_captured=True),  # No truncation for Langfuse
-                measure=lambda: count_text_characters(value=needed_contents),
+                measure=lambda: count_written_characters(value=needed_contents),
                 write=lambda: OtelFactory.make_inputs_json(working_memory=working_memory, needed_input_names=needed_input_names, max_length=None),
             )
             if inputs_json is not None:
@@ -1701,7 +1701,7 @@ class PipeAbstract(ABC, BaseModel):
             produced = pipe_output.working_memory.get_optional_main_stuff()
             output_json = make_span_content(
                 capture=SpanContentCapture(is_captured=True),  # No truncation for Langfuse
-                measure=lambda: count_text_characters(value=produced.content) if produced is not None else 0,
+                measure=lambda: count_written_characters(value=produced.content) if produced is not None else 0,
                 write=lambda: OtelFactory.make_output_json(pipe_output=pipe_output, max_length=None),
             )
             if output_json is not None:

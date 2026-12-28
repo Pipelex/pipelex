@@ -60,7 +60,8 @@ class WorkPlace(StrEnum):
     # Checking the inputs of a run against what its method declares of them. ITEMS: the values checked. CHARACTERS: the texts they hold.
     INPUT_CONTRACT_CHECK = "input_contract_check"
 
-    # Writing out a run's output for a person to read. CHARACTERS: the texts of its stored values, counted at each place that holds one.
+    # Writing out a run's output for a person to read. CHARACTERS: about what its stored values write, counted at each place that
+    # holds one: a text counts its characters, any other value one.
     STORED_OUTPUT_RENDERING = "stored_output_rendering"
 
     # Reading back the trace events of a run. BYTES: the size of the events read. ITEMS: how many events, when known before they are decoded.
@@ -70,7 +71,8 @@ class WorkPlace(StrEnum):
     # failure. Each question states one of them.
     FUNCTION_RESPONSE_READ = "function_response_read"
 
-    # Recording a prompt, a completion, or a pipe's inputs or output on a trace span. CHARACTERS: the texts the run's spans recorded in all.
+    # Recording a prompt, a completion, or a pipe's inputs or output on a trace span. CHARACTERS: about what the run's spans recorded
+    # in all: a text counts its characters, any other value one.
     SPAN_CONTENT = "span_content"
 
 

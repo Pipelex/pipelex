@@ -4,6 +4,7 @@ import asyncio
 import gc
 import itertools
 import weakref
+from collections.abc import Generator
 from typing import Any
 
 import pytest
@@ -12,11 +13,15 @@ from pytest_mock import MockerFixture
 from pipelex.config import get_config
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.stuff_factory import StuffFactory
+from pipelex.core.stuffs.text_content import TextContent
 from pipelex.pipe_controllers.binding.binding_value import bind_content
+from pipelex.pipe_run import copied_values
 from pipelex.pipeline.exceptions import PipelineExecutionError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from tests.helpers.recording_work_policy import REFUSAL, recording_work_policy
@@ -152,24 +157,51 @@ class TestCopiedValuesWorkPolicy:
 
         assert policy.amounts_at(place=WorkPlace.BRANCH_FAN_OUT, measure=WorkMeasure.ITEMS) == [_NB_ITEMS]
         live_branches = policy.amounts_at(place=WorkPlace.LIVE_BRANCHES, measure=WorkMeasure.ITEMS)
-        assert len(live_branches) == _NB_ITEMS
+        # The first branch is asked about as its job is built, then again as it starts.
+        assert len(live_branches) == _NB_ITEMS + 1
         max_concurrency = get_config().interpreter.pipeline_execution.max_concurrency
         assert isinstance(max_concurrency, int)
         assert max(live_branches) == max_concurrency
         live_values = policy.amounts_at(place=WorkPlace.LIVE_BRANCHES, measure=WorkMeasure.VALUES)
-        # The items share the list holding them, which weighs one value beside what the branches copy.
         (fan_out_values,) = policy.amounts_at(place=WorkPlace.BRANCH_FAN_OUT, measure=WorkMeasure.VALUES)
-        assert fan_out_values == live_values[0] * _NB_ITEMS + 1
+        assert fan_out_values == live_values[0] * _NB_ITEMS
+
+    async def test_an_item_given_many_times_counts_in_each_branch_that_copies_it(self) -> None:
+        """Each branch copies its item apart from the others, however many of them hold the same one."""
+        notes = ListContent[TextContent](items=[TextContent(text="note")] * _NB_ITEMS)
+
+        with recording_work_policy() as policy:
+            await _run(_BATCH, inputs={"notes": notes, "context": "kitchen"})
+
+        (fan_out_values,) = policy.amounts_at(place=WorkPlace.BRANCH_FAN_OUT, measure=WorkMeasure.VALUES)
+        assert fan_out_values == _NB_ITEMS * policy.amounts_at(place=WorkPlace.LIVE_BRANCHES, measure=WorkMeasure.VALUES)[0]
+
+    async def test_a_long_fan_out_is_refused_before_it_is_counted_to_its_end(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(copied_values, "_VALUES_BETWEEN_QUESTIONS", new=10)
+        tally = copied_values.CopiedValuesTally()
+        counted: list[int] = []
+
+        def count_branches() -> Generator[int, None, None]:
+            for branch_index in range(100):
+                counted.append(branch_index)
+                yield 10
+
+        with recording_work_policy(limits={WorkPlace.BRANCH_FAN_OUT: 100}) as policy, pytest.raises(WorkRefusedError):
+            tally.ask_to_fan_out(branch_count=100, copied_values=count_branches())
+
+        assert len(counted) == 11
+        assert policy.amounts_at(place=WorkPlace.BRANCH_FAN_OUT, measure=WorkMeasure.VALUES)[-1] == 110
 
     @pytest.mark.parametrize("place", [WorkPlace.BRANCH_FAN_OUT, WorkPlace.LIVE_BRANCHES])
     @pytest.mark.parametrize(("bundle", "inputs"), [(_BATCH, {"notes": _NOTES, "context": "kitchen"}), (_PARALLEL, {"notes": _NOTES})])
     async def test_refused_branches_never_run(self, mocker: MockerFixture, place: WorkPlace, bundle: str, inputs: dict[str, Any]) -> None:
-        copy_spy = mocker.spy(WorkingMemory, "make_deep_copy")
+        copy_spies = [mocker.spy(WorkingMemory, name) for name in ("make_deep_copy", "make_deep_copy_of")]
 
         with recording_work_policy(limits={place: 0}), pytest.raises(PipelineExecutionError) as exc_info:
             await _run(bundle, inputs=inputs)
 
-        copy_spy.assert_not_called()
+        for copy_spy in copy_spies:
+            copy_spy.assert_not_called()
         assert REFUSAL.advice in str(exc_info.value)
 
     async def test_a_parallel_holds_no_branch_memory_when_it_combines(self, mocker: MockerFixture) -> None:

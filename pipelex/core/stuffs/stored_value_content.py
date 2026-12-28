@@ -271,10 +271,6 @@ class StoredValueContent(StuffContent):
         super().__setattr__("preview", preview)
         self._loaded_value = value
 
-    def release_loaded_value(self) -> None:
-        """Drop the value loaded from storage, keeping the reference, so the content renders as one never loaded."""
-        self._loaded_value = None
-
     def hold_value_inline(self) -> None:
         """Turn this content into its inline form, holding its value, inline or loaded, and dropping any reference.
 
@@ -325,12 +321,14 @@ class StoredValueContent(StuffContent):
         return described
 
     def reference_summary(self) -> str:
-        """One sentence describing a stored value never loaded, from its reference alone: its kind, size and location.
+        """One sentence describing a stored value from its reference alone: its kind, size and location, and whether it is not loaded.
 
-        What a render for a person shows in place of the value when it cannot be loaded, beside the `preview`.
+        What a render for a person shows in place of the value when it cannot be loaded, or is not to be rendered, beside
+        the `preview`.
         """
         url_desc = describe_uri(self.url) if self.url is not None else "nowhere"
-        return f"{self._stored_short_desc().capitalize()}, stored at {url_desc}, not loaded."
+        unloaded_desc = "" if self.is_loaded else ", not loaded"
+        return f"{self._stored_short_desc().capitalize()}, stored at {url_desc}{unloaded_desc}."
 
     def _make_not_loaded_error(self) -> StoredValueNotLoadedError:
         url_desc = describe_uri(self.url) if self.url is not None else "nowhere"

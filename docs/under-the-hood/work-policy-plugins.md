@@ -69,14 +69,14 @@ Each place states the totals below, for the run unless its row says otherwise. A
 | `value_binding` | A `PipeSequence` binding step copies the value it binds. | `values`: the values the run's bindings copied in all. |
 | `branch_fan_out` | A `PipeBatch` or a `PipeParallel` makes its first branch. | `items`: the branches the run started in all. `values`: the values copied for them in all. |
 | `live_branches` | One branch starts beside those at work. | `items`: the run's branches at work at once. `values`: the values they started with a copy of. |
-| `stored_json_parse` | A stored JSON text is parsed into a value, and while its values are counted. | `values`: the JSON values, an object's keys left out, of every tree the run parsed. |
+| `stored_json_parse` | A stored JSON text is parsed into a value, and while its values are counted. A function's stored inputs that its host loads within a `StoredValuesBudget` are held to that budget instead. | `values`: the JSON values, an object's keys left out, of every tree the run parsed. |
 | `input_contract_check` | A run's input is checked against the options, patterns and bounds its method declares. | `items`: the values checked for the run's inputs. `characters`: the texts they hold. |
-| `stored_output_rendering` | A run's output is written as Markdown and HTML. | `characters`: the texts of its stored values, counted at each place that holds one. |
+| `stored_output_rendering` | A run's output is written as Markdown and HTML. | `characters`: about what its stored values write, counted at each place that holds one. |
 | `trace_events_read` | The trace events of a run are read back, and before each further page of them. | `bytes`: the size of the events read. `items`: how many, when that is known before they are decoded. |
 | `function_response_read` | The answer of a function run in another process is read, one answer at a time. | `values`: the values of the memory it returned. `bytes`: the size of the report of its failure. A question states one of the two. |
-| `span_content` | A prompt, an answer, or a pipe's inputs or output is recorded on a trace span. | `characters`: the texts the run's spans recorded in all. |
+| `span_content` | A prompt, an answer, or a pipe's inputs or output is recorded on a trace span. | `characters`: about what the run's spans recorded in all. |
 
-A value, in `values`, is each object, list, mapping, mapping key and scalar of a tree, which is what copying the tree costs.
+A value, in `values`, is each object, list, mapping, mapping key and scalar of a tree, which is what copying the tree costs. The `characters` of a tree about to be written are those of its texts and mapping keys, with one for any other value.
 
 ### What a policy must hold to
 

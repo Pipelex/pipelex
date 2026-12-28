@@ -29,7 +29,8 @@ from pipelex.cogt.llm.completion_stop import AnswerStop, raise_for_completion_st
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.constraints import ListedConstraint, ValuedConstraint
 from pipelex.cogt.usage.token_category import TokenCategory
-from pipelex.core.stuffs.held_values import count_text_characters
+from pipelex.core.stuffs.held_values import count_written_characters
+from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.exceptions import JobMetadataError
 from pipelex.system.job_metadata import UnitJobId
 from pipelex.system.telemetry.current_span import pipelex_span_active
@@ -288,8 +289,9 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
 
         messages_json = make_span_content(
             capture=capture,
-            measure=lambda: count_text_characters(value=messages),
+            measure=lambda: count_written_characters(value=messages),
             write=lambda: OtelFactory.stringify_json(json_conent=messages),
+            caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=llm_job.job_metadata.run_metadata),
         )
         if messages_json is not None:
             span.set_attribute(GenAISpanAttr.PROMPT_CONTENT, messages_json)
@@ -309,11 +311,17 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
         )
 
     @classmethod
-    def _record_completion(cls, *, span: Span, measure: Callable[[], int], write: Callable[[], str]) -> None:
+    def _record_completion(cls, *, span: Span, llm_job: LLMJob, measure: Callable[[], int], write: Callable[[], str]) -> None:
         """Record what the model answered on a span that records it, when a destination takes it."""
         if not span.is_recording():
             return
-        completion_content = make_span_content(capture=TelemetryManagerAbstract.get_span_content_capture(), measure=measure, write=write)
+        completion_content = make_span_content(
+            capture=TelemetryManagerAbstract.get_span_content_capture(),
+            measure=measure,
+            write=write,
+            # A distributed worker runs the call with no pipe around it, so the job says whose it is.
+            caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=llm_job.job_metadata.run_metadata),
+        )
         if completion_content is None:
             return
         span.set_attribute(GenAISpanAttr.COMPLETION_CONTENT, completion_content)
@@ -325,7 +333,7 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
         if span is None:
             return
 
-        self._record_completion(span=span, measure=lambda: len(completion_text), write=lambda: completion_text)
+        self._record_completion(span=span, llm_job=llm_job, measure=lambda: len(completion_text), write=lambda: completion_text)
         self._end_otel_span_ok(span=span, llm_job=llm_job)
 
     def _end_otel_span_with_completion_object(self, span: Span | None, *, llm_job: LLMJob, completion_object: BaseModel) -> None:
@@ -335,7 +343,8 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
 
         self._record_completion(
             span=span,
-            measure=lambda: count_text_characters(value=completion_object),
+            llm_job=llm_job,
+            measure=lambda: count_written_characters(value=completion_object),
             write=lambda: OtelFactory.stringify_json(json_conent=completion_object.model_dump(serialize_as_any=True)),
         )
         self._end_otel_span_ok(span=span, llm_job=llm_job)

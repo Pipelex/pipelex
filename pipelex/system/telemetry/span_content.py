@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import NamedTuple
 
+from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 
@@ -56,13 +57,16 @@ def scoped_span_content_tally() -> Generator[SpanContentTally, None, None]:
         _scoped_span_content_tally.reset(token)
 
 
-def make_span_content(*, capture: SpanContentCapture, measure: Callable[[], int], write: Callable[[], str]) -> str | None:
+def make_span_content(
+    *, capture: SpanContentCapture, measure: Callable[[], int], write: Callable[[], str], caller_identity: CallerIdentity | None = None
+) -> str | None:
     """The content to set on a span, or `None` when no destination takes any.
 
     Args:
         capture: What the configured destinations take.
-        measure: Counts the characters of the texts about to be written, called only when the work policy will be asked.
+        measure: Counts the characters about to be written, called only when the work policy will be asked.
         write: Writes the content, called only when it will be recorded.
+        caller_identity: The caller the content is recorded for, `None` for the one current in this context.
 
     Returns:
         The content, one character past `max_length` when longer, so that the exporter still sees it is to be cut; or
@@ -72,9 +76,12 @@ def make_span_content(*, capture: SpanContentCapture, measure: Callable[[], int]
         return None
     if is_work_policy_askable():
         tally = _scoped_span_content_tally.get() or SpanContentTally()
-        nb_characters = tally.nb_characters + measure()
+        nb_content_characters = measure()
+        if capture.max_length is not None:
+            nb_content_characters = min(nb_content_characters, capture.max_length + 1)
+        nb_characters = tally.nb_characters + nb_content_characters
         try:
-            check_work(place=WorkPlace.SPAN_CONTENT, amounts={WorkMeasure.CHARACTERS: nb_characters})
+            check_work(place=WorkPlace.SPAN_CONTENT, amounts={WorkMeasure.CHARACTERS: nb_characters}, caller_identity=caller_identity)
         except WorkRefusedError as exc:
             return f"[not recorded: {exc.reason} {exc.advice}]"
         tally.nb_characters = nb_characters

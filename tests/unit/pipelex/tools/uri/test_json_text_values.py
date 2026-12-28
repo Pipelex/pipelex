@@ -6,9 +6,12 @@ import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
+from pipelex.cogt.content_generation.content_generator import ContentGenerator
+from pipelex.cogt.content_generation.generated_content_factory import GeneratedContentFactory
 from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.stored_value_loader import load_stored_value
 from pipelex.kernel.stored_value_ops import load_stored_values_through_leaf
+from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
@@ -93,6 +96,20 @@ class TestJsonTextValues:
             await load_texts_from_any_uris(uri_references=[uri_reference], read_scope=None, storage_provider=_storage())
 
         assert policy.amounts_at(place=_PLACE, measure=WorkMeasure.VALUES)[-1] == 2 * _NB_VALUES
+
+    async def test_a_leaf_run_with_no_pipe_around_it_names_the_run_s_caller(self, job_metadata: JobMetadata) -> None:
+        content_generator = ContentGenerator(generated_content_factory=GeneratedContentFactory(storage_provider=_storage()))
+
+        with recording_work_policy() as policy:
+            await content_generator.load_stored_texts(
+                job_metadata=job_metadata,
+                cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+                uri_references=[UriReference(uri=_URL, position="the payload", json_tree_count=1)],
+            )
+
+        assert policy.requests
+        expected = CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata)
+        assert all(request.caller_identity == expected for request in policy.requests)
 
     async def test_a_text_no_value_parses_is_not_counted(self) -> None:
         with recording_work_policy() as policy:

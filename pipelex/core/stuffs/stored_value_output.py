@@ -22,7 +22,7 @@ from typing import NamedTuple
 
 from pipelex import log
 from pipelex.base_exceptions import PipelexError
-from pipelex.core.stuffs.held_values import count_text_characters
+from pipelex.core.stuffs.held_values import count_written_characters
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.core.stuffs.stored_value_loader import load_stored_values
 from pipelex.core.stuffs.stored_value_walker import (
@@ -78,7 +78,7 @@ async def load_stored_values_of_output(
 
     A value this process stored is still loaded and reads nothing. A failed load is logged with its error and leaves the
     values it did not reach as references, which the caller then describes rather than renders. An output the work policy
-    refuses to render whole is left with all its stored values as references.
+    refuses to render whole is described too, and keeps the values loaded on it.
 
     Args:
         content: The content of the run's main output.
@@ -92,19 +92,27 @@ async def load_stored_values_of_output(
         stored_values = find_unloaded_values_of_output(content=content)
         if stored_values:
             await load_stored_values(stored_values=stored_values, read_scope=read_scope, storage_provider=storage_provider)
-        _ask_to_render(content=content)
     except WorkRefusedError as exc:
-        # The run succeeded, so its output is delivered described, stating the refusal, rather than not at all.
-        log.warning("The work policy refused to render the stored values of a run's output", fields=error_fields(exc=exc))
-        for stored_value in find_stored_value_contents(roots={OUTPUT_ROOT_NAME: content}):
-            if stored_value.content.is_stored:
-                stored_value.content.release_loaded_value()
-        return OutputLoad(is_loaded=False, refusal=f"{exc.reason} {exc.advice}")
+        return _refused_load(refusal=exc)
     except STORED_VALUE_LOAD_ERRORS as exc:
         # The load fails in many domain-specific ways (storage, fetch, decoding, a local path), none of which may cost a
         # successful run its output: the values left unloaded are described instead.
         log.warning("The stored values of a run's output could not all be loaded", fields=error_fields(exc=exc))
+    try:
+        # Asked after a failed load too: the values it did load may still be printed whole.
+        _ask_to_render(content=content)
+    except WorkRefusedError as exc:
+        return _refused_load(refusal=exc)
     return OutputLoad(is_loaded=not find_unloaded_values_of_output(content=content))
+
+
+def _refused_load(*, refusal: WorkRefusedError) -> OutputLoad:
+    """The run succeeded, so its output is described, stating the refusal, rather than not delivered at all.
+
+    The values already loaded stay on the content, which the run may still return to its caller.
+    """
+    log.warning("The work policy refused to render the stored values of a run's output", fields=error_fields(exc=refusal))
+    return OutputLoad(is_loaded=False, refusal=f"{refusal.reason} {refusal.advice}")
 
 
 def _ask_to_render(*, content: StuffContent) -> None:
@@ -122,7 +130,7 @@ def _ask_to_render(*, content: StuffContent) -> None:
             continue
         content_id = id(stored_value.content)
         if content_id not in characters_by_id:
-            characters_by_id[content_id] = count_text_characters(value=stored_value.content.require_value())
+            characters_by_id[content_id] = count_written_characters(value=stored_value.content.require_value())
         nb_characters += characters_by_id[content_id]
     if nb_characters > 0:
         check_work(place=WorkPlace.STORED_OUTPUT_RENDERING, amounts={WorkMeasure.CHARACTERS: nb_characters})
@@ -137,17 +145,19 @@ def render_unloaded_output_markdown(*, content: StuffContent, refusal: str | Non
     """The Markdown a person reads of an output holding stored values that could not be loaded: what each one is, by its reference.
 
     An output that is itself a stored value is its description; any other lists each value not loaded by its path, then
-    shows the output's JSON, each stored value as its reference. A `refusal` of the work policy (`OutputLoad.refusal`) comes first.
+    shows the output's JSON, each stored value as its reference. A `refusal` of the work policy (`OutputLoad.refusal`)
+    comes first, and every stored value is then listed, loaded or not, since none is rendered.
     """
     lead = f"{refusal}\n\n" if refusal else ""
     if isinstance(content, StoredValueContent):
         return lead + "\n\n".join(_described_lines(content=content)) + "\n"
     described_values = [
         f"- `{stored_value.path}`: {' '.join(_described_lines(content=stored_value.content))}"
-        for stored_value in find_unloaded_values_of_output(content=content)
+        for stored_value in _find_described_values(content=content, is_refused=refusal is not None)
     ]
     reference_json = render_reference_form_json(content=content)
-    return f"{lead}The output holds stored values that were not loaded:\n\n" + "\n".join(described_values) + f"\n\n```json\n{reference_json}\n```\n"
+    intro = _described_values_intro(is_refused=refusal is not None)
+    return f"{lead}{intro}\n\n" + "\n".join(described_values) + f"\n\n```json\n{reference_json}\n```\n"
 
 
 def render_unloaded_output_html(*, content: StuffContent, refusal: str | None = None) -> str:
@@ -157,10 +167,11 @@ def render_unloaded_output_html(*, content: StuffContent, refusal: str | None = 
         return lead + "".join(f"<p>{html.escape(line)}</p>" for line in _described_lines(content=content))
     described_values = "".join(
         f"<li><code>{html.escape(stored_value.path)}</code>: {html.escape(' '.join(_described_lines(content=stored_value.content)))}</li>"
-        for stored_value in find_unloaded_values_of_output(content=content)
+        for stored_value in _find_described_values(content=content, is_refused=refusal is not None)
     )
     reference_json = html.escape(render_reference_form_json(content=content))
-    return f"{lead}<p>The output holds stored values that were not loaded:</p><ul>{described_values}</ul><pre>{reference_json}</pre>"
+    intro = _described_values_intro(is_refused=refusal is not None)
+    return f"{lead}<p>{intro}</p><ul>{described_values}</ul><pre>{reference_json}</pre>"
 
 
 def render_unloaded_output_viewer(*, content: StuffContent, title: str, refusal: str | None = None) -> str:
@@ -170,6 +181,16 @@ def render_unloaded_output_viewer(*, content: StuffContent, title: str, refusal:
         f"<title>{html.escape(title)}</title>\n</head>\n<body>\n<h1>{html.escape(title)}</h1>\n"
         f"{render_unloaded_output_html(content=content, refusal=refusal)}\n</body>\n</html>\n"
     )
+
+
+def _described_values_intro(*, is_refused: bool) -> str:
+    return "The output holds stored values that are not written out here:" if is_refused else "The output holds stored values that were not loaded:"
+
+
+def _find_described_values(*, content: StuffContent, is_refused: bool) -> list[StoredValueAtPath]:
+    if not is_refused:
+        return find_unloaded_values_of_output(content=content)
+    return [stored_value for stored_value in find_stored_value_contents(roots={OUTPUT_ROOT_NAME: content}) if stored_value.content.is_stored]
 
 
 def _described_lines(*, content: StoredValueContent) -> list[str]:

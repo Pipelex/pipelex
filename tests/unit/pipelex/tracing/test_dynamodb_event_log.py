@@ -490,7 +490,7 @@ class TestDynamoDBEventLog:
             event_log.read_events(_RUN_ID)
 
     def test_each_page_is_asked_about_before_the_next_one_is_read(self, mocker: MockerFixture) -> None:
-        """The policy hears the running total of the events read, and a refused page is neither decoded nor followed by another."""
+        """The policy hears the running total of the events read, and a refused page is not followed by another."""
         event_log, fake_table = self._make_event_log_with_fake_table(mocker)
         for sequence in range(3):
             event_log.emit(make_trace_event(sequence=sequence))
@@ -504,6 +504,8 @@ class TestDynamoDBEventLog:
         with recording_work_policy() as policy:
             assert len(event_log.read_events("run_001")) == 3
 
+        page_starts = [call.kwargs.get("ExclusiveStartKey") for call in mock_table.query.call_args_list]
+        assert page_starts == [None, *[{"PK": row["PK"], "SK": row["SK"]} for row in rows[:-1]]]
         assert policy.amounts_at(place=WorkPlace.TRACE_EVENTS_READ, measure=WorkMeasure.ITEMS) == [1, 2, 3]
         assert policy.amounts_at(place=WorkPlace.TRACE_EVENTS_READ, measure=WorkMeasure.BYTES) == [sizes[0], sum(sizes[:2]), sum(sizes)]
 

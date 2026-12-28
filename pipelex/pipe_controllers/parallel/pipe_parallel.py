@@ -556,7 +556,7 @@ class PipeParallel(PipeController):
         branch_count = len(self.parallel_sub_pipes)
         memory_values = count_copied_values(value=working_memory)
         copied_values_tally = get_copied_values_tally()
-        copied_values_tally.ask_to_fan_out(branch_count=branch_count, copied_values=branch_count * memory_values)
+        copied_values_tally.ask_to_fan_out(branch_count=branch_count, copied_values=[memory_values] * branch_count)
 
         async def _run_branch(*, branch_index: int) -> "Stuff | AbsenceRecord":
             """Run one branch and keep only what the parallel combines: its main stuff or its recorded absence.

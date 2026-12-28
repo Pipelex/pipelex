@@ -10,11 +10,14 @@ question may not be asked.
 """
 
 import threading
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 
 from pipelex.core.stuffs.held_values import count_held_values
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
+
+# How many values a fan-out counts between two questions: the branches of one batch can hold many times the memory's values.
+_VALUES_BETWEEN_QUESTIONS = 100_000
 
 
 def count_copied_values(*, value: object) -> int:
@@ -51,12 +54,12 @@ class CopiedValuesTally:
             bound_values = self._bound_values
         check_work(place=WorkPlace.VALUE_BINDING, amounts={WorkMeasure.VALUES: bound_values})
 
-    def ask_to_fan_out(self, *, branch_count: int, copied_values: int) -> None:
-        """Ask before a batch or a parallel starts its branches.
+    def ask_to_fan_out(self, *, branch_count: int, copied_values: Iterable[int]) -> None:
+        """Ask before a batch or a parallel starts its branches, and as their values are counted, so that a long count stops at a refusal.
 
         Args:
             branch_count: How many branches it starts.
-            copied_values: How many values all of them start with a copy of (`count_copied_values`).
+            copied_values: How many values each of them starts with a copy of (`count_copied_values`), read only when the policy is asked.
 
         Raises:
             WorkRefusedError: The policy refuses the branches.
@@ -65,7 +68,17 @@ class CopiedValuesTally:
             return
         with self._lock:
             self._started_branches += branch_count
-            self._branch_values += copied_values
+        nb_unasked_values = 0
+        for branch_values in copied_values:
+            nb_unasked_values += branch_values
+            if nb_unasked_values >= _VALUES_BETWEEN_QUESTIONS:
+                self._ask_about_branch_values(added_values=nb_unasked_values)
+                nb_unasked_values = 0
+        self._ask_about_branch_values(added_values=nb_unasked_values)
+
+    def _ask_about_branch_values(self, *, added_values: int) -> None:
+        with self._lock:
+            self._branch_values += added_values
             amounts = {WorkMeasure.ITEMS: self._started_branches, WorkMeasure.VALUES: self._branch_values}
         check_work(place=WorkPlace.BRANCH_FAN_OUT, amounts=amounts)
 
