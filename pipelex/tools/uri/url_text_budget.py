@@ -22,6 +22,10 @@ the budget between them. A read that would get less than it could once the reads
 than reading under a smaller limit: only the bytes actually loaded ever make a read smaller, never another read's
 reservation.
 
+**What the run holds is totalled beside it.** The tally also adds up the values and the characters the run keeps, those its
+steps give and those it reads from URLs, and states them to the work policy as `run_memory` (:meth:`RunUrlTextTally.ask_to_hold`).
+The bytes of the budget are those of the stored texts, which say little of the memory a parsed tree or a decoded text takes.
+
 **A read nobody waits for is cancelled.** Callers asking for one URL share its read, which goes on when one of them is
 cancelled and is cancelled with the last.
 
@@ -33,6 +37,8 @@ from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, TypeVar
+
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 
 _ReadOutcomeT = TypeVar("_ReadOutcomeT")
 
@@ -56,11 +62,26 @@ class RunUrlTextTally:
         self._waiters: dict[asyncio.Task[Any], int] = {}
         # The values of the trees the run parsed from stored JSON texts, counted only when the work policy is asked about them.
         self.parsed_json_values = 0
+        # What the run keeps in memory, counted only when the work policy is asked about it.
+        self._held_values = 0
+        self._held_characters = 0
 
     @property
     def loaded(self) -> int:
         """The bytes of text the run has loaded so far."""
         return self._loaded
+
+    def ask_to_hold(self, *, values: int, characters: int) -> None:
+        """Add what the run is about to keep to what it holds, and ask the work policy about the totals.
+
+        Raises:
+            WorkRefusedError: The policy refuses what the run would hold in all.
+        """
+        if not is_work_policy_askable():
+            return
+        self._held_values += values
+        self._held_characters += characters
+        check_work(place=WorkPlace.RUN_MEMORY, amounts={WorkMeasure.VALUES: self._held_values, WorkMeasure.CHARACTERS: self._held_characters})
 
     def belongs_to_running_loop(self) -> bool:
         """Whether the tally serves the running event loop: the one it was opened on, or first read on when opened outside one."""

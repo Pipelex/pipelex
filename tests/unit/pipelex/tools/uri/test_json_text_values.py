@@ -118,4 +118,4 @@ class TestJsonTextValues:
             )
 
         assert texts == [_TEXT]
-        assert policy.requests == []
+        assert policy.amounts_at(place=_PLACE, measure=WorkMeasure.VALUES) == []

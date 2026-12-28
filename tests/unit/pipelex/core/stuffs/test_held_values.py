@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from pipelex.core.stuffs.held_values import count_held_values, count_written_characters
+from pipelex.core.stuffs.held_values import HeldAmounts, count_held_values, count_written_characters, measure_held_amounts
 from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.text_content import TextContent
@@ -21,6 +21,22 @@ class TestHeldValues:
     def test_values_and_characters_are_counted(self, topic: str, value: Any, nb_values: int, nb_characters: int) -> None:
         assert count_held_values(value=value) == nb_values, topic
         assert count_written_characters(value=value) == nb_characters, topic
+
+    def test_what_a_value_holds_is_measured_with_the_text_a_stored_value_loaded(self) -> None:
+        content = TextContent(url="pipelex-storage://org/note.txt")
+        unloaded = measure_held_amounts(value=content)
+
+        content.accept_loaded_text(text="a note")
+
+        loaded = measure_held_amounts(value=content)
+        assert loaded == HeldAmounts(values=unloaded.values, characters=unloaded.characters + len("a note"))
+        assert loaded.values == count_held_values(value=content)
+
+    def test_a_shared_part_is_held_once_and_a_text_alone_holds_its_characters(self) -> None:
+        shared = {"name": "ab"}
+
+        assert measure_held_amounts(value=[shared, shared]) == HeldAmounts(values=5, characters=6)
+        assert measure_held_amounts(value="note") == HeldAmounts(values=1, characters=4)
 
     def test_a_shared_part_is_copied_once_and_written_at_each_place(self) -> None:
         shared = ["ab", "cd"]

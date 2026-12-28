@@ -86,6 +86,7 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 | `branch_fan_out` | Before a `PipeBatch` or a `PipeParallel` makes its first branch. `items`: the branches the run started in all. `values`: the values copied for them in all. |
 | `live_branches` | Before one branch starts beside those at work. `items`: the run's branches at work at once. `values`: the values they started with a copy of. |
 | `stored_json_parse` | Before a stored JSON text is parsed into a value, and while its values are counted. A function's stored inputs that its host loads within a `StoredValuesBudget` are held to that budget instead. `values`: the JSON values, an object's keys left out, of every tree the run parsed. |
+| `run_memory` | Before a run goes on with what a step gave, once its operator ends, and before it keeps a stored text or parses a stored JSON value. `values`: what the run's steps gave and the values it parsed, in all, a part that several steps give counted at each. `characters`: the texts they hold and the texts read, in all. What a later step replaces stays counted. |
 | `input_contract_check` | Before a run's input is checked against the options, patterns and bounds its method declares. `items`: the values checked for the run's inputs. `characters`: the texts they hold. |
 | `stored_output_rendering` | Before a run's output is written as Markdown and HTML. `characters`: about what its stored values write, counted at each place that holds one. |
 | `trace_events_read` | Before the trace events of a run are read back, and before each further page of them. `bytes`: the size of the events read. `items`: how many, when that is known before they are decoded. |
@@ -159,7 +160,7 @@ with scoped_run_work_policy(policy=make_policy_from(limits=workflow_argument.wor
 
 - **It answers from the request and from what travels with the run**, such as its start argument, and never from the settings, the environment or the state of the process. A replay on another worker then receives the same answers at the same points.
 - **Workflow code asks it, and nothing else does.** Outside workflow code, activities included, the policy of the process answers, whether or not a run's policy is open.
-- **It answers one workflow.** A branch the host runs as a workflow of its own opens its own scope, from what its own start argument carries, and counts its own totals.
+- **It answers one workflow.** A branch the host runs as a workflow of its own opens its own scope, from what its own start argument carries, and counts its own totals. The workflow that receives the branch's output calls `ask_to_hold_result` (`pipelex/core/stuffs/run_memory.py`) on its content, so that `run_memory` counts what comes back.
 - **A refusal is raised in the workflow code**, as `WorkRefusedError`. The host declares it as an error that ends the workflow, as it does for any `PipelexError`, so that the orchestrator does not retry it.
 
 ---

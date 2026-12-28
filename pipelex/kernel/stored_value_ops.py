@@ -31,6 +31,7 @@ from pipelex.system.telemetry.workflow_execution import get_workflow_execution
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 from pipelex.tools.uri.uri_read_scope import UriReference
 from pipelex.tools.uri.uri_text import count_parsed_url_text
+from pipelex.tools.uri.url_text_budget import get_scoped_run_url_text_tally
 
 
 async def load_stored_values_through_leaf(
@@ -133,9 +134,17 @@ async def _keep_loaded_texts(*, stored_values: list[StoredValueAtPath], uri_refe
 
     Raises:
         UriTextRunBudgetError: A `JSON` value's parsed text would take the run past its URL text total.
+        WorkRefusedError: The work policy refuses what the run would hold in all.
         StoredValueUnreadableError: A stored text is not a value of its content's kind.
     """
     texts_by_url = {uri_reference.uri: loaded_text for uri_reference, loaded_text in zip(uri_references, loaded_texts, strict=True)}
+    if get_workflow_execution() is not None and (tally := get_scoped_run_url_text_tally()) is not None:
+        # In this process the read counted the texts the run holds. Workflow code receives them from a leaf in another, which
+        # counted its own call alone, so the run's total is kept here. A text only parsed into JSON values is not kept itself.
+        kept_urls = {stored_value.content.url for stored_value in stored_values if not isinstance(stored_value.content, JSONContent)}
+        kept_texts = [loaded_text for url, loaded_text in texts_by_url.items() if url in kept_urls]
+        if kept_texts:
+            tally.ask_to_hold(values=len(kept_texts), characters=sum(len(kept_text) for kept_text in kept_texts))
     for stored_value in stored_values:
         loaded_text = texts_by_url[cast("str", stored_value.content.url)]
         if isinstance(stored_value.content, JSONContent):
