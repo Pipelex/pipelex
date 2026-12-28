@@ -73,6 +73,15 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 | `document_prints` | Before a document is printed, ahead of its template and images being read. `items` is how many prints the caller has working or waiting in this process, this one included. |
 | `archive_entries` | Before the directory of a zip archive is read, as a spreadsheet or an Office template is opened, whether a run input, the host or the method gives it. `items` is the entries the directory lists, and may be a few more when the archive holds another one. |
 | `filled_formulas` | As a formula a workbook states once is written in the cells it fills, about every 100,000 bytes, and once they are all written. `bytes` is the text written, the next cell's included. |
+| `concept_classes` | Before the structure classes of a method's concepts are built, once for each package loaded with it and once for the method. A method whose classes the process kept from an earlier load asks nothing. `items`: the concepts built, each with the fields and hints it holds and the concepts it refines. A concept refining another holds its fields too, so they are counted again for it, and one that is only described holds those of a text. |
+| `python_parse` | Before each Python file a method ships is parsed, without being run: when it is checked for structure classes, which a sandbox-hosted deployment does to every method and any other to a package it fetches, when its syntax is checked, and when a `PipeFunc` step looks for its function. Each of the three adds up its own files. `bytes`: the source parsed. `items`: the files parsed. |
+| `close_names` | Before the declared names close to a name that names nothing are looked for, to suggest them. `items`: the pairs compared, each missing name with every declared one. |
+| `crate_normalization` | Before each concept is given what it inherits, in the crate that `/v1/resolve`, `/v1/codegen` and `/v1/pipe-io` read. `items`: the JSON values of the fields and hints copied to the concepts inheriting them, at each. `characters`: their texts and keys. |
+| `hint_warnings` | Before the misplaced hints of one concept, field, pipe or input are reported. `items`: the warnings of the method. `characters`: their messages and the names locating them. |
+| `pipe_forms` | Before the input or output form of each pipe is kept. The input forms and the output forms are two totals. `items`: the JSON values the forms write, a concept two pipes share counted at both. `characters`: their texts and keys. |
+| `pipe_io_contracts` | Before the JSON schema of each input and output is written in the contracts of the pipes. `items`: the JSON values the schemas write, at each place holding them. `characters`: their texts and keys. |
+| `file_input_checks` | Before the files given to a run are checked against the steps that read them. `items`: the pairs of a file and a step reading its input. |
+| `manifest_examples` | Before the example files a method's manifest names are read. `items`: the files. `bytes`: their size. |
 | `value_binding` | Before a `PipeSequence` binding step copies the value it binds. `values`: the values the run's bindings copied in all. |
 | `branch_fan_out` | Before a `PipeBatch` or a `PipeParallel` makes its first branch. `items`: the branches the run started in all. `values`: the values copied for them in all. |
 | `live_branches` | Before one branch starts beside those at work. `items`: the run's branches at work at once. `values`: the values they started with a copy of. |
@@ -97,11 +106,13 @@ A value, in `values`, is each object, list, mapping, mapping key and scalar of a
 
 Where a load holds a copy of a pinned tag and the policy refuses to check the tag again, that copy is used, as when the repository cannot be reached.
 
+The places a method asks while it loads or is validated, from `concept_classes` to `manifest_examples`, state the totals of that one load or validation. A run that keeps its graph writes `pipe_forms` and `pipe_io_contracts` once it has ended, too late to refuse them, so its setup asks both questions before the run starts.
+
 ### What a policy must hold to
 
 - **It answers from memory.** It is called synchronously, often on the event loop and sometimes from several threads at once, so it never blocks, awaits, or reads a file, a socket or a clock. The factory is where to read settings: it runs at boot, once the secrets provider is up.
 - **It answers the same request the same way for as long as the process lives**, and keeps no tally. A place may ask again about the same work, in a loop or on a retry.
-- **It returns a refusal, never raises one.** An exception it raises is a fault of the plugin: it reaches the place as it is, and the work does not go on.
+- **It returns a refusal, never raises one.** An exception it raises is a fault of the plugin: it reaches the place as it is, and the work does not go on. The one exception is a run that keeps its graph, which asks at its setup about the forms and the contracts it writes once it ends: a fault there is logged and the run goes on, since a failure to describe a method never stops a run of it.
 - **It writes for the caller.** `reason` says which limit was met and `advice` what to change, each as a complete sentence, and the caller reads both.
 
 ---
@@ -141,7 +152,7 @@ The caller is read from the ambient `CallerIdentity`, which is current during a 
 
 `WorkRefusedError` (`pipelex/system/exceptions.py`) carries [`pipelex.deployment.work_refused`](../errors/pipelex/deployment/work_refused.md), an HTTP 422 that is never retried. Its parameters are the `place`, the policy's `reason` and its `advice`, and its sentence states both.
 
-Like every [coded error](error-model.md), it keeps its code through the wrappers that take their cause's code and across a worker boundary. Raised while a method loads or validates, it is the method's to fix, so it becomes an item of the invalid verdict, whose message holds the reason and the advice. A place that catches broad exceptions around its work lets this one through.
+Like every [coded error](error-model.md), it keeps its code through the wrappers that take their cause's code and across a worker boundary. Raised while a method loads or validates, it is the method's to fix, so it becomes an item of the invalid verdict, whose message holds the reason and the advice. A place that catches broad exceptions around its work lets this one through. The API server checks the Python a request sends before it loads the method, so a refusal of that check answers the request with the 422 itself.
 
 ## Related
 

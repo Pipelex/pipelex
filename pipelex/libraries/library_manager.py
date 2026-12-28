@@ -50,6 +50,7 @@ from pipelex.core.validation import report_validation_error
 from pipelex.interpreter_hub import get_current_library, get_current_library_id_or_none, scoped_current_library
 from pipelex.libraries.collision_messages import DeclarationKind, duplicate_ref_items, duplicate_ref_msg
 from pipelex.libraries.concept.exceptions import ConceptLibraryError
+from pipelex.libraries.concept_class_work import ConceptToBuild, count_concept_class_items
 from pipelex.libraries.concept_reference_validation import split_concept_ref_context, validate_concept_references_in_blueprints
 from pipelex.libraries.contract_fact_sites import ensure_contract_fact_sites_valid
 from pipelex.libraries.crate_class_cache import CRATE_CLASS_CACHE, CrateClasses
@@ -113,6 +114,7 @@ from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
 from pipelex.runtime_hub import get_class_registry
 from pipelex.system.registries.class_registry_utils import ClassRegistryUtils
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 from pipelex.tools.jinja2.jinja2_parsing import sharing_template_parses, trusting_authored_templates
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
@@ -557,6 +559,8 @@ class LibraryManager(LibraryManagerAbstract):
         self._fetched_dependency_trees: dict[str, dict[str, FetchedTree]] = {}
         # library_id -> alias -> the package a dependency called by address is, whichever way its address is written.
         self._dependency_packages: dict[str, dict[str, _PackageIdentity]] = {}
+        # library_id -> what the structure classes built for it, its dependencies' included, count in all, as the work policy is told.
+        self._concept_class_items: dict[str, int] = {}
 
     ############################################################
     # Manager lifecycle
@@ -597,6 +601,7 @@ class LibraryManager(LibraryManagerAbstract):
             self._library_dir_submissions.pop(library_id, None)
             self._fetched_dependency_trees.pop(library_id, None)
             self._dependency_packages.pop(library_id, None)
+            self._concept_class_items.pop(library_id, None)
             # The library's runs are over: its hold on a method tree's Python, if a PipeFunc step took one, is released,
             # and so are the trees it held for its runs to read.
             TREE_PYTHON_HOLD.release(holder=library_id)
@@ -627,6 +632,7 @@ class LibraryManager(LibraryManagerAbstract):
         self._library_dir_submissions = {}
         self._fetched_dependency_trees = {}
         self._dependency_packages = {}
+        self._concept_class_items = {}
         TREE_PYTHON_HOLD.release_all()
         LOCAL_METHOD_FILES.release_all()
         CRATE_CLASS_CACHE.clear()
@@ -1181,6 +1187,9 @@ class LibraryManager(LibraryManagerAbstract):
             else:
                 all_concepts = self._load_concepts_from_crate(
                     crate.concepts,
+                    library_id=library_id,
+                    # A prevalidated crate's classes were asked about where its library was validated.
+                    asks_work_policy=not is_crate_prevalidated,
                     cross_package_base_class_names=self._resolve_cross_package_bases(
                         library=library, crate=crate, refuses_unresolved_refines=refuses_unresolved_structures
                     ),
@@ -1447,6 +1456,8 @@ class LibraryManager(LibraryManagerAbstract):
     def _load_concepts_from_blueprints(
         self,
         blueprints: list[PipelexBundleBlueprint],
+        *,
+        library_id: str,
     ) -> list["Concept"]:
         """Load concepts from blueprints in topological order based on refines dependencies.
 
@@ -1457,6 +1468,7 @@ class LibraryManager(LibraryManagerAbstract):
 
         Args:
             blueprints: List of parsed MTHDS blueprints to load
+            library_id: The library of the method the concepts are loaded for
 
         Returns:
             List of loaded concepts
@@ -1505,7 +1517,7 @@ class LibraryManager(LibraryManagerAbstract):
 
         # The one caller loads a dependency's concepts. The package's own dependencies are not loaded, so a concept of it
         # refining one of theirs has no base to inherit.
-        return self._topological_load_concepts(ref_to_entry, cross_package_base_class_names={})
+        return self._topological_load_concepts(ref_to_entry, library_id=library_id, asks_work_policy=True, cross_package_base_class_names={})
 
     @staticmethod
     def _resolve_cross_package_bases(*, library: Library, crate: LibraryCrate, refuses_unresolved_refines: bool) -> dict[str, str]:
@@ -1559,6 +1571,8 @@ class LibraryManager(LibraryManagerAbstract):
         self,
         concepts: dict[str, ConceptBlueprint | str],
         *,
+        library_id: str,
+        asks_work_policy: bool,
         cross_package_base_class_names: "Mapping[str, str]",
     ) -> list["Concept"]:
         """Load concepts from a crate's flat concept dict in topological order.
@@ -1569,6 +1583,8 @@ class LibraryManager(LibraryManagerAbstract):
 
         Args:
             concepts: Flat dict mapping concept_ref to ConceptBlueprint or string description
+            library_id: The library the concepts are loaded for
+            asks_work_policy: Whether the work policy is asked before the concepts' classes are built
             cross_package_base_class_names: What `_resolve_cross_package_bases` answered for these concepts
 
         Returns:
@@ -1593,12 +1609,19 @@ class LibraryManager(LibraryManagerAbstract):
                 concept_blueprint,
             )
 
-        return self._topological_load_concepts(ref_to_entry, cross_package_base_class_names=cross_package_base_class_names)
+        return self._topological_load_concepts(
+            ref_to_entry,
+            library_id=library_id,
+            asks_work_policy=asks_work_policy,
+            cross_package_base_class_names=cross_package_base_class_names,
+        )
 
     def _topological_load_concepts(
         self,
         ref_to_entry: "Mapping[str, tuple[str, str, ConceptBlueprint | str]]",
         *,
+        library_id: str,
+        asks_work_policy: bool,
         cross_package_base_class_names: "Mapping[str, str]",
     ) -> list["Concept"]:
         """Sort concepts by refines dependencies and instantiate them.
@@ -1608,13 +1631,19 @@ class LibraryManager(LibraryManagerAbstract):
 
         Args:
             ref_to_entry: Mapping of concept_ref to (domain_code, concept_code, blueprint_or_string)
+            library_id: The library the concepts are loaded for
+            asks_work_policy: Whether the work policy is asked before the concepts' classes are built
             cross_package_base_class_names: concept_ref -> the structure class of the other package's concept it refines,
                 for those whose refined concept a loaded package holds
 
         Returns:
             List of loaded concepts in topological order
+
+        Raises:
+            WorkRefusedError: The work policy refuses the classes the library's concepts would then count.
         """
         sorter: TopologicalSorter[str] = TopologicalSorter()
+        refined_refs: dict[str, str] = {}
 
         for concept_ref, (
             domain_code,
@@ -1625,6 +1654,7 @@ class LibraryManager(LibraryManagerAbstract):
 
             if not isinstance(concept_blueprint, str) and concept_blueprint.refines:
                 refines = concept_blueprint.refines
+                refined_refs[concept_ref] = refines
                 # Skip native concepts (always available)
                 if not NativeConceptCode.is_native_concept_ref_or_code(concept_ref_or_code=refines):
                     # Resolve to full concept ref
@@ -1635,6 +1665,7 @@ class LibraryManager(LibraryManagerAbstract):
                             domain_code=domain_code,
                             concept_code=refines,
                         )
+                    refined_refs[concept_ref] = refined_ref
                     # Only add dependency if it's a concept we're loading
                     if refined_ref in ref_to_entry:
                         dependencies.add(refined_ref)
@@ -1648,6 +1679,23 @@ class LibraryManager(LibraryManagerAbstract):
             cycle: list[str] = list(reversed(exc.args[1]))
             msg = f"Cycle detected in concept refines dependencies: {' -> '.join(cycle)}"
             raise LibraryLoadingError(msg).with_error_code(CoreCode.METHOD_CYCLE).with_params(kind=MethodCycleKind.REFINES, cycle=cycle) from exc
+
+        if asks_work_policy and is_work_policy_askable():
+            library_items = self._concept_class_items.get(library_id, 0) + count_concept_class_items(
+                concepts=(
+                    (
+                        concept_ref,
+                        ConceptToBuild(
+                            blueprint=ref_to_entry[concept_ref][2],
+                            refined_ref=refined_refs.get(concept_ref),
+                            cross_package_base_class_name=cross_package_base_class_names.get(concept_ref),
+                        ),
+                    )
+                    for concept_ref in sorted_refs
+                )
+            )
+            check_work(place=WorkPlace.CONCEPT_CLASSES, amounts={WorkMeasure.ITEMS: library_items})
+            self._concept_class_items[library_id] = library_items
 
         all_concepts: list[Concept] = []
         for concept_ref in sorted_refs:
@@ -2103,7 +2151,7 @@ class LibraryManager(LibraryManagerAbstract):
         # let a reference to a domain it does not declare bind silently to a consumer's class of that name. Because its
         # own dependencies are not loaded, a structure class still incomplete does not refuse the consumer's load: it
         # may name a concept of one of them, which is no fault of the package, and it fails at first use instead.
-        dep_concepts = self._load_concepts_from_blueprints(dep_blueprints)
+        dep_concepts = self._load_concepts_from_blueprints(dep_blueprints, library_id=library_id)
         # A dependency's meaning facts name its own concepts and nothing else, as its forward references do.
         dep_concepts = resolve_meaning_facts(concepts=dep_concepts, visible_concepts_by_ref={})
         self._ensure_versions_share_structures(

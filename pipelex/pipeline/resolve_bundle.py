@@ -33,6 +33,7 @@ from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.methods.address_dependencies import AddressDependencySources
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.validate_bundle_translation import translate_to_validate_bundle_error
+from pipelex.system.exceptions import WorkRefusedError
 
 
 def resolve_crate_from_method_dir(*, method_dir: Path, methods_dirs: Sequence[Path] | None = None) -> LibraryCrate:
@@ -60,8 +61,8 @@ def resolve_crate_from_method_dir(*, method_dir: Path, methods_dirs: Sequence[Pa
 
     Raises:
         ValidateBundleError: the produced negative verdict — the method holds no bundle, calls a package by its address
-            that nothing shipped, or its library could not be parsed, loaded, or validated; carries the structured
-            validation-error items.
+            that nothing shipped, its library could not be parsed, loaded, or validated, or the work policy refuses it;
+            carries the structured validation-error items.
         CrateNormalizationError: internal invariant violation in the normalization pass — deliberately not translated.
     """
     library_manager = get_library_manager()
@@ -79,7 +80,12 @@ def resolve_crate_from_method_dir(*, method_dir: Path, methods_dirs: Sequence[Pa
             # says of a method directory with no bundle.
             msg = "The method holds no .mthds bundle, so it has no crate to resolve."
             raise ValidateBundleError(message=msg)
-        return normalize_crate(crate, mthds_version=MTHDS_STANDARD_VERSION)
+        try:
+            return normalize_crate(crate, mthds_version=MTHDS_STANDARD_VERSION)
+        except WorkRefusedError:
+            # What the work policy refuses is the method's to make smaller, the same verdict a refused load gets.
+            with translate_to_validate_bundle_error():
+                raise
 
 
 @contextmanager

@@ -16,6 +16,8 @@ from pipelex.interpreter_hub import get_library_manager, scoped_current_library
 from pipelex.libraries.exceptions import LibraryLoadingError
 from pipelex.libraries.library_manager import LibraryManager
 from pipelex.system.registries.class_registry_access import get_class_registry
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
+from tests.helpers.recording_work_policy import recording_work_policy
 
 DEP_ALIAS = "invented_notes_dep"
 DEP_ADDRESS = "github.com/invented/notes-lib"
@@ -124,6 +126,27 @@ class TestDependencyStructureClasses:
         assert note_search_class.__pydantic_complete__
         assert note_search.model_dump()["notes"] == [{"title": "Invented note one"}]
         assert "notes" in schema["properties"]
+
+    def test_the_classes_of_each_dependency_add_to_the_librarys_total(self, tmp_path: Path) -> None:
+        """A method pays for every package it loads, so each package's concepts are stated with those of the packages before it."""
+        library_manager = _get_library_manager()
+        library_id, library = library_manager.open_library()
+        other_alias = "invented_notes_dep_bis"
+        try:
+            with scoped_current_library(library_id=library_id), recording_work_policy() as policy:
+                resolved_dep = _make_resolved_dep(tmp_path=tmp_path, mthds_content=DEP_NOTES_MTHDS)
+                for dependency in (resolved_dep, resolved_dep.model_copy(update={"alias": other_alias})):
+                    library_manager._load_single_dependency(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+                        library=library,
+                        library_id=library_id,
+                        resolved_dep=dependency,
+                        package_address=DEP_ADDRESS,
+                    )
+        finally:
+            library_manager.teardown(library_id=library_id)
+
+        # Two concepts of one field each, for each of the two packages.
+        assert policy.amounts_at(place=WorkPlace.CONCEPT_CLASSES, measure=WorkMeasure.ITEMS) == [4, 8]
 
     def test_concepts_forming_a_cycle_are_refused(self, tmp_path: Path) -> None:
         """A dependency whose concepts form a cycle is refused with the message the main path gives, naming the package's bundle."""

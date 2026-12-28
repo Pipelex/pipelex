@@ -18,8 +18,11 @@ from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.pipeline.exceptions import PipeIOContractError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.pipeline.validate_in_process import validate_bundles_in_process
+from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.configuration.configs import NdjsonTracingConfig, PipelineExecutionConfig, TracingBackend
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.work_policy import WorkPlace
+from tests.helpers.recording_work_policy import recording_work_policy
 
 _DOMAIN = "direct_pipe_io_artifacts"
 _MTHDS = f"""
@@ -103,6 +106,22 @@ class TestDirectPipeIOArtifacts:
         assert pipe_output.pipe_io_artifacts is None
         assert pipe_output.pipe_io_artifacts_error is not None
         assert reported in pipe_output.pipe_io_artifacts_error
+
+    async def test_the_work_policy_is_told_the_runs_caller_when_the_artifacts_are_built(
+        self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture
+    ) -> None:
+        """Both times: at the run's setup, and once it ended, when the scope of its last pipe has closed."""
+        self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_artifacts_caller")))
+        runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.DRY, execution_config=_config(generate_graph=True), user_id="user-42")
+
+        with recording_work_policy() as policy:
+            response = await runner.execute(pipe_code="echo_topic", mthds_contents=[_MTHDS])
+
+        assert response.pipe_output.pipe_io_artifacts is not None
+        contract_requests = [request for request in policy.requests if request.place == WorkPlace.PIPE_IO_CONTRACTS]
+        slot_and_output_count = 4
+        assert len(contract_requests) == 2 * slot_and_output_count
+        assert all(request.caller_identity == CallerIdentity(user_id="user-42") for request in contract_requests)
 
     async def test_the_page_alone_carries_artifacts(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
         """The ReactFlow page shows its values from the artifacts, so a run writing the page and no graphspec builds them."""

@@ -61,6 +61,7 @@ from pipelex.cli.installed_methods import PROVENANCE_FILENAME
 from pipelex.config import is_pipe_func_sandbox_hosted
 from pipelex.core.bundle_resources.bundle_resource import SUBMITTED_FILES_FIELD, root_escape_of
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.libraries.written_trees import WRITTEN_METHOD_TREES, write_method_tree
 from pipelex.methods.package_reason import MethodPackageReason
@@ -69,6 +70,8 @@ from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.pipeline.exceptions import MethodEntryError
 from pipelex.pipeline.method_entry import EntryCandidate, MethodEntry, manifest_refusal_reason, select_entry
 from pipelex.pipeline.validate_bundle_translation import translate_to_validate_bundle_error
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
+from pipelex.system.python_parse_work import PythonParseWork
 
 from pipelex_api.blob_store import RunnerBlobStore
 from pipelex_api.bundle import decode_bundle_archive
@@ -794,6 +797,16 @@ def ensure_python_allowed(*, request_method: RequestMethod, label: str, origin: 
     ensure_no_structured_content_in_library_sources(sources_by_dir={Path(): _python_sources(contents=request_method.tree.contents)})
 
 
+async def ensure_python_allowed_async(
+    *, request_method: RequestMethod, label: str, origin: CustomCodeOrigin, caller_identity: CallerIdentity
+) -> None:
+    """`ensure_python_allowed` for a request's caller, off the event loop when the method ships Python, whose files the check may parse."""
+    if not request_method.has_python:
+        return
+    with scoped_caller_identity(caller_identity=caller_identity):
+        await run_method_derivation(ensure_python_allowed, request_method=request_method, label=label, origin=origin)
+
+
 def ensure_submitted_python_allowed(*, submitted_files: Mapping[str, bytes] | None, label: str) -> None:
     """The custom-code gate of the inline path, `mthds_contents` with the files `resources` sends.
 
@@ -811,6 +824,14 @@ def ensure_submitted_python_allowed(*, submitted_files: Mapping[str, bytes] | No
         msg = f"{label} ships custom Python (.py); running it requires a sandbox-hosted deployment."
         raise CustomCodeRequiresSandboxError(msg, origin=CustomCodeOrigin.BUNDLE)
     ensure_no_structured_content_in_library_sources(sources_by_dir={Path(): _python_sources(contents=submitted_files)})
+
+
+async def ensure_submitted_python_allowed_async(*, submitted_files: Mapping[str, bytes] | None, label: str, caller_identity: CallerIdentity) -> None:
+    """`ensure_submitted_python_allowed` for a request's caller, off the event loop when files are submitted, whose Python the check may parse."""
+    if not submitted_files:
+        return
+    with scoped_caller_identity(caller_identity=caller_identity):
+        await run_method_derivation(ensure_submitted_python_allowed, submitted_files=submitted_files, label=label)
 
 
 async def record_request_method(*, request_method: RequestMethod, blob_store: RunnerBlobStore) -> None:
@@ -876,13 +897,15 @@ def _write_method(*, request_method: RequestMethod, releases: ExitStack) -> Writ
     written = write_method_tree(contents=request_method.tree.contents, destination=method_dir, expected_digest=request_method.tree.tree.digest)
     releases.enter_context(WRITTEN_METHOD_TREES.holding(tree=written))
     methods_dirs: list[Path] = []
+    # One total for every dependency of the request, which the work policy is asked about before each file is parsed.
+    parse_work = PythonParseWork()
     for index_dependency, (address, dependency) in enumerate(request_method.dependencies.items()):
         methods_dir = temp_dir / f"methods-{index_dependency}"
         dependency_dir = methods_dir / dependency_dir_name(address=address)
         dependency_written = write_method_tree(contents=dependency.contents, destination=dependency_dir, expected_digest=dependency.tree.digest)
         releases.enter_context(WRITTEN_METHOD_TREES.holding(tree=dependency_written))
         if dependency.has_python and is_pipe_func_sandbox_hosted():
-            ensure_no_structured_content_python(package_dir=dependency_dir, package_address=address)
+            ensure_no_structured_content_python(package_dir=dependency_dir, package_address=address, parse_work=parse_work)
         methods_dirs.append(methods_dir)
     return WrittenMethod(method_dir=method_dir, methods_dirs=methods_dirs or None, tree=written)
 
@@ -904,16 +927,20 @@ def written_method(*, request_method: RequestMethod) -> Generator[WrittenMethod,
 
 
 @asynccontextmanager
-async def written_method_async(*, request_method: RequestMethod) -> AsyncGenerator[WrittenMethod, None]:
+async def written_method_async(*, request_method: RequestMethod, caller_identity: CallerIdentity) -> AsyncGenerator[WrittenMethod, None]:
     """`written_method` for asynchronous code: the trees are written, and removed, in the method-load pool, off the event loop.
 
     The directory is removed and its trees released whatever happens, a refusal while writing, a failure of the block
     and a cancellation included. `run_method_load` lets a cancellation through only once its call has ended, or at once
     when no thread has taken the call yet, so the removal never runs while the writing is still at work, and a
     cancellation repeated during the removal waits for it too.
+
+    `caller_identity` is the request's caller, told to the work policy when the Python of a dependency tree is parsed.
     """
     releases = ExitStack()
     try:
-        yield await run_method_load(_write_method, request_method=request_method, releases=releases)
+        with scoped_caller_identity(caller_identity=caller_identity):
+            written = await run_method_load(_write_method, request_method=request_method, releases=releases)
+        yield written
     finally:
         await run_method_load(releases.close)

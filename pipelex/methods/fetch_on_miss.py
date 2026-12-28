@@ -603,7 +603,12 @@ def _fetch_and_install(*, ref: MethodRef, methods_dir: Path | None, store_root: 
             # Python structure classes (the security seam); locally the caller's scan warns instead.
             fetched = fetch_method_package(ref=ref, dest_dir=clone_dir, refuse_structures=is_pipe_func_sandbox_hosted())
 
-        violations = scan_structured_content_classes(package_dir=fetched.package_dir)
+        try:
+            violations = scan_structured_content_classes(package_dir=fetched.package_dir)
+        except WorkRefusedError as refusal:
+            # The scan only feeds the warning below: what it may not parse costs that warning, never the package.
+            log.debug("The Python of a fetched method was not checked for structure classes", fields=error_fields(exc=refusal))
+            violations = []
         if violations:
             # The remedy rides in `user_action`, which the console prints whole; `STRUCTURES_REFUSAL_REMEDY` says it at length in the refusal.
             log.warning(

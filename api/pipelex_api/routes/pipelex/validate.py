@@ -14,6 +14,8 @@ from pipelex.pipeline.method_entry import MethodEntry
 from pipelex.pipeline.validation_errors import warning_problem_items
 from pipelex.pipeline.validation_render import format_validate_markdown, render_invalid_verdict_markdown
 from pipelex.pipeline.validation_report import PipelexValidationReport
+from pipelex.system.caller_identity import scoped_caller_identity
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.storage_scope import validate_read_scope
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -22,7 +24,7 @@ from pipelex_api.bundle_resources import decode_bundle_resources
 from pipelex_api.exception_handlers import problem_response
 from pipelex_api.exceptions import RequestFieldConflictError
 from pipelex_api.json_body import JsonBodyRoute
-from pipelex_api.method_tree_request import RequestMethod, ensure_submitted_python_allowed, select_tree_entry, written_method_async
+from pipelex_api.method_tree_request import RequestMethod, ensure_submitted_python_allowed_async, select_tree_entry, written_method_async
 from pipelex_api.middleware import request_id_of
 from pipelex_api.openapi_responses import (
     PROBLEM_403_READ_SCOPE,
@@ -34,7 +36,7 @@ from pipelex_api.openapi_responses import (
 )
 from pipelex_api.problem_view import problem_view_of
 from pipelex_api.routes.pipelex.method_selection import select_request_method
-from pipelex_api.routes.pipelex.pipeline import ApiRunner, bound_read_scope, get_request_user_id
+from pipelex_api.routes.pipelex.pipeline import ApiRunner, bound_read_scope, get_request_caller_identity, get_request_user_id
 from pipelex_api.schemas.models import (
     RESOURCES_FIELD_DESCRIPTION,
     CallerAnalyticsGroupsMixin,
@@ -205,11 +207,12 @@ def _optional_tree_entry(*, request_method: RequestMethod, method_label: str) ->
     """The method's entry pipe, or None when it has none or a bundle does not parse, for the verdict to say why.
 
     A validation needs no entry pipe: a method without one validates, and its verdict carries no graph and no
-    `default_pipe_ref`.
+    `default_pipe_ref`. Nor does it need the close names a refusal of its `main_pipe` would suggest, so a work policy
+    refusing to look for them leaves it without an entry too.
     """
     try:
         return select_tree_entry(tree=request_method.tree, method_label=method_label)
-    except (ValidateBundleError, MethodEntryError):
+    except (ValidateBundleError, MethodEntryError, WorkRefusedError):
         return None
 
 
@@ -425,7 +428,9 @@ async def validate_mthds(request: Request, request_data: ValidateRequest) -> JSO
         submitted_files = decode_bundle_resources(resources=request_data.resources)
         # The custom-Python policy holds on the inline path as on a method tree (`select_request_method`): a 501 off a
         # sandbox-hosted deployment, before anything of the method is read.
-        ensure_submitted_python_allowed(submitted_files=submitted_files, label="This method")
+        await ensure_submitted_python_allowed_async(
+            submitted_files=submitted_files, label="This method", caller_identity=get_request_caller_identity(request)
+        )
         verdict = await ApiRunner(
             user_id=user_id,
             extras=request_data.analytics_groups,
@@ -456,10 +461,11 @@ async def validate_mthds(request: Request, request_data: ValidateRequest) -> JSO
         # The entry pipe of the tree, the one a selector-less run executes, is the graph's pipe and the default the
         # verdict reports; a tree with none still validates. Reading it parses every bundle, so it runs as a method
         # load: off the event loop, its pattern searches charged to one method load's budget.
-        entry = await run_method_load(_optional_tree_entry, request_method=request_method, method_label=method_label)
+        with scoped_caller_identity(caller_identity=get_request_caller_identity(request)):
+            entry = await run_method_load(_optional_tree_entry, request_method=request_method, method_label=method_label)
         tree_default_pipe_ref = entry.pipe_ref if entry is not None else None
         default_pipe_ref_known = True
-        async with written_method_async(request_method=request_method) as written:
+        async with written_method_async(request_method=request_method, caller_identity=get_request_caller_identity(request)) as written:
             verdict = await ApiRunner(
                 library_dirs=[str(written.method_dir)],
                 library_dirs_are_callers=True,

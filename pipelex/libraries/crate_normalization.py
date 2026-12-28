@@ -49,8 +49,53 @@ from pipelex.libraries.crate_qualification import qualify_crate
 from pipelex.libraries.exceptions import CrateNormalizationError
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipeBlueprintUnion
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
+from pipelex.tools.misc.json_size import NO_JSON, JsonSize, json_size_of
 
 _ConceptEntry = ConceptBlueprint | str
+
+
+class _InheritedCopies:
+    """What the pass has copied so far to the concepts of a crate from the concepts they refine, stated to the work policy.
+
+    A refining concept holds its base's whole structure and hints once normalized, so a base's texts are written out once
+    for each concept refining it, however short the crate's own text is.
+    """
+
+    def __init__(self) -> None:
+        self._size = NO_JSON
+        # By identity: every concept refining one base shares the base's structure, which the resolutions hold.
+        self._structure_sizes: dict[int, JsonSize] = {}
+
+    def before_structure(self, *, structure: dict[str, ConceptStructureBlueprint]) -> None:
+        """Say that a concept is about to inherit this structure.
+
+        Raises:
+            WorkRefusedError: The work policy refuses what the crate's concepts inherit in all, this structure included.
+        """
+        if not is_work_policy_askable():
+            return
+        size = self._structure_sizes.get(id(structure))
+        if size is None:
+            size = json_size_of(value={name: field.model_dump(mode="json", exclude_none=True) for name, field in structure.items()})
+            self._structure_sizes[id(structure)] = size
+        self._ask(size=size)
+
+    def before_hints(self, *, hints: dict[str, str]) -> None:
+        """Say that a concept is about to inherit these hints.
+
+        Raises:
+            WorkRefusedError: The work policy refuses what the crate's concepts inherit in all, these hints included.
+        """
+        if is_work_policy_askable():
+            self._ask(size=json_size_of(value=hints))
+
+    def _ask(self, *, size: JsonSize) -> None:
+        self._size = self._size.plus(other=size)
+        check_work(
+            place=WorkPlace.CRATE_NORMALIZATION,
+            amounts={WorkMeasure.ITEMS: self._size.values, WorkMeasure.CHARACTERS: self._size.characters},
+        )
 
 
 class _RefinementResolution(NamedTuple):
@@ -88,6 +133,10 @@ def normalize_crate(crate: LibraryCrate, *, mthds_version: str) -> LibraryCrate:
     references a sibling domain by bare code and you get a crate naming a pipe that does not exist —
     which is the point: that ref was never resolvable by the rule, and validation is where it is
     reported.
+
+    Raises:
+        CrateNormalizationError: A crate key is not qualified, or concepts refine one another in a cycle.
+        WorkRefusedError: The work policy refuses what the concepts inherit in all.
     """
     qualified = qualify_crate(crate)
 
@@ -141,26 +190,26 @@ def _flatten_refinement(concepts: dict[str, _ConceptEntry]) -> None:
     - a structureless or cross-package base (nothing to materialize / not resolvable in-crate).
     """
     resolution_cache: dict[str, _RefinementResolution] = {}
+    copies = _InheritedCopies()
     for concept_ref, value in list(concepts.items()):
         if not isinstance(value, ConceptBlueprint) or not value.refines or isinstance(value.structure, dict):
             continue
-        resolution = _resolve_refinement(value.refines, concepts=concepts, cache=resolution_cache)
+        # The concept's own resolution, so its hints, unit and file formats are what it declares over what it inherits.
+        resolution = _resolve_refinement(concept_ref, concepts=concepts, cache=resolution_cache, copies=copies)
         updates: dict[str, object] = {}
         # Effective hints are assembled here, where the chain is walked and nowhere later — on the
         # flattened and the refines-keeping arm alike, so a consumer reads a concept's hints without
         # walking anything (spec: library-crate.md step 3). An empty merge leaves no member.
-        effective_hints = merge_hints([resolution.effective_hints, value.hints])
-        if effective_hints != value.hints:
-            updates["hints"] = effective_hints
+        if resolution.effective_hints != value.hints:
+            updates["hints"] = resolution.effective_hints
         # The effective unit is assembled in the same walk, the nearest declaration winning.
-        effective_unit = value.unit or resolution.effective_unit
-        if effective_unit != value.unit:
-            updates["unit"] = effective_unit
+        if resolution.effective_unit != value.unit:
+            updates["unit"] = resolution.effective_unit
         # And the effective file formats, the nearest declared list winning whole.
-        effective_file_formats = value.file_formats if value.file_formats is not None else resolution.effective_file_formats
-        if effective_file_formats != value.file_formats:
-            updates["file_formats"] = effective_file_formats
+        if resolution.effective_file_formats != value.file_formats:
+            updates["file_formats"] = resolution.effective_file_formats
         if not resolution.is_native_backed and resolution.effective_structure:
+            copies.before_structure(structure=resolution.effective_structure)
             updates["refines"] = None
             updates["structure"] = dict(resolution.effective_structure)
         if updates:
@@ -172,6 +221,7 @@ def _resolve_refinement(
     *,
     concepts: dict[str, _ConceptEntry],
     cache: dict[str, _RefinementResolution],
+    copies: _InheritedCopies,
 ) -> _RefinementResolution:
     """Resolve native ancestry and effective structure iteratively, caching each visited ref once."""
     if concept_ref in cache:
@@ -225,6 +275,8 @@ def _resolve_refinement(
         visited_value = concepts.get(visited_ref)
         own_hints = visited_value.hints if isinstance(visited_value, ConceptBlueprint) else None
         own_unit = visited_value.unit if isinstance(visited_value, ConceptBlueprint) else None
+        if accumulated_hints:
+            copies.before_hints(hints=accumulated_hints)
         accumulated_hints = merge_hints([accumulated_hints, own_hints])
         accumulated_unit = own_unit or accumulated_unit
         own_file_formats = visited_value.file_formats if isinstance(visited_value, ConceptBlueprint) else None
