@@ -10,6 +10,7 @@ from mthds.method_tree.models import MethodTree, TreeLimits
 from mthds.protocol.problem.models import ProblemItem
 from mthds.protocol.problem.registry import CoreCode
 from pipelex.config import get_config
+from pipelex.libraries.method_derivation_threads import METHOD_DERIVATION_THREADS
 from pipelex.libraries.method_load_threads import METHOD_LOAD_THREADS
 from pipelex.libraries.method_trees import list_library_dir_tree, list_local_method_tree
 from pipelex.libraries.written_trees import WRITTEN_METHOD_TREES, write_method_tree
@@ -267,4 +268,4 @@ class TestLoadsOffTheEventLoop:
 
         assert "Txet" in response.text
         assert building_threads
-        assert all(_in_the_method_load_pool(thread_name) for thread_name in building_threads)
+        assert all(thread_name.startswith(METHOD_DERIVATION_THREADS.name) for thread_name in building_threads), building_threads

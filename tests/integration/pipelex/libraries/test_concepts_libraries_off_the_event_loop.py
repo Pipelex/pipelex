@@ -9,10 +9,11 @@ import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.interpreter_hub import get_current_library_id_or_none, get_library_manager
-from pipelex.libraries.concepts_libraries import CONCEPTS_LIBRARIES, ConceptsLibraryCache, typed_by_crate_concepts_off_loop, typed_by_run_concepts
+from pipelex.libraries import concepts_libraries
+from pipelex.libraries.concepts_libraries import ConceptsLibraryCache, typed_by_crate_concepts_off_loop, typed_by_run_concepts
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.libraries.library_crate_factory import LibraryCrateFactory
-from pipelex.libraries.method_load_threads import METHOD_LOAD_THREADS
+from pipelex.libraries.method_load_threads import METHOD_LOAD_THREADS, run_method_load
 from pipelex.mthds_parsing.parser import MthdsParser
 
 
@@ -55,26 +56,26 @@ def held_loads(mocker: MockerFixture) -> Generator[_HeldLoads, None, None]:
 
 @pytest.fixture
 def cache() -> Generator[ConceptsLibraryCache, None, None]:
-    concepts_libraries = ConceptsLibraryCache(capacity=8)
-    yield concepts_libraries
-    concepts_libraries.release_idle()
-    assert concepts_libraries.held_library_ids() == []
+    own_cache = ConceptsLibraryCache(capacity=8)
+    yield own_cache
+    own_cache.release_idle()
+    assert own_cache.held_library_ids() == []
 
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestConceptsLibrariesOffTheEventLoop:
-    async def test_the_library_is_loaded_in_the_method_load_pool_and_kept(self, held_loads: _HeldLoads) -> None:
+    async def test_the_library_is_loaded_in_the_method_load_pool_and_kept(
+        self, held_loads: _HeldLoads, cache: ConceptsLibraryCache, mocker: MockerFixture
+    ) -> None:
+        mocker.patch.object(concepts_libraries, "CONCEPTS_LIBRARIES", cache)
         crate = _concepts_crate(domain_code="kept_receipts")
-        try:
-            async with typed_by_run_concepts(crate_fingerprint="another crate", concepts_crate=crate.model_dump(mode="json")):
-                first_library_id = get_current_library_id_or_none()
-                assert first_library_id is not None
-                assert get_library_manager().is_crate_loaded(library_id=first_library_id, fingerprint=crate.fingerprint)
-            assert get_current_library_id_or_none() != first_library_id
-            async with typed_by_crate_concepts_off_loop(crate=crate):
-                assert get_current_library_id_or_none() == first_library_id
-        finally:
-            CONCEPTS_LIBRARIES.release_idle()
+        async with typed_by_run_concepts(crate_fingerprint="another crate", concepts_crate=crate.model_dump(mode="json")):
+            first_library_id = get_current_library_id_or_none()
+            assert first_library_id is not None
+            assert get_library_manager().is_crate_loaded(library_id=first_library_id, fingerprint=crate.fingerprint)
+        assert get_current_library_id_or_none() != first_library_id
+        async with typed_by_crate_concepts_off_loop(crate=crate):
+            assert get_current_library_id_or_none() == first_library_id
 
         assert len(held_loads.thread_names) == 1
         assert held_loads.thread_names[0].startswith(METHOD_LOAD_THREADS.name)
@@ -98,6 +99,32 @@ class TestConceptsLibrariesOffTheEventLoop:
 
         assert len(set(await asyncio.gather(*renders))) == 1
         assert len(held_loads.thread_names) == 2
+
+    async def test_a_render_joins_the_load_under_way_whatever_else_the_pool_runs(self, held_loads: _HeldLoads, cache: ConceptsLibraryCache) -> None:
+        crate = _concepts_crate(domain_code="joined_receipts")
+        held_loads.held_domains = {"joined_receipts"}
+        other_loads_may_end = threading.Event()
+
+        async def hold() -> str:
+            async with cache.library_for_off_loop(concepts_crate=crate) as library_id:
+                return library_id
+
+        loading_render = asyncio.create_task(hold())
+        await held_loads.wait_for_a_held_load()
+        # The other loads take every thread left, and more of them wait for one.
+        other_loads = [asyncio.create_task(run_method_load(other_loads_may_end.wait, 30)) for _ in range(METHOD_LOAD_THREADS.max_workers * 2)]
+        await asyncio.sleep(0.05)
+        joining_render = asyncio.create_task(hold())
+        await asyncio.sleep(0.05)
+        held_loads.may_end.set()
+        try:
+            library_ids = await asyncio.wait_for(asyncio.gather(loading_render, joining_render), timeout=10)
+        finally:
+            other_loads_may_end.set()
+            await asyncio.gather(*other_loads)
+
+        assert library_ids[0] == library_ids[1]
+        assert len(held_loads.thread_names) == 1
 
     async def test_a_render_cancelled_while_its_library_loads_holds_it_no_longer(self, held_loads: _HeldLoads, cache: ConceptsLibraryCache) -> None:
         crate = _concepts_crate(domain_code="cancelled_receipts")

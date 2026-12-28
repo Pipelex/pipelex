@@ -25,7 +25,7 @@ from pipelex.errors.problem import ProblemView
 from pipelex.libraries.exceptions import LibraryLoadingError
 from pipelex.pipeline import validation_errors
 from pipelex.pipeline.exceptions import TreePythonSyntaxError, ValidateBundleError
-from pipelex.pipeline.validation_errors import build_validation_error_items, warning_problem_items
+from pipelex.pipeline.validation_errors import ConceptSuggestions, build_validation_error_items, warning_problem_items
 from pipelex.suggested_fix import DeleteKeyOp, SetKeyOp
 from pipelex.validation_error_types import HintLintErrorType, PipeFactoryErrorType, PipeValidationErrorType, TemplateCheckErrorType
 
@@ -483,3 +483,9 @@ class TestBuildValidationErrorItems:
         assert offered == [["Customer", "CustomerOrder"], ["Customer", "CustomerOrder"], ["Invoice"], ["Customer", "CustomerOrder"], []]
         assert search_spy.call_count == 3
         assert all(item.declared_concepts is declared_concepts for item in exc.validation_error_items())
+
+    def test_one_name_missing_in_two_domains_is_offered_the_concepts_of_each(self) -> None:
+        concept_suggestions = ConceptSuggestions()
+
+        assert concept_suggestions.nearest(local_code="Invoise", declared_concepts=["Invoice"]) == ["Invoice"]
+        assert concept_suggestions.nearest(local_code="Invoise", declared_concepts=["Invoices", "Zebra"]) == ["Invoices"]

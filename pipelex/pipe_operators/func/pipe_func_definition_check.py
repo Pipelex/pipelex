@@ -25,7 +25,7 @@ _COMPOUND_STATEMENTS = (ast.If, ast.Try, ast.TryStar, ast.With, ast.AsyncWith, a
 _MODULE_INDEXES_KEPT = 64
 
 
-class _ModuleIndex(NamedTuple):
+class ModuleIndex(NamedTuple):
     """What a module's top level binds, by name, which answers for any function of the module without reading it again."""
 
     #: How each name is first bound by a statement other than a function definition, described for a message.
@@ -50,7 +50,7 @@ def _parsed_module(*, source: str, module_label: str) -> ast.Module | str:
 
 
 @lru_cache(maxsize=_MODULE_INDEXES_KEPT)
-def _module_index(*, source: str, module_label: str) -> _ModuleIndex | str:
+def module_index_of(*, source: str, module_label: str) -> ModuleIndex | str:
     """The index of the module's top level, or the message refusing a source that does not parse."""
     module = _parsed_module(source=source, module_label=module_label)
     if isinstance(module, str):
@@ -68,7 +68,7 @@ def _module_index(*, source: str, module_label: str) -> _ModuleIndex | str:
         for bound_name in _names_bound_by(node=statement):
             other_binding_kinds.setdefault(bound_name, binding_kind)
     marker_refs = marker_references(module=module)
-    return _ModuleIndex(
+    return ModuleIndex(
         other_binding_kinds=other_binding_kinds,
         marker_violations={
             name: _marker_violation(definition=definition, marker_refs=marker_refs, module_label=module_label)
@@ -90,7 +90,17 @@ def pipe_func_definition_violation(*, source: str, function: str, module_label: 
     Returns:
         None when the form is proven, else a refusal message naming the module and the function.
     """
-    module_index = _module_index(source=source, module_label=module_label)
+    return function_violation(module_index=module_index_of(source=source, module_label=module_label), function=function, module_label=module_label)
+
+
+def function_violation(*, module_index: ModuleIndex | str, function: str, module_label: str) -> str | None:
+    """Why the module of an index does not define `function` as a `PipeFunc` may call it, or None when it does.
+
+    Args:
+        module_index: What `module_index_of` made of the module's source, the message refusing it included.
+        function: The name of the function in the module, the last segment of the `function_name`.
+        module_label: How the messages name the module, as the index was made with.
+    """
     if isinstance(module_index, str):
         return module_index
 
@@ -162,12 +172,13 @@ def marker_references(*, module: ast.Module) -> frozenset[str]:
 
 def _dotted_name(*, expression: ast.expr) -> str | None:
     """The dotted spelling of a name or attribute chain, such as `registries.func_registry.pipe_func`, else None."""
-    if isinstance(expression, ast.Name):
-        return expression.id
-    if isinstance(expression, ast.Attribute):
-        owner = _dotted_name(expression=expression.value)
-        return f"{owner}.{expression.attr}" if owner is not None else None
-    return None
+    attributes: list[str] = []
+    while isinstance(expression, ast.Attribute):
+        attributes.append(expression.attr)
+        expression = expression.value
+    if not isinstance(expression, ast.Name):
+        return None
+    return ".".join([expression.id, *reversed(attributes)])
 
 
 def marker_call(*, definition: ast.FunctionDef | ast.AsyncFunctionDef, marker_refs: frozenset[str]) -> ast.Call | None:

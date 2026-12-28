@@ -21,7 +21,7 @@ from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.errors.bundle_validation_failure import BundleValidationFailure
 from pipelex.errors.problem import PipelexProblem, ProblemView
-from pipelex.libraries.method_load_threads import METHOD_LOAD_THREADS
+from pipelex.libraries.method_derivation_threads import METHOD_DERIVATION_THREADS
 from pipelex.pipeline.direct_bundle_validator import DirectBundleValidator
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.system.caller_identity import CallerIdentity
@@ -112,8 +112,8 @@ class TestDirectBundleValidator:
         assert verdict.problem.diagnostics is not None
         assert verdict.problem.diagnostics.error_class == ValidateBundleError.__name__
         assert verdict.validation_errors == error.validation_error_items()
-        # A verdict of many items takes long to build, so the event loop never builds one.
-        assert building_threads[0].startswith(METHOD_LOAD_THREADS.name)
+        # A verdict of many items takes long to build, so the event loop never builds one, and no slow load delays it.
+        assert building_threads[0].startswith(METHOD_DERIVATION_THREADS.name)
 
     async def test_other_errors_propagate_as_no_verdict_faults(self, mocker: MockerFixture) -> None:
         """A non-ValidateBundleError (a genuine infra fault) propagates — the host maps it to a 5xx."""

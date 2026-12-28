@@ -21,7 +21,7 @@ from pipelex.core.method_trees.exceptions import TreePythonError
 from pipelex.core.method_trees.method_file_store import LOCAL_METHOD_FILES
 from pipelex.core.method_trees.tree_bundle import TreeBundle, TreeBundleRef
 from pipelex.core.method_trees.tree_file_reads import TreeFileRead, TreeFileUse
-from pipelex.core.method_trees.tree_python import check_tree_module_names, top_level_module_names, tree_label_holding
+from pipelex.core.method_trees.tree_python import check_tree_modules, tree_label_holding
 from pipelex.core.pipes.dry_run_mock_threads import run_dry_run_mock_build
 from pipelex.core.pipes.exceptions import PipeRunError, PipeValidationError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs, TypedNamedStuffSpec
@@ -196,8 +196,8 @@ class PipeFunc(PipeOperator[PipeFuncOutput]):
                     msg = f"The module of the function_name '{self.function_name}' cannot be read from the method tree on this host."
                     raise PipeFuncFunctionError(msg) from exc
                 check_pipe_func_definition(module_source=module_source)
-                check_tree_module_names(
-                    top_level_modules=top_level_module_names(tree_paths=tree.members),
+                check_tree_modules(
+                    tree=tree,
                     # Named by the bundle it holds, never by its directory, which is a path on this host.
                     tree_label=self._tree_label(tree_bundle=tree_bundle),
                     root=tree_directory.resolve(),
@@ -215,8 +215,8 @@ class PipeFunc(PipeOperator[PipeFuncOutput]):
                     read_file=lambda tree_path: _read_held_python_file(tree_path=tree_path, tree_digest=tree.digest),
                 )
                 check_pipe_func_definition(module_source=module_source)
-                check_tree_module_names(
-                    top_level_modules=top_level_module_names(tree_paths=tree.members),
+                check_tree_modules(
+                    tree=tree,
                     tree_label=self._tree_label(tree_bundle=tree_bundle),
                     root=None,
                     checks_this_process=False,

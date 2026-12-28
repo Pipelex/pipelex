@@ -95,9 +95,14 @@ class ConceptsLibraryCache:
             return self._acquire(concepts_crate=concepts_crate)
         fingerprint = concepts_crate.fingerprint
         while True:
-            library_id = self._hold_kept(fingerprint=fingerprint)
-            if library_id is not None:
-                return library_id
+            library_or_build = self._hold_kept_or_find_build(fingerprint=fingerprint)
+            if isinstance(library_or_build, str):
+                return library_or_build
+            if library_or_build is not None:
+                # Another call is building it: it is waited for without a thread. Shielded, so that a cancellation of
+                # this caller never reaches the future the other callers wait for.
+                await asyncio.shield(asyncio.wrap_future(library_or_build))
+                continue
             outcomes: list[str | Future[None]] = []
 
             def hold_or_build(*, outcomes: list[str | Future[None]] = outcomes) -> None:
@@ -110,19 +115,18 @@ class ConceptsLibraryCache:
                 if outcomes and isinstance(outcomes[0], str):
                     self._release(fingerprint=fingerprint)
                 raise
-            library_or_build = outcomes[0]
-            if isinstance(library_or_build, str):
-                return library_or_build
-            # Another call is building it: it is waited for without a thread. Shielded, so that a cancellation of this
-            # caller never reaches the future the other callers wait for.
-            await asyncio.shield(asyncio.wrap_future(library_or_build))
+            held_library_or_build = outcomes[0]
+            if isinstance(held_library_or_build, str):
+                return held_library_or_build
+            # Another call began building it before a thread took this one: it is waited for as above.
 
-    def _hold_kept(self, *, fingerprint: str) -> str | None:
-        """Hold the library kept for the fingerprint, `None` when there is none or someone else tore it down."""
+    def _hold_kept_or_find_build(self, *, fingerprint: str) -> str | Future[None] | None:
+        """Hold the library kept for the fingerprint, or find the build another call is making of it, `None` when there is neither."""
         with self._lock:
-            return self._hold_kept_under_lock(fingerprint=fingerprint)
+            return self._hold_kept_under_lock(fingerprint=fingerprint) or self._builds.get(fingerprint)
 
     def _hold_kept_under_lock(self, *, fingerprint: str) -> str | None:
+        """Hold the library kept for the fingerprint, `None` when there is none or someone else tore it down."""
         kept = self._libraries.get(fingerprint)
         if kept is None or not get_library_manager().is_crate_loaded(library_id=kept.library_id, fingerprint=fingerprint):
             return None

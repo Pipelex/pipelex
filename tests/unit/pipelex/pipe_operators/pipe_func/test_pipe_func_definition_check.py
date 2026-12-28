@@ -88,3 +88,13 @@ class TestPipeFuncDefinitionCheck:
         assert missing is not None
         assert "defines no top-level function 'compute_none'" in missing
         assert parse_spy.call_count == 1
+
+    def test_a_decorator_of_a_long_dotted_name_is_read(self) -> None:
+        """It is no marker, on the function a step calls or on another of its module."""
+        long_name = "registry" + ".entry" * 1500
+        source = f"{_HEADER}@{long_name}\ndef unrelated{_BODY}\n\n@{long_name}\n@pipe_func()\ndef compute_totals{_BODY}"
+
+        assert pipe_func_definition_violation(source=source, function="compute_totals", module_label="funcs/totals.py") is None
+        violation = pipe_func_definition_violation(source=source, function="unrelated", module_label="funcs/totals.py")
+        assert violation is not None
+        assert "is not decorated with @pipe_func()" in violation

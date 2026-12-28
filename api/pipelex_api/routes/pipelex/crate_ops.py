@@ -41,6 +41,7 @@ from pipelex.interpreter_hub import (
     get_required_entry_pipe,
 )
 from pipelex.libraries.library_crate import LibraryCrate
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.methods.method_ref import looks_like_method_ref
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -99,9 +100,9 @@ async def invalid_crate_report_response(validate_error: ValidateBundleError, *, 
     one per item of pipelex's one shared builder), and the message is its `detail`, the sentence its code renders, which
     reads the same in every view. `exclude_none` drops each item's unset members, as the standard writes a problem item.
     A verdict of many items takes long to build, the close matches of each missing name among them, so the event loop
-    never does.
+    never does: the method-derivation pool does, where no slow load holds it up.
     """
-    return await run_method_load(_invalid_crate_report_response, validate_error=validate_error, view=view)
+    return await run_method_derivation(_invalid_crate_report_response, validate_error=validate_error, view=view)
 
 
 def _invalid_crate_report_response(*, validate_error: ValidateBundleError, view: ProblemView) -> JSONResponse:

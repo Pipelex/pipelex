@@ -44,7 +44,7 @@ class TestLargeMethodLoads:
             code="read_form",
             domain_code="forms",
             description="Read a long form",
-            inputs=InputStuffSpecs(root={f"answer_{answer_index}": text_spec for answer_index in range(60_000)}),
+            inputs=InputStuffSpecs(root={f"answer_{answer_index}": text_spec for answer_index in range(150_000)}),
             output=text_spec,
         )
 
@@ -123,7 +123,7 @@ class TestLargeMethodLoads:
         assert time.process_time() - started < 1.0
 
     def test_many_redundant_inputs_beside_many_concepts(self) -> None:
-        count = 1500
+        count = 4000
         concepts = "".join(f'Card{index} = {{ description = "A card", structure = {{ title = "Its title" }} }}\n' for index in range(count))
         pipes = "".join(
             f'[pipe.read_{index}]\ndescription = "Read"\noutput = "Text"\ninputs = {{ card = "Card{index}", "card.title" = "Text" }}\n'
