@@ -42,7 +42,8 @@ class WorkPlace(StrEnum):
     place adds its member in the change that makes it ask, saying what each amount it states counts.
     """
 
-    # Fetching a method package from its repository. BYTES: the size of the files fetched. ITEMS: how many files.
+    # Fetching a method package from its repository. ITEMS: how many files it holds, stated before any is downloaded.
+    # BYTES: their size as written, stated once they are downloaded, before they are written.
     METHOD_PACKAGE_FETCH = "method_package_fetch"
 
     # Copying the value a binding step of a sequence binds. VALUES: the values the run's bindings copied in all.
@@ -74,6 +75,15 @@ class WorkPlace(StrEnum):
     # Recording a prompt, a completion, or a pipe's inputs or output on a trace span. CHARACTERS: about what the run's spans hold
     # in all, with this content whole even when it is then cut: a text counts its characters, any other value one.
     SPAN_CONTENT = "span_content"
+
+    # Cloning the repository a method package is fetched from. BYTES: what git has downloaded of it so far, packed as it was
+    # sent: the commit, its directory listings, then the files brought in. Asked before git starts, 0 at first, and several
+    # times a second while it runs.
+    METHOD_REPOSITORY_CLONE = "method_repository_clone"
+
+    # Fetching on a miss a package a method calls by address. ITEMS: how many such fetches this caller has running or
+    # waiting for their turn in the process, this one included.
+    METHOD_FETCH_QUEUE = "method_fetch_queue"
 
 
 class WorkMeasure(StrEnum):

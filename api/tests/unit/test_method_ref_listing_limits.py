@@ -17,7 +17,7 @@ from pytest_mock import MockerFixture
 from pipelex_api.exceptions import RequestMethodError
 from pipelex_api.limits import DEFAULT_MAX_METHOD_DEPENDENCIES
 from pipelex_api.method_source import fetched_method
-from tests.unit._constants import STUB_METHOD_ADDRESS, VALID_MTHDS
+from tests.unit._constants import STUB_CALLER_IDENTITY, STUB_METHOD_ADDRESS, VALID_MTHDS
 from tests.unit._problems import problem_of
 
 _METHOD_REF = f"{STUB_METHOD_ADDRESS}@v0.1.0"
@@ -49,7 +49,7 @@ class TestMethodRefListingLimits:
         mocker.patch(_STEPS_LIMIT, len(_GITIGNORE))
 
         with pytest.raises(MethodTreeLoadError) as exc_info:
-            fetched_method(_METHOD_REF)
+            fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY)
 
         assert exc_info.value.problem_params() == {"reason": MethodPackageReason.TOO_MANY_MATCH_STEPS, "limit": len(_GITIGNORE)}
         assert STUB_METHOD_ADDRESS in exc_info.value.message
@@ -59,7 +59,7 @@ class TestMethodRefListingLimits:
         install_method_package(files={"documents.mthds": VALID_MTHDS, **_shipped_packages(count=4)})
         lister = mocker.patch(_LISTER, wraps=list_package_method_tree)
 
-        fetched = fetched_method(_METHOD_REF)
+        fetched = fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY)
 
         assert len(fetched.request_method.dependencies) == 4
         listed_steps = [call.kwargs["limits"].max_match_steps for call in lister.call_args_list]
@@ -71,7 +71,7 @@ class TestMethodRefListingLimits:
         mocker.patch(_STEPS_LIMIT, 4 * len(_GITIGNORE))
 
         with pytest.raises(MethodTreeLoadError) as exc_info:
-            fetched_method(_METHOD_REF)
+            fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY)
 
         assert exc_info.value.problem_params() == {"reason": MethodPackageReason.TOO_MANY_MATCH_STEPS, "limit": len(_GITIGNORE)}
         assert ".mthds/methods/shipped_0/" in exc_info.value.message
@@ -85,10 +85,10 @@ class TestMethodRefListingLimits:
         lister = mocker.patch(_LISTER, wraps=list_package_method_tree)
 
         if shipped_count == 2:
-            assert len(fetched_method(_METHOD_REF).request_method.dependencies) == 2
+            assert len(fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY).request_method.dependencies) == 2
             return
         with pytest.raises(RequestMethodError) as exc_info:
-            fetched_method(_METHOD_REF)
+            fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY)
 
         assert problem_of(exc_info.value)["params"] == {"reason": "too_many_dependencies", "limit": 2}
         lister.assert_not_called()
@@ -103,6 +103,6 @@ class TestMethodRefListingLimits:
             files[f".mthds/methods/shipped_0/folder_{index % 8}/note_{index}.md"] = "note"
         install_method_package(files=files)
 
-        dependencies = fetched_method(_METHOD_REF).request_method.dependencies
+        dependencies = fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY).request_method.dependencies
 
         assert len(dependencies) == DEFAULT_MAX_METHOD_DEPENDENCIES

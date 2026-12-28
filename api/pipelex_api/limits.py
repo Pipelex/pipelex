@@ -42,7 +42,7 @@ DEFAULT_STORAGE_LINK_TTL_SECONDS = 900  # how long a download link `POST /v1/res
 # The longest a signed link may stay valid, seven days, as for an S3 presigned URL. A fixed cap, not env-tunable: a link's
 # expiry must stay within the digits `pipelex_api.signed_links` accepts, and a longer-lived link is a standing credential.
 MAX_SIGNED_LINK_TTL_SECONDS = 7 * 24 * 3600
-DEFAULT_MAX_METHOD_CACHE_CLONES = 64  # cached method-package clones (one per resolved commit SHA)
+DEFAULT_MAX_METHOD_CACHE_CLONES = 64  # cached method-package clones (one per resolved commit SHA and package)
 DEFAULT_MAX_METHOD_CACHE_TOTAL_KIB = 512 * 1024  # 512 MiB across all cached clones
 DEFAULT_MAX_METHOD_CACHE_AGE_HOURS = 24  # a cached clone unused for this long is evicted
 # The `method_ref` fetches one caller may have running or waiting for a fetch thread at once, past which a new one is
