@@ -383,7 +383,8 @@ def tolerated_fragile(working_memory: WorkingMemory) -> TextContent:
         far_failure = PipeFuncRaisedError(_SECRET)
         far_failure.__cause__ = ValueError(_SECRET)
         transport_failure = ConnectionError("the transport's own")
-        raise RecoveredProblemError("recovered", problem=far_failure.to_problem(view=ProblemView.OPERATOR)) from transport_failure
+        msg = "recovered"
+        raise RecoveredProblemError(msg, problem=far_failure.to_problem(view=ProblemView.OPERATOR)) from transport_failure
     return TextContent(text=f"read {source}")
 
 
