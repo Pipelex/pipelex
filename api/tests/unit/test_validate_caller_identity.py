@@ -28,7 +28,7 @@ from pipelex.pipeline.validate_in_process import validate_bundles_in_process
 from pipelex.plugins.bundle_validator_registry import BundleValidatorRegistry
 from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.storage_scope import SINGLE_TENANT_USER_ID
-from pipelex.system.work_policy import WorkPlace, WorkRefusal, WorkRequest, work_policy_slot
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, WorkRefusal, WorkRequest, work_policy_slot
 from pytest_mock import MockerFixture
 
 from pipelex_api.api_config import ApiConfig
@@ -49,7 +49,7 @@ _METHOD_REF = f"{STUB_METHOD_ADDRESS}@v0.1.0"
 _NOTES_MODULE = '"""Notes about StructuredContent."""\n'
 _NOTES_BASE64 = base64.b64encode(_NOTES_MODULE.encode()).decode("ascii")
 
-_DEPENDENCY_WITH_PYTHON = {
+_DEPENDENCY_WITH_PYTHON: dict[str, Any] = {
     "files": {"main.mthds": VALID_MTHDS},
     "dependencies": {
         STUB_METHOD_ADDRESS: {
@@ -252,6 +252,16 @@ class TestWorkPolicyCaller:
         _build_client(user_id=_USER_ID).post(path, json={**body, "analytics_groups": _GROUPS})
         assert any(request.place == WorkPlace.PYTHON_PARSE for request in requests)
         assert all(request.caller_identity == CallerIdentity(user_id=_USER_ID, extras=_GROUPS) for request in requests)
+
+    def test_the_python_of_the_dependencies_a_request_sends_is_counted_together(self, requests: list[WorkRequest]) -> None:
+        second_address = STUB_METHOD_ADDRESS.replace("documents", "archives")
+        second_manifest = STUB_METHOD_MANIFEST.replace("documents", "archives")
+        first = _DEPENDENCY_WITH_PYTHON["dependencies"][STUB_METHOD_ADDRESS]
+        dependencies = {STUB_METHOD_ADDRESS: first, second_address: {**first, "METHODS.toml": second_manifest}}
+        response = _build_client(user_id=_USER_ID).post("/v1/validate", json={**_DEPENDENCY_WITH_PYTHON, "dependencies": dependencies})
+        assert response.status_code == 200, response.text
+        parsed_files = [request.amounts[WorkMeasure.ITEMS] for request in requests if request.place == WorkPlace.PYTHON_PARSE]
+        assert parsed_files[:2] == [1, 2]
 
     @pytest.mark.parametrize("path", ["/v1/validate", "/v1/execute"])
     def test_the_names_close_to_an_entry_pipe_are_looked_for_as_the_requests_caller(self, requests: list[WorkRequest], path: str) -> None:

@@ -147,8 +147,8 @@ class _SchemaWork:
 
     def __init__(self) -> None:
         self._size = NO_JSON
-        # By identity, of the schemas the builder's memos and the contracts already built hold.
-        self._schema_sizes: dict[int, JsonSize] = {}
+        # By identity, each schema kept beside its size: a slot's own copy is freed once stated, and its identity given to another.
+        self._schema_sizes: dict[int, tuple[dict[str, Any], JsonSize]] = {}
 
     def before_writing(self, *, json_schema: dict[str, Any]) -> None:
         """Say that this schema is about to be stated on a slot or an output.
@@ -158,11 +158,11 @@ class _SchemaWork:
         """
         if not is_work_policy_askable():
             return
-        schema_size = self._schema_sizes.get(id(json_schema))
-        if schema_size is None:
-            schema_size = json_size_of(value=json_schema)
-            self._schema_sizes[id(json_schema)] = schema_size
-        self._size = self._size.plus(other=schema_size)
+        sized_schema = self._schema_sizes.get(id(json_schema))
+        if sized_schema is None:
+            sized_schema = (json_schema, json_size_of(value=json_schema))
+            self._schema_sizes[id(json_schema)] = sized_schema
+        self._size = self._size.plus(other=sized_schema[1])
         check_work(
             place=WorkPlace.PIPE_IO_CONTRACTS,
             amounts={WorkMeasure.ITEMS: self._size.values, WorkMeasure.CHARACTERS: self._size.characters},
@@ -199,8 +199,9 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
     # raw bool|int value: `hash(True) == hash(1)`, so a raw key would collide `Concept[]` with
     # `Concept[1]` and serve one's schema for the other.
     schema_memo: dict[tuple[str, bool, int | None], dict[str, Any]] = {}
-    # The outputs' own memo, under the same key: an output's schema is not the one an input typed by its concept has.
-    output_schema_memo: dict[tuple[str, bool, int | None], dict[str, Any]] = {}
+    # The outputs' own memo: an output's schema is not the one an input typed by its concept has. It is keyed by the concept
+    # itself, which the pipes hold, since two packages may each declare a concept of the same ref.
+    output_schema_memo: dict[tuple[int, bool, int | None], dict[str, Any]] = {}
     schema_work = _SchemaWork()
     concept_provider = get_concept_library()
     io_contracts: PipeIOContracts = {}
@@ -247,7 +248,7 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
                 json_schema=json_schema,
             )
         output_multiplicity, output_item_count = make_io_multiplicity(multiplicity=pipe.output.multiplicity)
-        output_key = (pipe.output.concept.concept_ref, pipe.output.is_multiple(), output_item_count)
+        output_key = (id(pipe.output.concept), pipe.output.is_multiple(), output_item_count)
         output_schema = output_schema_memo.get(output_key)
         if output_schema is None:
             output_schema = _render_output_schema(pipe=pipe, concept_provider=concept_provider)

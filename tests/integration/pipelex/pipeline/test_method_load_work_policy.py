@@ -3,8 +3,10 @@
 import json
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 
 import pytest
+from mthds.protocol.pipe_io_contracts import PipeIOContract
 from pytest_mock import MockerFixture
 
 from pipelex.errors.bundle_validation_failure import BundleValidationFailure
@@ -21,9 +23,10 @@ from pipelex.pipeline.direct_bundle_validator import DirectBundleValidator
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.hint_warnings import build_hint_warnings
 from pipelex.pipeline.input_form import qualify_current_library_crate
+from pipelex.pipeline.pipe_io_contracts import build_pipe_io_contracts
 from pipelex.pipeline.resolve_bundle import resolve_crate_from_method_dir
 from pipelex.system.caller_identity import CallerIdentity
-from pipelex.system.work_policy import WorkMeasure, WorkPlace
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, WorkRefusal, WorkRequest, work_policy_slot
 from pipelex.tools.misc.json_size import json_size_of
 from tests.helpers.recording_work_policy import REFUSAL, recording_work_policy
 
@@ -97,6 +100,10 @@ def _assert_refused_by_the_policy(*, verdict: object) -> None:
     assert PipelexErrorCode.DEPLOYMENT_WORK_REFUSED in item_text
     assert REFUSAL.reason in item_text
     assert REFUSAL.advice in item_text
+
+
+def _schemas_of(*, contract: PipeIOContract) -> list[dict[str, Any]]:
+    return [*(slot.json_schema for slot in contract.inputs.values()), contract.output.json_schema]
 
 
 def _write_method(*, directory: Path, files: dict[str, str]) -> Path:
@@ -258,6 +265,40 @@ class TestMethodResolutionWorkPolicy:
         assert len(form_characters) == 4
         assert form_characters[1] == 2 * form_characters[0]
         assert form_characters[3] == 2 * form_characters[2]
+
+    def test_each_slot_with_facts_of_its_own_is_counted_at_its_own_size(self, tmp_path: Path) -> None:
+        """Its schema is a copy made for it alone, so its size is never taken for that of another slot's."""
+        pipes = "".join(
+            f'[pipe.read_{index}]\ntype = "PipeLLM"\ndescription = "Read a code"\noutput = "Text"\nprompt = "Read $code"\n'
+            f'inputs = {{ code = {{ concept = "Text", examples = ["{"x" * (index * 40 + 1)}"] }} }}\n\n'
+            for index in range(40)
+        )
+        bundle = f'domain = "codes"\n\n{pipes}'
+        resolve_crate_from_method_dir(method_dir=_write_method(directory=tmp_path, files={"main.mthds": bundle}))
+        # Only the last total is kept: a policy keeping every request would keep the memory a size could be mistaken through.
+        last_total = 0
+
+        def keep_the_last_total(request: WorkRequest, /) -> WorkRefusal | None:
+            nonlocal last_total
+            last_total = request.amounts[WorkMeasure.CHARACTERS]
+            return None
+
+        with recording_work_policy():
+            work_policy_slot.reset()
+            work_policy_slot.install(policy=keep_the_last_total)
+            contracts = build_pipe_io_contracts(get_own_pipes())
+        written = sum(json_size_of(value=schema).characters for contract in contracts.values() for schema in _schemas_of(contract=contract))
+        assert last_total == written
+
+    def test_two_outputs_sharing_a_ref_keep_each_their_concept(self, tmp_path: Path) -> None:
+        """Two packages may each declare a concept of the same domain and code: neither output takes the other's schema."""
+        resolve_crate_from_method_dir(method_dir=_write_method(directory=tmp_path, files={"main.mthds": _REFINING_BUNDLE}))
+        own_pipe = next(pipe for pipe in get_own_pipes() if pipe.code == "summarize")
+        other_letter = own_pipe.output.concept.model_copy(update={"description": "A letter of the alphabet"})
+        other_pipe = own_pipe.model_copy(update={"code": "spell", "output": own_pipe.output.model_copy(update={"concept": other_letter})})
+        contracts = build_pipe_io_contracts([own_pipe, other_pipe])
+        assert contracts["letters.summarize"].output.json_schema["description"] == "A letter"
+        assert contracts["letters.spell"].output.json_schema["description"] == "A letter of the alphabet"
 
     def test_a_prevalidated_crate_asks_nothing(self, tmp_path: Path) -> None:
         """Its library was validated, and asked about, elsewhere: a worker may load it in workflow code."""

@@ -159,7 +159,7 @@ def _refused_class_names(*, source: str, filename: str, parse_work: PythonParseW
     return structured_content_class_names_in_source(source=source, filename=filename, parse_work=parse_work)
 
 
-def scan_structured_content_classes(*, package_dir: Path) -> list[StructuredContentViolation]:
+def scan_structured_content_classes(*, package_dir: Path, parse_work: PythonParseWork | None = None) -> list[StructuredContentViolation]:
     """AST-scan a package directory for `.py` files declaring `StructuredContent` subclasses.
 
     Alias-aware: bases reached through `from ... import StructuredContent as SC` or through
@@ -170,12 +170,16 @@ def scan_structured_content_classes(*, package_dir: Path) -> list[StructuredCont
 
     Args:
         package_dir: The package directory to scan.
+        parse_work: What the check the package belongs to has parsed so far; None when it is checked alone.
 
     Returns:
         One violation per offending file, with the subclass names it declares.
+
+    Raises:
+        WorkRefusedError: The work policy refuses the Python the check parses in all.
     """
     violations: list[StructuredContentViolation] = []
-    parse_work = PythonParseWork()
+    parse_work = parse_work or PythonParseWork()
     for py_file in sorted(package_dir.rglob("*.py")):
         relative = py_file.relative_to(package_dir)
         if any(part in _SKIPPED_DIR_NAMES for part in relative.parts):
@@ -218,18 +222,19 @@ def describe_structured_content_violations(*, violations: list[StructuredContent
     return "; ".join(f"{violation.relative_path} defines {', '.join(violation.class_names)}" for violation in violations)
 
 
-def ensure_no_structured_content_python(*, package_dir: Path, package_address: str) -> None:
+def ensure_no_structured_content_python(*, package_dir: Path, package_address: str, parse_work: PythonParseWork | None = None) -> None:
     """Refuse a package that declares in-process Python structure classes.
 
     Args:
         package_dir: The package directory to check.
         package_address: The package's full address, named in the error.
+        parse_work: What the check of several packages sent together has parsed so far; None for a package checked alone.
 
     Raises:
         MethodStructuresRefusedError: If the package declares `StructuredContent` subclasses.
             The message names the rule and teaches the fix.
     """
-    violations = scan_structured_content_classes(package_dir=package_dir)
+    violations = scan_structured_content_classes(package_dir=package_dir, parse_work=parse_work)
     if not violations:
         return
     details = describe_structured_content_violations(violations=violations)

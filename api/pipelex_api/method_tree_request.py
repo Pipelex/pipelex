@@ -71,6 +71,7 @@ from pipelex.pipeline.exceptions import MethodEntryError
 from pipelex.pipeline.method_entry import EntryCandidate, MethodEntry, manifest_refusal_reason, select_entry
 from pipelex.pipeline.validate_bundle_translation import translate_to_validate_bundle_error
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
+from pipelex.system.python_parse_work import PythonParseWork
 
 from pipelex_api.blob_store import RunnerBlobStore
 from pipelex_api.bundle import decode_bundle_archive
@@ -896,13 +897,15 @@ def _write_method(*, request_method: RequestMethod, releases: ExitStack) -> Writ
     written = write_method_tree(contents=request_method.tree.contents, destination=method_dir, expected_digest=request_method.tree.tree.digest)
     releases.enter_context(WRITTEN_METHOD_TREES.holding(tree=written))
     methods_dirs: list[Path] = []
+    # One total for every dependency of the request, which the work policy is asked about before each file is parsed.
+    parse_work = PythonParseWork()
     for index_dependency, (address, dependency) in enumerate(request_method.dependencies.items()):
         methods_dir = temp_dir / f"methods-{index_dependency}"
         dependency_dir = methods_dir / dependency_dir_name(address=address)
         dependency_written = write_method_tree(contents=dependency.contents, destination=dependency_dir, expected_digest=dependency.tree.digest)
         releases.enter_context(WRITTEN_METHOD_TREES.holding(tree=dependency_written))
         if dependency.has_python and is_pipe_func_sandbox_hosted():
-            ensure_no_structured_content_python(package_dir=dependency_dir, package_address=address)
+            ensure_no_structured_content_python(package_dir=dependency_dir, package_address=address, parse_work=parse_work)
         methods_dirs.append(methods_dir)
     return WrittenMethod(method_dir=method_dir, methods_dirs=methods_dirs or None, tree=written)
 

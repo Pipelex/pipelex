@@ -21,7 +21,9 @@ from pipelex.methods.exceptions import (
 from pipelex.methods.fetch_on_miss import AddressesToFetch, addresses_to_fetch, resolve_address_based_method, runtime_methods_store
 from pipelex.methods.fetching import FetchedMethodPackage, MethodProvenance
 from pipelex.methods.method_ref import parse_method_ref
+from pipelex.system.work_policy import WorkPlace
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
+from tests.helpers.recording_work_policy import recording_work_policy
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -318,6 +320,21 @@ class TestResolveAddressBasedMethod:
             "structure_classes": "structures.py defines Invoice",
             USER_ACTION_FIELD: "Declare these types as MTHDS concepts with inline structures",
         }
+
+    @pytest.mark.usefixtures("isolated_methods_dirs")
+    def test_a_fetch_the_policy_lets_through_is_not_refused_for_its_warning(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """Off a sandbox-hosted deployment the scan only feeds a warning, so a policy refusing its parse costs the warning alone."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        mocker.patch("pipelex.methods.fetch_on_miss.is_pipe_func_sandbox_hosted", return_value=False)
+        package_dir = _make_package_dir(tmp_path)
+        (package_dir / "structures.py").write_text(STRUCTURES_MODULE, encoding="utf-8")
+        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=_make_fetched(package_dir))
+
+        with recording_work_policy(limits={WorkPlace.PYTHON_PARSE: 0}) as policy:
+            resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
+
+        assert WorkPlace.PYTHON_PARSE in {request.place for request in policy.requests}
+        assert (resolved.path / "structures.py").is_file()
 
 
 def _make_other_fetched(tmp_path: Path, *, owner_repo: str, commit_sha: str = COMMIT_SHA) -> FetchedMethodPackage:
