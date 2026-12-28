@@ -14,12 +14,17 @@ import threading
 from collections import deque
 from collections.abc import Generator
 from contextlib import contextmanager
+from typing import Final
 
 from PIL import Image as PilImage
 
 from pipelex.cogt.doc_gen.doc_gen_limits_config import DocGenLimitsConfig
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
+from pipelex.tools.misc.image_utils import OPENED_IMAGE_FORMATS
+
+# The formats some engine prints: the Word and Excel ones take BMP and TIFF images too, whose headers give their size as well.
+_LAYOUT_IMAGE_FORMATS: Final = (*OPENED_IMAGE_FORMATS, "BMP", "TIFF")
 
 
 def image_too_large_error(*, position: str, detail: str) -> DocGenRenderError:
@@ -181,14 +186,17 @@ IMAGE_DECODE_MEMORY = ImageDecodeMemory()
 def declared_image_size(*, data: bytes, position: str) -> tuple[int, int] | None:
     """The width and height in pixels an image file's header declares, read without decoding the image.
 
+    Only the formats an engine prints are opened: opening some others, such as ICO, decodes the image they hold.
+
     Returns:
-        The size, or `None` when the bytes are not an image Pillow identifies, which the engine reports as it decodes them.
+        The size, or `None` when the bytes are not an image in one of these formats, which the engine reports as it
+        decodes them.
 
     Raises:
         DocGenRenderError: the header declares more pixels than the image library decodes (`image_too_large`).
     """
     try:
-        with PilImage.open(io.BytesIO(data)) as pil_image:
+        with PilImage.open(io.BytesIO(data), formats=_LAYOUT_IMAGE_FORMATS) as pil_image:
             return pil_image.size
     except (PilImage.DecompressionBombError, PilImage.DecompressionBombWarning) as exc:
         # Pillow's own bound, past ours unless the deployment raised ours: the warning is an error where the process escalates warnings.

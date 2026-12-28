@@ -1,9 +1,22 @@
 import io
 from enum import StrEnum
+from typing import Final
 
 from PIL import Image
 
 from pipelex.tools.misc.exceptions import UnsupportedImageMimeTypeError
+
+# The formats a caller's image is opened in, by Pillow's names, which reads the size of each from its header alone.
+OPENED_IMAGE_FORMATS: Final = ("PNG", "JPEG", "GIF", "WEBP")
+
+_JPEG_START = b"\xff\xd8\xff"
+_JPEG_START_OF_SCAN = 0xDA
+_JPEG_EXIF = 0xE1
+_JPEG_EXIF_START = b"Exif\0\0"
+# The markers under this one name no segment, and the ones after hold nothing: the restarts, the start and the end of
+# the image, and the reserved extensions.
+_JPEG_FIRST_MARKER = 0xC0
+_JPEG_LONE_MARKERS = frozenset({0xC8, *range(0xD0, 0xDA), *range(0xF0, 0xFE)})
 
 
 class ImageFormat(StrEnum):
@@ -116,6 +129,47 @@ def pil_image_to_bytes(pil_image: Image.Image, *, image_format: ImageFormat | No
 
     pil_image.save(buffer, format=pil_format)
     return buffer.getvalue()
+
+
+def without_repeated_exif(*, data: bytes) -> bytes:
+    """The bytes of an image, those of a JPEG with its first Exif segment alone when it has several.
+
+    A JPEG holds its Exif in one segment. Pillow joins every other one it finds to the first as it opens the file, and
+    copies what it has joined each time, so a file made of small ones takes long to open. The segments are read here as
+    Pillow reads them, up to the start of the image's data. Any other image is returned as it is.
+    """
+    if not data.startswith(_JPEG_START):
+        return data
+    kept: list[bytes] = []
+    kept_from = 0
+    has_exif = False
+    position = len(_JPEG_START) - 1
+    while (start := data.find(b"\xff", position)) >= 0:
+        marker_index = start + 1
+        while data.startswith(b"\xff", marker_index):
+            marker_index += 1
+        if marker_index == len(data):
+            break
+        marker = data[marker_index]
+        position = marker_index + 1
+        if marker == 0 or marker in _JPEG_LONE_MARKERS:
+            continue
+        if marker < _JPEG_FIRST_MARKER or marker == _JPEG_START_OF_SCAN:
+            break
+        # The length counts its own two bytes.
+        end = position + max(int.from_bytes(data[position : position + 2]), 2)
+        if end > len(data):
+            break
+        if marker == _JPEG_EXIF and data.startswith(_JPEG_EXIF_START, position + 2, end):
+            if has_exif:
+                kept.append(data[kept_from:start])
+                kept_from = end
+            has_exif = True
+        position = end
+    if not kept:
+        return data
+    kept.append(data[kept_from:])
+    return b"".join(kept)
 
 
 def read_image_dimensions(*, image_bytes: bytes) -> tuple[int, int]:
