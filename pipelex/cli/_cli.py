@@ -1,5 +1,6 @@
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
@@ -18,12 +19,14 @@ from pipelex.cli.commands.plugins_cmd import plugins_app
 from pipelex.cli.commands.resolve_cmd import resolve_cmd
 from pipelex.cli.commands.run.app import run_app
 from pipelex.cli.commands.show_cmd import show_app
+from pipelex.cli.commands.trust_cmd import trust_cmd
 from pipelex.cli.commands.update_cmd import update_cmd
 from pipelex.cli.commands.usage_stats_cmd import usage_stats_app
 from pipelex.cli.commands.validate.app import validate_app
 from pipelex.cli.commands.which_cmd import which_cmd
 from pipelex.cli.deck_notice import warn_if_deck_stale
 from pipelex.cli.error_handlers import set_traceback_requested
+from pipelex.cli.project_trust import print_ignored_project_files
 from pipelex.cli.readiness import check_readiness
 from pipelex.cli.root_group import PipelexRootGroup
 from pipelex.cli.usage_stats_cli import STATISTICS_GROUP_NAME, run_with_usage_stats
@@ -37,6 +40,7 @@ from pipelex.tools.misc.package_utils import get_package_version
 _CORE_COMMAND_ORDER: list[str] = [
     "init",
     "login",
+    "trust",
     "doctor",
     "update",
     "migrate",
@@ -56,7 +60,9 @@ _CORE_COMMAND_ORDER: list[str] = [
 #: The global flags `PipelexCLI.make_context` removes wherever they appear on the command line.
 _GLOBAL_FLAGS: frozenset[str] = frozenset({"--no-logo", "--traceback"})
 #: The commands that run before the readiness checks, which they diagnose, repair or do not need.
-_COMMANDS_WITHOUT_READINESS_CHECKS: frozenset[str] = frozenset({"init", "login", "doctor", "update", "migrate", "which", STATISTICS_GROUP_NAME})
+_COMMANDS_WITHOUT_READINESS_CHECKS: frozenset[str] = frozenset(
+    {"init", "login", "trust", "doctor", "update", "migrate", "which", STATISTICS_GROUP_NAME}
+)
 
 
 class PipelexCLI(PipelexRootGroup):
@@ -189,6 +195,10 @@ def app_callback(
                ░██                                     v[cyan]{package_version}[/cyan]
 """
         )
+    # Said by every command, since none of them reads an untrusted folder's files. `trust` is the remedy itself.
+    if ctx.invoked_subcommand is not None and ctx.invoked_subcommand != "trust":
+        print_ignored_project_files()
+
     # Skip checks if no command is being run (e.g., just --help) or if running setup/diagnostic commands
     if ctx.invoked_subcommand is None or ctx.invoked_subcommand in _COMMANDS_WITHOUT_READINESS_CHECKS:
         return
@@ -279,6 +289,23 @@ def login_command(
     hosted API.
     """
     login_cmd(paste=paste, label=label)
+
+
+@app.command(name="trust", help="Trust a project folder, so that its .pipelex/ and its .env apply")
+def trust_command(
+    folders: Annotated[
+        list[Path],
+        typer.Argument(help="The folders to trust, each directly holding a .pipelex/ or a .env", show_default=False),
+    ],
+) -> None:
+    """Record in the home configuration directory that you trust a project folder.
+
+    Until you do, nothing in the folder's .pipelex/ or .env applies, whatever the command: those files can send your keys
+    to an address they name and replace your environment variables. Read them first. Trust covers that one folder, not
+    the folders under it. The record is trusted_folders.toml in ~/.pipelex/, or under PIPELEX_HOME; delete a folder's
+    line there to withdraw it.
+    """
+    trust_cmd(folders=folders)
 
 
 @app.command(name="doctor", help="Check Pipelex configuration health and suggest fixes")

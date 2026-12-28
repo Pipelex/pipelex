@@ -58,6 +58,10 @@ ENV PATH="/app/.venv/bin:${PATH}"
 # See docs/api-server/configuration.md at the repository root.
 COPY api/.pipelex/ /root/.pipelex/
 
+# The working directory is the server's own: a `.env` or a `.pipelex/` a deployment puts in /app is its operator's, so it
+# applies. pipelex reads neither in a folder nobody trusts. /root/.pipelex/ is the home configuration and needs no trust.
+ENV PIPELEX_TRUSTED_FOLDERS=/app
+
 # ─── runtime config ────────────────────────────────────────────────────────────
 # Note: container runs as root. Relocating the bundled `.pipelex/` to a
 # non-root user's $HOME is planned for the next minor release — coupling that

@@ -116,7 +116,7 @@ $env:PIPELEXPATH = "C:\shared_pipes;C:\project_pipes"
 **In a `.env` file:**
 
 ```bash
-# .env file in your project root
+# .env file in your project root, a folder you trust (pipelex trust .)
 PIPELEXPATH=/path/to/shared_pipes:/path/to/project_pipes
 ```
 

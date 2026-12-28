@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 
-pytestmark = pytest.mark.usefixtures("no_pipelex_home")
+pytestmark = pytest.mark.usefixtures("no_pipelex_home", "every_folder_trusted")
 
 # A realistic PostHog project key, at the path the shipped entry moves. The old flat format is
 # exactly where a real one would be, which makes this the right specimen for the rendering rule.

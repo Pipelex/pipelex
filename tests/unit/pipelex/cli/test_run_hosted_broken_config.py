@@ -21,6 +21,8 @@ from pipelex.system.environment import PIPELEXPATH_ENV_KEY
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 BUNDLE = """domain = "probe"
 main_pipe = "summarize"
 

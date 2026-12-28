@@ -21,7 +21,7 @@ from pipelex.tools.secrets.env_secrets_provider import EnvSecretsProvider
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.usefixtures("no_pipelex_home")
+pytestmark = pytest.mark.usefixtures("no_pipelex_home", "every_folder_trusted")
 
 # Ollama needs no credential, so whether it loads depends on the override alone.
 OLLAMA_OFF_OVERRIDE = "[ollama]\nenabled = false\n"
