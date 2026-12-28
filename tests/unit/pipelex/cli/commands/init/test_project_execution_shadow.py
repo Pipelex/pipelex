@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 
     from tests.helpers.recorded_console import RecordedConsole
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 
 @pytest.fixture
 def project_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pipelex_home: Path) -> Path:

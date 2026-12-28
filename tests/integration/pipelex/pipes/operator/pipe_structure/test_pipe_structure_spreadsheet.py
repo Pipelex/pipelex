@@ -1,4 +1,5 @@
 import base64
+import threading
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable
@@ -196,6 +197,25 @@ class TestPipeStructureSpreadsheet:
             {"item": "Paper", "amount": 12.5, "line": 1},
             {"item": "Ink", "amount": 3, "line": 2},
         ]
+
+    @pytest.mark.asyncio(loop_scope="class")
+    async def test_the_records_are_bound_to_the_concept_off_the_event_loop_thread(self, job_metadata: JobMetadata, mocker: MockerFixture) -> None:
+        workbook = single_table_workbook(header=["Item", "Amount"], rows=[["Paper", 12.5]])
+        document = DocumentContent(url=_data_url(data=workbook, mime_type=XLSX_MIME), mime_type=XLSX_MIME, filename="budget.xlsx")
+        binding_threads: list[int] = []
+        real_bind = pipe_structure_module.list_content_from_table_records
+
+        def _spy(**kwargs: Any) -> Any:
+            binding_threads.append(threading.get_ident())
+            return real_bind(**kwargs)
+
+        mocker.patch.object(pipe_structure_module, "list_content_from_table_records", side_effect=_spy)
+
+        items = await _run(pipe=_structure_pipe(), document=document, job_metadata=job_metadata, pipe_run_mode=PipeRunMode.LIVE)
+
+        assert [item.model_dump(include={"item", "amount", "line"}) for item in items] == [{"item": "Paper", "amount": 12.5, "line": 1}]
+        assert len(binding_threads) == 1
+        assert binding_threads[0] != threading.get_ident()
 
     @pytest.mark.asyncio(loop_scope="class")
     async def test_a_note_right_after_the_totals_line_refuses_the_run(self, job_metadata: JobMetadata) -> None:

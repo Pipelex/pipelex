@@ -21,6 +21,7 @@ from pathlib import Path
 from pipelex.kit.paths import get_kit_configs_dir
 from pipelex.migration.former_release import detect_former_release
 from pipelex.system.configuration.config_loader import BACKENDS_DIR_NAME, BACKENDS_FILE_NAME, INFERENCE_DIR_NAME, ROUTING_PROFILES_FILE_NAME
+from pipelex.system.folder_trust import TRUSTED_FOLDERS_ENV_KEY
 from tests.e2e.agent_cli.conftest import REPO_ROOT
 
 PIPELEX_BIN = REPO_ROOT / ".venv" / "bin" / "pipelex"
@@ -58,7 +59,8 @@ def _run(*, args: list[str], env: dict[str, str], cwd: Path, answers: str | None
     # question these commands ask here defaults to yes, so bare newlines accept each one in turn.
     return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         args,
-        env={**env, "COLUMNS": "400"},
+        # The project these commands stand in is the person's own: its `.pipelex/` applies.
+        env={**env, "COLUMNS": "400", TRUSTED_FOLDERS_ENV_KEY: str(cwd)},
         cwd=str(cwd),
         input=answers,
         capture_output=True,

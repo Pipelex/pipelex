@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 
-pytestmark = pytest.mark.usefixtures("no_pipelex_home")
+pytestmark = pytest.mark.usefixtures("no_pipelex_home", "every_folder_trusted")
 
 
 class TestLoadTelemetryConfigLayering:
