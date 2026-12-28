@@ -12,6 +12,7 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.repeated_values import (
@@ -57,11 +58,36 @@ def _memory_of(*, contents: list[StuffContent]) -> PipeOutput:
     return PipeOutput(working_memory=WorkingMemoryFactory.make_from_multiple_stuffs(stuffs, main_name="value_0"))
 
 
+def _names_of(content: StuffContent) -> int:
+    """The characters of the names of a content's own fields."""
+    return sum(len(name) for name in type(content).model_fields)
+
+
+_TEXT_NAMES = _names_of(TextContent(text=""))
+_LIST_NAMES = len("items")
+
+
 class TestRepeatedValues:
     def test_a_value_sharing_nothing_repeats_nothing_however_large(self) -> None:
         texts = ListContent[TextContent](items=[TextContent(text=f"paragraph {index}") for index in range(2000)])
 
         assert measure_repeats(value=texts) == Repeats(values=0, characters=0)
+
+    def test_a_shared_object_repeats_the_names_of_its_fields(self) -> None:
+        """A dump writes an object's field names again at each place holding it, an extra field's included."""
+        composite = CompositeContent.model_validate({"a_component_with_a_long_name": TextContent(text="x")})
+
+        twice = measure_repeats(value=ListContent[StuffContent](items=[composite, composite]))
+
+        assert twice.characters == len("a_component_with_a_long_name") + _TEXT_NAMES + len("x")
+
+    @pytest.mark.parametrize("number", [0, 7, -12, 10**100, 10**4000 - 1])
+    def test_an_integer_held_many_times_repeats_its_digits(self, number: int) -> None:
+        shared = [number]
+        repeats = measure_repeats(value=[shared] * 3)
+
+        digits = len(str(abs(number))) if number.bit_length() < 10_000 else 4000
+        assert 2 * digits <= repeats.characters <= 2 * (digits + 1)
 
     def test_a_part_held_twice_is_written_once_more(self) -> None:
         shared = TextContent(text="hello")
@@ -70,7 +96,7 @@ class TestRepeatedValues:
         twice = measure_repeats(value=ListContent[StuffContent](items=[shared, shared]))
 
         assert alone == Repeats(values=0, characters=0)
-        assert twice.characters == len("hello")
+        assert twice.characters == _TEXT_NAMES + len("hello")
         assert twice.values > 0
 
     def test_a_text_held_in_several_fields_repeats_its_characters(self) -> None:
@@ -93,7 +119,9 @@ class TestRepeatedValues:
         repeats = measure_repeats(value=_pairs_chain(depth=200, text="abc"))
 
         assert repeats.values > 2**200
-        assert repeats.characters == 3 * (2**200 - 1)
+        nb_texts = 2**200
+        # Each level holds two lists of the level below, and only one of each level is distinct.
+        assert repeats.characters == (3 + _TEXT_NAMES) * nb_texts - 3 - _TEXT_NAMES + _LIST_NAMES * (nb_texts - 1 - 200)
 
     def test_values_added_one_by_one_repeat_what_they_repeat_measured_together(self) -> None:
         shared = _pairs_chain(depth=4, text="abc")
@@ -104,7 +132,9 @@ class TestRepeatedValues:
             meter.add(value=value)
 
         assert meter.repeats == measure_repeats(value=values)
-        assert meter.repeats.characters == 5 * 3 * 2**4 + 3 * (2**4 - 1)
+        written_once = (3 + _TEXT_NAMES) * 2**4 + _LIST_NAMES * (2**4 - 1)
+        distinct = 3 + _TEXT_NAMES + _LIST_NAMES * 4
+        assert meter.repeats.characters == 6 * written_once - distinct
 
     def test_a_part_an_earlier_value_held_repeats_in_every_later_one(self) -> None:
         """Distinct values each holding one text, such as composed outputs copying one input, repeat it but once."""
@@ -135,7 +165,7 @@ class TestRepeatedValues:
         repeats = meter.add(value=part)
 
         assert repeats == measure_repeats(value=[whole, part])
-        assert repeats.characters == len("hello") + len("world")
+        assert repeats.characters == len("hello") + len("world") + 2 * _TEXT_NAMES + _LIST_NAMES
 
     @pytest.mark.parametrize("unit", ["values", "characters"])
     def test_a_value_repeating_exactly_what_a_limit_allows_is_kept(self, unit: str) -> None:

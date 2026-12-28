@@ -7,9 +7,10 @@ is reached. A chain of steps each copying the previous value into two fields the
 while its dump doubles at every step.
 
 `measure_repeats` counts, in time linear in the distinct objects, what a dump of a value would write beyond the distinct
-parts it holds: each object, list, mapping and scalar written counts as one value, and each text its characters. The
-expanded size of every object is memoised by its identity, so a part shared a million times is measured once, and a text
-held in several places counts its characters as distinct once. An empty list, mapping or tuple weighs as a scalar.
+parts it holds: each object, list, mapping and scalar written counts as one value, and each text its characters, as do
+the names of an object's fields and the digits of an integer. The expanded size of every object is memoised by its
+identity, so a part shared a million times is measured once, and a text held in several places counts its characters as
+distinct once. An empty list, mapping or tuple weighs as a scalar.
 `ensure_repeats_within_limits` refuses a value past `[interpreter.method_limits]` `max_repeated_values` or
 `max_repeated_characters` with `RepeatedValuesOverLimitError`. A value that shares nothing repeats nothing, so it is
 never refused, however large: this bounds what sharing adds to a dump, not the size of a run's output.
@@ -42,6 +43,13 @@ REPEATED_VALUES_FALLBACK = RepeatedValuesLimits(max_values=1_000_000, max_charac
 
 class Repeats(NamedTuple):
     """What a dump of a value would write beyond the distinct parts the value holds."""
+
+    values: int
+    characters: int
+
+
+class WrittenSize(NamedTuple):
+    """What a dump of a value writes in all, its shared parts written at each place holding them."""
 
     values: int
     characters: int
@@ -113,10 +121,26 @@ def _parts_of(*, value: object) -> list[object]:
 
 
 def _scalar_weight(*, value: object) -> tuple[int, int]:
-    """What a dump writes for a scalar: one value, and its characters when it is a text."""
+    """What a dump writes for a scalar: one value, and its characters when it is a text or an integer, whose digits have no limit of their own."""
     if isinstance(value, (str, bytes, bytearray)):
         return 1, len(value)
+    if isinstance(value, int):
+        return 1, _max_digits_of(number=value)
     return 1, 0
+
+
+def _max_digits_of(*, number: int) -> int:
+    """The digits an integer is written with, or slightly more, read off its size in bits without writing it."""
+    # A decimal digit holds a little over 3.32 bits: 0.30103 is log10(2), rounded up.
+    return number.bit_length() * 30_103 // 100_000 + 1
+
+
+def _field_name_characters(*, value: object) -> int:
+    """The characters of the names a dump writes a model's fields under, a mapping's keys being counted among its parts."""
+    if not isinstance(value, BaseModel):
+        return 0
+    extra = value.__pydantic_extra__
+    return sum(map(len, value.__dict__)) + (sum(map(len, extra)) if extra else 0)
 
 
 def _is_text(*, value: object) -> bool:
@@ -141,6 +165,11 @@ class RepeatsMeter:
         self._expanded_characters = 0
         self._distinct_values = 0
         self._distinct_characters = 0
+
+    @property
+    def written(self) -> WrittenSize:
+        """What writing out every value added so far writes in all, a shared part once for each place holding it."""
+        return WrittenSize(values=self._expanded_values, characters=self._expanded_characters)
 
     @property
     def repeats(self) -> Repeats:
@@ -188,8 +217,9 @@ class RepeatsMeter:
                 continue
 
             expanded_values = 1
-            expanded_characters = 0
+            expanded_characters = _field_name_characters(value=node)
             self._distinct_values += 1
+            self._distinct_characters += expanded_characters
             for part in _parts_of(value=node):
                 if _is_composite(value=part):
                     part_values, part_characters = self._expanded_sizes.get(id(part), (1, 0))

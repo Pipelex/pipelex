@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, create_model
 
-from pipelex.cogt.doc_gen.input_shape import InputShape, InputShapeKind, shape_of_class, shape_of_input
+from pipelex.cogt.doc_gen.input_shape import InputShape, InputShapeKind, ShapeMeter, ShapeSize, shape_of_class, shape_of_input
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.choice_content import ChoiceContent
 from pipelex.core.stuffs.composite_content import CompositeContent
@@ -119,6 +119,21 @@ class TestInputShape:
         assert list_shape.kind == InputShapeKind.LIST
         assert list_shape.item is not None
         assert list_shape.item.kind == InputShapeKind.ANY
+
+    def test_two_inputs_of_one_class_share_its_shape(self) -> None:
+        """A step with many inputs of one class describes it once, a list input holding the same description."""
+        described: dict[type[BaseModel], InputShape] = {}
+        single = shape_of_input(content_class=_LineItem, is_list=False, node_budget=_NODE_BUDGET, described=described)
+        listed = shape_of_input(content_class=_LineItem, is_list=True, node_budget=_NODE_BUDGET, described=described)
+        assert listed.item is single
+        assert single == shape_of_input(content_class=_LineItem, is_list=False, node_budget=_NODE_BUDGET)
+
+    def test_a_shape_is_measured_as_it_is_written_out(self) -> None:
+        """Every place holding a shared part counts it, with the names, titles and descriptions of its fields."""
+        leaf = InputShape(kind=InputShapeKind.TEXT, title="Label", description="A label.")
+        shared = InputShape(kind=InputShapeKind.STRUCTURE, fields={"label": leaf})
+        whole = InputShape(kind=InputShapeKind.STRUCTURE, fields={"one": shared, "many": InputShape(kind=InputShapeKind.LIST, item=shared)})
+        assert ShapeMeter().size_of(shape=whole) == ShapeSize(nodes=6, characters=len("onemany") + 2 * len("labelLabelA label."))
 
     def test_a_shape_round_trips_through_json(self) -> None:
         shape = shape_of_class(_Invoice, node_budget=_NODE_BUDGET)

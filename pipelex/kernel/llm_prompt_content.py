@@ -36,6 +36,7 @@ from pipelex.core.stuffs.stored_value_walker import find_unloaded_stored_values
 from pipelex.kernel.prompt_assembly import PromptFiles
 from pipelex.kernel.prompt_references import DocumentReference, ImageReference
 from pipelex.runtime_hub import get_memory_transport
+from pipelex.system.caller_identity import CallerIdentity
 from pipelex.tools.jinja2.jinja2_rendering import locating_template_refusal
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.jinja2.template_owner import TemplateOwner
@@ -135,6 +136,7 @@ async def render_llm_prompt(
     unrendered_prompt: UnrenderedLLMPrompt,
     read_scope: str | None,
     storage_provider: StorageProviderAbstract | None,
+    caller_identity: CallerIdentity | None = None,
 ) -> LLMPrompt:
     """The leaf's half: load the stored values the templates read, then render both templates.
 
@@ -147,8 +149,10 @@ async def render_llm_prompt(
         unrendered_prompt: The prompt the operator prepared with :func:`prepare_llm_prompt`.
         read_scope: The run's read scope, ``None`` for an unscoped run.
         storage_provider: The storage provider that resolves a storage URI, required when the memory holds one.
+        caller_identity: Who the prompt is for, told to the work policy; None reads the ambient caller.
 
     Raises:
+        WorkRefusedError: The work policy refuses the files the prompt references.
         UriReadRefusedError: A stored value's URL is outside the run's read scope.
         StorageNotConfiguredError: A stored value is a storage URI and no storage provider is given.
         Jinja2TemplateInvalidError: A template cannot render as written, located on its prompt field.
@@ -168,7 +172,7 @@ async def render_llm_prompt(
             storage_provider=storage_provider,
         )
         return await _render_llm_prompt(
-            prompt_files=PromptFiles.make_from_registrations(registrations=unrendered_prompt.files),
+            prompt_files=PromptFiles.make_from_registrations(registrations=unrendered_prompt.files, caller_identity=caller_identity),
             system_template=unrendered_prompt.system_template,
             user_template=unrendered_prompt.user_template,
             context_provider=memory,

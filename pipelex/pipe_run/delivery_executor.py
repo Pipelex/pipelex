@@ -22,6 +22,7 @@ from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.core.qualified_ref_exceptions import QualifiedRefError
 from pipelex.core.stuffs.exceptions import StoredValueNotLoadedError
 from pipelex.core.stuffs.output_html import render_output_html
+from pipelex.core.stuffs.refused_rendering import render_output_json, rendered_or_refusal
 from pipelex.core.stuffs.stored_value_output import (
     holds_stored_values,
     load_stored_values_of_output,
@@ -45,7 +46,8 @@ from pipelex.runtime_bridge.primitives.hydration import hydrate_content
 from pipelex.runtime_hub import get_class_registry, get_storage_provider
 from pipelex.system.error_tracking.error_report import build_operator_problem, unexpected_operator_problem
 from pipelex.tools.log.error_fields import error_fields
-from pipelex.tools.misc.json_utils import clean_json_dumps
+from pipelex.tools.misc.json_utils import clean_json_content, clean_json_dumps
+from pipelex.tools.misc.structured_text import indented_json_or_compact
 from pipelex.tools.network.exceptions import SsrfBlockedError
 from pipelex.tools.network.name_resolver import NameOwner
 from pipelex.tools.network.ssrf_guard import SsrfGuardedTransport
@@ -378,7 +380,7 @@ class DeliveryExecutor:
 
         if pipe_output.working_memory_raw is not None:
             files["working_memory.json"] = ResultFile(
-                data=clean_json_dumps(pipe_output.working_memory_raw, indent=2).encode("utf-8"),
+                data=indented_json_or_compact(clean_json_content(pipe_output.working_memory_raw), indent=2).encode("utf-8"),
                 content_type="application/json",
             )
             raw_main_stuff = self._get_raw_main_stuff_dict(working_memory_raw=pipe_output.working_memory_raw)
@@ -399,7 +401,7 @@ class DeliveryExecutor:
                     self._generate_main_stuff_files_from_raw(raw_main_stuff, files=files)
         else:
             files["working_memory.json"] = ResultFile(
-                data=clean_json_dumps(pipe_output.working_memory.smart_dump(), indent=2).encode("utf-8"),
+                data=indented_json_or_compact(clean_json_content(pipe_output.working_memory.smart_dump()), indent=2).encode("utf-8"),
                 content_type="application/json",
             )
             main_resolved = pipe_output.working_memory.resolve_main_stuff()
@@ -598,7 +600,7 @@ class DeliveryExecutor:
         readable output for dynamic concepts the activity worker doesn't know about.
         """
         content_dict = raw_main_stuff.get("content", raw_main_stuff)
-        json_text = clean_json_dumps(content_dict, indent=2)
+        json_text = indented_json_or_compact(clean_json_content(content_dict), indent=2)
         files["main_stuff.json"] = ResultFile(data=json_text.encode("utf-8"), content_type="application/json")
         files["main_stuff.md"] = ResultFile(data=f"```json\n{json_text}\n```\n".encode(), content_type="text/markdown")
         # Escape HTML-special chars: json.dumps does not escape <, >, &, so embedding
@@ -610,7 +612,7 @@ class DeliveryExecutor:
         content = main_stuff.content
         if not holds_stored_values(content=content):
             await self._try_add_rendered_file(
-                files=files, filename="main_stuff.json", render=content.rendered_json_async(), content_type="application/json"
+                files=files, filename="main_stuff.json", render=render_output_json(content=content), content_type="application/json"
             )
         else:
             # The wire carries a stored value as its reference, which a client loads (`wip/large-text-storage`, decision 4).
@@ -683,9 +685,12 @@ class DeliveryExecutor:
         render: Awaitable[str],
         content_type: str,
     ) -> None:
-        """Await a render coroutine and store the encoded result; log a warning on failure, an error on a value never loaded."""
+        """Await a render coroutine and store the encoded result; log a warning on failure, an error on a value never loaded.
+
+        A render the work policy refuses writes the policy's reason and advice in the file, where its reader looks.
+        """
         try:
-            text = await render
+            text = await rendered_or_refusal(render=render, is_html=content_type == "text/html")
         except StoredValueNotLoadedError as exc:
             # The delivery loads every stored value of the output, or describes it, before rendering: a render that still
             # meets one never loaded is a fault of ours, which drops a file from a run that succeeded.

@@ -325,6 +325,8 @@ A local run formats the `Markdown` values of its main output as HTML up to the l
 
 The viewer page has a limit of its own, the [budget of one template render](../../under-the-hood/template-sandbox.md#the-render-budget), since it holds the output as JSON, as HTML and as text. An output of millions of characters can pass it. `pipelex run --save-main-stuff` builds the page before it writes any `main_stuff` file, so it then exits with code `1`, as `input.too_large`, and saves none of them, though the output has already been printed in the terminal unless `--no-pretty-print` is set. `pipelex-agent run` builds no viewer page and returns such an output whole.
 
+When a [work policy plugin](../../under-the-hood/work-policy-plugins.md) is installed and refuses the text of the output, the run still succeeds: `main_stuff.json` is written without indentation, and the Markdown and HTML files hold the policy's reason and advice.
+
 ### Absent main output
 
 A run whose main output resolves as a recorded absence (an optional `?` output that produced nothing — e.g. a `PipeCondition` `continue` outcome, or a skipped producer) is a **successful** run. The CLI prints the absence with its reason, and `--save-main-stuff` writes an explicit absence artifact instead of a value dump: `main_stuff.json` is `{"absent": true, ...}` with the absence record, and `main_stuff.md` is a human-readable summary including the provenance chain (no HTML render or interactive viewer is produced — there is nothing to view). `--save-csv` fails with an explicit error and a non-zero exit code, the same way it does for any main output that is not a flat list — there is no tabular value to save.

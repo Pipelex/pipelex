@@ -1,0 +1,73 @@
+"""Writing a value as indented text: the same text as before, measured as it grows."""
+
+import json
+from typing import Any
+
+import pytest
+from kajson.json_encoder import UniversalJSONEncoder
+
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
+from pipelex.tools.misc.markdown_utils import convert_to_markdown
+from pipelex.tools.misc.structured_text import indented_json, indented_json_or_compact, writing_json_compactly
+from tests.helpers.recording_work_policy import recording_work_policy
+
+_ORDER: dict[str, Any] = {"order": {"lines": [{"sku": "A1", "sizes": [1, 2]}, "a\nb"], "note": None, "empty": [], "accent": "é"}, "paid": True}
+
+
+def _nested_lists(*, depth: int, width: int) -> Any:
+    value: Any = [1] * width
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+class TestStructuredText:
+    @pytest.mark.parametrize("encoder_class", [json.JSONEncoder, UniversalJSONEncoder])
+    def test_the_json_is_the_one_json_dumps_writes(self, encoder_class: type[json.JSONEncoder]) -> None:
+        expected = json.dumps(_ORDER, indent=4, cls=encoder_class)
+        assert indented_json(_ORDER, indent=4, encoder_class=encoder_class) == expected
+        with recording_work_policy() as policy:
+            assert indented_json(_ORDER, indent=4, encoder_class=encoder_class) == expected
+        assert policy.amounts_at(place=WorkPlace.STRUCTURED_TEXT, measure=WorkMeasure.CHARACTERS) == [len(expected)]
+
+    @pytest.mark.parametrize(
+        ("topic", "data", "expected"),
+        [
+            ("nested lists indent once per list", [[1, [2, 3]], 4], "- - 1\n  - - 2\n    - 3\n- 4"),
+            ("a single short item stays on the line of its key", {"tags": ["a"]}, "# tags: - a"),
+            ("several items go under their key", {"tags": ["a", "b"]}, "# tags\n\n- a\n- b"),
+            ("a mapping in a list keeps no blank line", [{"name": "x", "sizes": [1, 2]}], "- # name: x\n  # sizes\n  - 1\n  - 2"),
+            ("a text of several lines goes on under its bullet", ["a\n\nb", "c"], "- a\n  b\n- c"),
+            ("an empty list holds nothing after its key", {"tags": []}, "# tags: "),
+            ("a missing value is named", {"note": None}, "# note: None"),
+        ],
+    )
+    def test_markdown_of_nested_data(self, topic: str, data: Any, expected: str) -> None:
+        assert convert_to_markdown(data) == expected, topic
+
+    @pytest.mark.parametrize("is_markdown", [True, False])
+    def test_the_length_is_stated_as_the_text_grows(self, is_markdown: bool) -> None:
+        """Nesting multiplies the text, and the policy is asked well before the whole of it is written."""
+        nested = _nested_lists(depth=60, width=5000)
+
+        def write() -> str:
+            return convert_to_markdown(nested) if is_markdown else indented_json(nested, indent=4)
+
+        with recording_work_policy() as policy:
+            text = write()
+        amounts = policy.amounts_at(place=WorkPlace.STRUCTURED_TEXT, measure=WorkMeasure.CHARACTERS)
+        assert amounts == sorted(amounts)
+        assert len(amounts) > 2
+        assert amounts[-1] == len(text)
+
+        with recording_work_policy(limits={WorkPlace.STRUCTURED_TEXT: 100_000}) as policy, pytest.raises(WorkRefusedError):
+            write()
+        assert policy.amounts_at(place=WorkPlace.STRUCTURED_TEXT, measure=WorkMeasure.CHARACTERS)[-1] < 200_000
+
+    def test_a_refused_json_is_written_without_indentation(self) -> None:
+        nested = _nested_lists(depth=60, width=50)
+        with recording_work_policy(limits={WorkPlace.STRUCTURED_TEXT: 1000}):
+            assert indented_json_or_compact(nested, indent=2) == json.dumps(nested)
+            with writing_json_compactly():
+                assert indented_json(nested, indent=4) == json.dumps(nested)

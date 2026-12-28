@@ -55,10 +55,25 @@ Publish the plugin under the `pipelex.plugins.kernel` entry-point group, since a
 | field | what it says |
 | --- | --- |
 | `place` | The place asking, a `WorkPlace`. |
-| `amounts` | What the work will have spent in all if it goes on, by `WorkMeasure` (`bytes`, `characters`, `items`). It is the total of the piece of work, what it already spent included, so a policy compares it with a limit and keeps no tally. |
+| `amounts` | What the work will have spent in all if it goes on, by `WorkMeasure` (`bytes`, `characters`, `items`, `values`). It is the total of the piece of work, what it already spent included, so a policy compares it with a limit and keeps no tally. |
 | `caller_identity` | The `CallerIdentity` the work is done for, its `user_id` and the `extras` the host attached to the run, or `None` when the host stated none. |
 
 Read an amount with `.get()`, since a place states only what it knows before it spends it. Let a place or a measure you do not know pass: a Pipelex release may add one without raising `PLUGIN_API_VERSION`.
+
+### The places that ask
+
+Each place states the totals below, for one step unless its row says otherwise.
+
+| place | asked before | what the amounts count |
+| --- | --- | --- |
+| `prompt_files` | The images and documents a prompt references are numbered, list by list, and again once its templates are rendered, when `with_images` found more images. | `items`: the files one prompt references, a file referenced twice counted twice, with the images `with_images` added. |
+| `construct_texts` | Each template field of a `PipeCompose` construct is rendered, and once its text is known. | `items`: the template fields rendered, those of nested tables included. `characters`: the texts they rendered to. |
+| `construct_copies` | A `PipeCompose` construct writes a value out to build it again as another concept's structure, once for a whole list. | `values`: the values the construct writes out in all, a shared part counted at each place holding it. |
+| `judgment_questions` | Each question of a `PipeJudge` is rendered, and once its text is known. | `items`: the questions rendered. `characters`: the texts they rendered to. |
+| `input_shapes` | The inputs of a `PipeDocGen` step are handed to a template checker or a print engine, asked as each input is described. | `items`: the fields and list items described, counted for each input and at each place holding them. `characters`: their names, titles and descriptions. |
+| `structured_text` | A value written as indented JSON or as Markdown grows by another stretch of text, and once at its end. | `characters`: the text of that one value, its indentation included. |
+
+A value, in `values`, is each object, list, mapping, mapping key and scalar of a tree, which is what copying the tree costs.
 
 ### What a policy must hold to
 
@@ -93,6 +108,10 @@ check_work(
 The caller is read from the ambient `CallerIdentity`, which is current during a pipe run, a run's setup and a validation, and which follows the work into `asyncio.to_thread`, a task and the method-load pool. A bare executor or thread does not copy the context, and a distributed leaf runs with no pipe around it: a place reached that way passes `caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata)`, or its host opens `scoped_caller_identity` around it.
 
 **A new place adds its member to `WorkPlace` in the change that makes it ask**, with a comment saying what each amount counts, and a new unit is a member of `WorkMeasure`. A place never decides by itself: it states amounts and lets the refusal through.
+
+**A place that only adds a reading of a result the run already has writes the refusal where the reader looks**, rather than fail a run that succeeded. When `structured_text` is refused for a run's output, its JSON is written without indentation, and the Markdown and HTML hold the reason and the advice.
+
+**A place reached both from a process that runs a pipe and from workflow code**, such as a construct, guards its count and its question with `is_work_policy_askable()`, which is false when nobody answers and in workflow code. A distributed host then bounds that work with its orchestrator's own limits.
 
 ---
 

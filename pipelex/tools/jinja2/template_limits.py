@@ -3,8 +3,9 @@
 Every template a process reads, a method's or Pipelex's own, is parsed by `parse_jinja2_template`, and the parsed
 tree is what Jinja2 compiles to Python: the memory that compile takes grows with the number of nodes in the tree,
 about ten kilobytes a node, while static text costs almost nothing. The read paths parsed from each template are
-kept for the life of the process (`parse_jinja2_read_paths`), within a byte budget. Values are read once at import
-time — a change requires a process restart. The pattern mirrors the request-size ceilings of `pipelex-api`.
+kept for the life of the process (`parse_jinja2_read_paths`), within a byte budget, and so are the templates compiled for
+their renders and the rewrites of their sigils. Values are read once at import time — a change requires a process
+restart. The pattern mirrors the request-size ceilings of `pipelex-api`.
 """
 
 from pipelex.system.environment import get_positive_int_env
@@ -16,8 +17,20 @@ DEFAULT_MAX_TEMPLATE_NODES = 10_000
 # hold to be kept at all: a template past it has its paths parsed again at each reading.
 DEFAULT_READ_PATHS_CACHE_KIB = 32 * 1024
 DEFAULT_READ_PATHS_CACHE_ENTRY_KIB = 1024
+# The bytes the compiled templates a process keeps may hold in all, and the rewrites of their sigils. One template may
+# hold an eighth of either to be kept: past it, it is compiled, or rewritten, again at each render.
+DEFAULT_COMPILED_TEMPLATES_CACHE_KIB = 64 * 1024
+DEFAULT_REWRITTEN_TEMPLATES_CACHE_KIB = 32 * 1024
 
 
 MAX_TEMPLATE_NODES = get_positive_int_env(env_var="PIPELEX_MAX_TEMPLATE_NODES", default=DEFAULT_MAX_TEMPLATE_NODES)
 READ_PATHS_CACHE_BYTES = get_positive_int_env(env_var="PIPELEX_READ_PATHS_CACHE_KIB", default=DEFAULT_READ_PATHS_CACHE_KIB) * 1024
 READ_PATHS_CACHE_ENTRY_BYTES = get_positive_int_env(env_var="PIPELEX_READ_PATHS_CACHE_ENTRY_KIB", default=DEFAULT_READ_PATHS_CACHE_ENTRY_KIB) * 1024
+COMPILED_TEMPLATES_CACHE_BYTES = (
+    get_positive_int_env(env_var="PIPELEX_COMPILED_TEMPLATES_CACHE_KIB", default=DEFAULT_COMPILED_TEMPLATES_CACHE_KIB) * 1024
+)
+COMPILED_TEMPLATES_CACHE_ENTRY_BYTES = COMPILED_TEMPLATES_CACHE_BYTES // 8
+REWRITTEN_TEMPLATES_CACHE_BYTES = (
+    get_positive_int_env(env_var="PIPELEX_REWRITTEN_TEMPLATES_CACHE_KIB", default=DEFAULT_REWRITTEN_TEMPLATES_CACHE_KIB) * 1024
+)
+REWRITTEN_TEMPLATES_CACHE_ENTRY_BYTES = REWRITTEN_TEMPLATES_CACHE_BYTES // 8

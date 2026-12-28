@@ -7,8 +7,6 @@ reported as the input of that name everywhere else, such as after an `if` whose 
 
 import hashlib
 import sys
-import threading
-from collections import OrderedDict
 from dataclasses import field
 
 from jinja2 import nodes
@@ -24,6 +22,7 @@ from pipelex.tools.jinja2.jinja2_parsing import read_jinja2_template
 from pipelex.tools.jinja2.jinja2_scopes import ScopeBindings, dotted_attribute_path, walk_template_reads
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.jinja2.template_limits import READ_PATHS_CACHE_BYTES, READ_PATHS_CACHE_ENTRY_BYTES
+from pipelex.tools.misc.byte_budget_cache import ByteBudgetCache
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 
 
@@ -170,21 +169,13 @@ def _path_set_bytes(*, paths: frozenset[str]) -> int:
     return sys.getsizeof(paths) + sum(sys.getsizeof(path) for path in paths)
 
 
-class ReadPathsCache:
+class ReadPathsCache(ByteBudgetCache[bytes, frozenset[str]]):
     """The read paths parsed from each template, kept least recently used first within a byte budget.
 
     An entry is keyed by a digest of the template's category and source, so a key never holds the source, and weighs
-    what its path set holds. Storing one evicts the least recently used entries until the total fits `budget_bytes`; a
-    path set heavier than `entry_bytes` is never stored, and its template is parsed again at each reading. Readings
-    from several threads share it, under a lock.
+    what its path set holds. A path set heavier than `entry_bytes` is never stored, and its template is parsed again at
+    each reading.
     """
-
-    def __init__(self, *, budget_bytes: int, entry_bytes: int) -> None:
-        self.budget_bytes = budget_bytes
-        self.entry_bytes = entry_bytes
-        self.held_bytes = 0
-        self._entries: OrderedDict[bytes, tuple[frozenset[str], int]] = OrderedDict()
-        self._lock = threading.Lock()
 
     @staticmethod
     def make_key(*, template_category: TemplateCategory, template_source: str) -> bytes:
@@ -194,35 +185,8 @@ class ReadPathsCache:
         digest.update(template_source.encode("utf-8", "surrogatepass"))
         return digest.digest()
 
-    def get(self, *, key: bytes) -> frozenset[str] | None:
-        with self._lock:
-            entry = self._entries.get(key)
-            if entry is None:
-                return None
-            self._entries.move_to_end(key)
-            return entry[0]
-
     def put(self, *, key: bytes, paths: frozenset[str]) -> None:
-        weight = _path_set_bytes(paths=paths)
-        if weight > self.entry_bytes or weight > self.budget_bytes:
-            return
-        with self._lock:
-            previous = self._entries.pop(key, None)
-            if previous is not None:
-                self.held_bytes -= previous[1]
-            self._entries[key] = (paths, weight)
-            self.held_bytes += weight
-            while self.held_bytes > self.budget_bytes:
-                _evicted_key, (_evicted_paths, evicted_weight) = self._entries.popitem(last=False)
-                self.held_bytes -= evicted_weight
-
-    def clear(self) -> None:
-        with self._lock:
-            self._entries.clear()
-            self.held_bytes = 0
-
-    def __len__(self) -> int:
-        return len(self._entries)
+        self.keep(key=key, value=paths, weight=_path_set_bytes(paths=paths))
 
 
 # Every template of the methods a long-running worker serves keeps its parsed read paths here, within a byte budget

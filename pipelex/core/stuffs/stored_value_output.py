@@ -22,7 +22,8 @@ from pipelex.core.stuffs.stored_value_loader import load_stored_values
 from pipelex.core.stuffs.stored_value_walker import StoredValueAtPath, find_stored_value_contents, find_unloaded_stored_values
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.tools.log.error_fields import error_fields
-from pipelex.tools.misc.json_utils import clean_json_dumps
+from pipelex.tools.misc.json_utils import clean_json_content
+from pipelex.tools.misc.structured_text import indented_json_or_compact
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 
 # The name each stored value's path starts with, which a refusal to load it, and the description of one not loaded, name.
@@ -76,7 +77,7 @@ async def load_stored_values_of_output(
 
 def render_reference_form_json(*, content: StuffContent) -> str:
     """The content's JSON with each stored value as its reference, the shape the wire carries, loaded or not."""
-    return clean_json_dumps(content.smart_dump(), indent=2)
+    return indented_json_or_compact(clean_json_content(content.smart_dump()), indent=2)
 
 
 def render_unloaded_output_markdown(*, content: StuffContent) -> str:

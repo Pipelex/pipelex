@@ -1,12 +1,13 @@
 from typing import TYPE_CHECKING, Any, TypeVar, final
 
-from kajson import kajson
+from kajson.json_encoder import UniversalJSONEncoder
 from mthds.protocol.stuff import StuffContentAbstract
 from typing_extensions import override
 
 from pipelex.core.stuffs.exceptions import StoredValueNotLoadedError
 from pipelex.tools.markdown.markdown_parser import sharing_markdown_allowance
 from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode, PrettyRenderable, pretty_print, require_rich_for_rendering
+from pipelex.tools.misc.structured_text import indented_json
 from pipelex.tools.templating.text_format import TextFormat
 from pipelex.tools.typing.pydantic_utils import CustomBaseModel
 
@@ -75,9 +76,9 @@ class StuffContent(PrettyRenderable, CustomBaseModel, StuffContentAbstract):
     def rendered_json(self) -> str:
         """Render content as a JSON string for data exchange.
 
-        Defaults to kajson.dumps of smart_dump. Override in subclasses for custom JSON output.
+        Defaults to the kajson encoding of smart_dump. Override in subclasses for custom JSON output.
         """
-        return kajson.dumps(self.smart_dump(), indent=4)
+        return indented_json(self.smart_dump(), indent=4, encoder_class=UniversalJSONEncoder)
 
     @final
     def rendered_for_prompt(self, *, text_format: TextFormat = TextFormat.PLAIN) -> str:

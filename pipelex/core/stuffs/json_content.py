@@ -10,6 +10,7 @@ from pipelex.core.stuffs.stored_value_content import StoredValue, StoredValueCon
 from pipelex.tools.misc.filetype_utils import base_mime_type
 from pipelex.tools.misc.markdown_utils import convert_to_markdown
 from pipelex.tools.misc.pretty import require_rich_for_rendering
+from pipelex.tools.misc.structured_text import indented_json
 from pipelex.tools.typing.validation_exceptions import InputFreeValueError
 from pipelex.tools.uri.exceptions import StoredTextUnreadableReason
 
@@ -134,11 +135,11 @@ class JSONContent(StoredValueContent):
 
     @override
     def rendered_plain(self) -> str:
-        return json.dumps(self.require_json_obj(), indent=4)
+        return indented_json(self.require_json_obj(), indent=4)
 
     @override
     def rendered_json(self) -> str:
-        return json.dumps(self.require_json_obj(), indent=4)
+        return indented_json(self.require_json_obj(), indent=4)
 
     @override
     def rendered_pretty(self, *, title: str | None = None, depth: int = 0) -> "PrettyPrintable":

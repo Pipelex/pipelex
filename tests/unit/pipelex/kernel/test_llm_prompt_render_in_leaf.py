@@ -23,12 +23,16 @@ from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
 from pipelex.kernel.llm_prompt_content import LlmPromptContent, assemble_llm_prompt, prepare_llm_prompt, render_llm_prompt
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
+from pipelex.system.caller_identity import CallerIdentity
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateSecurityError
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.jinja2.template_owner import TemplateOwner
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.templating.templating_style import TagStyle, TemplatingStyle
 from pipelex.tools.templating.text_format import TextFormat
+from tests.helpers.recording_work_policy import recording_work_policy
 
 if TYPE_CHECKING:
     from pipelex.core.stuffs.stuff_content import StuffContent
@@ -252,3 +256,23 @@ class TestLlmPromptRenderInLeaf:
 
         assert exc_info.value.template_field == expected_field, topic
         assert exc_info.value.to_problem(view=ProblemView.CALLER).code == expected_code, topic
+
+    async def test_the_leaf_asks_the_work_policy_about_the_files_of_the_prompt(self) -> None:
+        """The leaf states every file referenced, for the run's caller, then the images a filter found once rendered."""
+        memory = _every_kind_of_file()
+        caller = CallerIdentity(user_id="user_1", extras={})
+        unrendered_prompt = prepare_llm_prompt(memory=memory, prompt_content=_every_kind_of_reference(), templating_style=_STYLE)
+        with recording_work_policy() as policy:
+            await render_llm_prompt(unrendered_prompt=unrendered_prompt, read_scope=None, storage_provider=None, caller_identity=caller)
+        amounts = policy.amounts_at(place=WorkPlace.PROMPT_FILES, measure=WorkMeasure.ITEMS)
+        assert amounts[0] == 7
+        assert amounts[-1] == 8
+        assert all(request.caller_identity == caller for request in policy.requests)
+
+    async def test_a_refused_number_of_files_stops_the_render(self) -> None:
+        memory = _every_kind_of_file()
+        unrendered_prompt = prepare_llm_prompt(memory=memory, prompt_content=_every_kind_of_reference(), templating_style=_STYLE)
+        with recording_work_policy(limits={WorkPlace.PROMPT_FILES: 3}), pytest.raises(WorkRefusedError):
+            await render_llm_prompt(unrendered_prompt=unrendered_prompt, read_scope=None, storage_provider=None)
+        with recording_work_policy(limits={WorkPlace.PROMPT_FILES: 3}), pytest.raises(WorkRefusedError):
+            prepare_llm_prompt(memory=memory, prompt_content=_every_kind_of_reference(), templating_style=_STYLE)

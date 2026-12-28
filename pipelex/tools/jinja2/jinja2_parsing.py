@@ -53,6 +53,11 @@ def _tree_shape(*, parsed_template: nodes.Template, max_depth: int, max_nodes: i
     return _TreeShape(depth=deepest, depth_line=deepest_line, node_count=node_count)
 
 
+def template_node_count(*, parsed_template: nodes.Template) -> int:
+    """How many nodes a template parsed by `parse_jinja2_template` holds, counted as that parse counts them."""
+    return _tree_shape(parsed_template=parsed_template, max_depth=MAX_TEMPLATE_NESTING_DEPTH, max_nodes=MAX_TEMPLATE_NODES).node_count
+
+
 def parse_jinja2_template(*, jinja2_env: jinja2.Environment, template_source: str) -> nodes.Template:
     """Parse a template, refusing one nested too deeply or holding too many nodes, each a `TemplateSyntaxError`.
 

@@ -1,5 +1,6 @@
 import datetime
 import inspect
+from collections.abc import Iterator
 from typing import Any, Literal, NamedTuple, TypeAlias, cast, get_args, get_origin
 
 from mthds.protocol.problem.registry import CoreCode
@@ -18,6 +19,7 @@ from pipelex.core.stuffs.time_content import TimeContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
 from pipelex.kernel.compose_ops import build_compose_context
 from pipelex.pipe_operators.compose.construct_blueprint import ConstructBlueprint, ConstructFieldBlueprint, ConstructFieldMethod
+from pipelex.pipe_operators.compose.construct_work import ConstructWork
 from pipelex.pipe_operators.compose.exceptions import (
     ConstructFieldBlueprintTypeError,
     StructuredContentComposerTypeError,
@@ -87,6 +89,7 @@ class StructuredContentComposer:
         runtime_params: Additional runtime parameters for template context (from PipeRunParams.params)
         extra_context: Extra context values for template rendering (from PipeCompose.extra_context)
         construct_path: The key path of this construct in the method, by which a refusal locates a field of it
+        construct_work: What the step has rendered and rebuilt so far, which a nested table shares with the construct holding it
     """
 
     def __init__(
@@ -98,6 +101,7 @@ class StructuredContentComposer:
         runtime_params: dict[str, Any] | None = None,
         extra_context: dict[str, Any] | None = None,
         construct_path: str = "construct",
+        construct_work: ConstructWork | None = None,
     ):
         self.construct_blueprint = construct_blueprint
         self.working_memory = working_memory
@@ -106,6 +110,7 @@ class StructuredContentComposer:
         self.runtime_params = runtime_params or {}
         self.extra_context = extra_context or {}
         self.construct_path = construct_path
+        self.construct_work = construct_work or ConstructWork()
         # Per-field record of how each field was built. Populated as fields resolve.
         # Shape per entry: {"method": ConstructFieldMethod, "rendered": str (templates only)}.
         # Nested fields record only their method; their sub-fields are not surfaced.
@@ -168,6 +173,9 @@ class StructuredContentComposer:
 
         Returns:
             Populated StructuredContent instance
+
+        Raises:
+            WorkRefusedError: The work policy refuses the texts the step renders, or the values it rebuilds
         """
         field_values = await self._resolve_all_fields()
         try:
@@ -253,8 +261,10 @@ class StructuredContentComposer:
                 return self._resolve_from_var(field_blueprint=field_blueprint, field_name=field_name)
 
             case ConstructFieldMethod.TEMPLATE:
+                await self.construct_work.texts.start_text()
                 with locating_template_refusal(template_field=f"construct.{field_name}"):
                     rendered_text = await self._resolve_template(field_blueprint=field_blueprint)
+                self.construct_work.texts.keep_text(text=rendered_text)
                 self.field_resolutions[field_name]["rendered"] = rendered_text
                 return rendered_text
 
@@ -360,6 +370,7 @@ class StructuredContentComposer:
             msg = f"list_to_dict_keyed_by names '{key_attr}', which starts with an underscore: it names a public field only"
             raise StructuredContentComposerValueError(msg).with_error_code(CoreCode.METHOD_FIELD_PATH_UNRESOLVED)
 
+        self.construct_work.before_copies(values=(item for item in items if isinstance(item, StuffContent)))
         result: dict[str, Any] = {}
         for idx, item in enumerate(items):
             # Try to get the key attribute
@@ -640,8 +651,9 @@ class StructuredContentComposer:
         This is a generic conversion method that handles class compatibility for
         any StuffContent subclass (TextContent, StructuredContent, etc.):
         1. If actual class is the expected class or a subclass -> return as-is
-        2. If classes are structurally equivalent -> rebuild using expected class
-        3. Otherwise -> attempt rebuild, error on failure
+        2. If the content was rebuilt as the expected class earlier in the step -> return that one
+        3. If classes are structurally equivalent -> rebuild using expected class
+        4. Otherwise -> attempt rebuild, error on failure
 
         Args:
             stuff_content: The StuffContent object to convert
@@ -652,25 +664,51 @@ class StructuredContentComposer:
 
         Raises:
             ValueError: If the content cannot be converted to the expected type
+            WorkRefusedError: The work policy refuses the values the step rebuilds
         """
+        self._ask_to_rebuild(contents=[stuff_content], expected_type=expected_type)
+        return self._converted_content(stuff_content=stuff_content, expected_type=expected_type)
+
+    def _ask_to_rebuild(self, *, contents: list[StuffContent], expected_type: type[Any]) -> None:
+        """Ask the work policy about those of the contents `_converted_content` is about to rebuild, each counted once."""
+
+        def to_rebuild() -> Iterator[StuffContent]:
+            seen: set[int] = set()
+            for content in contents:
+                if isinstance(content, expected_type) or id(content) in seen:
+                    continue
+                seen.add(id(content))
+                if self.construct_work.recall(source=content, target_class=expected_type) is None:
+                    yield content
+
+        self.construct_work.before_copies(values=to_rebuild())
+
+    def _converted_content(self, *, stuff_content: StuffContent, expected_type: type[StuffContent]) -> StuffContent:
+        """The content as the expected class: itself when it is of it, else built from its dump, once for the whole step."""
         actual_type = type(stuff_content)
 
         if isinstance(stuff_content, expected_type):
             # Exact match or subclass - return as-is
             return stuff_content
-        elif are_classes_equivalent(class_1=actual_type, class_2=expected_type):
+        already_built = self.construct_work.recall(source=stuff_content, target_class=expected_type)
+        if already_built is not None:
+            return already_built
+        converted_content: StuffContent
+        if are_classes_equivalent(class_1=actual_type, class_2=expected_type):
             # Check structural equivalence and rebuild if compatible
             content_dict = stuff_content.model_dump(exclude_none=False, serialize_as_any=True)
-            return expected_type.model_validate(content_dict)
+            converted_content = expected_type.model_validate(content_dict)
         else:
             # Try to rebuild anyway if expected_type accepts the content's fields
             try:
                 content_dict = stuff_content.model_dump(exclude_none=False, serialize_as_any=True)
-                return expected_type.model_validate(content_dict)
+                converted_content = expected_type.model_validate(content_dict)
             except ValidationError as exc:
                 formatted_error = format_validation_error_without_input(validation_error=exc, validated_type=expected_type)
                 msg = f"Cannot convert {actual_type.__name__} to {expected_type.__name__}: classes are not compatible. {formatted_error}"
                 raise StructuredContentComposerTypeError(msg) from exc
+        self.construct_work.remember(source=stuff_content, target_class=expected_type, built=converted_content)
+        return converted_content
 
     def _expects_list_content_type(self, expected_type: type[Any]) -> bool:
         """Check if the expected type is ListContent (not list[X]).
@@ -738,13 +776,14 @@ class StructuredContentComposer:
         Returns:
             List of item dicts
         """
+        self.construct_work.before_copies(values=items)
         if expected_item_type is None:
             return [item.model_dump(exclude_none=False, serialize_as_any=True) for item in items]
 
         converted_items: list[dict[str, Any]] = []
         for idx, item in enumerate(items):
-            self._validate_item_compatibility(item=item, expected_type=expected_item_type, idx=idx)
-            converted_items.append(item.model_dump(exclude_none=False, serialize_as_any=True))
+            validated_dump = self._validate_item_compatibility(item=item, expected_type=expected_item_type, idx=idx)
+            converted_items.append(validated_dump if validated_dump is not None else item.model_dump(exclude_none=False, serialize_as_any=True))
 
         return converted_items
 
@@ -791,6 +830,7 @@ class StructuredContentComposer:
         if expected_item_type is None:
             return items
 
+        self._ask_to_rebuild(contents=items, expected_type=expected_item_type)
         converted_items: list[StuffContent] = []
         for idx, item in enumerate(items):
             converted_item = self._convert_single_item_as_object(item, expected_type=expected_item_type, idx=idx)
@@ -798,13 +838,16 @@ class StructuredContentComposer:
 
         return converted_items
 
-    def _validate_item_compatibility(self, item: StuffContent, *, expected_type: type[Any], idx: int) -> None:
+    def _validate_item_compatibility(self, item: StuffContent, *, expected_type: type[Any], idx: int) -> dict[str, Any] | None:
         """Validate that an item can be converted to the expected type.
 
         Args:
             item: The item to validate
             expected_type: The expected type for the item
             idx: The item index (for error messages)
+
+        Returns:
+            The item's dump when the check had to write it out, None when the item's class settled it
 
         Raises:
             ValueError: If the item cannot be converted to the expected type
@@ -818,7 +861,7 @@ class StructuredContentComposer:
         if inspect.isclass(expected_type):
             try:
                 if isinstance(item, expected_type):
-                    return
+                    return None
             except TypeError:
                 # isinstance() failed - expected_type is not a valid type for this check
                 pass
@@ -826,7 +869,7 @@ class StructuredContentComposer:
         # Case 2: Check structural equivalence - OK
         if hasattr(actual_type, "model_fields") and hasattr(expected_type, "model_fields"):
             if are_classes_equivalent(class_1=actual_type, class_2=expected_type):
-                return
+                return None
 
         # Case 3: native scalar item type - a wrapper dump can never validate into a bare scalar,
         # so fail loudly here instead of letting Pydantic produce a cryptic downstream error.
@@ -848,11 +891,12 @@ class StructuredContentComposer:
                 formatted_error = format_validation_error_without_input(validation_error=exc, validated_type=expected_type)
                 msg = f"Cannot convert item[{idx}] from {actual_type.__name__} to {expected_type_name}: {formatted_error}"
                 raise StructuredContentComposerTypeError(msg) from exc
+        return item_dict
 
     def _convert_single_item_as_object(self, item: StuffContent, *, expected_type: type[Any], idx: int) -> StuffContent:
         """Convert a single list item while keeping it as an object.
 
-        Delegates to the generic _convert_content_for_field method,
+        Delegates to the generic _converted_content method, its list's rebuilds having been asked about together,
         adding item index information to error messages.
 
         Args:
@@ -867,7 +911,7 @@ class StructuredContentComposer:
             ValueError: If the item cannot be converted to the expected type
         """
         try:
-            return self._convert_content_for_field(item, expected_type=expected_type)
+            return self._converted_content(stuff_content=item, expected_type=expected_type)
         except StructuredContentComposerTypeError as exc:
             # Re-raise with item index in message
             msg = f"Item[{idx}]: {exc}"
@@ -951,6 +995,7 @@ class StructuredContentComposer:
             runtime_params=self.runtime_params,
             extra_context=self.extra_context,
             construct_path=f"{self.construct_path}.{field_name}",
+            construct_work=self.construct_work,
         )
 
     def _get_nested_field_class(self, field_name: str) -> type[Any]:

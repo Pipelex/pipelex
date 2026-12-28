@@ -86,33 +86,26 @@ class TestCompiledTemplateCache:
         assert asyncio.run(render()).startswith("ok")
         assert compile_spy.call_count == 1
 
-    def test_the_least_recently_used_template_is_released_first(self) -> None:
-        """The cache holds its bound, releasing the template used least recently."""
-        kept = jinja2_rendering._CompiledTemplates(max_entries=2)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-        keys = [
-            jinja2_rendering._CompiledTemplateKey(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-                template_source=f"{index_key}",
-                template_category=TemplateCategory.BASIC,
-                use_registry=False,
-                enable_async=False,
-                is_undefined_strict=False,
-                max_template_nodes=10,
+    def test_large_templates_are_kept_within_the_byte_budget(self) -> None:
+        """What the kept templates weigh follows their text, so many large ones release one another rather than add up."""
+        _COMPILED_TEMPLATES.clear()
+        template_text = "word " * 1_000_000
+        for index_template in range(20):
+            jinja2_rendering.render_jinja2_sync(
+                template_source=f"{index_template} {template_text}", template_category=TemplateCategory.BASIC, templating_context={}
             )
-            for index_key in range(3)
-        ]
-        templates = [
-            jinja2_rendering.shared_jinja2_env(
-                template_category=TemplateCategory.BASIC, use_registry=False, enable_async=False, is_undefined_strict=False
-            ).from_string(f"{index_template}")
-            for index_template in range(3)
-        ]
-        kept.put(key=keys[0], template=templates[0])
-        kept.put(key=keys[1], template=templates[1])
-        assert kept.get(key=keys[0]) is templates[0]
-        kept.put(key=keys[2], template=templates[2])
-        assert kept.get(key=keys[1]) is None
-        assert kept.get(key=keys[0]) is templates[0]
-        assert len(kept) == 2
+        assert len(template_text) <= _COMPILED_TEMPLATES.held_bytes <= _COMPILED_TEMPLATES.budget_bytes
+        assert 0 < len(_COMPILED_TEMPLATES) < 20
+        _COMPILED_TEMPLATES.clear()
+
+    def test_a_template_weighs_its_nodes_beside_its_text(self) -> None:
+        """A short template of many expressions holds far more once compiled than its text."""
+        _COMPILED_TEMPLATES.clear()
+        template_source = "{{ value }}" * 2000
+        jinja2_rendering.render_jinja2_sync(
+            template_source=template_source, template_category=TemplateCategory.BASIC, templating_context={"value": "x"}
+        )
+        assert _COMPILED_TEMPLATES.held_bytes > 10 * len(template_source)
 
     def test_the_registry_environment_follows_a_template_registered_again(self) -> None:
         """An included template registered again with another source renders its new source through the kept environment."""
@@ -136,9 +129,20 @@ class TestCompiledTemplateCache:
 
     def test_the_sigil_rewrite_of_a_template_is_kept(self) -> None:
         """Rewriting the same template twice returns the kept rewrite, equal to the first."""
-        template_preprocessor.rewrite_template_sigils.cache_clear()
+        kept_rewrites = template_preprocessor._REWRITTEN_TEMPLATES  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        kept_rewrites.clear()
         first = rewrite_template_sigils("Hello $name\n@doc\n")
         second = rewrite_template_sigils("Hello $name\n@doc\n")
-        assert first == second
         assert "{{" in first
-        assert template_preprocessor.rewrite_template_sigils.cache_info().hits == 1
+        assert second is first
+        assert len(kept_rewrites) == 1
+
+    def test_large_rewrites_are_kept_within_the_byte_budget(self) -> None:
+        kept_rewrites = template_preprocessor._REWRITTEN_TEMPLATES  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        kept_rewrites.clear()
+        template_text = "word " * 600_000
+        for index_template in range(20):
+            rewrite_template_sigils(f"{index_template} $name {template_text}")
+        assert len(template_text) <= kept_rewrites.held_bytes <= kept_rewrites.budget_bytes
+        assert 0 < len(kept_rewrites) < 20
+        kept_rewrites.clear()

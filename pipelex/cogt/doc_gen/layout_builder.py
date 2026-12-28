@@ -8,15 +8,15 @@ tables, so an invoice's line items would never come out as one table.
 The layout is measured as it is built (`_LayoutMeter`), in cells and in bytes of text, against
 `[runtime.doc_gen_limits]`, and refused with `DocGenLayoutTooLargeError` at the first block past either bound. A value
 the run reaches by several fields, such as one a construct step copied into two, is laid out once for each, so the
-layout can grow much faster than the run's data: each block is charged before the work it takes, and the bound holds
-whatever the value's shape.
+layout can grow much faster than the run's data, and the path a table keeps names every value on the way to it: each
+block, a table's path included, is charged before the work it takes, and the bound holds whatever the value's shape.
 """
 
 import datetime
 from decimal import Decimal
 from enum import Enum
 from html.parser import HTMLParser
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 from mthds.protocol.problem.registry import InputTooLargeUnit
 from pydantic import BaseModel
@@ -190,6 +190,30 @@ class _LayoutMeter:
         raise DocGenLayoutTooLargeError(msg, input_name=self.input_name, limit=limit, size=size, unit=unit)
 
 
+class _BlockPath(NamedTuple):
+    """Where a value sits in the step's data, held as a link to where its holder sits, so going one level down copies no name.
+
+    A list's items and a structure's fields each have a path, and a name has no maximum length, so the text is written
+    only for the block that keeps it (`charged_text`).
+    """
+
+    segment: str
+    holder: "_BlockPath | None" = None
+
+    def below(self, *, segment: str) -> "_BlockPath":
+        return _BlockPath(segment=segment, holder=self)
+
+    def charged_text(self, *, meter: _LayoutMeter) -> str:
+        """The dotted path, such as `invoice.line_items`, its text charged before it is written."""
+        segments: list[str] = []
+        link: _BlockPath | None = self
+        while link is not None:
+            meter.charge_text(text=link.segment)
+            segments.append(link.segment)
+            link = link.holder
+        return ".".join(reversed(segments))
+
+
 def humanize(name: str) -> str:
     """`unit_price` reads 'Unit price', `lineItems` stays readable as 'LineItems'."""
     words = name.replace("_", " ").strip()
@@ -289,11 +313,12 @@ def _flat_columns(items: list[Any]) -> list[LayoutColumn] | None:
     return columns
 
 
-def _table(*, title: str, path: str, items: list[Any], columns: list[LayoutColumn], meter: _LayoutMeter) -> TableBlock:
+def _table(*, title: str, path: _BlockPath, items: list[Any], columns: list[LayoutColumn], meter: _LayoutMeter) -> TableBlock:
     meter.charge_cells(cell_count=1 + (len(items) + 1) * len(columns))
     meter.charge_text(text=title)
     for column in columns:
         meter.charge_text(text=column.label)
+    path_text = path.charged_text(meter=meter)
     rows: list[dict[str, LayoutScalar]] = []
     for item in items:
         row: dict[str, LayoutScalar] = {}
@@ -303,7 +328,7 @@ def _table(*, title: str, path: str, items: list[Any], columns: list[LayoutColum
                 meter.charge_text(text=cell)
             row[column.key] = cell
         rows.append(row)
-    return TableBlock(title=title, path=path, columns=columns, rows=rows)
+    return TableBlock(title=title, path=path_text, columns=columns, rows=rows)
 
 
 def _paragraphs(*, text: str, meter: _LayoutMeter) -> ParagraphsBlock:
@@ -355,7 +380,7 @@ def _file_location(*, url: str, public_url: str | None, mime_type: str | None) -
     return url
 
 
-def _blocks_for_value(*, value: Any, title: str, path: str, level: int, meter: _LayoutMeter) -> list[LayoutBlock]:
+def _blocks_for_value(*, value: Any, title: str, path: _BlockPath, level: int, meter: _LayoutMeter) -> list[LayoutBlock]:
     """The blocks that show one value, which is either a whole input or a field inside one."""
     is_scalar, scalar = _scalar(value)
     if is_scalar and not isinstance(value, TextContent):
@@ -404,7 +429,7 @@ def _blocks_for_value(*, value: Any, title: str, path: str, level: int, meter: _
             return [_single_field_grid(label=title, value=str(value), meter=meter)]
 
 
-def _blocks_for_list(*, items: list[Any], title: str, path: str, level: int, meter: _LayoutMeter) -> list[LayoutBlock]:
+def _blocks_for_list(*, items: list[Any], title: str, path: _BlockPath, level: int, meter: _LayoutMeter) -> list[LayoutBlock]:
     if _is_list_of_scalars(items):
         meter.charge_label(label=title)
         return [FieldGridBlock(fields=[LayoutField(label=title, value=_joined_scalars(items, meter=meter))])]
@@ -415,7 +440,9 @@ def _blocks_for_list(*, items: list[Any], title: str, path: str, level: int, met
     item_title = title[:-1] if title.endswith("s") and len(title) > 1 else title
     blocks: list[LayoutBlock] = []
     for index, item in enumerate(items, start=1):
-        blocks.extend(_blocks_for_value(value=item, title=f"{item_title} {index}", path=f"{path}.{index - 1}", level=level + 1, meter=meter))
+        blocks.extend(
+            _blocks_for_value(value=item, title=f"{item_title} {index}", path=path.below(segment=str(index - 1)), level=level + 1, meter=meter)
+        )
     return [_section(title=title, level=level, blocks=blocks)]
 
 
@@ -434,11 +461,11 @@ def _named_fields(*, structure: BaseModel) -> list[tuple[str, str, Any]]:
     return named_fields
 
 
-def _blocks_for_structure(*, structure: BaseModel, path: str, level: int, meter: _LayoutMeter) -> list[LayoutBlock]:
+def _blocks_for_structure(*, structure: BaseModel, path: _BlockPath, level: int, meter: _LayoutMeter) -> list[LayoutBlock]:
     return _blocks_for_named_values(named_values=_named_fields(structure=structure), path=path, level=level, meter=meter)
 
 
-def _blocks_for_named_values(*, named_values: list[tuple[str, str, Any]], path: str, level: int, meter: _LayoutMeter) -> list[LayoutBlock]:
+def _blocks_for_named_values(*, named_values: list[tuple[str, str, Any]], path: _BlockPath, level: int, meter: _LayoutMeter) -> list[LayoutBlock]:
     """Named values, a structure's fields or a JSON object's, lay out as one grid of the scalar ones, then the others in order."""
     grid_fields: list[LayoutField] = []
     other_blocks: list[LayoutBlock] = []
@@ -452,7 +479,7 @@ def _blocks_for_named_values(*, named_values: list[tuple[str, str, Any]], path: 
             joined = _joined_scalars(_collection_items(value=value) or [], meter=meter)
             grid_fields.append(LayoutField(label=label, value=joined))
         else:
-            other_blocks.extend(_blocks_for_value(value=value, title=label, path=f"{path}.{name}", level=level, meter=meter))
+            other_blocks.extend(_blocks_for_value(value=value, title=label, path=path.below(segment=name), level=level, meter=meter))
     blocks: list[LayoutBlock] = []
     if grid_fields:
         blocks.append(FieldGridBlock(fields=grid_fields))
@@ -489,8 +516,8 @@ def build_layout_document(*, title: str, named_contents: list[tuple[str, StuffCo
         name, content = named_contents[0]
         meter.input_name = name
         if _is_structure_input(content):
-            return LayoutDocument(title=title, blocks=_blocks_for_structure(structure=content, path=name, level=1, meter=meter))
-        single_blocks = _blocks_for_value(value=content, title=humanize(name), path=name, level=1, meter=meter)
+            return LayoutDocument(title=title, blocks=_blocks_for_structure(structure=content, path=_BlockPath(segment=name), level=1, meter=meter))
+        single_blocks = _blocks_for_value(value=content, title=humanize(name), path=_BlockPath(segment=name), level=1, meter=meter)
         match single_blocks:
             case [SectionBlock(blocks=[MarkdownBlock() | ParagraphsBlock() as body_block])]:
                 return LayoutDocument(title=title, blocks=[body_block])
@@ -499,5 +526,5 @@ def build_layout_document(*, title: str, named_contents: list[tuple[str, StuffCo
     blocks: list[LayoutBlock] = []
     for name, content in named_contents:
         meter.input_name = name
-        blocks.extend(_blocks_for_value(value=content, title=humanize(name), path=name, level=1, meter=meter))
+        blocks.extend(_blocks_for_value(value=content, title=humanize(name), path=_BlockPath(segment=name), level=1, meter=meter))
     return LayoutDocument(title=title, blocks=blocks)

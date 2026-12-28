@@ -6384,6 +6384,14 @@ rationale = "Transforms the snake_str; single operand."
 param = "snake_str"
 rationale = "Transforms the snake_str; single operand."
 
+["pipelex/tools/misc/structured_text.py::indented_json"]
+param = "data"
+rationale = "The call reads as writing the data given, the one operand, as json.dumps(data) does."
+
+["pipelex/tools/misc/structured_text.py::indented_json_or_compact"]
+param = "data"
+rationale = "The call reads as writing the data given, the one operand, as json.dumps(data) does."
+
 ["pipelex/tools/misc/tenacity_utils.py::log_retry"]
 param = "retry_state"
 rationale = "Operates on the retry_state; single operand (qualifiers keyword-only)."

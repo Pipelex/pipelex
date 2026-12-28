@@ -62,6 +62,7 @@ from pipelex.core.stuffs.transcript_content import TranscriptContent
 from pipelex.kernel.llm_prompt_content import render_llm_prompt
 from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.runtime_hub import get_storage_provider
+from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.audio_conversion.readable_audio import ReadableAudio
 from pipelex.tools.document_conversion.readable_pdf import ReadablePdf
@@ -96,6 +97,7 @@ class ContentGenerator(ContentGeneratorProtocol):
             unrendered_prompt=unrendered_prompt,
             read_scope=job_metadata.run_metadata.read_scope,
             storage_provider=self._generated_content_factory.storage_provider,
+            caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata),
         )
 
     @override

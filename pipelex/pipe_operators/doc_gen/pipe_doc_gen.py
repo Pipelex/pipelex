@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn
 from urllib.parse import urlparse
 
 from mthds.protocol.problem.registry import CoreCode
-from pydantic import Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr
 from typing_extensions import override
 
 from pipelex import log
@@ -19,7 +19,7 @@ from pipelex.cogt.doc_gen.document_composition import (
     bound_template_name,
     template_input_name,
 )
-from pipelex.cogt.doc_gen.input_shape import InputShape, shape_of_input
+from pipelex.cogt.doc_gen.input_shape import InputShape, ShapeMeter, shape_of_input
 from pipelex.cogt.doc_gen.layout_builder import build_layout_document, humanize
 from pipelex.cogt.doc_gen.method_file_urls import RelativeUrlBase
 from pipelex.cogt.doc_gen.plain_data import plain_data
@@ -52,6 +52,7 @@ from pipelex.pipe_operators.pipe_operator import PipeOperator
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.runtime_hub import get_class_registry, get_content_generator
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_required_variables
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
@@ -638,9 +639,18 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
     def input_shapes(self) -> dict[str, InputShape]:
         """The step's declared inputs by name, as the shape of their plain data, which an office template is checked against.
 
-        The template input is the template itself, not data filled into it, so it is left out.
+        The template input is the template itself, not data filled into it, so it is left out. Inputs of one class share
+        its shape, though whoever writes the shapes out writes it for each of them.
+
+        Raises:
+            WorkRefusedError: The work policy refuses what the shapes hold together, asked as each input is described.
         """
         shapes: dict[str, InputShape] = {}
+        described: dict[type[BaseModel], InputShape] = {}
+        is_askable = is_work_policy_askable()
+        meter = ShapeMeter()
+        nodes = 0
+        characters = 0
         for input_name, stuff_spec in self.inputs.root.items():
             if input_name == self.template_input:
                 continue
@@ -651,7 +661,13 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
                 content_class=content_class,
                 is_list=stuff_spec.is_multiple(),
                 node_budget=get_config().interpreter.method_limits.max_shape_description_nodes,
+                described=described,
             )
+            if is_askable:
+                input_size = meter.size_of(shape=shapes[input_name])
+                nodes += input_size.nodes
+                characters += len(input_name) + input_size.characters
+                check_work(place=WorkPlace.INPUT_SHAPES, amounts={WorkMeasure.ITEMS: nodes, WorkMeasure.CHARACTERS: characters})
         return shapes
 
     ####################################################################################################################

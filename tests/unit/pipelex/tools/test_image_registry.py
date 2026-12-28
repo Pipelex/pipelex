@@ -14,6 +14,23 @@ class MockImageContent:
 class TestImageRegistry:
     """Tests for ImageRegistry class used by the | with_images filter."""
 
+    def test_each_image_keeps_the_number_it_registered_with(self) -> None:
+        registry = ImageRegistry()
+        images = [MockImageContent(url=f"http://example.com/{index}.png") for index in range(5)]
+        assert [registry.register_image(image) for image in [*images, *reversed(images)]] == [0, 1, 2, 3, 4, 4, 3, 2, 1, 0]
+        assert registry.image_count == 5
+        assert registry.get_image_placeholder(images[3]) == "[Image 4]"
+
+    def test_a_value_whose_url_is_no_text_has_no_placeholder(self) -> None:
+        """A template may print any value holding a `url`, such as a list, which names no registered image."""
+
+        class Links(BaseModel):
+            url: list[str]
+
+        registry = ImageRegistry()
+        registry.register_image(MockImageContent(url="http://example.com/a.png"))
+        assert registry.get_image_placeholder(Links(url=["http://example.com/a.png"])) is None
+
     def test_register_same_url_twice_returns_same_index(self) -> None:
         """Registering the same URL twice should return the original index."""
         registry = ImageRegistry()

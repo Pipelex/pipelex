@@ -34,6 +34,7 @@ from pipelex.core.memory.absence_render import build_absence_json, build_absence
 from pipelex.core.pipes.exceptions import PipeOperatorModelChoiceError
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.output_html import render_output_html
+from pipelex.core.stuffs.refused_rendering import render_output_json, rendered_or_refusal
 from pipelex.core.stuffs.stored_value_output import (
     load_stored_values_of_output,
     render_reference_form_json,
@@ -417,10 +418,10 @@ async def _execute_run(
             main_stuff_html: str
             main_stuff_viewer: str
             if is_main_output_loaded:
-                main_stuff_json = await main_stuff.content.rendered_json_async()
-                main_stuff_md = await main_stuff.content.rendered_markdown_async()
-                main_stuff_html = await render_output_html(content=main_stuff.content)
-                main_stuff_viewer = await render_stuff_viewer(main_stuff)
+                main_stuff_json = await render_output_json(content=main_stuff.content)
+                main_stuff_md = await rendered_or_refusal(render=main_stuff.content.rendered_markdown_async(), is_html=False)
+                main_stuff_html = await rendered_or_refusal(render=render_output_html(content=main_stuff.content), is_html=True)
+                main_stuff_viewer = await rendered_or_refusal(render=render_stuff_viewer(main_stuff), is_html=True)
             else:
                 typer.secho(
                     "The output holds stored values that could not be loaded: its files describe them and its JSON keeps their references.",
