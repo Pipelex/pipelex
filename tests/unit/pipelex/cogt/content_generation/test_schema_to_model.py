@@ -603,7 +603,7 @@ class TestSchemaToModel:
 
         def schema_of(*, defaults: list[str]) -> dict[str, Any]:
             properties = {
-                f"code_{index_code}": {"title": "Code", "type": "string", "pattern": "^.*x$", "default": code}
+                f"code_{index_code:02}": {"title": "Code", "type": "string", "pattern": "^.*x$", "default": code}
                 for index_code, code in enumerate(defaults)
             }
             return {"title": f"Codes_{uuid.uuid4().hex}", "type": "object", "properties": properties}
@@ -639,6 +639,25 @@ class TestSchemaToModel:
         assert all(isinstance(getattr(rebuilt_class(), field_name), BaseModel) for field_name in rebuilt_class.model_fields)
         with pytest.raises(UnsupportedSchemaError, match="could not be checked"):
             SchemaToModelFactory.make_from_json_schema(schema_of(nb_tickets=5), class_name="Tickets")
+
+    def test_texts_spending_the_budget_leave_the_other_defaults_as_they_are(self, mocker: MockerFixture) -> None:
+        """An object default is checked before the texts whatever the schema's order, and a list its field refuses for
+        another reason than a stopped search stays as written.
+        """
+        SearchClock.install(mocker=mocker)
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 4 * SEARCH_SECONDS)
+        code_schema = {"title": "Code", "type": "string", "pattern": "^.*x$"}
+        codes = codes_ending_in_x(count=5)
+        properties: dict[str, Any] = {f"code_{index_code}": {**code_schema, "default": code} for index_code, code in enumerate(codes)}
+        properties["gaps"] = {"title": "Gaps", "type": "array", "items": {"type": "integer", "minimum": 0}, "default": [-1]}
+        properties["ticket"] = {"$ref": "#/$defs/Ticket", "default": {"code": "ticket_x"}}
+        ticket = {"title": "Ticket", "type": "object", "properties": {"code": code_schema}, "required": ["code"]}
+        schema = {"title": f"Batch_{uuid.uuid4().hex}", "type": "object", "properties": properties, "$defs": {"Ticket": ticket}}
+
+        batch: Any = SchemaToModelFactory.make_from_json_schema(schema, class_name="Batch")()
+        assert isinstance(batch.ticket, BaseModel)
+        assert batch.gaps == [-1]
+        assert batch.code_4 == codes[4]
 
     def test_cache_bounded_size_evicts_lru(self, mocker: MockerFixture) -> None:
         """The schema cache caps at _SCHEMA_CACHE_MAX_SIZE and evicts the least recently used entry."""

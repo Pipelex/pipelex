@@ -435,16 +435,22 @@ class _SchemaModelBuilder:
         values is not built twice.
 
         The pattern searches the defaults ask for share one budget, as those of an output do, and a default repeated on
-        several fields is searched once. Once the budget is spent, a text left unchecked stays as written, as a checked one
+        several fields is searched once. The objects and lists come first, then each default by its class and field, so that
+        the order in which a schema writes its fields decides nothing. Once the budget is spent, a text left unchecked stays as written, as a checked one
         would, while an object or a list refuses the schema: kept as written, it would hold raw values where the class
         holds models.
 
         Raises:
-            UnsupportedSchemaError: The budget was spent before a default holding an object or a list was checked.
+            UnsupportedSchemaError: The spent budget stopped a search in a default holding an object or a list.
         """
         budget = PatternSearchBudget.for_output()
         is_any_validated = False
-        for model, field_name in self._defaulted_fields:
+
+        def checking_order(defaulted_field: tuple[type[BaseModel], str]) -> tuple[bool, str, str]:
+            model, field_name = defaulted_field
+            return not isinstance(model.model_fields[field_name].default, (dict, list)), model.__name__, field_name
+
+        for model, field_name in sorted(self._defaulted_fields, key=checking_order):
             field_info = model.model_fields[field_name]
             raw_default = field_info.default
             adapter: TypeAdapter[Any] = TypeAdapter(_validated_type(field_info=field_info))
@@ -452,7 +458,8 @@ class _SchemaModelBuilder:
                 with charging_pattern_searches_to(budget=budget):
                     validated_default = adapter.validate_python(raw_default)
             except ValidationError as exc:
-                if budget.is_spent and isinstance(raw_default, (dict, list)):
+                is_stopped = budget.is_spent and any(budget.holder in error["msg"] for error in exc.errors())
+                if is_stopped and isinstance(raw_default, (dict, list)):
                     msg = f"The default of '{field_name}', in the class '{model.__name__}' rebuilt from the schema, could not be checked: {exc}"
                     raise UnsupportedSchemaError(msg) from exc
                 continue
