@@ -208,7 +208,7 @@ class _BlockPath(NamedTuple):
         segments: list[str] = []
         link: _BlockPath | None = self
         while link is not None:
-            meter.charge_text(text=link.segment)
+            meter.charge_text(text=link.segment if link.holder is None else f".{link.segment}")
             segments.append(link.segment)
             link = link.holder
         return ".".join(reversed(segments))

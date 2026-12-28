@@ -776,13 +776,17 @@ class StructuredContentComposer:
         Returns:
             List of item dicts
         """
-        self.construct_work.before_copies(values=items)
         if expected_item_type is None:
+            self.construct_work.before_copies(values=items)
             return [item.model_dump(exclude_none=False, serialize_as_any=True) for item in items]
 
+        # An item whose class does not settle that it fits is written out twice: to check it, then for the output.
+        items_to_check = {idx: item for idx, item in enumerate(items) if not self._is_item_of_type(item=item, expected_type=expected_item_type)}
+        self.construct_work.before_copies(values=[*items, *items_to_check.values()])
         converted_items: list[dict[str, Any]] = []
         for idx, item in enumerate(items):
-            self._validate_item_compatibility(item=item, expected_type=expected_item_type, idx=idx)
+            if idx in items_to_check:
+                self._validate_item_compatibility(item=item, expected_type=expected_item_type, idx=idx)
             # Written out again after the check, never the dict it validated: a validator of the item's class may edit what it is given.
             converted_items.append(item.model_dump(exclude_none=False, serialize_as_any=True))
 
@@ -839,8 +843,25 @@ class StructuredContentComposer:
 
         return converted_items
 
+    def _is_item_of_type(self, *, item: StuffContent, expected_type: type[Any]) -> bool:
+        """Whether the item's class alone settles that the item fits the expected type, with nothing to validate."""
+        actual_type = type(item)
+        # isinstance() only works with actual classes, not ForwardRef, GenericAlias, or strings
+        if inspect.isclass(expected_type):
+            try:
+                if isinstance(item, expected_type):
+                    return True
+            except TypeError:
+                # isinstance() failed - expected_type is not a valid type for this check
+                pass
+        return (
+            hasattr(actual_type, "model_fields")
+            and hasattr(expected_type, "model_fields")
+            and are_classes_equivalent(class_1=actual_type, class_2=expected_type)
+        )
+
     def _validate_item_compatibility(self, item: StuffContent, *, expected_type: type[Any], idx: int) -> None:
-        """Validate that an item can be converted to the expected type.
+        """Validate that an item whose class does not settle it can be converted to the expected type.
 
         Args:
             item: The item to validate
@@ -853,23 +874,7 @@ class StructuredContentComposer:
         actual_type = type(item)
         expected_type_name = getattr(expected_type, "__name__", str(expected_type))
 
-        # Case 1: Exact match or subclass - OK
-        # Note: isinstance() only works with actual classes, not ForwardRef, GenericAlias, or strings
-        # We use inspect.isclass() to check if expected_type is a valid class for isinstance()
-        if inspect.isclass(expected_type):
-            try:
-                if isinstance(item, expected_type):
-                    return
-            except TypeError:
-                # isinstance() failed - expected_type is not a valid type for this check
-                pass
-
-        # Case 2: Check structural equivalence - OK
-        if hasattr(actual_type, "model_fields") and hasattr(expected_type, "model_fields"):
-            if are_classes_equivalent(class_1=actual_type, class_2=expected_type):
-                return
-
-        # Case 3: native scalar item type - a wrapper dump can never validate into a bare scalar,
+        # A native scalar item type - a wrapper dump can never validate into a bare scalar,
         # so fail loudly here instead of letting Pydantic produce a cryptic downstream error.
         # (The list[native-scalar] path normally extracts scalars before reaching this method.)
         if expected_type in NATIVE_SCALAR_TARGET_TYPES:
@@ -879,7 +884,7 @@ class StructuredContentComposer:
             )
             raise StructuredContentComposerTypeError(msg)
 
-        # Case 4: Try to validate via dict
+        # Try to validate via dict
         item_dict = item.model_dump(exclude_none=False, serialize_as_any=True)
 
         if inspect.isclass(expected_type) and issubclass(expected_type, BaseModel):

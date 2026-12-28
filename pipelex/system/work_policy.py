@@ -72,7 +72,7 @@ class WorkPlace(StrEnum):
     # CHARACTERS: their names, titles and descriptions, counted the same way.
     INPUT_SHAPES = "input_shapes"
 
-    # Writing one value out as indented JSON or as Markdown. CHARACTERS: the text written, its indentation included.
+    # Writing one value out as indented JSON or as Markdown. CHARACTERS: the text written, its indentation included, a list's items together.
     STRUCTURED_TEXT = "structured_text"
 
 

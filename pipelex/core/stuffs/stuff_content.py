@@ -5,9 +5,10 @@ from mthds.protocol.stuff import StuffContentAbstract
 from typing_extensions import override
 
 from pipelex.core.stuffs.exceptions import StoredValueNotLoadedError
+from pipelex.core.stuffs.json_view import make_json_view
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.tools.markdown.markdown_parser import sharing_markdown_allowance
-from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode, PrettyRenderable, pretty_print, require_rich_for_rendering
+from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode, PrettyRenderable, pretty_print
 from pipelex.tools.misc.structured_text import indented_json
 from pipelex.tools.templating.text_format import TextFormat
 from pipelex.tools.typing.pydantic_utils import CustomBaseModel
@@ -135,11 +136,7 @@ class StuffContent(PrettyRenderable, CustomBaseModel, StuffContentAbstract):
             title: Optional title for the rendering
             depth: Current nesting depth, used to prevent nesting too many sub-tables which would end up too narrow in the console
         """
-        require_rich_for_rendering()
-        from rich.json import JSON
-
-        json_data = self.smart_dump()
-        return JSON.from_data(json_data, indent=4)
+        return make_json_view(data=self.smart_dump())
 
     def pretty_print_content(self, *, title: str | None = None) -> None:
         # A print only shows a value its step already has, so a text the work policy refuses never fails that step.

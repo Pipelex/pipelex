@@ -6,10 +6,10 @@ from pydantic import Field, field_validator
 from typing_extensions import override
 
 from pipelex.core.stuffs.exceptions import StoredValueUnreadableError
+from pipelex.core.stuffs.json_view import make_json_view
 from pipelex.core.stuffs.stored_value_content import StoredValue, StoredValueContent
 from pipelex.tools.misc.filetype_utils import base_mime_type
 from pipelex.tools.misc.markdown_utils import convert_to_markdown
-from pipelex.tools.misc.pretty import require_rich_for_rendering
 from pipelex.tools.misc.structured_text import indented_json
 from pipelex.tools.typing.validation_exceptions import InputFreeValueError
 from pipelex.tools.uri.exceptions import StoredTextUnreadableReason
@@ -165,7 +165,4 @@ class JSONContent(StoredValueContent):
     def rendered_pretty(self, *, title: str | None = None, depth: int = 0) -> "PrettyPrintable":
         if not self.is_loaded:
             return self.rendered_reference_pretty()
-        require_rich_for_rendering()
-        from rich.json import JSON
-
-        return JSON.from_data(self.require_json_obj(), indent=4)
+        return make_json_view(data=self.require_json_obj())

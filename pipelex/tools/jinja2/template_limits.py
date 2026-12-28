@@ -18,7 +18,8 @@ DEFAULT_MAX_TEMPLATE_NODES = 10_000
 DEFAULT_READ_PATHS_CACHE_KIB = 32 * 1024
 DEFAULT_READ_PATHS_CACHE_ENTRY_KIB = 1024
 # The bytes the compiled templates a process keeps may hold in all, and the rewrites of their sigils. One template may
-# hold an eighth of either to be kept: past it, it is compiled, or rewritten, again at each render.
+# hold a quarter of the first to be kept, which any template within the node limit fits, and one rewrite an eighth of the
+# second: past it, it is compiled, or rewritten, again at each render.
 DEFAULT_COMPILED_TEMPLATES_CACHE_KIB = 64 * 1024
 DEFAULT_REWRITTEN_TEMPLATES_CACHE_KIB = 32 * 1024
 
@@ -29,7 +30,7 @@ READ_PATHS_CACHE_ENTRY_BYTES = get_positive_int_env(env_var="PIPELEX_READ_PATHS_
 COMPILED_TEMPLATES_CACHE_BYTES = (
     get_positive_int_env(env_var="PIPELEX_COMPILED_TEMPLATES_CACHE_KIB", default=DEFAULT_COMPILED_TEMPLATES_CACHE_KIB) * 1024
 )
-COMPILED_TEMPLATES_CACHE_ENTRY_BYTES = COMPILED_TEMPLATES_CACHE_BYTES // 8
+COMPILED_TEMPLATES_CACHE_ENTRY_BYTES = COMPILED_TEMPLATES_CACHE_BYTES // 4
 REWRITTEN_TEMPLATES_CACHE_BYTES = (
     get_positive_int_env(env_var="PIPELEX_REWRITTEN_TEMPLATES_CACHE_KIB", default=DEFAULT_REWRITTEN_TEMPLATES_CACHE_KIB) * 1024
 )

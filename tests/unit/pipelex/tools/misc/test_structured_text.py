@@ -5,8 +5,11 @@ from typing import Any
 
 import pytest
 from kajson.json_encoder import UniversalJSONEncoder
+from rich.json import JSON
 from typing_extensions import override
 
+from pipelex.core.stuffs.json_content import JSONContent
+from pipelex.core.stuffs.list_content import ListContent
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.misc.markdown_utils import convert_to_markdown
@@ -87,3 +90,24 @@ class TestStructuredText:
         with recording_work_policy(limits={WorkPlace.STRUCTURED_TEXT: 100_000}), pytest.raises(WorkRefusedError):
             convert_to_markdown(rows)
         assert 0 < len(converted_sizes) < 2_000
+
+    @pytest.mark.asyncio
+    async def test_the_items_of_a_list_count_as_one_text(self) -> None:
+        """A list writes its items one by one, and the policy hears of the text they make together."""
+        items = ListContent[JSONContent](items=[JSONContent(json_obj={"name": "x" * 50}) for _ in range(20)])
+        for render in (items.rendered_markdown, items.rendered_plain):
+            with recording_work_policy(limits={WorkPlace.STRUCTURED_TEXT: 500}), pytest.raises(WorkRefusedError):
+                render()
+        with recording_work_policy(limits={WorkPlace.STRUCTURED_TEXT: 500}), pytest.raises(WorkRefusedError):
+            await items.rendered_markdown_async()
+        with recording_work_policy(limits={WorkPlace.STRUCTURED_TEXT: 500}):
+            for item in items.items:
+                item.rendered_markdown()
+
+    def test_the_view_of_a_json_value_is_measured_and_reads_as_rich_writes_it(self) -> None:
+        data = {"name": "é", "rows": [1, {"size": None}]}
+        with recording_work_policy() as policy:
+            view = JSONContent(json_obj=data).rendered_pretty()
+        assert isinstance(view, JSON)
+        assert view.text == JSON.from_data(data, indent=4).text
+        assert policy.amounts_at(place=WorkPlace.STRUCTURED_TEXT, measure=WorkMeasure.CHARACTERS) == [len(view.text.plain)]

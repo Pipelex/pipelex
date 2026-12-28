@@ -159,7 +159,10 @@ class TestConstructWork:
             output_class=_Quote,
             contents={"prices": ListContent[_Price](items=[_Price(amount=2), _Price(amount=3)])},
         )
-        quote = await composer.compose()
+        with recording_work_policy() as policy:
+            quote = await composer.compose()
 
         assert isinstance(quote, _Quote)
         assert [price.amount for price in quote.prices] == [200, 300]
+        # Each item is written out to check it, then for the output: two items of two values, twice.
+        assert policy.amounts_at(place=WorkPlace.CONSTRUCT_COPIES, measure=WorkMeasure.VALUES) == [8]

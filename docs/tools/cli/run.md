@@ -325,7 +325,7 @@ A local run formats the `Markdown` values of its main output as HTML up to the l
 
 The viewer page has a limit of its own, the [budget of one template render](../../under-the-hood/template-sandbox.md#the-render-budget), since it holds the output as JSON, as HTML and as text. An output of millions of characters can pass it. `pipelex run --save-main-stuff` builds the page before it writes any `main_stuff` file, so it then exits with code `1`, as `input.too_large`, and saves none of them, though the output has already been printed in the terminal unless `--no-pretty-print` is set. `pipelex-agent run` builds no viewer page and returns such an output whole.
 
-When a [work policy plugin](../../under-the-hood/work-policy-plugins.md) is installed and refuses the text of the output, the run still succeeds: `main_stuff.json` is written without indentation, and the Markdown and HTML files hold the policy's reason and advice.
+When a [work policy plugin](../../under-the-hood/work-policy-plugins.md) is installed and refuses the text of the output, the run still succeeds: `main_stuff.json` is written without indentation, and each other file whose text it refuses holds the policy's reason and advice.
 
 ### Absent main output
 

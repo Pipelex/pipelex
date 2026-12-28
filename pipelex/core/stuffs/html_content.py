@@ -4,10 +4,10 @@ from kajson.json_encoder import UniversalJSONEncoder
 from pydantic import Field
 from typing_extensions import override
 
+from pipelex.core.stuffs.json_view import make_json_view
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.tools.jinja2.jinja2_rendering import render_jinja2_sync
 from pipelex.tools.jinja2.template_category import TemplateCategory
-from pipelex.tools.misc.pretty import require_rich_for_rendering
 from pipelex.tools.misc.structured_text import indented_json
 
 if TYPE_CHECKING:
@@ -79,8 +79,4 @@ class HtmlContent(StoredValueContent):
     def rendered_pretty(self, *, title: str | None = None, depth: int = 0) -> "PrettyPrintable":
         if not self.is_loaded:
             return self.rendered_reference_pretty()
-        value_form = self.rendered_value_form()
-        require_rich_for_rendering()
-        from rich.json import JSON
-
-        return JSON.from_data(value_form, indent=4)
+        return make_json_view(data=self.rendered_value_form())

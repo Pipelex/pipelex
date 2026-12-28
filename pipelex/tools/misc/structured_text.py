@@ -23,6 +23,29 @@ _CHARACTERS_BETWEEN_QUESTIONS = 65_536
 _is_json_compact: ContextVar[bool] = ContextVar("_is_json_compact", default=False)
 
 
+class _TextTotal:
+    """How many characters the parts of one text written apart hold so far."""
+
+    def __init__(self) -> None:
+        self.characters = 0
+
+
+_text_total: ContextVar[_TextTotal | None] = ContextVar("_text_total", default=None)
+
+
+@contextmanager
+def writing_parts_of_one_text() -> Generator[None, None, None]:
+    """Have the texts written inside the block counted as one, such as the items of a list, each written by itself."""
+    if _text_total.get() is not None:
+        yield
+        return
+    token = _text_total.set(_TextTotal())
+    try:
+        yield
+    finally:
+        _text_total.reset(token)
+
+
 class StructuredText:
     """The parts of one text being written, the work policy asked about its length each time it has grown enough, and at its end."""
 
@@ -32,6 +55,7 @@ class StructuredText:
         self._characters = 0
         self._announced_characters = 0
         self._is_askable = is_work_policy_askable()
+        self._total = _text_total.get()
         self._asked_up_to = 0
 
     @property
@@ -67,10 +91,13 @@ class StructuredText:
         """
         if self._is_askable and self._characters > self._asked_up_to:
             self._ask(characters=self._characters)
+        if self._total is not None:
+            self._total.characters += self._characters
         return self._separator.join(self._parts)
 
     def _ask(self, *, characters: int) -> None:
-        check_work(place=WorkPlace.STRUCTURED_TEXT, amounts={WorkMeasure.CHARACTERS: characters})
+        written_before = self._total.characters if self._total is not None else 0
+        check_work(place=WorkPlace.STRUCTURED_TEXT, amounts={WorkMeasure.CHARACTERS: written_before + characters})
         self._asked_up_to = characters
 
 
@@ -84,18 +111,18 @@ def writing_json_compactly() -> Generator[None, None, None]:
         _is_json_compact.reset(token)
 
 
-def indented_json(data: Any, *, indent: int, encoder_class: type[json.JSONEncoder] = json.JSONEncoder) -> str:
-    """The text `json.dumps(data, indent=indent, cls=encoder_class)` writes.
+def indented_json(data: Any, *, indent: int, encoder_class: type[json.JSONEncoder] = json.JSONEncoder, ensure_ascii: bool = True) -> str:
+    """The text `json.dumps(data, indent=indent, cls=encoder_class, ensure_ascii=ensure_ascii)` writes.
 
     Raises:
         WorkRefusedError: The work policy refuses a text this long.
     """
     if _is_json_compact.get():
-        return json.dumps(data, cls=encoder_class)
+        return json.dumps(data, cls=encoder_class, ensure_ascii=ensure_ascii)
     if not is_work_policy_askable():
-        return json.dumps(data, indent=indent, cls=encoder_class)
+        return json.dumps(data, indent=indent, cls=encoder_class, ensure_ascii=ensure_ascii)
     written = StructuredText()
-    for chunk in encoder_class(indent=indent).iterencode(data):
+    for chunk in encoder_class(indent=indent, ensure_ascii=ensure_ascii).iterencode(data):
         written.write(part=chunk)
     return written.text()
 

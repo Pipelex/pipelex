@@ -9,6 +9,7 @@ from pipelex.tools.jinja2 import jinja2_rendering
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateInvalidError
 from pipelex.tools.jinja2.jinja2_template_registry import TemplateRegistry
 from pipelex.tools.jinja2.template_category import TemplateCategory
+from pipelex.tools.jinja2.template_limits import MAX_TEMPLATE_NODES
 from pipelex.tools.jinja2.template_owner import TemplateOwner
 
 _COMPILED_TEMPLATES = jinja2_rendering._COMPILED_TEMPLATES  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
@@ -106,6 +107,14 @@ class TestCompiledTemplateCache:
             template_source=template_source, template_category=TemplateCategory.BASIC, templating_context={"value": "x"}
         )
         assert _COMPILED_TEMPLATES.held_bytes > 10 * len(template_source)
+
+    def test_a_template_near_the_node_limit_is_kept(self) -> None:
+        """Any template the node limit lets through is compiled once, however many nodes it holds."""
+        _COMPILED_TEMPLATES.clear()
+        source = "{{ a }}" * (MAX_TEMPLATE_NODES - 100)
+        jinja2_rendering.render_jinja2_sync(template_source=source, template_category=TemplateCategory.BASIC, templating_context={"a": ""})
+        assert len(_COMPILED_TEMPLATES) == 1
+        _COMPILED_TEMPLATES.clear()
 
     def test_the_registry_environment_follows_a_template_registered_again(self) -> None:
         """An included template registered again with another source renders its new source through the kept environment."""
