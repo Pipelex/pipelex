@@ -47,7 +47,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     data_text_bound,
 )
 from pipelex.tools.jinja2.jinja2_render_charging import CHARGED_MARK, INTERNAL_FILTERS, RENDER_BUDGET_KEY
-from pipelex.tools.jinja2.jinja2_render_costs import FILTER_COSTS, PLAIN_VALUE_METHOD_COSTS, REFUSED_PLAIN_VALUE_METHODS, TEST_COSTS
+from pipelex.tools.jinja2.jinja2_render_costs import FILTER_COSTS, PLAIN_VALUE_METHOD_COSTS, REFUSED_PLAIN_VALUE_METHODS, TEST_COSTS, comparison_units
 from pipelex.tools.jinja2.jinja2_rendering import render_jinja2_async
 from pipelex.tools.jinja2.jinja2_sandbox import PipelexTemplateEnvironment
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -56,7 +56,7 @@ from pipelex.tools.templating.templating_style import TagStyle, TemplatingStyle
 from pipelex.tools.templating.text_format import TextFormat
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 # A budget small enough that a repeated step overdraws it in a few milliseconds.
 _SMALL_BUDGET = 1_000_000
@@ -271,7 +271,10 @@ _REPEATED_STEPS = [
         "{% set b = ['x' * 1000] * 100 %}{% for i in range(20) %}{% set s = '{!s:.0}'.format(b) %}{% endfor %}", id="str_format_cut_in_loop"
     ),
     pytest.param("{% set m = ('x' * 100000) | safe %}{% for i in range(20) %}{% set s = '{!s:.0}'.format(m) %}{% endfor %}", id="str_format_markup"),
-    pytest.param("{% set a = ['x' * 100000] %}{% for i in range(20) %}{% if a is lt([a[0] ~ '', 1]) %}{% endif %}{% endfor %}", id="ordering_test"),
+    pytest.param(
+        "{% set a = ['x' * 100000] %}{% set b = [a[0] ~ '', 1] %}{% for i in range(20) %}{% if a is lt(b) %}{% endif %}{% endfor %}",
+        id="ordering_test",
+    ),
     pytest.param("{% set r = range(10000) %}{% for i in range(20) %}{% if 1.5 in r %}{% endif %}{% endfor %}", id="in_range"),
     pytest.param("{% set r = range(10000) %}{% for i in range(20) %}{% if 1.5 in r == true %}{% endif %}{% endfor %}", id="in_range_chained"),
     pytest.param("{% set r = range(10000) %}{% for i in range(20) %}{% if i / 3 in r == true %}{% endif %}{% endfor %}", id="in_range_computed"),
@@ -612,6 +615,17 @@ class _CountedHash:
         return 1
 
 
+class _Unread(tuple[Any, ...]):
+    """A sequence that fails when it is gone through."""
+
+    __slots__ = ()
+
+    @override
+    def __iter__(self) -> Iterator[Any]:
+        msg = "gone through"
+        raise RuntimeError(msg)
+
+
 class _Opaque:
     """An object of the run's data whose `repr` fails, as nothing a template does should call it."""
 
@@ -901,6 +915,9 @@ class TestRenderBudget:
         template_source = f"{{% for i in range(20) %}}{{{{ {condition} }}}}{{% endfor %}}"
         context: dict[str, Any] = {"rows": rows, "fewer": rows[1:]}
         assert _render(template_source, budget=4 * _SMALL_BUDGET, **context) == _render_stock(template_source, **context)
+
+    def test_a_sequence_too_long_for_the_budget_is_not_gone_through(self) -> None:
+        assert comparison_units(operator="in", left=[1], right=_Unread([None] * 1000), limit=100) > 100
 
     @pytest.mark.parametrize("template_source", _LINEAR_OPERATIONS)
     def test_a_linear_operation_costs_about_what_it_reads(self, template_source: str) -> None:

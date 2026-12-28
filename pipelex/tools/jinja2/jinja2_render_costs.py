@@ -734,6 +734,8 @@ _HASHED_CONTAINER_TYPES: Final[tuple[type, ...]] = (dict, set, frozenset, type(_
 def _scan_units(*, elements: Collection[Any], left: Any, element_units: int, limit: int) -> int:
     """What comparing `left` with every one of `elements` costs, at `element_units` a comparison besides their weights."""
     total = element_units * len(elements)
+    if total > limit:
+        return total
     if not isinstance(left, (str, bytes, bytearray, int, float)) and all(_holds_nothing(value=element) for element in elements):
         # A value that holds others is told apart from each of these at once, whatever it holds.
         return total + 8 * len(elements)
