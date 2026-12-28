@@ -8,7 +8,7 @@ A count costs about as much as the copy it measures, so a place counts only when
 (`pipelex.system.work_policy.is_work_policy_askable`).
 """
 
-from typing import cast
+from typing import NamedTuple, cast
 
 from pydantic import BaseModel
 
@@ -62,6 +62,39 @@ def count_written_characters(*, value: object) -> int:
             pending.append((node, True))
             pending.extend((part, False) for part in _parts_of(node=node, with_private=False) if _is_container(value=part))
     return characters_by_id[id(value)]
+
+
+class HeldAmounts(NamedTuple):
+    """What a value holds in memory: its values, as `count_held_values` counts them, and the characters of its texts and keys."""
+
+    values: int
+    characters: int
+
+
+def measure_held_amounts(*, value: object) -> HeldAmounts:
+    """Measure what `value` holds in one walk, a stored value's loaded text or JSON included.
+
+    A part held in several places is walked once, and a text counts its characters at each place that holds it.
+    """
+    if not _is_container(value=value):
+        return HeldAmounts(values=1, characters=len(value) if isinstance(value, str) else 0)
+    values = 1
+    characters = 0
+    walked_ids: set[int] = set()
+    pending: list[object] = [value]
+    while pending:
+        node = pending.pop()
+        # Every node is held by `value` for the length of the walk, so no identity is reused.
+        if id(node) in walked_ids:
+            continue
+        walked_ids.add(id(node))
+        for part in _parts_of(node=node, with_private=True):
+            values += 1
+            if isinstance(part, str):
+                characters += len(part)
+            elif _is_container(value=part):
+                pending.append(part)
+    return HeldAmounts(values=values, characters=characters)
 
 
 def count_held_values(*, value: object) -> int:

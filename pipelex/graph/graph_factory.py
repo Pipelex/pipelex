@@ -22,9 +22,12 @@ from pipelex.core.pipes.pipe_io_artifacts import (
 from pipelex.graph.mermaidflow.mermaid_html import render_mermaid_html_async, render_mermaid_html_with_data_async
 from pipelex.graph.mermaidflow.mermaidflow_factory import MermaidflowFactory
 from pipelex.graph.reactflow.reactflow_html import generate_reactflow_html_async
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.telemetry.otel_constants import OTelLogAttr
+from pipelex.system.work_policy import is_work_policy_askable
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.string_utils import snake_to_title_case
+from pipelex.tools.misc.structured_text import ask_about_indenting
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -61,6 +64,20 @@ class GraphOutputs(BaseModel):
     mermaidflow_mmd: str | None = None
     mermaidflow_html: str | None = None
     reactflow_html: str | None = None
+
+
+def _graphspec_text(*, graph_spec: GraphSpec) -> str:
+    """The text of `graphspec.json`: the graph's JSON, indented unless the work policy refuses a text that long."""
+    if not is_work_policy_askable():
+        return graph_spec.to_json()
+    compact_json = graph_spec.model_dump_json(serialize_as_any=True, by_alias=True)
+    try:
+        ask_about_indenting(compact_json=compact_json, indent=2)
+    except WorkRefusedError:
+        return compact_json
+    # Let go of first, so that the two texts are never held together.
+    del compact_json
+    return graph_spec.to_json()
 
 
 async def generate_graph_outputs(
@@ -114,7 +131,7 @@ async def generate_graph_outputs(
 
     # Generate GraphSpec JSON, and its three companions when the run carried them
     if inclusion.graphspec_json:
-        graphspec_json = graph_spec.to_json()
+        graphspec_json = _graphspec_text(graph_spec=graph_spec)
         if pipe_io_artifacts is not None:
             artifact_files = render_pipe_io_artifact_files(pipe_io_artifacts)
             pipe_io_contracts_json = artifact_files[PIPE_IO_CONTRACTS_FILE_NAME]

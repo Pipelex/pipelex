@@ -190,6 +190,15 @@ class TestContractFactMocks:
         assert reads.call_count == nb_draws
         assert not generator._read_classes  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
 
+    def test_an_empty_group_repeated_is_drawn_without_taking_its_turns(self, mocker: MockerFixture) -> None:
+        pattern = r"^(?:){900}[A-Z]{3}(?:(?:)){900}-\d{2}$"
+        repeats = mocker.spy(RegexFactory, "_handle_repeat")
+
+        text = mock_text(facts={"pattern": pattern, "examples": []})
+
+        assert re.fullmatch(r"[A-Z]{3}-\d{2}", text)
+        assert [call.args[1] for call in repeats.call_args_list] == [3, 2]
+
     def test_every_mock_text_adds_its_length_to_the_dry_runs_text_budget(self) -> None:
         """Mock texts add their lengths to the tally of the budget scope they are built in."""
         with scoped_dry_run_mock_budget() as tally:
