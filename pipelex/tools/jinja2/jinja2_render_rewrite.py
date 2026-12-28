@@ -101,7 +101,8 @@ class _RenderBudgetRewriter(NodeTransformer):
         if not (node.body and _is_body_charge(node=node.body[0])):
             body_nodes = _run_node_count(roots=list(node.body))
             charge = _charging_filter(node=nodes.Const(body_nodes, lineno=node.lineno), name=BODY_FILTER)
-            node.body = [nodes.Output([charge], lineno=node.lineno), *node.body]
+            # A statement of its own, since what an output prints goes through the caller's `finalize`.
+            node.body = [nodes.ExprStmt(charge, lineno=node.lineno), *node.body]
         return node
 
     def _rewrite_concat(self, node: nodes.Concat) -> nodes.Node:
@@ -188,7 +189,7 @@ def _repeated_operand(*, node: nodes.Expr) -> list[nodes.Expr]:
 
 
 def _is_body_charge(*, node: nodes.Node) -> bool:
-    return isinstance(node, nodes.Output) and len(node.nodes) == 1 and _is_charging_filter(node=node.nodes[0], name=BODY_FILTER)
+    return isinstance(node, nodes.ExprStmt) and _is_charging_filter(node=node.node, name=BODY_FILTER)
 
 
 def _turn_node_count(*, loop: nodes.For) -> int:

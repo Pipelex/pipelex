@@ -5596,6 +5596,10 @@ rationale = "Positional-Callable walk callback: the walk passes each element pos
 param = "value"
 rationale = "Positional-Callable walk callback: the walk passes each element positionally."
 
+["pipelex/tools/jinja2/jinja2_render_budget.py::_one_line"]
+param = "value"
+rationale = "a leaf callback of _walk, which calls it with the leaf alone"
+
 ["pipelex/tools/jinja2/jinja2_render_budget.py::_printed_indents"]
 param = "container"
 rationale = "A walk callback: _walk calls it with the one container whose elements it indents."
@@ -5631,6 +5635,10 @@ rationale = "Measures the text it is given."
 ["pipelex/tools/jinja2/jinja2_render_budget.py::is_lazy"]
 param = "value"
 rationale = "Predicate on the value it is given."
+
+["pipelex/tools/jinja2/jinja2_render_budget.py::json_indentation_units"]
+param = "value"
+rationale = "the value whose dump is measured, as key_indentation_units beside it"
 
 ["pipelex/tools/jinja2/jinja2_render_budget.py::json_string_length"]
 param = "text"

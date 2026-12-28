@@ -39,6 +39,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     data_text_bound,
     escaped_length,
     is_data_object,
+    json_indentation_units,
     json_string_length,
     key_indentation_units,
     repr_size,
@@ -226,7 +227,7 @@ def percent_format_units(*, template: str, arguments: Any, limit: int, escaping:
             position += 1
             converted += ELEMENT_UNITS
         if spec.conversion in {"r", "a"}:
-            text_units = repr_size(argument, limit=limit)
+            text_units = repr_size(argument, limit=limit, is_ascii=spec.conversion == "a")
         else:
             text_units = text_size(argument, limit=limit, memo=memo)
         total += factor * text_units
@@ -688,8 +689,8 @@ def comparison_units(*, operator: str, left: Any, right: Any, limit: int) -> int
     or an equality stops at the end of the lighter operand.
     """
     if operator in {"in", "notin"}:
-        if isinstance(right, str):
-            return len(right) + (len(left) if isinstance(left, str) else 0)
+        if isinstance(right, (str, bytes, bytearray)):
+            return len(right) + (len(left) if isinstance(left, (str, bytes, bytearray)) else 0)
         if isinstance(right, _HASHED_CONTAINER_TYPES):
             return compare_weight(left, limit=limit)
         if isinstance(right, range):
@@ -837,25 +838,23 @@ def _nested_containers(*, container: Any) -> Iterator[Any]:
             yield cast("object", element)
 
 
-def _indented_serialisation(*, value: Any, indent: int, limit: int) -> int:
-    # Every line of an indented dump is indented once per level it sits at, and a character outside
-    # ASCII can take twelve.
-    text = text_size(value, limit=limit)
-    return 12 * text + indent * text * _nesting_depth(value=value)
-
-
 def _tojson(*, inputs: CostInputs) -> int:
     if isinstance(inputs.value, str):
         return json_string_length(inputs.value)
     indent = inputs.arg(index=0, name="indent")
-    # The indentation is a number of spaces, or the text itself, escaped like the rest of the dump.
-    width = json_string_length(indent) if isinstance(indent, str) else indent if isinstance(indent, int) else 0
-    return _indented_serialisation(value=inputs.value, indent=max(width, 0), limit=inputs.limit)
+    # The indentation is a number of spaces, or the text itself, escaped like the rest of the dump but for its quotes.
+    width = json_string_length(indent) - 2 if isinstance(indent, str) else indent if isinstance(indent, int) else 0
+    # A character outside ASCII can take twelve.
+    serialisation = 12 * text_size(inputs.value, limit=inputs.limit)
+    if width <= 0 or serialisation > inputs.limit:
+        return serialisation
+    return serialisation + json_indentation_units(inputs.value, indent=width, limit=inputs.limit)
 
 
 def _pprint(*, inputs: CostInputs) -> int:
     # An item of a dict is printed on lines indented past its key, besides one space for each level.
-    serialisation = _indented_serialisation(value=inputs.value, indent=1, limit=inputs.limit)
+    text = text_size(inputs.value, limit=inputs.limit)
+    serialisation = 12 * text + text * _nesting_depth(value=inputs.value)
     return serialisation + key_indentation_units(inputs.value, limit=inputs.limit)
 
 
@@ -1007,36 +1006,39 @@ def _url_linked(*, inputs: CostInputs) -> int:
     return 2 * ESCAPE_FACTOR * text + (text // 2 + 1) * per_link
 
 
-# The characters `urlize` moves out of a link when they end a word, a `>` being escaped by then, and the shortest word
-# whose scan for them can cost more than the word itself.
-_LINK_TAIL: Final = re.compile(r"(?:[)>.,]|&gt;)+")
-_SCANNED_WORD: Final = re.compile(r"\S{16,}")
-_LINK_TAIL_ENDS: Final = (")", ">", ".", ",")
+# The characters `urlize` moves out of a link when they end a piece of its text, a word or the spaces between two, a `>`
+# being escaped by then, and the shortest piece whose scan for them can cost more than the piece itself.
+_LINK_TAIL: Final = re.compile(r"(?:[)>.,\n]|&gt;)+")
+_SCANNED_PIECE: Final = re.compile(r"\S{16,}|\s{16,}")
+_LINK_TAIL_ENDS: Final = (")", ">", ".", ",", "\n", "&gt;")
 _LINK_BRACKETS: Final = (("(", ")"), ("<", ">"), ("&lt;", "&gt;"))
 
 
 def _linking_work(*, inputs: CostInputs) -> int:
     """What `urlize` spends on the words of its text besides writing them.
 
-    It looks for the punctuation ending a word from every character of the runs of punctuation inside it, moves the
+    It looks for the punctuation ending a word, or the newline ending the spaces between two, from every character of
+    the runs of them inside the piece, moves the
     brackets that balance those of the link out of that ending one at a time, copying it each time, and compares every
     piece of the text no other rule links, spaces included, with each of the extra schemes.
     """
     text = _value_text(value=inputs.value, limit=inputs.limit)
     if text is None:
         return inputs.limit + 1
-    schemes = inputs.arg(index=5, name="extra_schemes")
+    schemes = inputs.arg(index=4, name="extra_schemes")
     pieces = 2 * _count_any(text=text, characters=_ASCII_WHITESPACE if text.isascii() else _WHITESPACE) + 1
     total = 16 * pieces * _length(value=schemes)
-    for word_match in _SCANNED_WORD.finditer(text):
-        word = word_match.group()
+    for piece_match in _SCANNED_PIECE.finditer(text):
+        word = piece_match.group()
         if not word.endswith(_LINK_TAIL_ENDS):
             continue
         tail_length = 0
         for tail in _LINK_TAIL.finditer(word):
             tail_length = tail.end() - tail.start()
             if tail.end() < len(word):
-                total += 16 * tail_length * tail_length
+                # The search starts over at each character of the run, an escaped `>` counting as one.
+                starts = tail_length - 3 * tail.group().count("&gt;")
+                total += 16 * starts * starts
         ending = word[len(word) - tail_length :]
         for opening, closing in _LINK_BRACKETS:
             total += min(word.count(opening), ending.count(closing)) * tail_length // 16
@@ -1075,7 +1077,7 @@ def _attribute_of(*, value: Any, path: list[Any], environment: Any, default: Any
             found = cast("dict[object, object]", current).get(part, _MISSING)
         elif isinstance(current, (list, tuple)) and isinstance(part, int):
             sequence = cast("Sequence[object]", current)
-            found = sequence[part] if part < len(sequence) else _MISSING
+            found = sequence[part] if -len(sequence) <= part < len(sequence) else _MISSING
         elif isinstance(current, BaseModel) and isinstance(part, str) and vars(current).get(part) is not None:
             found = vars(current)[part]
         elif environment is not None:

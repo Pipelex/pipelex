@@ -232,7 +232,7 @@ class _ChargedFormatter(SandboxedFormatter):
         # `!r`, `!s` and `!a` convert the value in full before its spec, which may cut the text, formats it.
         if conversion is not None and not (conversion == "s" and isinstance(value, str)):
             limit = self._budget.remaining
-            units = text_size(value, limit=limit) if conversion == "s" else repr_size(value, limit=limit)
+            units = text_size(value, limit=limit) if conversion == "s" else repr_size(value, limit=limit, is_ascii=conversion == "a")
             self._budget.charge(units=units, operation=_FORMATTING, kind=BudgetKind.PAD)
         return super().convert_field(value, conversion)
 
@@ -333,6 +333,13 @@ def _charged_pairs(*, pairs: Iterable[object], budget: RenderBudget) -> Iterator
         yield held
 
 
+def _charged_elements(*, elements: Iterable[object], budget: RenderBudget) -> Iterator[object]:
+    """The elements of an iterator a set draws from, each charged for its hash before the set takes it."""
+    for element in elements:
+        _charge_hashing(budget=budget, units=hash_units(element, limit=budget.remaining))
+        yield element
+
+
 def _with_charged_hashing(*, obj: Any, args: tuple[Any, ...], kwargs: dict[str, Any], budget: RenderBudget) -> tuple[Any, ...]:
     """The arguments of a call, those it hashes charged first: a tuple does not keep its hash, so every element of it,
     nested ones included, is hashed again at every call.
@@ -346,8 +353,8 @@ def _with_charged_hashing(*, obj: Any, args: tuple[Any, ...], kwargs: dict[str, 
         return args
     bound_to: object = getattr(obj, "__self__", None)
     if isinstance(bound_to, (set, frozenset)):
-        # A set's operation hashes every element of the collections it takes, which it draws to the end.
-        return tuple(list(argument) if hasattr(argument, "__next__") else argument for argument in args)
+        # A set's operation hashes each element it draws, and some of them stop at the first that settles the answer.
+        return tuple(_charged_elements(elements=argument, budget=budget) if hasattr(argument, "__next__") else argument for argument in args)
     if isinstance(bound_to, LoopContext):
         if getattr(obj, "__name__", "") == "changed":
             # `loop.changed(value)` compares the value with the one of the turn before.
@@ -587,15 +594,15 @@ def charged_test(*, name: str, function: Callable[..., Any]) -> Callable[..., An
         # A test reads its value only when it compares it or scans its text, both charged below.
         units = _inputs_units(values=args, keywords=kwargs)
         if cost.comparison is not None and (args or kwargs):
-            # What the value is compared with comes first, or by its name.
-            compared: Any
-            if args:
-                compared = compared_if_lazy(value=args[0], left=value, budget=budget)
-                args = (compared, *args[1:])
-            else:
-                name = next(iter(kwargs))
-                compared = compared_if_lazy(value=kwargs[name], left=value, budget=budget)
-                kwargs = {**kwargs, name: compared}
+            # What the value is compared with comes first, or by its name. Only `in` draws from it.
+            name = "" if args else next(iter(kwargs))
+            compared: Any = args[0] if args else kwargs[name]
+            if cost.comparison == "in":
+                compared = compared_if_lazy(value=compared, left=value, budget=budget)
+                if args:
+                    args = (compared, *args[1:])
+                else:
+                    kwargs = {**kwargs, name: compared}
             units += comparison_units(operator=cost.comparison, left=value, right=compared, limit=budget.remaining)
         elif cost.scans_text and isinstance(value, str):
             units += len(value)

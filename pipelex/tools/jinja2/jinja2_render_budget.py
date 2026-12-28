@@ -395,16 +395,32 @@ def charged_if_lazy(*, value: Any, budget: RenderBudget) -> Any:
     return charged_iterable(iterable=value, budget=budget)
 
 
+# What `in` looks for when the template does not name it: `None` is a value a template can look for.
+_UNKNOWN: Final = object()
+
+
 class ComparedIterator(ChargedIterator[_ElementT]):
     """A `ChargedIterator` whose elements `in` compares one after the other with `left`, each comparison charged as its
     element is drawn: at most the lighter of the two, or the element's own weight when `left` is not known.
+
+    It equals the iterable it wraps, which the next link of a chained comparison may compare it with.
     """
 
-    __slots__ = ("_left_weight",)
+    __slots__ = ("_iterable", "_left_weight")
 
-    def __init__(self, *, iterable: Iterable[_ElementT], budget: RenderBudget, left: object = None) -> None:
+    def __init__(self, *, iterable: Iterable[_ElementT], budget: RenderBudget, left: object = _UNKNOWN) -> None:
         super().__init__(iterable=iterable, budget=budget)
-        self._left_weight = budget.total if left is None else compare_weight(left, limit=budget.total)
+        self._iterable = iterable
+        self._left_weight = budget.total if left is _UNKNOWN else compare_weight(left, limit=budget.total)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        compared: object = other._iterable if isinstance(other, ComparedIterator) else other  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        return self._iterable is compared
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self._iterable)
 
     @override
     def __next__(self) -> _ElementT:
@@ -415,7 +431,7 @@ class ComparedIterator(ChargedIterator[_ElementT]):
         return element
 
 
-def compared_if_lazy(*, value: Any, budget: RenderBudget, left: object = None) -> Any:
+def compared_if_lazy(*, value: Any, budget: RenderBudget, left: object = _UNKNOWN) -> Any:
     """Wrap `value`, which `in` looks through for `left`, when it is lazy; hand anything else back as it is."""
     if type(value) in EAGER_TYPES or not is_lazy(value):
         return value
@@ -780,15 +796,25 @@ def _data_text_size(*, value: object, limit: int, memo: dict[int, int] | None) -
     return known
 
 
-def repr_size(value: Any, *, limit: int) -> int:
-    """Estimate the length of `repr(value)` or `ascii(value)`, stopping once past `limit`."""
+_ESCAPED_SLICE: Final = 65536
+
+
+def repr_size(value: Any, *, limit: int, is_ascii: bool = False) -> int:
+    """Estimate the length of `repr(value)`, or of `ascii(value)`, stopping once past `limit`."""
     if not isinstance(value, str):
         # What a list holding the value prints it as.
         return text_size([value], limit=limit)
     if value.isascii() and value.isprintable():
         return len(value) + value.count("\\") + value.count("'") + 2
-    # A character that does not print takes up to ten, `\U0001f600`.
-    return 10 * len(value) + 2
+    # A character that does not print takes up to ten, `\U0001f600`, and for `ascii` any character outside ASCII: the text
+    # is escaped a slice at a time, each apart from the quotes around it.
+    convert = ascii if is_ascii else repr
+    total = value.count("'") + 2
+    for start in range(0, len(value), _ESCAPED_SLICE):
+        total += len(convert(value[start : start + _ESCAPED_SLICE])) - 2
+        if total > limit:
+            break
+    return total
 
 
 def text_size(value: Any, *, limit: int, memo: dict[int, int] | None = None) -> int:
@@ -851,7 +877,6 @@ def _charge_held_data_models(*, value: object, limit: int) -> None:
     budget.charge(units=units, operation=_CONVERTING, kind=BudgetKind.OUTPUT)
 
 
-# The spaces `str.isspace` knows beyond ASCII's are rare in text: a text holding any other character counts them all.
 def _printed_lines(value: Any) -> int:
     """At most the lines `pprint` prints a leaf on: it may break a text after each run of spaces, and bytes every four."""
     if isinstance(value, str):
@@ -873,6 +898,24 @@ def key_indentation_units(value: object, *, limit: int) -> int:
     under an item of a dict starts past that item's key, whatever its length, and past those above it.
     """
     return _walk(root=value, leaf_units=_no_units, container_units=_no_units, limit=limit, leaf_lines=_printed_lines, indents=_printed_indents)
+
+
+def json_indentation_units(value: object, *, indent: int, limit: int) -> int:
+    """Estimate the indentation an indented JSON dump of `value` writes, stopping past `limit`: each element starts a line
+    of its own, indented by `indent` at every level above it.
+    """
+    return _walk(
+        root=value,
+        leaf_units=_no_units,
+        container_units=_no_units,
+        limit=limit,
+        leaf_lines=_one_line,
+        indents=lambda _container: itertools.repeat(indent),
+    )
+
+
+def _one_line(value: object) -> int:  # ruff: ignore[unused-function-argument]
+    return 1
 
 
 def _repr_conversion_units(*, leaf: Any, limit: int) -> int:

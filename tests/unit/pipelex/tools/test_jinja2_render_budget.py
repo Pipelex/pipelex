@@ -173,6 +173,9 @@ _AMPLIFIERS = [
     pytest.param("{{ 1 | round(-10000000) }}", id="round_negative_precision"),
     pytest.param("{{ ('.' * 20000 ~ 'a.') | urlize | length }}", id="urlize_punctuation"),
     pytest.param("{{ ('ab: ' * 50000) | urlize(extra_schemes=['ab:'] * 1000) | length }}", id="urlize_schemes"),
+    pytest.param("{{ ('ab: ' * 50000) | urlize(none, false, none, none, ['ab:'] * 1000) | length }}", id="urlize_schemes_by_position"),
+    pytest.param("{{ ('&gt;' * 5000 ~ 'a&gt;') | safe | urlize | length }}", id="urlize_escaped_brackets"),
+    pytest.param("{{ ('\\n' * 20000 ~ ' \\n') | urlize | length }}", id="urlize_newlines"),
     pytest.param("{{ ('a' * 1000000).strip('b' * 1000000 ~ 'a') | length }}", id="strip_many_characters"),
     pytest.param("{{ ('a' * 1000000) | trim('b' * 1000000 ~ 'a') | length }}", id="trim_many_characters"),
     pytest.param("{{ ('a' * 200000).rfind('ab' ~ 'a' * 50000) }}", id="rfind_long_text"),
@@ -481,6 +484,29 @@ _UNCHANGED = [
         id="links",
     ),
     pytest.param("{% block b %}{{ x }}{% endblock %}|{{ self.b() }}", id="blocks"),
+    pytest.param(
+        "{% set lazy = [1, 2] | reverse %}{{ lazy is eq(lazy) }}|{{ lazy is ne(lazy) }}|{{ 2 in lazy == lazy }}|{{ lazy | list }}",
+        id="lazy_operands",
+    ),
+    pytest.param(
+        "{% set held = ({}.keys() - []).union([1]) %}{% for name in ['isdisjoint', 'issuperset', 'issubset', 'intersection', 'union'] %}"
+        "{% set lazy = [3, 2, 1] | reverse %}{{ held[name](lazy) }}{{ lazy | list }}|{% endfor %}",
+        id="lazy_set_operands",
+    ),
+    pytest.param(
+        "{% for key, rows in [[1], [2, 3]] | groupby(-2, default=0) %}{{ key }}{{ rows }}{% endfor %}|{{ [[2, 1], [1, 2]] | sort(attribute=-1) }}",
+        id="negative_indices",
+    ),
+]
+
+# Operations on values close to the small budget, each costing about what it reads or writes.
+_LINEAR_OPERATIONS = [
+    pytest.param("{% for i in range(5) %}{{ none in (rows | reverse) }}{% endfor %}", id="none_in_a_lazy_sequence"),
+    pytest.param("{{ data[:2] in data }}", id="in_bytes"),
+    pytest.param("{{ '{!r}'.format(accented) | length }}", id="format_repr"),
+    pytest.param("{{ ('%r' % accented) | length }}", id="percent_repr"),
+    pytest.param("{{ [line] | tojson(indent='    ') | length }}", id="tojson_text_indent"),
+    pytest.param("{{ [line] | tojson(indent=40) | length }}", id="tojson_indent"),
 ]
 
 
@@ -814,6 +840,16 @@ class TestRenderBudget:
         context: dict[str, Any] = {"doc": "x" * 2_000_000, "lookup": {f"k{index}": index for index in range(100_000)}, "numbers": range(10**9)}
         assert _render(template_source, **context) == _render_stock(template_source, **context)
 
+    @pytest.mark.parametrize("template_source", _LINEAR_OPERATIONS)
+    def test_a_linear_operation_costs_about_what_it_reads(self, template_source: str) -> None:
+        context: dict[str, Any] = {
+            "rows": [["x" * 10_000] for _ in range(100)],
+            "data": bytes(300_000),
+            "accented": "é\n" * 100_000,
+            "line": "x" * 60_000,
+        }
+        assert _render(template_source, budget=_SMALL_BUDGET, **context) == _render_stock(template_source, **context)
+
     @pytest.mark.parametrize("is_async", [False, True])
     def test_comparing_objects_never_takes_their_repr(self, is_async: bool) -> None:
         template_source = "{{ obj == obj }}|{{ obj in [obj] }}|{{ obj != 1 }}"
@@ -869,6 +905,20 @@ class TestRenderBudget:
 
         env = PipelexTemplateEnvironment(finalize=blank_none)
         assert env.from_string("{{ nothing }}|{{ none }}|{{ 1 }}").render(nothing=None) == "||1"
+
+    @pytest.mark.parametrize(
+        "template_source",
+        ["{% block one %}{{ body }}{% endblock %}", "{% macro one() %}{{ body }}{% endmacro %}{% set made = one() %}{{ made }}"],
+    )
+    def test_a_body_prints_nothing_of_its_own_through_the_caller_s_finalize(self, template_source: str) -> None:
+        printed: list[object] = []
+
+        def record(value: object) -> object:
+            printed.append(value)
+            return value
+
+        assert PipelexTemplateEnvironment(finalize=record).from_string(template_source).render(body="text") == "text"
+        assert set(printed) == {"text"}
 
     def test_finalize_assigned_after_construction_is_refused(self) -> None:
         env = PipelexTemplateEnvironment()
