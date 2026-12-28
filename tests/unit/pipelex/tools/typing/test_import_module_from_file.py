@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from pipelex.tools.typing import module_inspector
 from pipelex.tools.typing.exceptions import ModuleFileError
 from pipelex.tools.typing.module_inspector import drop_module_dirs_inserted_under, import_module_from_file
 from tests.helpers.cached_bytecode import write_unchecked_cached_module
@@ -104,10 +105,25 @@ def test_function():
         origins = ", ".join(f"{module_name}.ORIGIN" for module_name in modules.values())
         shapes_path.write_text(f'{imports}ORIGINS = ["source", {origins}]\n', encoding="utf-8")
         write_unchecked_cached_module(source_path=shapes_path, cached_source='ORIGINS = ["cached"]\n')
-        cached_files = sorted(tmp_path.rglob("*.pyc"))
+        cached_files = {cached_path: cached_path.read_bytes() for cached_path in tmp_path.rglob("*.pyc")}
 
         assert import_module_from_file(shapes_path).ORIGINS == ["source"] * 5
-        assert sorted(tmp_path.rglob("*.pyc")) == cached_files
+        assert {cached_path: cached_path.read_bytes() for cached_path in tmp_path.rglob("*.pyc")} == cached_files
+
+    def test_a_folder_already_on_the_import_path_runs_from_its_source_and_stays_there(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        """A folder `PYTHONPATH` lists, say: its modules run from their source, and its entry stays."""
+        folder = str(tmp_path.resolve())
+        monkeypatch.setattr(sys, "path", [folder, *sys.path])
+        helper_path = tmp_path / "source_probe_on_path_helper.py"
+        helper_path.write_text('ORIGIN = "source"\n', encoding="utf-8")
+        write_unchecked_cached_module(source_path=helper_path, cached_source='ORIGIN = "cached"\n')
+        shapes_path = tmp_path / "source_probe_on_path_shapes.py"
+        shapes_path.write_text("from source_probe_on_path_helper import ORIGIN\n", encoding="utf-8")
+
+        assert import_module_from_file(shapes_path).ORIGIN == "source"
+
+        drop_module_dirs_inserted_under(directory=tmp_path.resolve())
+        assert folder in sys.path
 
     def test_a_virtual_environment_beneath_the_folder_keeps_its_own_loader(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         site_packages = tmp_path / ".venv" / "site-packages"
@@ -120,10 +136,14 @@ def test_function():
 
         assert type(module.installed.__loader__) is importlib.machinery.SourceFileLoader
 
-    def test_the_finder_leaves_with_the_last_folder(self, tmp_path: Path) -> None:
+    def test_the_finder_leaves_with_the_last_folder(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        # The folders earlier tests of the process imported from keep the finder in place, so this test starts from none.
+        monkeypatch.setattr(module_inspector, "_source_only_dirs", [])
+        monkeypatch.setattr(sys, "meta_path", [finder for finder in sys.meta_path if type(finder).__module__ != module_inspector.__name__])
         finders = list(sys.meta_path)
         (tmp_path / "source_probe_alone.py").write_text("X = 1\n", encoding="utf-8")
         import_module_from_file(tmp_path / "source_probe_alone.py")
+        assert sys.meta_path != finders
 
         drop_module_dirs_inserted_under(directory=tmp_path.resolve())
 

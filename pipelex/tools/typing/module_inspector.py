@@ -18,6 +18,10 @@ from pipelex.tools.typing.exceptions import ModuleFileError
 #: directory, such as the process's hold on a method tree's Python, takes the entries introduced beneath it off again.
 _inserted_module_dirs: list[str] = []
 
+#: The directories `import_module_from_file` imported a file from, each once, whoever put them on `sys.path`: the modules
+#: found in one are loaded from their source (`_SourceOnlyDirFinder`).
+_source_only_dirs: list[str] = []
+
 
 #: Held while `import_module_from_file` publishes a module in `sys.modules` and executes it, and by a library load around
 #: its imports and the class discovery that reads them (`LibraryManager.load_libraries`). Method loads run in parallel
@@ -39,7 +43,7 @@ class SourceOnlyLoader(importlib.machinery.SourceFileLoader):
         return self.source_to_code(self.get_data(source_path), source_path)
 
 
-class _InsertedDirFinder(importlib.abc.MetaPathFinder):
+class _SourceOnlyDirFinder(importlib.abc.MetaPathFinder):
     """Loads from their source the modules a module imported by `import_module_from_file` imports from its own directory.
 
     It decides nothing but the loader: a module is found where Python's own path search finds it, and one it finds
@@ -54,7 +58,7 @@ class _InsertedDirFinder(importlib.abc.MetaPathFinder):
         target: ModuleType | None = None,
     ) -> importlib.machinery.ModuleSpec | None:
         source_paths: set[str] = set()
-        for module_dir in _inserted_module_dirs:
+        for module_dir in _source_only_dirs:
             module_path = Path(module_dir, *fullname.split("."))
             source_paths.update(str(source_path) for source_path in (module_path / "__init__.py", Path(f"{module_path}.py")) if source_path.is_file())
         if not source_paths:
@@ -66,18 +70,18 @@ class _InsertedDirFinder(importlib.abc.MetaPathFinder):
         return spec
 
 
-_INSERTED_DIR_FINDER = _InsertedDirFinder()
+_SOURCE_ONLY_DIR_FINDER = _SourceOnlyDirFinder()
 
 
-def _put_inserted_dir_finder_in_place() -> None:
-    """Put the finder right before Python's path search, whose place it takes, while a directory is inserted, and remove it after."""
-    if not _inserted_module_dirs:
-        sys.meta_path[:] = [finder for finder in sys.meta_path if finder is not _INSERTED_DIR_FINDER]
-    elif _INSERTED_DIR_FINDER not in sys.meta_path:
+def _put_source_only_dir_finder_in_place() -> None:
+    """Put the finder right before Python's path search, whose place it takes, while it has a directory to look in, and remove it after."""
+    if not _source_only_dirs:
+        sys.meta_path[:] = [finder for finder in sys.meta_path if finder is not _SOURCE_ONLY_DIR_FINDER]
+    elif _SOURCE_ONLY_DIR_FINDER not in sys.meta_path:
         path_search_index = next(
             (index for index, finder in enumerate(sys.meta_path) if finder is importlib.machinery.PathFinder), len(sys.meta_path)
         )
-        sys.meta_path.insert(path_search_index, _INSERTED_DIR_FINDER)
+        sys.meta_path.insert(path_search_index, _SOURCE_ONLY_DIR_FINDER)
 
 
 def import_module_from_file(file_path: Path) -> Any:
@@ -135,7 +139,9 @@ def import_module_from_file(file_path: Path) -> Any:
             sys.path.insert(0, module_dir)
             if module_dir not in _inserted_module_dirs:
                 _inserted_module_dirs.append(module_dir)
-                _put_inserted_dir_finder_in_place()
+        if module_dir not in _source_only_dirs:
+            _source_only_dirs.append(module_dir)
+        _put_source_only_dir_finder_in_place()
 
         # Execute the module. One that fails to execute leaves `sys.modules`, as the import system's own imports do, so a
         # later import executes it again rather than taking the half-executed module as imported.
@@ -153,6 +159,8 @@ def import_module_from_file(file_path: Path) -> Any:
 def drop_module_dirs_inserted_under(*, directory: Path) -> None:
     """Take off `sys.path` every entry `import_module_from_file` put there for a file at or beneath `directory`.
 
+    The modules found in those directories are no longer loaded from their source alone, whoever put them on `sys.path`.
+
     Args:
         directory: A resolved directory, such as the root of a method tree whose modules are being unloaded.
     """
@@ -162,7 +170,8 @@ def drop_module_dirs_inserted_under(*, directory: Path) -> None:
         _inserted_module_dirs.remove(module_dir)
         if module_dir in sys.path:
             sys.path.remove(module_dir)
-    _put_inserted_dir_finder_in_place()
+    _source_only_dirs[:] = [module_dir for module_dir in _source_only_dirs if not Path(module_dir).is_relative_to(directory)]
+    _put_source_only_dir_finder_in_place()
 
 
 def convert_file_path_to_module_path(file_path: Path) -> str:

@@ -164,7 +164,7 @@ class TestTreePython:
         first = _helper_tree(root=tmp_path / "first", value="first")
         second = _helper_tree(root=tmp_path / "second", value="second")
         # A library load imports a structure module by its file, its directory first on the import path, and the module
-        # imports its sibling helper with Python's own loader, under the helper's top-level name.
+        # imports its sibling helper through Python's own path search, under the helper's top-level name.
         import_module_from_file((tmp_path / "first" / "tree_probe_shapes.py").resolve())
         assert sys.modules["tree_probe_helpers"].VALUE == "first"
         first_identity = TREE_PYTHON_HOLD.acquire(tree=first, holder="run-first", label=_LABEL)
