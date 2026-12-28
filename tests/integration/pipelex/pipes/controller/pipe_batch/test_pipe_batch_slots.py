@@ -214,7 +214,6 @@ class TestPipeBatchSlots:
     @pytest.mark.parametrize(
         ("topic", "words", "expected"),
         [
-            ("a value and a failure", ["one", "bad"], ["read one", "failed<failed"]),
             ("a failure and an item with nothing to give", ["bad", "skip"], ["failed<failed", "declared_absent<declared_absent"]),
             ("nothing to give at all", ["skip", "skip"], ["declared_absent<declared_absent"] * 2),
             ("no item", [], []),
@@ -224,9 +223,14 @@ class TestPipeBatchSlots:
         response = await _execute(_READ.replace('"read_word"', '"keep_or_read"'), words=words)
 
         assert _describe(_slots(response)) == expected, topic
+        # A gap names the pipe the batch ran, not the one that failed inside it.
+        gaps = response.pipe_output.main_stuff_as_list_with_gaps(item_type=TextContent).gaps
+        assert {gap.record.producing_pipe for gap in gaps} <= {"keep_or_read"}, topic
 
+    @pytest.mark.usefixtures("words_read")
     async def test_a_batch_whose_every_item_failed_fails_with_the_first(self):
-        assert await _failure_of(_READ, words=["bad", "bad"]) == (CoreCode.PIPE_FUNCTION_RAISED, "read_word")
+        assert await _failure_of(_READ, words=["bad", "broke"]) == (CoreCode.PIPE_FUNCTION_RAISED, "read_word")
+        assert await _failure_of(_READ, words=["broke", "bad"]) == (PipelexErrorCode.BILLING_CREDIT_EXHAUSTED, "read_word")
 
     async def test_an_item_missing_before_the_batch_counts_neither_way(self):
         """The first list has a gap where 'skip' was. Reading it again, the only item with a run of its own fails, so the batch does."""
@@ -319,6 +323,7 @@ inputs = { words = "Text[]" }
 output = "Composite"
 steps = [
     { pipe = "read_words", result = "readings" },
+    { pipe = "count_plain", result = "counted" },
     { pipe = "count_and_keep", result = "both" },
 ]
 
@@ -343,6 +348,69 @@ steps = [
 ]
 """
 
+_READ_BOTH_WAYS = """
+[pipe.main]
+type = "PipeSequence"
+description = "Shouts the readings that exist, then every reading in its place"
+inputs = { words = "Text[]" }
+output = "Text?[]"
+steps = [
+    { pipe = "read_word", batch_over = "words", batch_as = "word", result = "readings" },
+    { pipe = "shout_plain", result = "shouted" },
+    { pipe = "shout_all", result = "shouts" },
+]
+
+[pipe.shout_plain]
+type = "PipeBatch"
+description = "Shouts the readings that exist"
+inputs = { readings = "Text[]" }
+output = "Text[]"
+branch_pipe_code = "shout"
+input_list_name = "readings"
+input_item_name = "word"
+
+[pipe.shout_all]
+type = "PipeBatch"
+description = "Shouts every reading in its place"
+inputs = { readings = "Text?[]" }
+output = "Text?[]"
+branch_pipe_code = "shout"
+input_list_name = "readings"
+input_item_name = "word"
+"""
+
+_ONE_LIST_UNDER_TWO_NAMES = """
+[pipe.main]
+type = "PipeSequence"
+description = "Reads the words, then shouts each reading"
+inputs = { words = "Text[]", main_stuff = "Text?[]" }
+output = "Text?[]"
+steps = [
+    { pipe = "read_word", batch_over = "words", batch_as = "word", result = "readings" },
+    { pipe = "shout_beside", result = "shouts" },
+]
+
+[pipe.shout_beside]
+type = "PipeBatch"
+description = "Shouts each reading beside the readings that exist"
+inputs = { main_stuff = "Text?[]", readings = "Text[]" }
+output = "Text?[]"
+branch_pipe_code = "shout_one"
+input_list_name = "main_stuff"
+input_item_name = "word"
+
+[pipe.shout_one]
+type = "PipeSequence"
+description = "Counts the readings, then shouts one"
+inputs = { word = "Text", readings = "Text[]" }
+output = "Text"
+steps = [
+    { from = "readings", result = "words" },
+    { pipe = "count", result = "count" },
+    { pipe = "shout", result = "shouted" },
+]
+"""
+
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestListsWithGapsBetweenPipes:
@@ -361,6 +429,26 @@ class TestListsWithGapsBetweenPipes:
         assert both["count"]["preview"] == "2"
         # A list given in a `Composite` keeps its gaps.
         assert [is_absence_document(item) for item in both["shouts"]["items"]] == [False, True, False]
+
+    async def test_the_graph_tells_apart_the_items_of_a_list_read_with_its_gaps_and_without_them(self):
+        response = await _execute(_READ_BOTH_WAYS, words=["bad", "two", "three"])
+
+        graph_spec = response.pipe_output.graph_spec
+        assert graph_spec is not None
+        read_and_shouted: list[list[Any]] = []
+        for node in graph_spec.nodes:
+            if node.pipe_code == "shout" and node.node_io.outputs:
+                digests = [node.node_io.inputs[0].digest, node.node_io.outputs[0].digest]
+                values = [cast("dict[str, Any]", graph_spec.stuff_data[digest]) for digest in digests if digest]
+                read_and_shouted.append([value.get("text") or value["preview"] for value in values])
+        assert read_and_shouted == [["read two", "READ TWO"], ["read three", "READ THREE"]] * 2
+
+    async def test_each_name_of_a_list_is_read_as_its_own_input_declares(self):
+        words = ["one", "bad", "three"]
+        inputs: dict[str, Any] = {"words": words, "main_stuff": words}
+        response = await PipelexMTHDSProtocol().execute(mthds_contents=[_BUNDLE + _ONE_LIST_UNDER_TWO_NAMES], inputs=inputs)
+
+        assert _describe(_slots(response)) == ["READ ONE", "skipped<failed", "READ THREE"]
 
     async def test_a_batch_joining_lists_applies_none_of_the_rules_on_slots(self):
         main = """

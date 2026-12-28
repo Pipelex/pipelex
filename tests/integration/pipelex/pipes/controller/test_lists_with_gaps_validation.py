@@ -98,6 +98,9 @@ _BATCH_READ = '{ pipe = "read", batch_over = "words", batch_as = "word", result 
 _BATCH_RESTATE = '{ pipe = "restate", batch_over = "readings", batch_as = "reading", result = "restated" }'
 
 
+_INNER = _sequence(inputs='words = "Text?[]"', output="Reading?[]", steps=[_BATCH_READ]).replace("pipe.main", "pipe.inner")
+
+
 def _condition(*, output: str) -> str:
     return f"""
 [pipe.main]
@@ -285,11 +288,20 @@ class TestListsWithGapsValidation:
         if input_name is not None:
             assert params["input"] == input_name
 
-    async def test_the_advice_on_a_batched_list_keeps_its_missing_items(self):
-        main = _sequence(inputs='words = "Number?[]"', output="Reading?[]", steps=[_BATCH_READ])
+    @pytest.mark.parametrize(
+        ("topic", "main"),
+        [
+            ("a list declared with them", _sequence(inputs='words = "Number?[]"', output="Reading?[]", steps=[_BATCH_READ])),
+            (
+                "a list that a step reads with them",
+                _sequence(inputs='words = "Number[]"', output="Reading?[]", steps=["{ pipe = 'inner' }"]) + _INNER,
+            ),
+        ],
+    )
+    async def test_the_advice_on_a_batched_list_keeps_its_missing_items(self, topic: str, main: str):
         code, message, params = await _refusal(main)
 
-        assert code == CoreCode.METHOD_INPUT_CONCEPT_MISMATCH
+        assert code == CoreCode.METHOD_INPUT_CONCEPT_MISMATCH, topic
         assert "Update the input to 'Text?[]'" in message
         assert params["expected"] == ["Text?[]"]
 

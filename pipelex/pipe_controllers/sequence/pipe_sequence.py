@@ -1160,7 +1160,11 @@ class PipeSequence(PipeController):
         differing_names = [
             input_name
             for input_name, walked_spec in walked_needs.items
-            if input_name in self.inputs.root and not is_same_value_spec(first_spec=self.inputs.root[input_name], second_spec=walked_spec)
+            if (declared_spec := self.inputs.root.get(input_name)) is not None
+            and (
+                not is_same_value_spec(first_spec=declared_spec, second_spec=walked_spec)
+                or declared_spec.optional_items != walked_spec.optional_items
+            )
         ]
         if differing_names:
             accepted_names = self._accepted_declared_names(visited_pipes=visited_pipes)

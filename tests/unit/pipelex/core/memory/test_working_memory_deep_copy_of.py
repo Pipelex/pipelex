@@ -88,3 +88,15 @@ class TestWorkingMemoryDeepCopyOf:
         resolved = copied_memory.resolve_stuff("current_clause")
         assert isinstance(resolved, AbsenceRecord)
         assert resolved.reason == "no clause"
+
+    def test_an_absent_name_holds_no_earlier_value(self):
+        """A name given an absence holds nothing else in the copy, while an alias of it keeps reading the value it had."""
+        working_memory = _make_memory()
+        missing = AbsenceRecord(variable_name="summary", kind=AbsenceKind.NOT_PROVIDED, reason="left out", producing_pipe=None)
+
+        copied_memory = working_memory.make_deep_copy_of(names={MAIN_STUFF_NAME}, absent_names={"summary": missing})
+
+        assert copied_memory.get_optional_stuff("summary") is None
+        assert copied_memory.get_optional_absence("summary") == missing
+        assert copied_memory.get_main_stuff().content == TextContent(text="the summary")
+        assert working_memory.get_stuff_as_str("summary") == "the summary"

@@ -394,7 +394,7 @@ class PipeParallel(PipeController):
         maybe-absent when it is liftable (a plain input fed by an optional input of the
         parallel), when its pipe declares an optional output, or when it asks one value of a
         controller that may give none (`asked_single_output_taint`); a plural branch result is
-        never maybe-absent (D4: compaction / empty list).
+        never maybe-absent, since a list may hold gaps but is never absent itself (D4).
         """
         return self._analyze_branch_taint(visited_pipes=None, memo=None)
 

@@ -295,19 +295,20 @@ def _joined_scalars(items: list[Any], *, meter: _LayoutMeter) -> str:
 
 
 def _flat_columns(items: list[Any]) -> list[LayoutColumn] | None:
-    """The table columns for a list of structures, or None when the list does not make a table.
+    """The table columns for a list of structures, or None when the list does not make a table. A missing item decides nothing.
 
     Only a structure a method declares makes a table. A native content such as an image or a Markdown text
     has flat fields too, but they are how it is stored rather than what it shows, so a list of them lays
     out item by item.
     """
-    if not items:
+    existing_items = [item for item in items if not isinstance(item, GapContent)]
+    if not existing_items:
         return None
-    first_item: object = items[0]
+    first_item: object = existing_items[0]
     if not isinstance(first_item, StructuredContent):
         return None
     first_class = type(first_item)
-    if not all(type(item) is first_class for item in items):
+    if not all(type(item) is first_class for item in existing_items):
         return None
     try:
         field_names = flat_field_names(first_class)
@@ -329,8 +330,13 @@ def _table(*, title: str, path: _BlockPath, items: list[Any], columns: list[Layo
     rows: list[dict[str, LayoutScalar]] = []
     for item in items:
         row: dict[str, LayoutScalar] = {}
-        for column in columns:
-            _, cell = _scalar(getattr(item, column.key))
+        for column_index, column in enumerate(columns):
+            cell: LayoutScalar
+            if isinstance(item, GapContent):
+                # A missing item keeps its row, whose first cell says why.
+                cell = item.reason if column_index == 0 else None
+            else:
+                _, cell = _scalar(getattr(item, column.key))
             if isinstance(cell, str):
                 meter.charge_text(text=cell)
             row[column.key] = cell

@@ -86,11 +86,14 @@ class WorkingMemorySnapshot(NamedTuple):
 
 
 class KeptList(NamedTuple):
-    """A list with gaps set aside while a pipe reads it without them: its name, and the target the name was an alias of, if any."""
+    """A list with gaps set aside while a pipe reads it without them: its name, the target the name was an alias of, if any,
+    and the names that were aliases of it, which hold the list with its gaps meanwhile.
+    """
 
     name: str
     stuff: Stuff
     alias_target: str | None
+    detached_aliases: list[str]
 
 
 class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
@@ -208,6 +211,15 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
                 root[target] = target_stuff
             if (target_record := self.absences.get(target)) is not None:
                 absences[target] = target_record
+        for name in absent_names or {}:
+            # Nothing stays under a name that holds an absence, whose readers would find it first. An alias keeps reading what it
+            # did: the value the name held before.
+            aliases.pop(name, None)
+            if (replaced_stuff := root.pop(name, None)) is None:
+                continue
+            for alias in [alias for alias, target in aliases.items() if target == name]:
+                del aliases[alias]
+                root[alias] = replaced_stuff
         # A shallow copy holding only the parent's own objects for those names, built without validation, then deep-copied as
         # one: the copy is the caller's alone, and a stuff reached under two names stays one object in it, as it was here.
         partial_copy = self.model_copy(update={"root": root, "aliases": aliases, "absences": {}})
@@ -555,9 +567,11 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             content = cast("ListContent[StuffContent]", stuff.content)
             if not content.has_gaps:
                 continue
-            # The one name is given the shorter list: an alias stops being one meanwhile, so its target keeps its gaps.
+            # The one name is given the shorter list: an alias stops being one meanwhile, so its target keeps its gaps, and so
+            # do the aliases of the name, each of which reads the list as its own declaration says.
             alias_target = None if name in self.root else self.aliases.pop(name)
-            kept_lists.append(KeptList(name=name, stuff=stuff, alias_target=alias_target))
+            detached_aliases = self._detach_aliases_of(name=name)
+            kept_lists.append(KeptList(name=name, stuff=stuff, alias_target=alias_target, detached_aliases=detached_aliases))
             self.root[name] = stuff.model_copy(update={"content": content.without_gaps()})
         return kept_lists
 
@@ -568,6 +582,11 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         """
         for kept_list in kept_lists:
             held_stuff = self.root.get(kept_list.name)
+            for alias in kept_list.detached_aliases:
+                aliased_stuff = self.root.get(alias)
+                if held_stuff is not None and aliased_stuff is not None and aliased_stuff.stuff_code == kept_list.stuff.stuff_code:
+                    self.remove_stuff(name=alias)
+                    self.set_alias(alias, target=kept_list.name)
             if held_stuff is None or held_stuff.stuff_code != kept_list.stuff.stuff_code:
                 continue
             if kept_list.alias_target is not None and kept_list.alias_target in self.root:
@@ -601,6 +620,14 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     def remove_alias_to_main_stuff(self) -> None:
         """Remove the alias pointing to the main stuff if it exists."""
         self.remove_alias(alias=MAIN_STUFF_NAME)
+
+    def _detach_aliases_of(self, *, name: str) -> list[str]:
+        """Have every alias of a name hold the name's stuff itself, so that what the name is given next leaves them as they are."""
+        aliases = self.get_aliases_for(name)
+        for alias in aliases:
+            del self.aliases[alias]
+            self.root[alias] = self.root[name]
+        return aliases
 
     def get_aliases_for(self, target: str) -> list[str]:
         """Get all aliases pointing to a target name."""
