@@ -1,5 +1,7 @@
 """Which reads of a field of an item that may be missing a template leaves unguarded."""
 
+import cProfile
+
 import pytest
 
 from pipelex.tools.jinja2.jinja2_item_guards import detect_unguarded_item_reads
@@ -121,3 +123,15 @@ class TestJinja2ItemGuards:
         loop_read, filter_read = findings
         assert (loop_read.variable_name, loop_read.path, loop_read.item) == ("vs", "v.caption", "v")
         assert (filter_read.variable_name, filter_read.item) == ("vs", None)
+
+    def test_an_if_costs_the_total_of_its_branches(self) -> None:
+        """Each branch shows an item to exist and sets a name of its own: four times the branches take about four times the work."""
+
+        def nb_calls(*, nb_branches: int) -> int:
+            branches = "".join(f"{{% elif not vs[{index}] %}}{{% set a{index} = vs[{index}] %}}" for index in range(nb_branches))
+            profiler = cProfile.Profile()
+            profiler.runcall(_unguarded_paths, template_source=f"{{% if x %}}{branches}{{% endif %}}")
+            return sum(entry.callcount for entry in profiler.getstats())
+
+        nb_calls(nb_branches=1)
+        assert nb_calls(nb_branches=200) < 6 * nb_calls(nb_branches=50)

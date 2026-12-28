@@ -152,15 +152,21 @@ class _ItemGuardWalker:
         finally:
             self._undo_to(mark=mark)
 
-    @contextmanager
-    def _guarding(self, *, keys: list[str]) -> Generator[None, None, None]:
+    def _guard(self, *, keys: list[str]) -> None:
         for key in keys:
             self._guarded_keys[key] = self._guarded_keys.get(key, 0) + 1
+
+    def _unguard(self, *, keys: list[str]) -> None:
+        for key in keys:
+            self._guarded_keys[key] -= 1
+
+    @contextmanager
+    def _guarding(self, *, keys: list[str]) -> Generator[None, None, None]:
+        self._guard(keys=keys)
         try:
             yield
         finally:
-            for key in keys:
-                self._guarded_keys[key] -= 1
+            self._unguard(keys=keys)
 
     def _may_be_gap(self, *, held: _Held | None) -> bool:
         return held is not None and held.depth == 0 and not held.is_loop and not self._guarded_keys.get(held.key)
@@ -251,30 +257,60 @@ class _ItemGuardWalker:
             self._bind(name=node.name, held=None)
 
     def _walk_if(self, *, node: nodes.If) -> None:
-        """An `if` opens no frame: after it, a name holds what any of its branches may have left in it."""
-        # What each way through the `if` bound, with the keys of the items that its conditions show to exist.
-        outcomes: list[tuple[dict[str, _Binding], list[str]]] = []
+        """An `if` opens no frame: after it, a name holds what any of its branches may have left in it.
+
+        What a branch leaves in a name is read once, as the branch ends, so an `if` costs the total of what its branches hold,
+        never each name for each branch.
+        """
         mark = len(self._journal)
+        # What the branches that bind a name leave in it, by the position of the branch.
+        left_by_name: dict[str, dict[int, _Held | None]] = {}
+        # The branches whose own condition shows an item to exist, and the first one reached only when the item exists.
+        branches_showing: dict[str, set[int]] = {}
+        first_branch_past: dict[str, int] = {}
         # A branch is reached when every condition before it fails.
         passed_keys: list[str] = []
-        for branch in (node, *node.elif_):
-            with self._guarding(keys=passed_keys):
+        try:
+            for position, branch in enumerate((node, *node.elif_)):
                 tested = self._test(node=branch.test)
                 with self._guarding(keys=tested.keys_if_true):
                     self.walk_body(body=branch.body)
-            outcomes.append((self._undo_to(mark=mark), [*passed_keys, *tested.keys_if_true]))
-            passed_keys += tested.keys_if_false
-        with self._guarding(keys=passed_keys):
+                    self._leave_branch(position=position, mark=mark, left_by_name=left_by_name)
+                for key in tested.keys_if_true:
+                    branches_showing.setdefault(key, set()).add(position)
+                for key in tested.keys_if_false:
+                    first_branch_past.setdefault(key, position + 1)
+                self._guard(keys=tested.keys_if_false)
+                passed_keys += tested.keys_if_false
+            else_position = len(node.elif_) + 1
             self.walk_body(body=node.else_)
-        outcomes.append((self._undo_to(mark=mark), passed_keys))
-        for name in sorted({name for bound, _ in outcomes for name in bound}):
+            self._leave_branch(position=else_position, mark=mark, left_by_name=left_by_name)
+        finally:
+            self._unguard(keys=passed_keys)
+
+        for name in sorted(left_by_name):
+            left_by_position = left_by_name[name]
+            left_position, held = next(((index, left) for index, left in left_by_position.items() if left is not None), (None, None))
+            # A branch that does not bind the name leaves in it what it held before the `if`.
             previous = self._bindings.get(name)
-            candidates: list[_Held | None] = []
-            for bound, shown_keys in outcomes:
-                binding = bound.get(name, previous)
-                with self._guarding(keys=shown_keys):
-                    candidates.append(self._unless_guarded(held=binding.held) if binding is not None else None)
-            self._bind(name=name, held=self._any_held(candidates=candidates))
+            previous_held = self._unless_guarded(held=previous.held) if previous is not None else None
+            if previous_held is not None:
+                nb_positions = else_position + 1
+                positions_showing: set[int] = set()
+                if self._may_be_gap(held=previous_held):
+                    nb_positions = first_branch_past.get(previous_held.key, nb_positions)
+                    positions_showing = branches_showing.get(previous_held.key, positions_showing)
+                previous_position = next(
+                    (index for index in range(nb_positions) if index not in left_by_position and index not in positions_showing), None
+                )
+                if previous_position is not None and (left_position is None or previous_position < left_position):
+                    held = previous_held
+            self._bind(name=name, held=self._any_held(candidates=[held]))
+
+    def _leave_branch(self, *, position: int, mark: int, left_by_name: dict[str, dict[int, _Held | None]]) -> None:
+        """Take back what a branch of an `if` bound, and note what it leaves in each name, while its guards still hold."""
+        for name, binding in self._undo_to(mark=mark).items():
+            left_by_name.setdefault(name, {})[position] = self._unless_guarded(held=binding.held)
 
     def _walk_for(self, *, node: nodes.For) -> None:
         iterated = self._evaluate(node=node.iter)
