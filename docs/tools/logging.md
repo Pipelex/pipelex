@@ -163,7 +163,7 @@ When the content is not a string, it is rendered as JSON for the message, indent
 - `None` is rendered as the word `None` and carries no `data`,
 - content `json` refuses outright, a circular reference or a mapping with a non-string key, is rendered as its `repr` and carries no `data`; a log call never raises.
 
-A `NaN` or an infinity survives the round trip as a float; a wire sink writes it as the string `"NaN"`, `"Infinity"` or `"-Infinity"`, since JSON has no token for it that a strict parser accepts.
+A `NaN` or an infinity survives the round trip as a float; a wire sink writes it as the string `"NaN"`, `"Infinity"` or `"-Infinity"`, since JSON has no token for it that a strict parser accepts. The `json` and `gcp` sinks write a character UTF-8 cannot encode, such as half of an emoji in a text cut in its middle, as its escape, `\ud83d`.
 
 Structured content owns the `data` name, on every call: a `data` entry in `fields` keeps its value and is carried under `field_data` whatever the content is, a string included — the same prefix a field named like a record attribute or like a sink's reserved key gets. Nothing passed in `fields` is dropped for a name collision.
 

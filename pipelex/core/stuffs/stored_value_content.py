@@ -25,7 +25,8 @@ share. A class whose stored text is not its value as it is overrides `_decode_lo
 A model generating a content never generates a reference: it writes the value. So the JSON schema a structured
 generation hands the model, or carries to a leaf that rebuilds the class from it, is written under
 `generation_schema()`, where a stored-value content's schema leaves out `url`, `size`, `mime_type` and `preview` and
-requires its value. Anywhere else, such as a pipe's input contract, the schema keeps both forms, as the standard pins.
+requires its value, and the model's answer is validated under it too, where a content holding a `url` is refused.
+Anywhere else, such as a pipe's input contract, the schema keeps both forms, as the standard pins.
 """
 
 from collections.abc import Generator, Sequence
@@ -57,19 +58,21 @@ STORED_VALUE_REFERENCE_FIELDS: tuple[str, ...] = ("url", *REFERENCE_METADATA_FIE
 # The value read from storage: a text, or the object a JSON content parses its text into.
 StoredValue = str | dict[str, Any]
 
-# Whether the JSON schema being written is one a model generates from, set by `generation_schema()`.
+# Whether the JSON schema being written is one a model generates from, and the contents validated are the ones it
+# generated, set by `generation_schema()`.
 # Its value joins the key of the JSON schemas kept per class (`json_schema_cache`), since it changes them.
 _IS_GENERATION_SCHEMA: ContextVar[bool] = vary_json_schemas_by(context_var=ContextVar("is_generation_schema", default=False))
 
 
 @contextmanager
 def generation_schema() -> Generator[None, None, None]:
-    """Write the JSON schemas of the block as a model generates from them: a stored-value content as its value alone.
+    """Write the JSON schemas of the block as a model generates from them, and hold its answer to them: a stored-value content is its value alone.
 
     A structured generation's schema, the one a provider shows the model and the one an object assignment carries to a
     leaf that rebuilds the class from it, is written under it, so the model is never asked for a `url`, and a class
     rebuilt from the schema, which loses the rule that a content holds its value or a URL, never both, has no `url` for a
-    dry run's mock to fill beside the value.
+    dry run's mock to fill beside the value. A model can write a field its schema does not have, and a content validated
+    in the block refuses a `url`: the address of a stored value is the runtime's to write, never the model's.
     """
     token = _IS_GENERATION_SCHEMA.set(True)
     try:
@@ -140,6 +143,9 @@ class StoredValueContent(StuffContent):
         class_name = self.__class__.__name__
         has_value = getattr(self, self.value_field_name) is not None
         has_url = self.url is not None
+        if has_url and _IS_GENERATION_SCHEMA.get():
+            msg = f"A generated {class_name} holds its {self.value_field_name}, never a url to it."
+            raise InputFreeValueError(msg)
         if has_value and has_url:
             msg = f"A {class_name} holds its {self.value_field_name} or a url to it, never both."
             raise InputFreeValueError(msg)

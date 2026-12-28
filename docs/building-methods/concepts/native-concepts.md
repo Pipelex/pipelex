@@ -198,6 +198,8 @@ class DocumentContent(StuffContent):
 - `title`: Optional title of the document or source
 - `snippet`: Optional text snippet or excerpt from the document
 
+In the HTML view, the document's title, or its address when it has none, is a link when the address (`public_url`, otherwise `url`) starts with `http://` or `https://`. Any other address, a storage reference or a local path, is written as text.
+
 **Use for:** Contracts, invoices, reports, presentations, web pages, search source citations, any document file.
 
 Which document formats a method can take depends on the models that read them: a `PipeExtract` step reads the formats its extract model declares, and a `PipeLLM` step the document formats its model declares. A Word document works with an extract model that reads Word files, and fails with one that reads only PDF.
@@ -501,7 +503,9 @@ A caller may give a text input as a URL rather than as its text, a `pipelex-stor
 {"notes": {"concept": "Text", "content": {"url": "pipelex-storage://…/uploads/notes.txt"}}}
 ```
 
-The URL is kept as given and read where a step reads it, its bytes decoded as UTF-8. On a hosted run, a storage reference the run may not read is refused when the run starts, naming the input. Bytes that are not UTF-8, or a JSON value that is not an object, fail the run with `input.file_unreadable`, naming the input.
+Only a caller or the runtime writes such a URL. A model generating a structured output writes the value itself, and an answer that gives a `url` for one of these values is refused as one that does not match its structure.
+
+The URL a caller gives is kept as given and read where a step reads it, its bytes decoded as UTF-8. On a hosted run, a storage reference the run may not read is refused when the run starts, naming the input. Bytes that are not UTF-8, or a JSON value that is not an object, fail the run with `input.file_unreadable`, naming the input.
 
 In Python, `require_text()`, `require_inner_html()` and `require_json_obj()` return the value in either form, once a stored one has been loaded. Code that can read storage loads it with `load_stored_value` (`pipelex.core.stuffs.stored_value_loader`); reading or rendering a stored value that was never loaded raises `StoredValueNotLoadedError` rather than printing nothing.
 

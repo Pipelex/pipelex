@@ -36,6 +36,10 @@
 - **The release builds its packages with pinned tools**: `pipelex` and `pipelex-api` are built with one version of `build` and of `hatchling`, checked by hash, and a release ships only a commit merged into `main` or a `pre-release/v*` branch.
 - **More files read whole are held to `max_fetch_bytes`**: a stored PDF read by the built-in extraction or drawn as page views, a stored or local file sent to Mistral OCR, a file a document engine reads as it prints, other than one of the method's own folder, and a local file a run copies to storage are now read up to `[runtime.network] max_fetch_bytes`, 100 MB by default, as a downloaded file is. One past it fails with `input.too_large`, naming the limit and the size, where it was read whatever its size. Raise the setting if your methods read larger files.
 - **A local path that is not a regular file is refused**: a file input naming a device or a named pipe is reported as a file that cannot be read, as a directory is, where reading it did not end.
+- **The keys of a `JSON` output render as written in HTML**: a key holding `&`, `<` or `>` that named a column, in a table made from a list of objects, did not show as written in `main_stuff.html`. It now does, like the other keys and the values.
+- **A document's address is a link in HTML only when it is a web address**: the HTML of a `Document` output links an address starting with `http://` or `https://`, and writes any other, such as a storage reference or a local path, as text.
+- **A generated `Text`, `Markdown`, `Html` or `JSON` value holds its value**: a structured answer that gives a `url` in its place, a field the model is never asked for, no longer passes for one that matches its structure. An input may still give a URL.
+- **A log record holding half of an emoji is written**: the `json` sink dropped a record whose text held a character UTF-8 cannot encode, as a text cut in the middle of an emoji does, and the `gcp` sink lost the records sent with it. Both now write such a character as its escape, `\ud83d`.
 
 ## [v0.148.1] - 2026-12-27
 

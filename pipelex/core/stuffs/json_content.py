@@ -1,7 +1,7 @@
 import json
 from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, cast
 
-from json2html import json2html
+from json2html.jsonconv import Json2Html
 from pydantic import Field, field_validator
 from typing_extensions import override
 
@@ -14,6 +14,8 @@ from pipelex.tools.typing.validation_exceptions import InputFreeValueError
 from pipelex.tools.uri.exceptions import StoredTextUnreadableReason
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
     from pipelex.tools.misc.pretty import PrettyPrintable
 
 JSON_MIME_TYPE = "application/json"
@@ -38,6 +40,24 @@ def json_obj_invalidity(*, json_obj: object) -> str | None:
     except (TypeError, ValueError) as exc:
         return str(exc)
     return None
+
+
+class _JsonHtmlWriter(Json2Html):  # pyright: ignore[reportUntypedBaseClass]
+    """`json2html` writing a key the same way wherever it stands, as the field of an object or as the column of a table of objects."""
+
+    @override
+    def convert_list(self, list_input: Any) -> str:  # kw-only: ignore — `json2html` calls it positionally
+        # The library is untyped: its two conversions are given their types here.
+        convert_node = cast("Callable[[Any], str]", self.convert_json_node)  # pyright: ignore[reportUnknownMemberType]
+        read_column_headers = cast("Callable[[Any], Iterable[str] | None]", self.column_headers_from_list_of_dicts)  # pyright: ignore[reportUnknownMemberType]
+        column_headers = read_column_headers(list_input)
+        if column_headers is None:
+            return cast("str", super().convert_list(list_input))  # pyright: ignore[reportUnknownMemberType]
+        header_cells = "".join(f"<th>{convert_node(column_header)}</th>" for column_header in column_headers)
+        rows = "".join(
+            f"<tr>{''.join(f'<td>{convert_node(entry[column_header])}</td>' for column_header in column_headers)}</tr>" for entry in list_input
+        )
+        return f"{self.table_init_markup}<thead><tr>{header_cells}</tr></thead><tbody>{rows}</tbody></table>"
 
 
 def _refuse_non_standard_constant(constant: str) -> NoReturn:  # kw-only: ignore — `json.loads` calls `parse_constant` positionally
@@ -121,7 +141,7 @@ class JSONContent(StoredValueContent):
 
     @override
     def rendered_html(self) -> str:
-        html: str = json2html.convert(  # pyright: ignore[reportAssignmentType, reportUnknownVariableType]
+        html: str = _JsonHtmlWriter().convert(  # pyright: ignore[reportAssignmentType, reportUnknownVariableType]
             json=self.require_json_obj(),  # pyright: ignore[reportArgumentType]
             clubbing=True,
             table_attributes="",
