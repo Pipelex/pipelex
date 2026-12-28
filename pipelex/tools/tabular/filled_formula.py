@@ -51,12 +51,7 @@ class FilledFormula:
         self._end_stretch()
         # The formats with the columns of the last offset written, which the cells of one column share.
         self._column_offset: int | None = None
-        self._row_formats: list[str] = []
-
-    def forget_column(self) -> None:
-        """Let go of what the cells of the last column share, made again for the next cell."""
-        self._column_offset = None
-        self._row_formats = []
+        self._row_formats: list[bytes] = []
 
     def moved(self, *, row_offset: int, column_offset: int) -> str:
         """The formula as a spreadsheet writes it in the cell at these offsets from its own.
@@ -66,7 +61,7 @@ class FilledFormula:
         """
         if self._column_offset != column_offset:
             self._row_formats = [
-                stretch.text_format.decode() % tuple([_moved_column(column=column, offset=column_offset) for column in stretch.columns])
+                (stretch.text_format.decode() % tuple([_moved_column(column=column, offset=column_offset) for column in stretch.columns])).encode()
                 for stretch in self._stretches
             ]
             self._column_offset = column_offset
@@ -75,7 +70,7 @@ class FilledFormula:
             raise TranslatorError(msg)
         return "".join(
             [
-                row_format % tuple([row + row_offset for row in stretch.rows])
+                row_format.decode() % tuple([row + row_offset for row in stretch.rows])
                 for row_format, stretch in zip(self._row_formats, self._stretches, strict=True)
             ]
         )

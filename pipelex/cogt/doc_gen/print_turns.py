@@ -203,14 +203,17 @@ class PrintThreads:
             self._executor.submit(self._run, caller_id=caller_id, asked=asked)
         else:
             # A print given up while it waits is let go at once, with all it holds.
-            asked.future.add_done_callback(lambda _: self._stop_waiting(caller_id=caller_id, asked=asked))
+            # A future keeps its callbacks, so this one does not hold the print's work.
+            asked.future.add_done_callback(lambda future: self._stop_waiting(caller_id=caller_id, future=future))
         return asked.future
 
-    def _stop_waiting(self, *, caller_id: str | None, asked: _AskedPrint) -> None:
+    def _stop_waiting(self, *, caller_id: str | None, future: Future[Any]) -> None:
         with self._lock:
-            waiting = self._waiting.get(caller_id)
-            if waiting is not None and asked in waiting:
-                waiting.remove(asked)
+            waiting = self._waiting.get(caller_id, deque())
+            for asked in waiting:
+                if asked.future is future:
+                    waiting.remove(asked)
+                    return
 
     def _run(self, *, caller_id: str | None, asked: _AskedPrint) -> None:
         try:

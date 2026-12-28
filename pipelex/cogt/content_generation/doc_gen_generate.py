@@ -699,7 +699,7 @@ async def _print_document(*, render_assignment: RenderDocumentAssignment, storag
             engine_name = inference_model.name
             worker = DocGenWorkerFactory.make_doc_gen_worker(inference_model=inference_model, reporting_delegate=get_report_delegate())
             read_template = await read_template_file(render_assignment=render_assignment, storage_provider=storage_provider)
-            template_size = len(read_template.template or read_template.html or "")
+            template_size = len(read_template.template or (read_template.html or "").encode())
             if template_size:
                 _hold_file(print_turn=print_turn, nb_bytes=template_size, caller_identity=caller_identity)
             if composition.template_file is not None and composition.template_file.input_file is not None and read_template.template is not None:

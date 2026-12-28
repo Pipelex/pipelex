@@ -1,7 +1,9 @@
 """Documents print a few at a time, and one that waits for a slow file leaves its turn to another."""
 
 import asyncio
+import gc
 import threading
+import weakref
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
@@ -168,12 +170,18 @@ class TestDocGenPrintTurns:
         assert max(policy.amounts_at(place=WorkPlace.DOCUMENT_PRINTS, measure=WorkMeasure.BYTES)) == 3 * len(photo)
         assert sorted(engine.ended) == ["First", "Fourth", "Of another caller", "Second"]
 
+    @pytest.mark.parametrize(
+        "template",
+        [
+            pytest.param(TemplateFileForPrint(html=None, template=b"PK letter"), id="office"),
+            pytest.param(TemplateFileForPrint(html="<p>été", template=None), id="html"),
+        ],
+    )
     async def test_the_template_of_a_print_that_waits_counts_among_the_files_its_caller_holds(
-        self, mocker: MockerFixture, engine: _ReadingEngine
+        self, mocker: MockerFixture, engine: _ReadingEngine, template: TemplateFileForPrint
     ) -> None:
         turns = PrintTurns(max_working=1)
         mocker.patch.object(doc_gen_generate, "_PRINT_TURNS", turns)
-        template = TemplateFileForPrint(html=None, template=b"PK letter")
         mocker.patch.object(doc_gen_generate, "read_template_file", mocker.AsyncMock(return_value=template))
         # The engine of these tests prints a layout, whose job carries no template.
         mocker.patch.object(doc_gen_generate, "_render_job_of", _render_job_without_template)
@@ -186,7 +194,8 @@ class TestDocGenPrintTurns:
                     await self._print(mocker=mocker, title="Second")
             await asyncio.wait_for(waiting, timeout=WAIT_SECONDS)
 
-        assert policy.amounts_at(place=WorkPlace.DOCUMENT_PRINTS, measure=WorkMeasure.BYTES) == [0, 9, 9, 18]
+        size = 9 if template.template is not None else 8
+        assert policy.amounts_at(place=WorkPlace.DOCUMENT_PRINTS, measure=WorkMeasure.BYTES) == [0, size, size, 2 * size]
         assert engine.ended == ["First"]
 
     async def test_the_prints_of_one_caller_leave_threads_to_another_while_they_wait_for_files(
@@ -377,6 +386,29 @@ class TestPrintThreads:
             assert [future.result(timeout=WAIT_SECONDS) for future in (first, other, second)] == ["first", "other", "second"]
 
         assert begun[2:] == ["second"]
+
+    def test_a_work_that_waited_is_let_go_once_given_up_or_done(self) -> None:
+        class Work:
+            def __call__(self) -> str:
+                return "printed"
+
+        may_end = threading.Event()
+        given_up_work, following_work = Work(), Work()
+        held_works = [weakref.ref(given_up_work), weakref.ref(following_work)]
+        gc.disable()
+        try:
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                threads = PrintThreads(executor=executor, max_caller_threads=1)
+                threads.submit(caller_id="alice", work=lambda: may_end.wait(WAIT_SECONDS))
+                given_up = threads.submit(caller_id="alice", work=given_up_work)
+                following = threads.submit(caller_id="alice", work=following_work)
+                del given_up_work, following_work
+                assert given_up.cancel()
+                may_end.set()
+                assert following.result(timeout=WAIT_SECONDS) == "printed"
+            assert [work() for work in held_works] == [None, None]
+        finally:
+            gc.enable()
 
     def test_the_failure_of_a_work_reaches_who_waits_for_it_and_frees_its_thread(self) -> None:
         def fail() -> None:
