@@ -1081,20 +1081,19 @@ codes:
     see:
       - {title: "Work Policy Plugins", href: "under-the-hood/work-policy-plugins.md"}
 
-  - code: pipelex.deployment.out_of_memory
+  - code: pipelex.deployment.work_out_of_memory
     title: "The runtime ran out of memory"
     domain: runtime
     retry: "yes"
     raised_as: problem
     status: 503
-    tolerable: true
     detail: "The runtime ran out of memory while it did a piece of work ('{place}'), which was stopped."
     steps:
       actor: {kind: retry, detail: "Run the method again, since the memory may have been taken by other work."}
       other: {kind: retry, detail: "Run the method again, since the memory may have been taken by other work."}
     params:
       place: {type: identifier, description: "The work that was stopped, by the name Pipelex gives it, such as 'pdf_reading_process'."}
-    meaning: "Pipelex does some work in a process of its own, such as reading a PDF. The machine or the container ran out of memory, and the system stopped that process. The runtime itself goes on, and so does the work of its other callers."
+    meaning: "Pipelex does some work in a process of its own, such as reading a PDF. The machine or the container ran out of memory, and the system stopped that process. The runtime itself went on, and so did the work of its other callers."
     what_to_do: "Run the method again. If it fails the same way each time, the document needs more memory than the runtime has: use a lighter one, such as the same PDF split into parts, or give the runtime's machine or container more memory."
     see:
       - {title: "Capping the memory of a process", href: "under-the-hood/work-policy-plugins.md#capping-the-memory-of-a-process"}

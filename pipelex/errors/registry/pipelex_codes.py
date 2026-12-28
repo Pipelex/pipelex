@@ -76,7 +76,7 @@ class PipelexErrorCode(StrEnum):
     DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT = "pipelex.deployment.repeated_values_over_limit"
     DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED = "pipelex.deployment.validation_deadline_exceeded"
     DEPLOYMENT_WORK_REFUSED = "pipelex.deployment.work_refused"
-    DEPLOYMENT_OUT_OF_MEMORY = "pipelex.deployment.out_of_memory"
+    DEPLOYMENT_WORK_OUT_OF_MEMORY = "pipelex.deployment.work_out_of_memory"
     DEPLOYMENT_TOKEN_CLAIMS_INVALID = "pipelex.deployment.token_claims_invalid"
     VALIDATION_UNUSED_PIPE = "pipelex.validation.unused_pipe"
     DOCGEN_ENGINE_UNAVAILABLE = "pipelex.docgen.engine_unavailable"
@@ -1038,8 +1038,8 @@ class DeploymentWorkRefusedParams(PipelexErrorParams):
     advice: str
 
 
-class DeploymentOutOfMemoryParams(PipelexErrorParams):
-    """The parameters of `pipelex.deployment.out_of_memory`.
+class DeploymentWorkOutOfMemoryParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.work_out_of_memory`.
 
     The runtime ran out of memory.
 
@@ -1047,7 +1047,7 @@ class DeploymentOutOfMemoryParams(PipelexErrorParams):
         place: The work that was stopped, by the name Pipelex gives it, such as 'pdf_reading_process'.
     """
 
-    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_OUT_OF_MEMORY
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_WORK_OUT_OF_MEMORY
 
     place: str
 
@@ -1410,7 +1410,7 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT: DeploymentRepeatedValuesOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED: DeploymentValidationDeadlineExceededParams,
     PipelexErrorCode.DEPLOYMENT_WORK_REFUSED: DeploymentWorkRefusedParams,
-    PipelexErrorCode.DEPLOYMENT_OUT_OF_MEMORY: DeploymentOutOfMemoryParams,
+    PipelexErrorCode.DEPLOYMENT_WORK_OUT_OF_MEMORY: DeploymentWorkOutOfMemoryParams,
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: DeploymentTokenClaimsInvalidParams,
     PipelexErrorCode.VALIDATION_UNUSED_PIPE: ValidationUnusedPipeParams,
     PipelexErrorCode.DOCGEN_ENGINE_UNAVAILABLE: DocgenEngineUnavailableParams,
@@ -2260,12 +2260,12 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         other_step="contact_owner",
         other_step_detail="Pass this to the method's owner: {advice}",
     ),
-    PipelexErrorCode.DEPLOYMENT_OUT_OF_MEMORY: PipelexErrorEntry(
+    PipelexErrorCode.DEPLOYMENT_WORK_OUT_OF_MEMORY: PipelexErrorEntry(
         title="The runtime ran out of memory",
         domain="runtime",
         retry="yes",
         status=503,
-        tolerable=True,
+        tolerable=False,
         detail="The runtime ran out of memory while it did a piece of work ('{place}'), which was stopped.",
         actor_step="retry",
         actor_step_detail="Run the method again, since the memory may have been taken by other work.",

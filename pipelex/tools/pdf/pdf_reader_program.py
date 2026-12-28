@@ -10,10 +10,11 @@ with its arguments beside it. Its answer holds what the call returns, or `failur
 
 from __future__ import annotations
 
+import ctypes
 import json
 import struct
 import sys
-from io import BytesIO
+from io import BufferedWriter, BytesIO, FileIO
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, NamedTuple, cast
 
@@ -106,7 +107,7 @@ class PdfReader:
     """One PDF, read by calls that each return the header and the bytes of an answer.
 
     The text of a page takes two calls, and its images several, so that what the first tells can be judged before the next
-    does the rest. A page stays loaded in between, until its text is taken or another page is asked for.
+    does the rest. A page stays loaded in between, until its text is taken, it is left or another page is asked for.
     """
 
     def __init__(self) -> None:
@@ -127,6 +128,7 @@ class PdfReader:
             "image_data": self._image_data,
             "image_jpeg_2000_pixels": self._image_jpeg_2000_pixels,
             "image_encoded": self._image_encoded,
+            "leave_page": self._leave_page,
         }
 
     def answer(self, request: Frame) -> Frame:
@@ -143,6 +145,10 @@ class PdfReader:
             self._pdf_doc.close()
             self._pdf_doc = None
 
+    def _leave_page(self) -> Frame:
+        self._close_page()
+        return Frame(header={})
+
     def _close_page(self) -> None:
         self._image = None
         self._next_object = None
@@ -153,6 +159,11 @@ class PdfReader:
         if self._page is not None:
             self._page.close()
             self._page = None
+
+    @property
+    def has_page(self) -> bool:
+        """Whether a page is loaded."""
+        return self._page is not None
 
     @property
     def _document(self) -> pdfium.PdfDocument:
@@ -271,9 +282,28 @@ def _failure_of(exc: Exception) -> Frame:  # kw-only: ignore
     return Frame(header={"failure": failure, "message": message})
 
 
+def _answer_of(*, reader: PdfReader, request: Frame) -> Frame:
+    try:
+        return reader.answer(request)
+    except Exception as exc:  # ruff: ignore[blind-except] - whatever PDFium's bindings and Pillow raise is the other side's to judge
+        return _failure_of(exc)
+
+
+def _memory_returner() -> Callable[[], object]:
+    """What gives the system back the memory this process has freed, where its allocator keeps it, as Linux's usual one does.
+
+    A document stays open while its page views are stored, and between two pages its process then holds little, however much
+    a page took.
+    """
+    malloc_trim = getattr(ctypes.CDLL(None), "malloc_trim", None) if sys.platform == "linux" else None
+    return lambda: None if malloc_trim is None else malloc_trim(0)
+
+
 def main() -> None:
     requests = sys.stdin.buffer
-    answers = sys.stdout.buffer
+    # Not `sys.stdout.buffer`, which with PYTHONUNBUFFERED set may write a part of what it is given and leave the rest.
+    answers = BufferedWriter(FileIO(sys.stdout.fileno(), "w", closefd=False))
+    return_memory = _memory_returner()
     # Said before anything is read, so that the other side tells a process that never ran from one its document ended.
     write_frame(Frame(header={"is_ready": True}), stream=answers)
     reader = PdfReader()
@@ -282,11 +312,10 @@ def main() -> None:
             request = read_frame(stream=requests)
         except EOFError:
             return
-        try:
-            answer = reader.answer(request)
-        except Exception as exc:  # ruff: ignore[blind-except] - whatever PDFium's bindings and Pillow raise is the other side's to judge
-            answer = _failure_of(exc)
-        write_frame(answer, stream=answers)
+        # The answer is given no name, so that a page's pixels are gone before the next page is drawn.
+        write_frame(_answer_of(reader=reader, request=request), stream=answers)
+        if not reader.has_page:
+            return_memory()
 
 
 if __name__ == "__main__":

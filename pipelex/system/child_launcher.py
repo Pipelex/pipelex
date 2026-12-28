@@ -28,9 +28,17 @@ _FIRST_TO_BE_STOPPED = "1000"
 _LINUX_MEMORY_FILE = "/proc/self/statm"
 
 
+def _held_memory_bytes() -> int:
+    # The second field counts the pages the process holds in memory.
+    return int(Path(_LINUX_MEMORY_FILE).read_bytes().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+
+
 def can_hold_a_cap() -> bool:
     """Whether a process can look at the memory it holds on this system, which Linux alone tells it."""
-    return os.path.exists(_LINUX_MEMORY_FILE)
+    try:
+        return _held_memory_bytes() > 0
+    except (OSError, ValueError, IndexError):
+        return False
 
 
 def _be_stopped_first() -> None:
@@ -45,14 +53,12 @@ def _end_past(*, max_memory_bytes: int) -> None:
     The process ends itself rather than have the system refuse it memory: a library whose allocation is refused may leave out
     what it was for, such as an image of a page, and go on as if nothing had happened.
     """
-    page_size = os.sysconf("SC_PAGE_SIZE")
-    with open(_LINUX_MEMORY_FILE, "rb", buffering=0) as memory_file:
-        while True:
-            memory_file.seek(0)
-            # The second field counts the pages the process holds in memory.
-            if int(memory_file.read().split()[1]) * page_size > max_memory_bytes:
-                os._exit(MEMORY_CAP_EXIT_CODE)
+    try:
+        while _held_memory_bytes() <= max_memory_bytes:
             time.sleep(_SECONDS_BETWEEN_LOOKS)
+    except Exception:  # ruff: ignore[blind-except] - whatever keeps it from looking, the process may not go on unwatched
+        os._exit(1)
+    os._exit(MEMORY_CAP_EXIT_CODE)
 
 
 def main() -> None:

@@ -1,4 +1,4 @@
-"""The turns the PDFs read in one process take, each in a process of its own, so that only a few are held in memory at once."""
+"""The turns taken by the PDFs that one process has read, so that only a few are open, and fewer pages worked on, at once."""
 
 import asyncio
 import os

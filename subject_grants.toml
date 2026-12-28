@@ -6496,6 +6496,10 @@ rationale = "Draws the page views of the pdf_input; single operand."
 param = "pdf_uri"
 rationale = "Draws the page views of the PDF at pdf_uri; single operand."
 
+["pipelex/tools/pdf/pypdfium2_renderer.py::_PdfReading._run_now"]
+param = "func"
+rationale = "The function to call, followed by its own positional arguments, as in asyncio.to_thread"
+
 ["pipelex/tools/pdf/pypdfium2_renderer.py::_PdfReading.run"]
 param = "func"
 rationale = "Verb-object: runs the given callable in one of the reading threads, forwarding its own arguments as WorkerThreads.run does."

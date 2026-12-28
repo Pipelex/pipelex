@@ -69,11 +69,14 @@ StoredPageView = TypeVar("StoredPageView")
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
 
-# How many PDFs are read at once, each in a process of its own, the others waiting their turn: one per processor, but two at
-# least, so that a long document never holds up every other one, and four at most, since each holds memory of its own.
-_READING_TURNS = ReadingTurns(max_turns=min(max(os.cpu_count() or 1, 2), 4))
+# How many pages are worked on at once, each in the process of its document, the others waiting their turn: one per processor,
+# but two at least, so that a caller always leaves one to the others, and four at most, since a page may take a lot of memory.
+_PAGE_TURNS = ReadingTurns(max_turns=min(max(os.cpu_count() or 1, 2), 4))
+# How many PDFs are open at once. Between two of its pages, as while a page view is stored, a document leaves the turn to
+# another one, and its process then usually holds a few tens of megabytes.
+_DOCUMENT_TURNS = ReadingTurns(max_turns=2 * _PAGE_TURNS.max_turns)
 # Each reading waits for its process in one of these threads, one call at a time.
-PDF_READING_THREADS = WorkerThreads(name="pipelex-pdf-reading", max_workers=_READING_TURNS.max_turns)
+PDF_READING_THREADS = WorkerThreads(name="pipelex-pdf-reading", max_workers=_DOCUMENT_TURNS.max_turns)
 # Encoding a page view to PNG is Pillow's work, done in this process: its `run` waits for a call that has started
 # to end before a cancellation goes through.
 PAGE_VIEW_ENCODE_THREADS = WorkerThreads(name="pipelex-page-view-encode", max_workers=4)
@@ -352,14 +355,19 @@ def _extract_found_image(
 class _PdfReading:
     """A PDF being read, a page or so at a time, by calls made off the event loop."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, caller_id: str | None) -> None:
         self.session = PdfSession()
+        self._caller_id = caller_id
 
     async def run(self, func: Callable[_P, _T], /, *args: _P.args, **kwargs: _P.kwargs) -> _T:
-        """Make a blocking call that reads the PDF, in a thread.
+        """Make a blocking call that reads the PDF, in a thread, once it is its turn.
 
         A cancellation stops the reading, then waits for the call to end, which it does at once in a process of its own.
         """
+        async with _PAGE_TURNS.turn(caller_id=self._caller_id):
+            return await self._run_now(func, *args, **kwargs)
+
+    async def _run_now(self, func: Callable[_P, _T], /, *args: _P.args, **kwargs: _P.kwargs) -> _T:
         call = asyncio.ensure_future(PDF_READING_THREADS.run(func, *args, **kwargs))
         try:
             return await asyncio.shield(call)
@@ -389,8 +397,9 @@ async def _reading_pdf(*, pdf_input: PdfInput, unopened_advice: str | None = Non
         PdfDocumentUnreadableError: PDFium could not open it, and some is.
     """
     caller_identity = get_current_caller_identity()
-    async with _READING_TURNS.turn(caller_id=caller_identity.user_id if caller_identity is not None else None):
-        reading = _PdfReading()
+    caller_id = caller_identity.user_id if caller_identity is not None else None
+    async with _DOCUMENT_TURNS.turn(caller_id=caller_id):
+        reading = _PdfReading(caller_id=caller_id)
         try:
             try:
                 nb_pages = await reading.run(reading.session.open, pdf_input=pdf_input)
@@ -409,8 +418,8 @@ class PyPdfium2Renderer:
     """PDF reader built on pypdfium2: page views, text, embedded images and the count of pages.
 
     • Each PDF is read in a process of its own (`pipelex.tools.pdf.pdf_session`), so a document PDFium cannot survive, or
-      that needs more memory than there is, ends that process and not this one. A few are read at once, the others waiting
-      their turn, and a caller who is known leaves one of the turns to the others.
+      that needs more memory than there is, ends that process and not this one. A few pages are worked on at once, those of
+      other documents waiting their turn, and a caller who is known leaves one of the turns to the others.
 
     • Reading waits in worker threads, keeping the event-loop responsive for the rest of your application; a cancelled
       reading is stopped at once.
@@ -498,13 +507,16 @@ class PyPdfium2Renderer:
         tally.ask_for_page()
         started_at = time.monotonic()
 
+        nb_characters = 0
+
         def ask_to_wait() -> None:
-            tally.ask_for_page(seconds=time.monotonic() - started_at)
+            tally.ask_for_page(nb_characters=nb_characters, seconds=time.monotonic() - started_at)
 
         loaded, _ = pdf_session.ask("load_text", answer_type=LoadedText, while_waiting=ask_to_wait, page_index=page_index)
-        tally.ask_for_page(nb_characters=loaded.nb_characters)
+        nb_characters = loaded.nb_characters
+        tally.ask_for_page(nb_characters=nb_characters)
         _, text = pdf_session.ask("take_text", answer_type=EmptyAnswer, while_waiting=ask_to_wait)
-        tally.count_page(nb_characters=loaded.nb_characters, seconds=time.monotonic() - started_at)
+        tally.count_page(nb_characters=nb_characters, seconds=time.monotonic() - started_at)
         return bytes(text).decode("utf-8", errors="surrogatepass")
 
     @staticmethod
@@ -548,6 +560,7 @@ class PyPdfium2Renderer:
                     continue
                 page_images.append(raw_details)
                 budget.count_kept()
+            pdf_session.ask("leave_page", answer_type=EmptyAnswer)
         return page_images
 
     # ---- public async façade -----------------------------------------

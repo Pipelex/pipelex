@@ -201,12 +201,12 @@ class _ReaderInAProcess(_ReaderLink):
     def _read_answers(self) -> None:
         while True:
             try:
-                answer = read_frame(stream=self._process.from_child)
+                # Given no name, so that a page's pixels are gone once whoever asked for them is done with them.
+                self._answers.put(read_frame(stream=self._process.from_child))
             except (EOFError, OSError, ValueError, MemoryError, OverflowError):
                 # The process has gone, or it wrote something else than a frame, whose length then means nothing.
                 self._answers.put(None)
                 return
-            self._answers.put(answer)
 
     @override
     def answer(self, request: Frame, *, while_waiting: Callable[[], None] | None) -> Frame:
@@ -304,7 +304,7 @@ class PdfSession:
             FileNotFoundError: The path names no file.
             pdfium.PdfiumError: PDFium could not open it.
             PipelexUnexpectedError: No process can be started, and the reading has a cap this process cannot hold it to.
-            PdfReadingStoppedError: The document ended the process reading it.
+            PdfReadingStoppedError: The document ended the process reading it, or the reading was given up.
             WorkRefusedError: The reading needed more memory than the installed plugin allows.
             ProcessOutOfMemoryError: Memory ran out.
         """
@@ -315,7 +315,11 @@ class PdfSession:
         return OpenedPdf.model_validate(answer.header).nb_pages
 
     def _start_reader(self) -> _ReaderLink:
-        """A reader in a process of its own, or in this one when no other can be started and the reading has no memory cap."""
+        """A reader in a process of its own, or in this one when no other can be started and the reading has no memory cap.
+
+        Raises:
+            PdfReadingStoppedError: The reading was given up meanwhile, so nothing opens the PDF.
+        """
         reason = "this one has no interpreter to start it with"
         if can_start_child_process(program=_PROGRAM):
             try:
@@ -325,6 +329,10 @@ class PdfSession:
                 if self._reader is not None:
                     self._reader.close()
                     self._reader = None
+        if self._is_stopped:
+            # A process stopped as it starts looks like one that could not start.
+            msg = "The PDF was not read: its reading was given up."
+            raise PdfReadingStoppedError(msg)
         if process_memory_cap(place=ProcessPlace.PDF_READING_PROCESS) is not None:
             msg = f"A PDF whose reading has a memory cap is read in a process of its own, and none could be started: {reason}"
             raise PipelexUnexpectedError(msg)

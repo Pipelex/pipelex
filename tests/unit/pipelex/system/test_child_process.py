@@ -106,6 +106,20 @@ class TestChildProcess:
 
         assert _output_of(process).strip() == b"held"
 
+    @needs_linux
+    def test_with_a_cap_it_does_not_go_on_once_its_memory_cannot_be_told(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        memory_file = tmp_path / "statm"
+        memory_file.write_text("1 1", encoding="ascii")
+        launcher = tmp_path / "launcher.py"
+        launcher.write_text(Path(child_launcher.__file__).read_text(encoding="utf-8").replace("/proc/self/statm", str(memory_file)), encoding="utf-8")
+        monkeypatch.setattr(child_process.child_launcher, "__file__", str(launcher))
+        program = _program(directory=tmp_path, code=f"import os, time\nos.unlink({str(memory_file)!r})\ntime.sleep(20)\nprint('went on')")
+
+        with process_memory_capped(max_bytes=_MEGABYTE):
+            process = ChildProcess(program=program, place=ProcessPlace.PDF_READING_PROCESS)
+
+        assert _output_of(process) == b""
+
     @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signals")
     def test_stopped_by_the_system_it_says_that_memory_ran_out(self, tmp_path: Path):
         program = _program(directory=tmp_path, code="import os, signal\nos.kill(os.getpid(), signal.SIGKILL)")
@@ -114,7 +128,7 @@ class TestChildProcess:
             _output_of(ChildProcess(program=program, place=ProcessPlace.PDF_READING_PROCESS))
 
         problem = exc_info.value.to_problem(view=ProblemView.CALLER).to_wire()
-        assert problem["code"] == PipelexErrorCode.DEPLOYMENT_OUT_OF_MEMORY
+        assert problem["code"] == PipelexErrorCode.DEPLOYMENT_WORK_OUT_OF_MEMORY
         assert problem.get("params") == {"place": "pdf_reading_process"}
 
     def test_stopped_here_or_ended_by_itself_it_says_nothing_of_memory(self, tmp_path: Path):

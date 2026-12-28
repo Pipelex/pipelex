@@ -122,7 +122,7 @@ class ProcessOutOfMemoryError(PipelexError):
         place: The work the process was started for, a `ProcessPlace` value.
     """
 
-    error_code = PipelexErrorCode.DEPLOYMENT_OUT_OF_MEMORY
+    error_code = PipelexErrorCode.DEPLOYMENT_WORK_OUT_OF_MEMORY
 
     def __init__(self, message: str, *, place: str):
         self.place = place

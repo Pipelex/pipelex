@@ -7,6 +7,9 @@ import os
 import signal
 import sys
 import tempfile
+import threading
+import tracemalloc
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -22,8 +25,13 @@ from pipelex.system.exceptions import ProcessOutOfMemoryError, WorkRefusedError
 from pipelex.system.process_memory import ProcessPlace
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.misc.image_utils import ImageFormat
+from pipelex.tools.pdf import pdf_reader_program
+from pipelex.tools.pdf import pypdfium2_renderer as renderer_module
 from pipelex.tools.pdf.exceptions import PdfDocumentUnreadableError, PdfReadingStoppedError
+from pipelex.tools.pdf.pdf_reader_program import Frame, read_frame, write_frame
+from pipelex.tools.pdf.pdf_session import DrawnPage, PdfSession
 from pipelex.tools.pdf.pypdfium2_renderer import PdfInput, pypdfium2_renderer
+from pipelex.tools.pdf.reading_turns import ReadingTurns
 from tests.helpers.pdf_reading import read_pdfs_here, read_pdfs_with, record_processes
 from tests.helpers.process_memory import process_memory_capped
 from tests.helpers.recording_work_policy import recording_work_policy
@@ -39,9 +47,9 @@ from tests.unit.pipelex.tools.pdf.pdf_builder import (
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
-    from pathlib import Path
 
     from PIL import Image
+    from pytest_mock import MockerFixture
 
 _MEGABYTE = 1024 * 1024
 needs_signals = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signals")
@@ -251,6 +259,107 @@ class TestPdfReadingProcess:
 
         [process] = processes
         assert process.wait_for_exit() == -signal.SIGKILL
+
+    async def test_a_reading_given_up_as_its_process_starts_opens_the_pdf_nowhere(self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch):
+        read_here = mocker.spy(pdf_reader_program.PdfReader, "answer")
+        started = threading.Event()
+        record_processes(monkeypatch=monkeypatch, first_started=started)
+
+        reading = asyncio.create_task(pypdfium2_renderer.count_pdf_pages(pdf_input=blank_pages_pdf(page_sizes=[(20, 20)])))
+        await asyncio.to_thread(started.wait)
+        reading.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await reading
+
+        read_here.assert_not_called()
+
+    async def test_a_document_whose_page_view_is_being_stored_holds_up_no_other(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(renderer_module, "_PAGE_TURNS", ReadingTurns(max_turns=1))
+        pdf = blank_pages_pdf(page_sizes=[(20, 20)] * 2)
+
+        async def read_another(_encoded: object) -> int:
+            return await asyncio.wait_for(pypdfium2_renderer.count_pdf_pages(pdf_input=pdf), timeout=20)
+
+        with scoped_caller_identity(caller_identity=CallerIdentity(user_id="someone")):
+            nb_pages_of_others = await pypdfium2_renderer.render_page_views(
+                pdf_input=pdf, dpi=72, limits=PDF_READING_FALLBACK, encode_page_view=_keep_pixels, store_page_view=read_another
+            )
+
+        assert nb_pages_of_others == [2, 2]
+
+    @needs_signals
+    async def test_a_process_paused_as_it_answers_gives_its_whole_answer(self, monkeypatch: pytest.MonkeyPatch):
+        """A write that a pause interrupts returns early, having written a part."""
+        monkeypatch.setenv("PYTHONUNBUFFERED", "1")
+        process = ChildProcess(program=Path(pdf_reader_program.__file__), place=ProcessPlace.PDF_READING_PROCESS)
+        try:
+            read_frame(stream=process.from_child)
+            write_frame(Frame(header={"call": "open"}, body=blank_pages_pdf(page_sizes=[(1000, 1000)])), stream=process.to_child)
+            read_frame(stream=process.from_child)
+            write_frame(Frame(header={"call": "draw_page", "page_index": 0, "scale": 1}), stream=process.to_child)
+            # By then the pipe is full, and the process waits for it to be read.
+            await asyncio.sleep(0.3)
+            process_id = process._process.pid  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+            os.kill(process_id, signal.SIGSTOP)
+            os.kill(process_id, signal.SIGCONT)
+            answer_read = asyncio.create_task(asyncio.to_thread(read_frame, stream=process.from_child))
+            done, _ = await asyncio.wait({answer_read}, timeout=20)
+            process.stop()
+            answer = await answer_read
+        finally:
+            process.end()
+
+        assert done
+        assert len(answer.body) == 4 * 1000 * 1000
+
+    @pytest.mark.skipif(sys.platform != "linux", reason="Only Linux tells the memory a process has held")
+    async def test_the_pixels_of_one_page_are_gone_before_the_next_is_drawn(self, monkeypatch: pytest.MonkeyPatch):
+        processes = record_processes(monkeypatch=monkeypatch)
+        bitmap_bytes = 4 * 2000 * 2000
+        most_held: list[int] = []
+
+        async def note_most_held(_encoded: object) -> None:  # ruff: ignore[unused-async]
+            process_id = processes[0]._process.pid  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+            status = Path(f"/proc/{process_id}/status").read_text(encoding="ascii")
+            most_held.append(int(status.partition("VmHWM:")[2].split()[0]) * 1024)
+
+        def encode_nothing(_page_view: Image.Image) -> None:
+            return None
+
+        await pypdfium2_renderer.render_page_views(
+            pdf_input=blank_pages_pdf(page_sizes=[(2000, 2000)] * 3),
+            dpi=72,
+            limits=PDF_READING_FALLBACK,
+            encode_page_view=encode_nothing,
+            store_page_view=note_most_held,
+        )
+
+        assert most_held[-1] - most_held[0] < bitmap_bytes / 2
+
+    async def test_nothing_here_keeps_the_pixels_of_a_page_its_reader_is_done_with(self):
+        session = PdfSession()
+        session.open(pdf_input=blank_pages_pdf(page_sizes=[(2000, 2000)]))
+        tracemalloc.start()
+        try:
+            session.ask("draw_page", answer_type=DrawnPage, page_index=0, scale=1)
+            # The thread that read the answer lets go of it just after handing it over.
+            await asyncio.sleep(0.2)
+            held, most_held = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+            session.close()
+
+        bitmap_bytes = 4 * 2000 * 2000
+        assert most_held > bitmap_bytes
+        assert held < bitmap_bytes / 2
+
+    async def test_the_characters_of_a_page_are_stated_while_its_text_is_taken(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        read_pdfs_with(_program(directory=tmp_path, code=_READY + "answer(nb_characters=10)\nasked()\ntime.sleep(60)"), monkeypatch=monkeypatch)
+
+        with recording_work_policy(limits={WorkPlace.PDF_TEXT: 0}, limited_measure=WorkMeasure.SECONDS) as policy, pytest.raises(WorkRefusedError):
+            await pypdfium2_renderer.extract_text_from_pdf_pages(pdf_input=blank_pages_pdf(page_sizes=[(20, 20)]))
+
+        assert policy.amounts_at(place=WorkPlace.PDF_TEXT, measure=WorkMeasure.CHARACTERS) == [0, 10, 10]
 
     @pytest.mark.parametrize("place", [WorkPlace.PDF_TEXT, WorkPlace.EXTRACTED_IMAGES])
     async def test_the_work_policy_is_asked_each_second_a_page_takes(self, place: WorkPlace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

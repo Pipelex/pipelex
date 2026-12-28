@@ -8,7 +8,9 @@ from pytest_mock import MockerFixture
 
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
+from pipelex.tools.pdf import pypdfium2_renderer as renderer_module
 from pipelex.tools.pdf.pypdfium2_renderer import pypdfium2_renderer
+from pipelex.tools.pdf.reading_turns import ReadingTurns
 from tests.helpers.pdf_reading import ReaderCalls
 from tests.helpers.recording_work_policy import recording_work_policy
 from tests.unit.pipelex.tools.pdf.pdf_builder import blank_pages_pdf, pdf_with_a_page_that_does_not_load, text_pages_pdf
@@ -53,7 +55,8 @@ class TestTextExtraction:
         assert reader_calls.count("take_text") == 1
         assert reader_calls.nb_closed == 1
 
-    async def test_another_document_is_read_between_the_pages_of_a_long_one(self):
+    async def test_another_document_is_read_between_the_pages_of_a_long_one(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(renderer_module, "_PAGE_TURNS", ReadingTurns(max_turns=1))
         long_document = text_pages_pdf(page_texts=[f"Page {number}" for number in range(200)])
         ended: list[str] = []
 

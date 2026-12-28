@@ -372,7 +372,7 @@ PluginError | abstract
 PluginErrorCodeNotRegisteredError | pipelex.plugin.broken
 PluginLayerViolationError | pipelex.plugin.broken
 PluginModelDeclarationError | pipelex.config.invalid
-ProcessOutOfMemoryError | pipelex.deployment.out_of_memory
+ProcessOutOfMemoryError | pipelex.deployment.work_out_of_memory
 PromptContentError | one of runtime.unexpected, method.wiring_invalid
 PromptDocumentFactoryError | runtime.unexpected
 PromptDocumentFormatError | input.file_type_unsupported

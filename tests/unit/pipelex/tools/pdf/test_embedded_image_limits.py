@@ -18,6 +18,7 @@ from pipelex.tools.pdf import pdf_reader_program
 from pipelex.tools.pdf import pypdfium2_renderer as renderer_module
 from pipelex.tools.pdf.pdf_reading_config import PdfReadingConfig
 from pipelex.tools.pdf.pypdfium2_renderer import pypdfium2_renderer
+from pipelex.tools.pdf.reading_turns import ReadingTurns
 from tests.helpers.pdf_reading import ReaderCalls, read_pdfs_here
 from tests.helpers.recording_work_policy import recording_work_policy
 from tests.unit.pipelex.tools.pdf.pdf_builder import (
@@ -254,7 +255,8 @@ class TestEmbeddedImageLimits:
         # Before the page and at every second object of it, beside the one before each image and the one about the bytes they share.
         assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS) == [0, 0, 1, 1, 2, 2, 3, 4, 4, 5]
 
-    async def test_another_document_is_read_between_the_pages_of_a_long_one(self):
+    async def test_another_document_is_read_between_the_pages_of_a_long_one(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(renderer_module, "_PAGE_TURNS", ReadingTurns(max_turns=1))
         ended: list[str] = []
 
         async def read_images() -> None:
