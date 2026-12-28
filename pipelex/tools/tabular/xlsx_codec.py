@@ -56,6 +56,7 @@ from pipelex.cogt.doc_gen.sheet_range import (
     table_region,
     workbook_worksheets,
 )
+from pipelex.tools.misc.archive_entries import ask_for_archive_entries
 from pipelex.tools.tabular.exceptions import CsvReadError, TableSelectionError, TableTooLargeError
 from pipelex.tools.tabular.table_reading_config import TableReadingConfig
 from pipelex.tools.tabular.table_records import RawTable, RawTableRow, TableBinding, TableCellValue, sentence_subject
@@ -96,10 +97,14 @@ def is_xlsx_archive(*, raw_bytes: bytes) -> bool:
     entries come in another order sniffs as a bare zip. Its directory says more: a workbook's `[Content_Types].xml`
     declares the spreadsheet main part, and the part is `xl/workbook.xml`. Only the directory and, when the archive
     declares it no larger than a bound, the content types part are read; bytes that are no readable zip are no workbook.
+
+    Raises:
+        WorkRefusedError: The work policy refuses the archive's entries.
     """
+    ask_for_archive_entries(data=raw_bytes)
     try:
         with zipfile.ZipFile(io.BytesIO(raw_bytes)) as archive:
-            names = set(archive.namelist())
+            names = archive.NameToInfo
             if _WORKBOOK_PART in names:
                 return True
             if _CONTENT_TYPES_PART not in names:
@@ -140,6 +145,7 @@ def read_xlsx_raw_table(
         TableRangeUnclearError: The sheet range's rules, or the named range's, refuse the region.
         TableTooLargeError: The workbook's parts, decompressed, what it expands to as it loads, or the region's cells, pass
             the limits.
+        WorkRefusedError: The work policy refuses the archive's entries, or the text of the formulas filled across cells.
     """
     _refuse_oversized_archive(raw_bytes=raw_bytes, max_uncompressed_bytes=limits.max_workbook_uncompressed_bytes, subject=subject)
     value_workbook = _load_workbook(raw_bytes=raw_bytes, data_only=True, limits=limits, subject=subject)
@@ -250,7 +256,9 @@ def _refuse_oversized_archive(*, raw_bytes: bytes, max_uncompressed_bytes: int, 
     Raises:
         CsvReadError: The bytes are not a ZIP archive.
         TableTooLargeError: The declared sizes sum past the limit.
+        WorkRefusedError: The work policy refuses the archive's entries.
     """
+    ask_for_archive_entries(data=raw_bytes)
     try:
         with zipfile.ZipFile(io.BytesIO(raw_bytes)) as archive:
             uncompressed_bytes = sum(info.file_size for info in archive.infolist())

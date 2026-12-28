@@ -5,12 +5,16 @@ from pytest_mock import MockerFixture
 
 from pipelex.cogt.content_generation import generated_content_factory
 from pipelex.cogt.content_generation.generated_content_factory import GeneratedContentFactory
-from pipelex.cogt.extract.extract_output import ExtractOutput, Page
+from pipelex.cogt.extract.extract_output import ExtractedImageFromPage, ExtractOutput, Page
+from pipelex.cogt.image.image_size import ImageSize
 from pipelex.core.stuffs.markdown_content import MarkdownContent
 from pipelex.core.stuffs.stored_value_storer import STORED_VALUE_PREVIEW_MAX_CHARS
 from pipelex.core.stuffs.text_content import TextContent
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.storage_scope import DRY_RUN_STORAGE_SCOPE
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
+from tests.helpers.recording_work_policy import recording_work_policy
 
 STORAGE_SCOPE = "org_abc/mt_1/run_9"
 GENERATED_TEXT = "A long answer from the model, sentence after sentence.\n" * 12
@@ -85,3 +89,51 @@ class TestGeneratedTextStorage:
             f"pipelex-storage://{_expected_key(text=page_text, extension='txt')}" for page_text in page_texts
         ]
         assert [page_text.require_text() for page_text in stored_pages] == page_texts
+
+    async def test_an_image_shown_in_several_places_is_fetched_and_stored_once(self, mocker: MockerFixture):
+        storage = InMemoryStorageProvider()
+        factory = GeneratedContentFactory(storage_provider=storage)
+        fetch = mocker.patch.object(generated_content_factory, "fetch_file_and_content_type_from_url_httpx", return_value=(b"a chart", "image/png"))
+        url = "https://example.com/chart.png"
+        places = [
+            ExtractedImageFromPage(actual_url=url, caption="Sales", size=ImageSize(width=20, height=10)),
+            ExtractedImageFromPage(actual_url=url, caption="Sales, again", size=None),
+        ]
+        extract_output = ExtractOutput(pages={1: Page(extracted_images=places[:1]), 2: Page(extracted_images=places[1:])})
+
+        with recording_work_policy() as policy:
+            page_contents = await factory.make_page_contents(STORAGE_SCOPE, extract_output=extract_output)
+
+        assert fetch.await_count == 1
+        assert list(storage.root.values()) == [b"a chart"]
+        [first], [second] = [page_content.text_and_images.images or [] for page_content in page_contents]
+        assert first.url == second.url
+        assert (first.caption, first.width, first.height) == ("Sales", 20, 10)
+        assert (second.caption, second.width, second.height) == ("Sales, again", None, None)
+        assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.BYTES) == [0, len(b"a chart")]
+        assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS) == [2, 2]
+
+    async def test_an_extraction_of_as_many_images_as_the_work_policy_allows_is_stored(self, mocker: MockerFixture):
+        factory = GeneratedContentFactory(storage_provider=InMemoryStorageProvider())
+        mocker.patch.object(generated_content_factory, "fetch_file_and_content_type_from_url_httpx", return_value=(b"a chart", "image/png"))
+        images = [ExtractedImageFromPage(actual_url=f"https://example.com/chart_{number}.png", size=None) for number in range(3)]
+
+        with recording_work_policy(limits={WorkPlace.EXTRACTED_IMAGES: 3}, limited_measure=WorkMeasure.ITEMS):
+            [page_content] = await factory.make_page_contents(STORAGE_SCOPE, extract_output=ExtractOutput(pages={1: Page(extracted_images=images)}))
+
+        assert len(page_content.text_and_images.images or []) == 3
+
+    async def test_images_past_what_the_work_policy_allows_are_not_fetched(self, mocker: MockerFixture):
+        storage = InMemoryStorageProvider()
+        factory = GeneratedContentFactory(storage_provider=storage)
+        fetch = mocker.patch.object(generated_content_factory, "fetch_file_and_content_type_from_url_httpx", return_value=(b"a chart", "image/png"))
+        images = [ExtractedImageFromPage(actual_url=f"https://example.com/chart_{number}.png", size=None) for number in range(3)]
+
+        with (
+            recording_work_policy(limits={WorkPlace.EXTRACTED_IMAGES: 10}, limited_measure=WorkMeasure.BYTES),
+            pytest.raises(WorkRefusedError),
+        ):
+            await factory.make_page_contents(STORAGE_SCOPE, extract_output=ExtractOutput(pages={1: Page(extracted_images=images)}))
+
+        assert fetch.await_count == 2
+        assert len(storage.root) == 1

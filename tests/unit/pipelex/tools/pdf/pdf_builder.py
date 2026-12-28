@@ -43,6 +43,26 @@ def blank_pages_pdf(*, page_sizes: list[tuple[int, int]]) -> bytes:
     return pdf_bytes(objects=objects)
 
 
+def text_pages_pdf(*, page_texts: list[str]) -> bytes:
+    """A PDF whose pages each show one line of plain text, without parentheses or backslashes."""
+    first_page = 4
+    nb_pages = len(page_texts)
+    kids = " ".join(f"{first_page + index} 0 R" for index in range(nb_pages))
+    objects: dict[int, bytes] = {
+        1: PDF_CATALOG,
+        2: f"<</Type/Pages/Kids[{kids}]/Count {nb_pages}>>".encode(),
+        3: b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    }
+    for index in range(nb_pages):
+        content_number = first_page + nb_pages + index
+        objects[first_page + index] = (
+            f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 200]/Resources<</Font<</F1 3 0 R>>>>/Contents {content_number} 0 R>>"
+        ).encode()
+    for index, page_text in enumerate(page_texts):
+        objects[first_page + nb_pages + index] = _stream(dictionary=b"", data=f"BT /F1 12 Tf 20 100 Td ({page_text}) Tj ET".encode())
+    return pdf_bytes(objects=objects)
+
+
 def gray_image_xobject(*, width: int, height: int) -> bytes:
     """An 8-bit gray image XObject compressed with FlateDecode, which PDFium decodes into a bitmap of its declared size."""
     return _stream(

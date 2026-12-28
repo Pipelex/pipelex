@@ -14,7 +14,6 @@ import zipfile
 from typing import IO, TYPE_CHECKING, Any, cast
 
 from mthds.protocol.problem.registry import InputTooLargeUnit
-from openpyxl.formula.translate import Translator
 from openpyxl.packaging.relationship import RelationshipList, get_dependents, get_rels_path  # pyright: ignore[reportUnknownVariableType]
 from openpyxl.reader.excel import ExcelReader
 from openpyxl.styles.numbers import BUILTIN_FORMATS, NumberFormatList, is_date_format, is_timedelta_format
@@ -25,8 +24,9 @@ from openpyxl.xml.constants import ARC_STYLE
 from openpyxl.xml.functions import fromstring, localname, tostring
 from typing_extensions import override
 
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
 from pipelex.tools.tabular.exceptions import CsvReadError, TableTooLargeError
-from pipelex.tools.tabular.formula_operands import operand_spans
+from pipelex.tools.tabular.filled_formula import FilledFormula
 from pipelex.tools.tabular.table_reading_config import TableReadingConfig
 from pipelex.tools.tabular.table_records import sentence_subject
 
@@ -40,6 +40,11 @@ _PRINT_NAMES = frozenset({"Print_Area", "Print_Titles"})
 # The number formats that stand for a file's own ones: a duration's, a date's, and any other number's.
 _DURATION_FORMAT = "[h]:mm:ss"
 _DATE_FORMAT = "yyyy-mm-dd"
+
+# How much text the formulas kept ready to be written in more cells hold in all, one formula longer than that kept alone.
+_MAX_KEPT_FORMULA_CHARACTERS = 1_000_000
+# How much more formula text a workbook fills its cells with between two questions to the work policy.
+_FORMULA_BYTES_BETWEEN_QUESTIONS = 100_000
 
 
 def load_bounded_workbook(*, raw_bytes: bytes, data_only: bool, writes_shared_formulas: bool, limits: TableReadingConfig, subject: str) -> "Workbook":
@@ -57,6 +62,7 @@ def load_bounded_workbook(*, raw_bytes: bytes, data_only: bool, writes_shared_fo
         CsvReadError: Two sheets of the workbook are the same part of its file.
         TableTooLargeError: The merged and linked ranges cover more cells than `max_table_cells`, or the shared formulas
             hold more text, once written in each cell, than `max_workbook_uncompressed_bytes`.
+        WorkRefusedError: The work policy refuses the text of the shared formulas.
         ValueError, KeyError, OSError, SyntaxError, zipfile.BadZipFile: What openpyxl raises on a file it cannot open.
     """
     expansion = _Expansion(limits=limits, subject=subject)
@@ -64,6 +70,7 @@ def load_bounded_workbook(*, raw_bytes: bytes, data_only: bool, writes_shared_fo
         raw_bytes=raw_bytes, data_only=data_only, writes_shared_formulas=writes_shared_formulas, expansion=expansion, subject=subject
     )
     reader.read()
+    expansion.ask_for_all_formulas()
     return reader.wb
 
 
@@ -75,6 +82,7 @@ class _Expansion:
         self._subject = subject
         self._nb_cells = 0
         self._nb_formula_bytes = 0
+        self._next_question_bytes = 0
 
     def add_cells(self, *, nb_cells: int) -> None:
         self._nb_cells += nb_cells
@@ -84,6 +92,26 @@ class _Expansion:
                 "a table is read with ([runtime.table_reading] max_table_cells): merge or link only the cells that hold data."
             )
             raise TableTooLargeError(msg, limit=self._limits.max_table_cells, size=self._nb_cells, unit=InputTooLargeUnit.CELLS)
+
+    def ask_for_formula(self, *, nb_bytes: int) -> None:
+        """Ask the work policy, every so much text, whether a formula of about `nb_bytes` bytes may be written in one more cell.
+
+        Raises:
+            WorkRefusedError: The work policy refuses the formulas written so far with this one.
+        """
+        nb_formula_bytes = self._nb_formula_bytes + nb_bytes
+        if nb_formula_bytes >= self._next_question_bytes:
+            check_work(place=WorkPlace.FILLED_FORMULAS, amounts={WorkMeasure.BYTES: nb_formula_bytes})
+            self._next_question_bytes = nb_formula_bytes + _FORMULA_BYTES_BETWEEN_QUESTIONS
+
+    def ask_for_all_formulas(self) -> None:
+        """Ask the work policy about the formulas written in all, once the last one is.
+
+        Raises:
+            WorkRefusedError: The work policy refuses them.
+        """
+        if self._nb_formula_bytes:
+            check_work(place=WorkPlace.FILLED_FORMULAS, amounts={WorkMeasure.BYTES: self._nb_formula_bytes})
 
     def add_formula(self, *, nb_bytes: int) -> None:
         self._nb_formula_bytes += nb_bytes
@@ -284,6 +312,9 @@ class _BoundedSheetParser(WorkSheetParser):
         self._expansion = expansion
         # The text of each formula cells share, by the index they name it with, and the cell holding it, as (row, column).
         self._shared_texts: dict[str | None, tuple[str, int, int]] = {}
+        # The formulas last written in several cells, by their text, and the characters of those texts.
+        self._filled_formulas: dict[str, FilledFormula] = {}
+        self._nb_kept_characters = 0
 
     @override
     def parse_formula(self, element: Any) -> Any:
@@ -302,18 +333,22 @@ class _BoundedSheetParser(WorkSheetParser):
         if not self._writes_shared_formulas:
             return "="
         text, first_row, first_column = shared
-        moved_text = _moved_formula(formula=text, row_offset=row - first_row, column_offset=column - first_column)
-        self._expansion.add_formula(nb_bytes=len(moved_text.encode()))
+        self._expansion.ask_for_formula(nb_bytes=_nb_bytes_of(text=text))
+        moved_text = self._filled_formula_of(formula=text).moved(row_offset=row - first_row, column_offset=column - first_column)
+        self._expansion.add_formula(nb_bytes=_nb_bytes_of(text=moved_text))
         return moved_text
 
+    def _filled_formula_of(self, *, formula: str) -> FilledFormula:
+        """The formula ready to be written in other cells, kept for the next cells it fills while those kept are not too long."""
+        filled_formula = self._filled_formulas.get(formula)
+        if filled_formula is None:
+            if self._nb_kept_characters + len(formula) > _MAX_KEPT_FORMULA_CHARACTERS:
+                self._filled_formulas.clear()
+                self._nb_kept_characters = 0
+            filled_formula = self._filled_formulas[formula] = FilledFormula(formula=formula)
+            self._nb_kept_characters += len(formula)
+        return filled_formula
 
-def _moved_formula(*, formula: str, row_offset: int, column_offset: int) -> str:
-    """A formula as a spreadsheet writes it in another cell: each reference moved by the offsets, one a `$` fixes left as it is."""
-    moved = io.StringIO()
-    position = 0
-    for start, end in operand_spans(formula=formula):
-        moved.write(formula[position:start])
-        moved.write(str(Translator.translate_range(formula[start:end], row_offset, column_offset)))  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
-        position = end
-    moved.write(formula[position:])
-    return moved.getvalue()
+
+def _nb_bytes_of(*, text: str) -> int:
+    return len(text) if text.isascii() else len(text.encode())

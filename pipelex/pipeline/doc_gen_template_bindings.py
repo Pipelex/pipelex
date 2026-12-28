@@ -38,6 +38,7 @@ from pipelex.core.method_trees.method_files import read_method_file
 from pipelex.interpreter_hub import get_pipes
 from pipelex.pipe_operators.doc_gen.pipe_doc_gen import PipeDocGen
 from pipelex.runtime_hub import get_report_delegate
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.template_bindings import TemplateBinding, TemplateBindingCheck, TemplateBindingVerdict, find_template_binding
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.filetype_utils import describe_file_format
@@ -108,7 +109,12 @@ async def _check_bound_file(
             pipe_ref=pipe_ref, sha256=bound_file.sha256, verdict=TemplateBindingVerdict.UNAVAILABLE, finding=read_file.message
         )
     doc_gen_format = pipe_doc_gen.doc_gen_format
-    file_format = judge_file_format(data=read_file, mime_type=None, file_name=None)
+    # The check opens the file's archive, which costs its number of entries, so it runs on a worker thread.
+    try:
+        file_format = await asyncio.to_thread(judge_file_format, data=read_file, mime_type=None, file_name=None)
+    except WorkRefusedError as exc:
+        # The host chose the file, not the caller, and the step prints on its own fallback without it.
+        return TemplateBindingCheck(pipe_ref=pipe_ref, sha256=bound_file.sha256, verdict=TemplateBindingVerdict.UNFIT, finding=exc.message)
     if file_format != doc_gen_format.suffix:
         file_desc = describe_file_format(format_key=file_format, mime_type=None) if file_format is not None else "a file of no known format"
         expected_desc = describe_file_format(format_key=doc_gen_format.suffix, mime_type=None)

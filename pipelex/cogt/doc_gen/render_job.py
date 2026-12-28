@@ -253,5 +253,6 @@ class RenderResources(Protocol):
                 document has no method tree to resolve it in.
             UriContentTooLargeError: the stored or local file or the data URL is past `[runtime.network] max_fetch_bytes`.
             RemoteFileTooLargeError: the URL serves a body past it.
+            WorkRefusedError: the work policy refuses the files the print reads. An engine lets it through.
         """
         ...
