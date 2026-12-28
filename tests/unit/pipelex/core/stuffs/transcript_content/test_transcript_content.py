@@ -1,3 +1,5 @@
+import time
+
 import pytest
 from pydantic import ValidationError
 
@@ -130,3 +132,13 @@ class TestTranscriptContent:
     def test_duration_is_finite_and_non_negative(self, duration_seconds: float):
         with pytest.raises(ValidationError):
             TranscriptContent(text="", segments=[], duration_seconds=duration_seconds)
+
+    def test_a_long_run_of_whitespace_is_given_back_in_time_proportional_to_its_length(self):
+        gap = " " * 2_000_000
+        started = time.perf_counter()
+        transcript = TranscriptContent(
+            text=f"Welcome aboard.{gap}Thank you.",
+            segments=[TranscriptSegmentContent(text="Welcome aboard."), TranscriptSegmentContent(text="Thank you.")],
+        )
+        assert time.perf_counter() - started < 3
+        assert transcript.segments[1].text == f"{gap}Thank you."

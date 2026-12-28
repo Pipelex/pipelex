@@ -63,12 +63,16 @@ class DocumentContent(StuffContent):
     @override
     def rendered_html(self) -> str:
         display_text = self.title or self.public_url or self.url
-        # The |e filter escapes HTML special characters to prevent XSS attacks
-        template_source = '<a href="{{ url|e }}" class="msg-document">{{ display_text|e }}</a>'
+        url = self.public_url or self.url
+        # A web address is written as a link, and any other as text: a storage reference or a local path opens nothing in a browser.
+        if url[:8].lower().startswith(("http://", "https://")):
+            template_source = '<a href="{{ url|e }}" class="msg-document">{{ display_text|e }}</a>'
+        else:
+            template_source = '<span class="msg-document">{{ display_text|e }}</span>'
         if self.snippet:
             template_source += "<br/><small>{{ snippet|e }}</small>"
         context: dict[str, str] = {
-            "url": self.public_url or self.url,
+            "url": url,
             "display_text": display_text,
         }
         if self.snippet:

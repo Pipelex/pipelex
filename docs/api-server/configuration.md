@@ -114,8 +114,9 @@ PIPELEX_ENV=dev
 # ── Running a method by address (`method_ref`) ────────────────────────────
 # See pipe-run.md → "Running a method by address". All read at startup.
 #
-# The per-instance clone cache (one entry per resolved commit SHA), which the
-# worker processes of one instance may share:
+# The per-instance clone cache (one entry per resolved commit SHA and package,
+# holding that package's files alone), which the worker processes of one
+# instance may share:
 # METHOD_CACHE_DIR=/var/cache/pipelex-api-methods  # default: under the OS temp dir
 #   The default directory is created readable and writable by the server's user
 #   alone; the server refuses to use it (500 runtime.misconfigured naming
@@ -137,7 +138,7 @@ PIPELEX_ENV=dev
 # PIPELEX_METHOD_FETCH_TOKENS={"acme": "github_pat_..."}
 # MAX_METHOD_CACHE_CLONES=64          # cached clones kept before oldest-first eviction
 # MAX_METHOD_CACHE_TOTAL_KIB=524288   # total bytes across cached clones (default 512 MiB);
-#                                     # a repository larger than this once cloned is refused
+#                                     # a clone larger than this is stopped and refused
 # MAX_METHOD_CACHE_AGE_HOURS=24       # a clone unused this long is evicted
 #
 # The fetches themselves, which run a few at a time in each process:
@@ -165,8 +166,10 @@ PIPELEX_ENV=dev
 # ~/.mthds/methods/, where `mthds install` puts packages, but never writes there:
 # PIPELEX_MAX_FETCHES_PER_LOAD=32             # packages one load fetches; a load needing more fetches none
 # PIPELEX_LOAD_FETCH_SECONDS=300              # time after a load's first fetch past which it starts no other
-# PIPELEX_MAX_CONCURRENT_FETCHES=2            # fetches running at once in the process
-# PIPELEX_FAILED_FETCH_RETRY_SECONDS=60       # a failed fetch is answered with its failure this long
+# PIPELEX_MAX_CONCURRENT_FETCHES=2            # fetches running at once in the process, shared out between the callers waiting
+# PIPELEX_FAILED_FETCH_RETRY_SECONDS=60       # a failed fetch is answered with its failure this long, and so are the
+#                                             # other packages of a repository that could not be fetched at that tag,
+#                                             # or at any tag when it did not answer
 # PIPELEX_TAG_CHECK_SECONDS=60                # how long a pinned tag's commit is relied on before its repository is asked again
 # PIPELEX_TAG_CHECK_TIMEOUT_SECONDS=10        # how long a load waits to check a tag whose copy the server holds, which it then uses
 # PIPELEX_MAX_KEPT_FETCHED_PACKAGES=256       # fetched copies kept in the server's store, least recently used leave first

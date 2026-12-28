@@ -15,6 +15,7 @@ import pytest
 from fastapi import FastAPI
 from mthds.protocol.problem.registry import CoreCode
 from pipelex.methods.exceptions import MethodFetchError
+from pipelex.system.caller_identity import CallerIdentity
 from pytest_mock import MockerFixture
 
 from pipelex_api.exception_handlers import register_exception_handlers
@@ -49,7 +50,7 @@ class TestMethodFetchThreads:
         release = threading.Event()
         thread_names: list[str] = []
 
-        def _stalled_fetch(method_ref: str) -> FetchedMethod:
+        def _stalled_fetch(method_ref: str, *, caller_identity: CallerIdentity) -> FetchedMethod:  # noqa: ARG001
             thread_names.append(threading.current_thread().name)
             entered.set()
             if not release.wait(timeout=_STALL_TIMEOUT_SECONDS):
@@ -89,7 +90,7 @@ class TestMethodFetchThreads:
         peak = 0
         fetched: FetchedMethod = mocker.MagicMock(spec=FetchedMethod)
 
-        def _counting_fetch(method_ref: str) -> FetchedMethod:  # noqa: ARG001
+        def _counting_fetch(method_ref: str, *, caller_identity: CallerIdentity) -> FetchedMethod:  # noqa: ARG001
             nonlocal running, peak
             with counter_lock:
                 running += 1
@@ -107,7 +108,7 @@ class TestMethodFetchThreads:
 
         mocker.patch("pipelex_api.method_source.fetched_method", side_effect=_counting_fetch)
         fetches = [
-            asyncio.create_task(fetched_method_async(method_ref=f"{_METHOD_REF}-{index}", caller_id=f"caller-{index}"))
+            asyncio.create_task(fetched_method_async(method_ref=f"{_METHOD_REF}-{index}", caller_identity=CallerIdentity(user_id=f"caller-{index}")))
             for index in range(2 * METHOD_FETCH_MAX_THREADS)
         ]
         try:

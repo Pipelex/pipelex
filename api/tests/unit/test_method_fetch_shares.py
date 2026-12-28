@@ -16,6 +16,7 @@ import pytest
 from fastapi import FastAPI
 from mthds.protocol.problem.registry import CoreCode
 from pipelex.methods.exceptions import MethodFetchError
+from pipelex.system.caller_identity import CallerIdentity
 from pipelex.tools.misc.async_utils import WorkerThreads
 from pytest_mock import MockerFixture
 
@@ -36,10 +37,10 @@ _LONG_DEADLINE_SECONDS = 60.0
 _SHORT_DEADLINE_SECONDS = 0.3
 
 
-def _held_fetch(*, release: threading.Event, started: threading.Semaphore, fetched: FetchedMethod) -> Callable[[str], FetchedMethod]:
+def _held_fetch(*, release: threading.Event, started: threading.Semaphore, fetched: FetchedMethod) -> Callable[..., FetchedMethod]:
     """A fetch that waits for `release`, signalling `started` as it begins, then returns `fetched`."""
 
-    def _fetch(method_ref: str) -> FetchedMethod:  # noqa: ARG001
+    def _fetch(method_ref: str, *, caller_identity: CallerIdentity) -> FetchedMethod:  # noqa: ARG001
         started.release()
         if not release.wait(timeout=_HOLD_SECONDS):
             msg = "the held fetch was never released"
@@ -72,13 +73,13 @@ class TestMethodFetchShares:
             threads=WorkerThreads(name="test-method-fetch", max_workers=1), max_per_caller=2, deadline_seconds=_LONG_DEADLINE_SECONDS
         )
 
-        running = asyncio.create_task(fetches.fetch(method_ref=_METHOD_REF, caller_id=_CALLER))
-        waiting = asyncio.create_task(fetches.fetch(method_ref=_METHOD_REF, caller_id=_CALLER))
-        other = asyncio.create_task(fetches.fetch(method_ref=_METHOD_REF, caller_id=_OTHER_CALLER))
+        running = asyncio.create_task(fetches.fetch(method_ref=_METHOD_REF, caller_identity=CallerIdentity(user_id=_CALLER)))
+        waiting = asyncio.create_task(fetches.fetch(method_ref=_METHOD_REF, caller_identity=CallerIdentity(user_id=_CALLER)))
+        other = asyncio.create_task(fetches.fetch(method_ref=_METHOD_REF, caller_identity=CallerIdentity(user_id=_OTHER_CALLER)))
         try:
             await _wait_until(lambda: fetches.in_flight(caller_id=_CALLER) == 2 and fetches.in_flight(caller_id=_OTHER_CALLER) == 1)
             with pytest.raises(RunnerRequestError) as refused:
-                await fetches.fetch(method_ref=_METHOD_REF, caller_id=_CALLER)
+                await fetches.fetch(method_ref=_METHOD_REF, caller_identity=CallerIdentity(user_id=_CALLER))
         finally:
             release.set()
         results = await asyncio.wait_for(asyncio.gather(running, waiting, other), timeout=_REQUEST_TIMEOUT_SECONDS)
@@ -101,8 +102,8 @@ class TestMethodFetchShares:
             threads=WorkerThreads(name="test-method-fetch", max_workers=1), max_per_caller=8, deadline_seconds=_SHORT_DEADLINE_SECONDS
         )
 
-        running = asyncio.create_task(fetches.fetch(method_ref=_METHOD_REF, caller_id=_CALLER))
-        waiting = asyncio.create_task(fetches.fetch(method_ref=_METHOD_REF, caller_id=_CALLER))
+        running = asyncio.create_task(fetches.fetch(method_ref=_METHOD_REF, caller_identity=CallerIdentity(user_id=_CALLER)))
+        waiting = asyncio.create_task(fetches.fetch(method_ref=_METHOD_REF, caller_identity=CallerIdentity(user_id=_CALLER)))
         try:
             outcomes = await asyncio.wait_for(asyncio.gather(running, waiting, return_exceptions=True), timeout=_REQUEST_TIMEOUT_SECONDS)
             # The waiting fetch was withdrawn at once, while the running one still holds its thread and its caller's count.
@@ -120,7 +121,7 @@ class TestMethodFetchShares:
 
     @pytest.mark.asyncio
     async def test_a_failed_fetch_gives_its_share_back(self, mocker: MockerFixture):
-        def _failing_fetch(method_ref: str) -> FetchedMethod:
+        def _failing_fetch(method_ref: str, *, caller_identity: CallerIdentity) -> FetchedMethod:  # noqa: ARG001
             msg = f"Failed to fetch method '{method_ref}': the repository did not answer"
             raise MethodFetchError(msg).with_error_code(CoreCode.METHOD_FETCH_FAILED).for_method_ref(method_ref=method_ref)
 
@@ -131,7 +132,7 @@ class TestMethodFetchShares:
 
         for _attempt in range(3):
             with pytest.raises(MethodFetchError):
-                await fetches.fetch(method_ref=_METHOD_REF, caller_id=_CALLER)
+                await fetches.fetch(method_ref=_METHOD_REF, caller_identity=CallerIdentity(user_id=_CALLER))
             await _wait_until(lambda: fetches.in_flight(caller_id=_CALLER) == 0)
 
     @pytest.mark.asyncio

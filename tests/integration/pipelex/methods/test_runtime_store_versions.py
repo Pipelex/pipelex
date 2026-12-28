@@ -29,10 +29,13 @@ from pipelex.methods.fetch_on_miss import (
     forget_failed_fetches,
     resolve_address_based_method,
 )
+from pipelex.methods.fetch_turns import FetchTurn, FetchTurns
 from pipelex.methods.fetched_references import bound_references
 from pipelex.methods.fetching import FetchedMethodPackage, fetch_method_package
 from pipelex.methods.method_ref import parse_method_ref
 from pipelex.methods.remote_commit import LS_REMOTE_TIMEOUT_SECONDS, find_remote_commit_sha
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkRefusal, work_policy_slot
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -330,21 +333,47 @@ class TestRuntimeStoreVersions:
         assert (await fetching_off_the_load(load=lambda: run_method_load(load)) if is_off_the_load else load()) == ["# one", "# two"]
         assert remote.check_mock.call_count == checks_before + limit
 
-    def test_a_load_that_gets_no_fetch_slot_runs_the_copy_held(self, store_root: Path, remote: _Remote, mocker: MockerFixture) -> None:
+    def test_a_load_that_gets_no_turn_to_fetch_runs_the_copy_held(self, store_root: Path, remote: _Remote, mocker: MockerFixture) -> None:
         pinned = f"{FULL_ADDRESS}@v1.0.0"
         _run(pinned)
         _make_checks_due(store_root)
         # The load has its whole fetch time left: checking a tag whose copy it holds never waits that long.
         mocker.patch("pipelex.methods.fetch_on_miss.TAG_CHECK_TIMEOUT_SECONDS", 0.05)
-        busy_slots = threading.BoundedSemaphore(1)
-        busy_slots.acquire()
-        mocker.patch("pipelex.methods.fetch_on_miss._FETCH_SLOTS", busy_slots)
+        busy_turns = FetchTurns(max_running=1)
+        busy_turns.ask(caller_id=None)
+        mocker.patch("pipelex.methods.fetch_on_miss._FETCH_TURNS", busy_turns)
 
         assert _run(pinned) == "# one"
         assert remote.check_mock.call_count == 1
 
+    def test_a_repository_that_could_not_be_reached_leaves_the_copy_held_answering(self, store_root: Path, remote: _Remote) -> None:
+        """Another package of the repository failed to be fetched at the same tag: the copy held still answers for its own."""
+        pinned = f"{FULL_ADDRESS}@v1.0.0"
+        _run(pinned)
+        _make_checks_due(store_root)
+        remote.is_reachable = False
+        for name in ("ranking", "sorting"):
+            with pytest.raises(MethodDependencyFetchError):
+                resolve_address_based_method(full_address=f"{REPOSITORY_ADDRESS}/{name}@v1.0.0")
+
+        assert remote.check_mock.call_count == 2, "the second package was answered with the repository's failure"
+        assert _run(pinned) == "# one"
+
+    def test_a_refused_check_runs_the_copy_held(self, store_root: Path, remote: _Remote) -> None:
+        pinned = f"{FULL_ADDRESS}@v1.0.0"
+        _run(pinned)
+        _make_checks_due(store_root)
+        work_policy_slot.install(policy=lambda request, /: WorkRefusal(reason=f"No {request.place} now.", advice="Try again later."))  # pyright: ignore[reportUnknownLambdaType]
+        try:
+            assert _run(pinned) == "# one"
+            with pytest.raises(WorkRefusedError):
+                _run(f"{FULL_ADDRESS}@v2.0.0")
+        finally:
+            work_policy_slot.reset()
+        assert remote.check_mock.call_count == 1
+
     @pytest.mark.parametrize(("limit", "checks"), [(30, 1), (0.05, 0)], ids=["time left to ask", "no time left"])
-    def test_the_wait_for_a_fetch_slot_is_part_of_the_time_to_check_a_tag(
+    def test_the_wait_for_a_turn_to_fetch_is_part_of_the_time_to_check_a_tag(
         self, store_root: Path, remote: _Remote, mocker: MockerFixture, limit: float, checks: int
     ) -> None:
         pinned = f"{FULL_ADDRESS}@v1.0.0"
@@ -352,13 +381,13 @@ class TestRuntimeStoreVersions:
         _make_checks_due(store_root)
         remote.check_mock.reset_mock()
         mocker.patch("pipelex.methods.fetch_on_miss.TAG_CHECK_TIMEOUT_SECONDS", limit)
-        slots = mocker.patch("pipelex.methods.fetch_on_miss._FETCH_SLOTS")
 
-        def acquire_late(**_kwargs: object) -> bool:
+        def wait_late(_turn: FetchTurn, *, timeout_seconds: float) -> bool:
+            assert timeout_seconds <= limit
             time.sleep(0.1)
             return True
 
-        slots.acquire.side_effect = acquire_late
+        mocker.patch.object(FetchTurn, "wait", wait_late)
 
         assert _run(pinned) == "# one"
         assert remote.check_mock.call_count == checks
@@ -366,18 +395,17 @@ class TestRuntimeStoreVersions:
             assert call.kwargs["timeout_seconds"] <= limit - 0.1
 
     def test_a_tag_checked_while_the_load_waited_is_not_checked_again(self, store_root: Path, remote: _Remote, mocker: MockerFixture) -> None:
-        """A load whose tag is due finds, once it holds its fetch slot, that another load checked it meanwhile."""
+        """A load whose tag is due finds, once its turn to fetch has come, that another load checked it meanwhile."""
         pinned = f"{FULL_ADDRESS}@v1.0.0"
         _run(pinned)
         _make_checks_due(store_root)
-        slots = mocker.patch("pipelex.methods.fetch_on_miss._FETCH_SLOTS")
 
-        def acquire_after_another_check(**_kwargs: object) -> bool:
+        def wait_for_another_check(_turn: FetchTurn, **_kwargs: object) -> bool:
             for record_path in (store_root / ".references").iterdir():
                 os.utime(record_path)
             return True
 
-        slots.acquire.side_effect = acquire_after_another_check
+        mocker.patch.object(FetchTurn, "wait", wait_for_another_check)
 
         assert _run(pinned) == "# one"
         assert remote.check_mock.call_count == 1

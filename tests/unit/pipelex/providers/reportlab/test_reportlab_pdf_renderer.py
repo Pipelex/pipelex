@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from mthds.protocol.problem.registry import ProblemDomain
+from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
 from reportlab.platypus import Table  # type: ignore[import-untyped]
 from reportlab.platypus.doctemplate import BaseDocTemplate, LayoutError  # type: ignore[import-untyped]
 
@@ -117,6 +118,17 @@ class TestReportlabPdfRenderer:
         ]
         assert image_count(pdf_data=pdf_data) == 2
         assert "The first figure\nAppendix" in document_text(pdf_data=pdf_data)
+
+    def test_an_image_printed_several_times_is_decoded_once_by_each_pass(self, mocker: MockerFixture) -> None:
+        draw_image = mocker.spy(Canvas, "drawImage")
+        repeated = png_data_url(width=64, height=32)
+        other = png_data_url(width=32, height=64, color=(200, 40, 40))
+
+        pdf_data = render_layout(blocks=[ImageBlock(url=url, caption=None) for url in (repeated, other, repeated, repeated)])
+
+        assert image_count(pdf_data=pdf_data) == 4
+        # The document is built twice, the second time knowing its number of pages.
+        assert draw_image.call_count == 2 * 2
 
     def test_a_large_image_is_scaled_into_one_page(self) -> None:
         pdf_data = render_layout(blocks=[ImageBlock(url=png_data_url(width=4000, height=6000), caption="Huge")])

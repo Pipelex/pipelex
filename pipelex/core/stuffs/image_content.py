@@ -7,6 +7,7 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.tools.jinja2.image_registry import ImageRegistry
 from pipelex.tools.jinja2.jinja2_rendering import render_jinja2_sync
 from pipelex.tools.jinja2.template_category import TemplateCategory
+from pipelex.tools.markdown.pretty_markdown import pretty_markdown
 from pipelex.tools.misc.http_utils import validate_url_resource_exists
 from pipelex.tools.misc.pretty import require_rich_for_rendering
 from pipelex.tools.templating.text_format import TextFormat
@@ -94,7 +95,6 @@ class ImageContent(StuffContent):
     def rendered_pretty(self, *, title: str | None = None, depth: int = 0) -> "PrettyPrintable":
         require_rich_for_rendering()
         from rich.console import Group
-        from rich.markdown import Markdown
         from rich.text import Text
 
         group = Group()
@@ -105,7 +105,7 @@ class ImageContent(StuffContent):
 
         # URL with clickable markdown link
         display_url = f"{self.url[:200]}…" if len(self.url) > 201 else self.url
-        url_markdown = Markdown(f"**URL:** [{display_url}]({self.url})")
+        url_markdown = pretty_markdown(markdown_text=f"**URL:** [{display_url}]({self.url})")
         group.renderables.append(url_markdown)
 
         # Display link if present
