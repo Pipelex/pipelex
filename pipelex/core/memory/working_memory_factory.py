@@ -7,6 +7,7 @@ from pydantic import BaseModel, ValidationError
 
 from pipelex import log
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
+from pipelex.cogt.content_generation.mock_draws import scoped_mock_ranks
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
 from pipelex.core.memory.exceptions import WorkingMemoryFactoryError
 from pipelex.core.memory.input_shaper import InputShaper
@@ -268,7 +269,9 @@ class WorkingMemoryFactory(BaseModel):
             ensure_mock_item_count_allowed(count=nb_stuffs, slot=slot)
         spend_dry_run_mock_items(count=nb_stuffs, slot=slot)
 
-        items: list[StuffContent] = [cls.make_mock_content(typed_named_stuff_spec) for _ in range(nb_stuffs)]
+        # Ranked together, so the items of the list share no number.
+        with scoped_mock_ranks():
+            items: list[StuffContent] = [cls.make_mock_content(typed_named_stuff_spec) for _ in range(nb_stuffs)]
 
         mock_list_content = ListContent[StuffContent](items=items)
         return StuffFactory.make_stuff(
@@ -279,8 +282,12 @@ class WorkingMemoryFactory(BaseModel):
         )
 
     @classmethod
+    @scoped_mock_ranks()
     def make_mock_inputs(cls, needed_inputs: list[TypedNamedStuffSpec]) -> "WorkingMemory":
         """Create a WorkingMemory with mock objects for the needed inputs.
+
+        The numbers and dates of the inputs are ranked together, in the order the inputs are given: none is shared between
+        two inputs, and each input's are greater than those of the inputs before it (`mock_draws`).
 
         Args:
             needed_inputs: List of tuples (stuff_name, concept_code, structure_class)

@@ -61,6 +61,7 @@ from pipelex.cogt.content_generation.assignment_models import (
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
 from pipelex.cogt.content_generation.exceptions import DryRunMockBuildError, OutputStructureSchemaError
+from pipelex.cogt.content_generation.mock_draws import scoped_mock_ranks
 from pipelex.cogt.content_generation.object_class_resolution import resolve_object_class
 from pipelex.cogt.content_generation.schema_to_model_factory import SchemaToModelFactory
 from pipelex.cogt.judgment.judgment_models import (
@@ -220,7 +221,9 @@ def build_mock_objects(model_class: type[BaseModelTypeVar], *, count: int) -> li
     spend_dry_run_mock_items(count=count, slot=f"a dry run's list of mock '{model_class.__name__}' objects")
     factory = DryRunFactory.make_dry_run_factory(model_class)
     try:
-        return [factory.build() for _ in range(count)]
+        # Ranked together, so the items of the list share no number.
+        with scoped_mock_ranks():
+            return [factory.build() for _ in range(count)]
     except (ValidationError, FactoryException) as exc:
         raise DryRunMockBuildError.for_object_class(model_class.__name__) from exc
 

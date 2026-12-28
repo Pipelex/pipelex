@@ -1,4 +1,5 @@
 import base64
+import copy
 import io
 import math
 import random
@@ -6,16 +7,23 @@ import string
 import types
 import typing
 import wave
+from collections import deque
 from collections.abc import Callable
+from datetime import date, datetime
+from decimal import Decimal
 from enum import StrEnum
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Union, cast, get_args, get_origin
 
 from polyfactory.factories.pydantic_factory import ModelFactory
+from polyfactory.field_meta import FieldMeta
 from polyfactory.fields import Ignore, PostGenerated, Use
 from pydantic import BaseModel, create_model
 from pydantic.fields import FieldInfo
 
-from pipelex.cogt.content_generation.contract_fact_mocks import mock_provider
+from pipelex.cogt.content_generation.contract_fact_mocks import mock_number, mock_provider
+from pipelex.cogt.content_generation.mock_draws import scoped_mock_ranks
+from pipelex.cogt.content_generation.temporal_mocks import TEMPORAL_PROVIDERS, mock_date, mock_datetime
 from pipelex.config import get_config
 from pipelex.core.concepts.contract_fact_projection import contract_facts_of
 from pipelex.core.pipes.declared_item_count import spend_dry_run_mock_items
@@ -28,6 +36,7 @@ from pipelex.core.stuffs.markdown_content import MarkdownContent
 from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIELDS, StoredValueContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.core.stuffs.transcript_content import TranscriptContent, TranscriptSegmentContent
+from pipelex.language.contract_facts import ContractFactKey
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
 
 if TYPE_CHECKING:
@@ -84,6 +93,107 @@ class MockFormat(StrEnum):
 
 # The native content classes whose value may be stored, whose field declarations a class rebuilt from a JSON schema is matched against.
 _STORED_VALUE_CONTENT_CLASSES: tuple[type[StoredValueContent], ...] = (TextContent, MarkdownContent, HtmlContent, JSONContent)
+
+
+# The contract fact stating each bound pydantic reads on a field.
+_BOUND_FACTS: dict[str, ContractFactKey] = {
+    "ge": ContractFactKey.MINIMUM,
+    "gt": ContractFactKey.EXCLUSIVE_MINIMUM,
+    "le": ContractFactKey.MAXIMUM,
+    "lt": ContractFactKey.EXCLUSIVE_MAXIMUM,
+}
+
+
+class _UsableValues:
+    """Gives a mock numbers and dates that a template can use, in place of polyfactory's own.
+
+    Polyfactory draws a number of any size and sign, fractional half of the time where a field takes both, and counts its
+    dates and times from today. Here a number is small, whole and positive (`mock_number`), a date is counted from a fixed
+    day (`temporal_mocks`), and the values of each kind increase in the order the structure declares them, nested
+    structures and concept-typed fields included. A field's examples, mock formats and contract facts still come first:
+    their providers are declared by field, and polyfactory asks for these values only where none is.
+
+    The providers are in the map polyfactory hands down to the factories it makes itself, so an item of a list or a class
+    this module makes no factory for takes them too. Mixed in before `ModelFactory`, after `_FactoryPartsKept`, which
+    keeps the map.
+    """
+
+    @classmethod
+    def build(cls, *args: Any, **kwargs: Any) -> Any:
+        with scoped_mock_ranks():
+            return super().build(*args, **kwargs)  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
+
+    @classmethod
+    def get_provider_map(cls) -> dict[Any, Callable[[], Any]]:
+        provider_map = cast("dict[Any, Callable[[], Any]]", super().get_provider_map())  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType]
+        factory_class = cast("type[BaseFactory[Any]]", cls)
+        faker = factory_class.__faker__
+        # A provider registered on every factory is its host's own choice, so it still wins.
+        registered = factory_class._providers or {}  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        return {
+            **provider_map,
+            **TEMPORAL_PROVIDERS,
+            int: lambda: mock_number(facts={}),
+            float: lambda: float(mock_number(facts={})),
+            Decimal: lambda: Decimal(mock_number(facts={})),
+            # A bare container holds texts: polyfactory's mix of values has numbers of any size and dates read from the clock.
+            dict: lambda: {f"key_{index_item}": faker.pystr() for index_item in range(_BARE_CONTAINER_ITEMS)},
+            list: lambda: [faker.pystr() for _ in range(_BARE_CONTAINER_ITEMS)],
+            tuple: lambda: tuple(faker.pystr() for _ in range(_BARE_CONTAINER_ITEMS)),
+            deque: lambda: deque(faker.pystr() for _ in range(_BARE_CONTAINER_ITEMS)),
+            # A set's order follows Python's string hashes, which change with the process, so it holds one item.
+            set: lambda: {faker.pystr()},
+            frozenset: lambda: frozenset({faker.pystr()}),
+            **registered,
+        }
+
+    @classmethod
+    def get_field_value(  # kw-only: ignore -- polyfactory's own method, overridden as it is declared
+        cls, field_meta: FieldMeta, field_build_parameters: Any | None = None, build_context: Any | None = None
+    ) -> Any:
+        return super().get_field_value(  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
+            _without_fractional_arm(field_meta=field_meta), field_build_parameters=field_build_parameters, build_context=build_context
+        )
+
+    @classmethod
+    def get_constrained_field_value(  # kw-only: ignore -- polyfactory's own method, overridden as it is declared
+        cls, annotation: Any, field_meta: FieldMeta, field_build_parameters: Any | None = None, build_context: Any | None = None
+    ) -> Any:
+        constraints = cast("dict[str, Any]", field_meta.constraints or {})
+        bounds: dict[str, Any] = {fact_key: constraints[name] for name, fact_key in _BOUND_FACTS.items() if constraints.get(name) is not None}
+        if isinstance(annotation, type):
+            if issubclass(annotation, int | float):
+                multiple = constraints.get("multiple_of")
+                if multiple is None:
+                    number = mock_number(facts=bounds)
+                else:
+                    # As many times the multiple as the bounds allow, the bounds being counted in multiples too.
+                    number = mock_number(facts={key: Fraction(bound) / Fraction(multiple) for key, bound in bounds.items()}) * multiple
+                return float(number) if issubclass(annotation, float) else number
+            if issubclass(annotation, datetime):
+                return mock_datetime(bounds=bounds)
+            if issubclass(annotation, date):
+                return mock_date(bounds=bounds)
+        return super().get_constrained_field_value(  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
+            annotation, field_meta, field_build_parameters=field_build_parameters, build_context=build_context
+        )
+
+
+# How many items a mocked container holds when its annotation does not say what they are.
+_BARE_CONTAINER_ITEMS = 2
+
+
+def _without_fractional_arm(*, field_meta: FieldMeta) -> FieldMeta:
+    """A field taking whole and fractional numbers, as the `number` of a `Number` does, as one taking whole numbers alone.
+
+    A whole number is valid wherever a fractional one is, while a loop or an index refuses a float, even a whole one.
+    """
+    children = field_meta.children
+    if not children or not any(child.annotation is int for child in children) or not any(child.annotation is float for child in children):
+        return field_meta
+    whole_field_meta = copy.copy(field_meta)
+    whole_field_meta.children = [child for child in children if child.annotation is not float]
+    return whole_field_meta
 
 
 class _FactoryPartsKept:
@@ -676,7 +786,7 @@ class DryRunFactory:
         # Create the factory class using ModelFactory directly
         factory: type[ModelFactory[Any]] = type(
             f"DryRunFactory_{nested_class.__name__}",
-            (_MockCounting, _FactoryPartsKept, ModelFactory),
+            (_MockCounting, _FactoryPartsKept, _UsableValues, ModelFactory),
             class_attrs,
         )
         return factory
@@ -847,7 +957,7 @@ class DryRunFactory:
         # Dynamically create the factory class using ModelFactory as the parent
         dry_run_factory: type[ModelFactory[BaseModelTypeVar]] = type(  # type: ignore[assignment]
             f"DryRunFactory_{object_class.__name__}",
-            (_MockCounting, _FactoryPartsKept, ModelFactory),
+            (_MockCounting, _FactoryPartsKept, _UsableValues, ModelFactory),
             class_attrs,
         )
 
@@ -946,7 +1056,8 @@ def _container_provider(*, annotation: Any, metadata: list[Any]) -> Callable[[],
 
 def _polyfactory_provider(*, annotation: Any) -> Callable[[], Any]:
     """A provider of polyfactory's own values for an element that carries no facts, beside one that does in a tuple."""
-    element_factory = ModelFactory.create_factory(create_model("TupleElement", value=(annotation, ...)))
+    element_model = create_model("TupleElement", value=(annotation, ...))
+    element_factory = cast("type[ModelFactory[Any]]", type("DryRunFactory_TupleElement", (_UsableValues, ModelFactory), {"__model__": element_model}))
 
     def element() -> Any:
         return element_factory.build().model_dump()["value"]

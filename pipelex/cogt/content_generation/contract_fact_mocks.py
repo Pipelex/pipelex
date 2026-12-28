@@ -31,11 +31,14 @@ possessive repeats `a++` and conditionals `(?(1)…|…)`: the first two are dra
 `a+`, whose matches are checked like any draw, and a pattern the generator still cannot read gives no draw, so the mock
 falls back to the site's examples and plain candidates, never crashing the dry run.
 
-A number mock keeps an integer exact: an example is returned as it is written, and a site whose bounds are all integers
-draws an integer between them, so a bound past a float's precision, such as `9007199254740993`, is honoured.
+A number mock is small, whole and positive unless the site's bounds or examples say otherwise, since a template may loop
+up to it, index with it or divide by it (`mock_number`). It keeps an integer exact: an example is returned as it is
+written, and the bounds are compared as integers, so a bound past a float's precision, such as `9007199254740993`, is
+honoured.
 """
 
 import importlib
+import math
 import random
 import re
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
@@ -46,6 +49,7 @@ from typing import Any, NamedTuple, cast
 from polyfactory.value_generators.regex import RegexFactory
 from typing_extensions import override
 
+from pipelex.cogt.content_generation.mock_draws import MockRank, MockValueKind, draw_below, take_mock_rank
 from pipelex.core.pipes.declared_item_count import spend_dry_run_mock_draw_steps, spend_dry_run_mock_text_characters
 from pipelex.core.pipes.declared_item_count_scope import get_scoped_dry_run_mock_tally
 from pipelex.core.stuffs.number_content import NumberContent
@@ -61,9 +65,22 @@ from pipelex.language.contract_facts import (
     pattern_search_overruns,
 )
 
-# How far from a single bound a number mock may land, and how many regex draws a text mock tries at most.
-_NUMBER_SPAN = 100.0
+_WINDOW_RANKS = 100
+"""How many numbers of a mock follow one another before they start over from the window's start."""
+
+_RANK_SPACING = 3
+"""How far apart the numbers of consecutive ranks are, before the draw that makes them differ by one more or less."""
+
+MOCK_NUMBER_WINDOW = range(2, 2 + _WINDOW_RANKS * _RANK_SPACING)
+"""Where a mock number lies when its site's bounds allow it. It starts at 2, so a loop up to the number iterates more than
+once, and ends low enough for a few nested loops to stay far below a template's render budget."""
+
+_FRACTIONS = 9
+"""How many numbers are told apart in a range that holds no whole one."""
+
 _PATTERN_DRAWS = 25
+"""How many regex draws a text mock tries at most."""
+
 _RANDOM = random.Random()
 
 _GENERATOR_REPEAT_LIMIT = 10
@@ -238,55 +255,60 @@ def _honouring_examples(*, facts: Mapping[str, Any]) -> list[Any]:
     return [example for example in cast("list[Any]", examples) if _honours(value=example, facts=facts)]
 
 
-def _integer_draw(*, facts: Mapping[str, Any]) -> int | None:
-    """An integer inside the site's bounds when each bound it states is an integer and the range holds one, else `None`.
-
-    Drawn as an integer, so a bound past a float's precision is honoured exactly.
+def _whole_bounds(*, facts: Mapping[str, Any]) -> tuple[int | None, int | None]:
+    """The least and the greatest whole number the site's bounds allow, `None` where it states no bound. The least passes
+    the greatest when the range holds no whole number. Each is computed as an integer, so a bound past a float's precision
+    is honoured exactly.
     """
-    bounds = [
-        facts[key]
-        for key in (ContractFactKey.MINIMUM, ContractFactKey.EXCLUSIVE_MINIMUM, ContractFactKey.MAXIMUM, ContractFactKey.EXCLUSIVE_MAXIMUM)
-        if key in facts
-    ]
-    if not bounds or not all(isinstance(bound, int) and not isinstance(bound, bool) for bound in bounds):
-        return None
     lower_bounds: list[int] = []
     if ContractFactKey.MINIMUM in facts:
-        lower_bounds.append(facts[ContractFactKey.MINIMUM])
+        lower_bounds.append(math.ceil(facts[ContractFactKey.MINIMUM]))
     if ContractFactKey.EXCLUSIVE_MINIMUM in facts:
-        lower_bounds.append(facts[ContractFactKey.EXCLUSIVE_MINIMUM] + 1)
+        lower_bounds.append(math.floor(facts[ContractFactKey.EXCLUSIVE_MINIMUM]) + 1)
     upper_bounds: list[int] = []
     if ContractFactKey.MAXIMUM in facts:
-        upper_bounds.append(facts[ContractFactKey.MAXIMUM])
+        upper_bounds.append(math.floor(facts[ContractFactKey.MAXIMUM]))
     if ContractFactKey.EXCLUSIVE_MAXIMUM in facts:
-        upper_bounds.append(facts[ContractFactKey.EXCLUSIVE_MAXIMUM] - 1)
-    span = int(_NUMBER_SPAN)
-    lower = max(lower_bounds) if lower_bounds else min(upper_bounds) - span
-    upper = min(upper_bounds) if upper_bounds else lower + span
-    if lower > upper:
-        return None
-    return random.randint(lower, upper)
+        upper_bounds.append(math.ceil(facts[ContractFactKey.EXCLUSIVE_MAXIMUM]) - 1)
+    return max(lower_bounds, default=None), min(upper_bounds, default=None)
 
 
-def mock_number(*, facts: Mapping[str, Any]) -> int | float:
-    """A number inside the site's bounds: an honouring example as it is written when there is one, else an integer between
-    integer bounds, else a draw between the bounds.
+def _fractional_number(*, facts: Mapping[str, Any], rank: MockRank) -> float:
+    """A number inside bounds that hold no whole one, further along the range for each next rank."""
+    lower = float(max(facts[key] for key in (ContractFactKey.MINIMUM, ContractFactKey.EXCLUSIVE_MINIMUM) if key in facts))
+    upper = float(min(facts[key] for key in (ContractFactKey.MAXIMUM, ContractFactKey.EXCLUSIVE_MAXIMUM) if key in facts))
+    number = lower + (upper - lower) * (rank.place % _FRACTIONS + 1) / (_FRACTIONS + 1)
+    if _honours(value=number, facts=facts):
+        return number
+    # Rounding put the number on an exclusive end: the middle of the range is inside it whenever a float is.
+    return (lower + upper) / 2
+
+
+def mock_number(*, facts: Mapping[str, Any], kind: MockValueKind = MockValueKind.NUMBER) -> int | float:
+    """A number a template can count, loop up to and divide by, inside the site's bounds.
+
+    An honouring example is returned as it is written when there is one. Otherwise the number is whole, inside
+    `MOCK_NUMBER_WINDOW`, and greater than the numbers of the mock before it (`mock_draws`). Bounds that exclude the
+    window's start move the window to the nearest number they allow, and when they hold fewer numbers than the window, the
+    numbers are taken one after the other, starting over past the last one. Bounds holding no whole number give a
+    fractional one.
     """
     examples = [example for example in _honouring_examples(facts=facts) if is_plain_number(value=example)]
     if examples:
         return cast("int | float", random.choice(examples))
-    integer = _integer_draw(facts=facts)
-    if integer is not None:
-        return integer
-    lower_bounds = [facts[key] for key in (ContractFactKey.MINIMUM, ContractFactKey.EXCLUSIVE_MINIMUM) if key in facts]
-    upper_bounds = [facts[key] for key in (ContractFactKey.MAXIMUM, ContractFactKey.EXCLUSIVE_MAXIMUM) if key in facts]
-    lower: float = float(max(lower_bounds)) if lower_bounds else (float(min(upper_bounds)) - _NUMBER_SPAN if upper_bounds else 0.0)
-    upper: float = float(min(upper_bounds)) if upper_bounds else lower + _NUMBER_SPAN
-    drawn = random.uniform(lower, upper)
-    if _honours(value=drawn, facts=facts):
-        return drawn
-    # A draw that landed on an exclusive end: the middle of the range is inside it whenever the range holds a value.
-    return (lower + upper) / 2
+    rank = take_mock_rank(kind=kind)
+    lowest, highest = _whole_bounds(facts=facts)
+    if lowest is not None and highest is not None and lowest > highest:
+        return _fractional_number(facts=facts, rank=rank)
+    start = MOCK_NUMBER_WINDOW.start if lowest is None else max(MOCK_NUMBER_WINDOW.start, lowest)
+    if highest is None or highest - start + 1 >= len(MOCK_NUMBER_WINDOW):
+        return start + (rank.place % _WINDOW_RANKS) * _RANK_SPACING + draw_below(stop=_RANK_SPACING)
+    if highest < start:
+        # Every whole number the bounds allow lies below the window.
+        return highest
+    nb_allowed = highest - start + 1
+    # The first rank counts for half of the range at most, so the numbers after it seldom start over.
+    return start + (rank.first % max(1, nb_allowed // 2) + rank.nb_before) % nb_allowed
 
 
 def _length_bounds(*, facts: Mapping[str, Any]) -> tuple[int, int]:

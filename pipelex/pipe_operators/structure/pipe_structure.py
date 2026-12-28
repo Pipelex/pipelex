@@ -5,6 +5,7 @@ from typing_extensions import override
 
 from pipelex import log
 from pipelex.cogt.content_generation.dry_mock import build_mock_object
+from pipelex.cogt.content_generation.mock_draws import scoped_mock_ranks
 from pipelex.cogt.doc_gen.sheet_range import SheetRange
 from pipelex.cogt.exceptions import LLMCompletionError, ModelChoiceNotFoundError
 from pipelex.cogt.llm.llm_setting import LLMModelChoice, LLMSetting
@@ -62,9 +63,11 @@ def _mock_records(*, row_model: RowModel, row_field: str | None, nb_records: int
     Built in the dry-run mock pool, off the event loop (`run_dry_run_mock_build`).
     """
     mock_records: list[StuffContent] = []
-    for position in range(1, nb_records + 1):
-        pinned_values: dict[str, Any] = {row_field: position} if row_field is not None else {}
-        mock_records.append(build_mock_object(row_model, **pinned_values))
+    # Ranked together, so the records share no number.
+    with scoped_mock_ranks():
+        for position in range(1, nb_records + 1):
+            pinned_values: dict[str, Any] = {row_field: position} if row_field is not None else {}
+            mock_records.append(build_mock_object(row_model, **pinned_values))
     return mock_records
 
 

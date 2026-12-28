@@ -203,6 +203,42 @@ class TestPipeConditionNeededInputs:
 
         concept_library.teardown()
 
+    def test_needed_inputs_come_out_in_one_order(self, load_empty_library: Callable[[], None]):
+        """The needs follow the declared order of the expression's inputs, then the outcomes by name, never a set's order,
+        which changes from one process to the next and would change the mock inputs with it.
+        """
+        load_empty_library()
+        domain_code = "test_domain"
+        pipe_library = get_pipe_library()
+        outcome_names = ["alpha", "beta", "delta", "epsilon", "gamma", "omega", "theta"]
+        for outcome_name in outcome_names:
+            outcome_pipe = PipeFactory[PipeLLM].make_from_blueprint(
+                domain_code=domain_code,
+                pipe_code=f"pipe_{outcome_name}",
+                blueprint=PipeLLMBlueprint(
+                    description=outcome_name,
+                    inputs={f"input_{outcome_name}": "native.Text"},
+                    output="native.Text",
+                    prompt=f"Read: $input_{outcome_name}",
+                ),
+            )
+            pipe_library.add_new_pipe(pipe=outcome_pipe)
+        expression_names = ["zone", "limit", "count", "after", "maximum", "before", "kind"]
+        pipe_condition = PipeFactory[PipeCondition].make_from_blueprint(
+            domain_code=domain_code,
+            pipe_code="test_condition",
+            blueprint=PipeConditionBlueprint(
+                description="Condition reading many inputs",
+                inputs=dict.fromkeys(expression_names, "native.Number"),
+                output="native.Text?",
+                expression=" + ".join(f"{name}.number" for name in sorted(expression_names)),
+                outcomes={outcome_name: f"{domain_code}.pipe_{outcome_name}" for outcome_name in reversed(outcome_names)},
+                default_outcome=SpecialOutcome.CONTINUE,
+            ),
+        )
+
+        assert pipe_condition.needed_inputs().variables == [*expression_names, *(f"input_{outcome_name}" for outcome_name in outcome_names)]
+
 
 class TestPipeConditionOutputValidation:
     """Tests for PipeCondition output validation.

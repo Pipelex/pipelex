@@ -361,8 +361,11 @@ class PipeCondition(PipeController):
         needed_inputs = InputStuffSpecsFactory.make_empty()
 
         # Add the expression variables from self.inputs (with their declared concepts)
+        # A set's order changes with the process, so the variables are walked as the inputs declare them and the outcomes by
+        # name: the needs always come out in one order, and a dry run makes the same mocks of them.
         expression_variables = {get_root_from_dotted_path(path) for path in self.expression_read_paths}
-        for var_name in expression_variables:
+        declared_variables = [input_name for input_name in self.inputs.declared_names if input_name in expression_variables]
+        for var_name in [*declared_variables, *sorted(expression_variables.difference(declared_variables))]:
             if not var_name.startswith("_"):
                 # Get the concept from declared inputs
                 stuff_spec = self.inputs.get_required_stuff_spec(variable_name=var_name)
@@ -374,7 +377,7 @@ class PipeCondition(PipeController):
                 )
 
         # Add the inputs needed by all possible target pipes
-        for pipe_code in self.pipe_dependencies():
+        for pipe_code in sorted(self.pipe_dependencies()):
             pipe = get_required_pipe(pipe_code=pipe_code, referring_pipe_code=self.code)
             # Use the centralized recursion detection
             pipe_needed_inputs = pipe.needed_inputs(visited_pipes=visited_pipes_with_current)
