@@ -8,9 +8,13 @@ raises as :class:`~pipelex.system.exceptions.WorkRefusedError`. Which work to re
 plugin's alone: this module holds no number. When no plugin claims the policy, every question passes at once.
 
 **One synchronous call, for every kind of caller.** A place asks with the same plain call from synchronous code, from a
-coroutine, from a worker thread, from an activity and from replayable workflow code. A policy therefore answers from the
-request and from what it holds in memory: it never blocks, awaits or reads a file, a socket or a clock, and it answers
-the same request the same way for as long as its process lives, so that a replayed workflow meets the same answer.
+coroutine, from a worker thread and from an activity. A policy therefore answers from the request and from what it holds
+in memory: it never blocks, awaits or reads a file, a socket or a clock, and it answers the same request the same way for
+as long as its process lives, since a place may ask again about the same work.
+
+**Never from replayed code.** An orchestrator that replays workflow code may replay it on a worker whose policy holds
+another limit, and a refusal the first execution did not meet would depart from the recorded history. Work a workflow
+starts is asked about in the activity that does it, whose outcome the orchestrator records.
 
 **One process.** The policy is installed at boot in the process that booted the runtime, and a child process does not
 hold it. A place that hands work to a subprocess asks before it starts it, in the parent.

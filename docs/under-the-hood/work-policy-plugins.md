@@ -9,7 +9,7 @@ Some work costs memory or time in proportion to what a method or its inputs ask 
 
 Pipelex defines the question and nothing else: which work to refuse, and past which amount, is the plugin's alone. When no plugin claims the policy, every question passes at once.
 
-The whole seam is in `pipelex/system/work_policy.py`.
+The whole seam is in `pipelex/system/work_policy.py`. Installing a policy limits only the work whose code asks it, by calling `check_work`: the question and each place that asks it are separate changes, and the changelog names a place when it starts asking.
 
 ---
 
@@ -63,7 +63,7 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 ### What a policy must hold to
 
 - **It answers from memory.** It is called synchronously, often on the event loop and sometimes from several threads at once, so it never blocks, awaits, or reads a file, a socket or a clock. The factory is where to read settings: it runs at boot, once the secrets provider is up.
-- **It answers the same request the same way for as long as the process lives.** A place may run in workflow code, which an orchestrator such as Temporal replays, and a replay must meet the same answer. For the same reason, a limit lowered between two deployments also applies to the workflows in flight when they replay.
+- **It answers the same request the same way for as long as the process lives**, and keeps no tally. A place may ask again about the same work, in a loop or on a retry.
 - **It returns a refusal, never raises one.** An exception it raises is a fault of the plugin: it reaches the place as it is, and the work does not go on.
 - **It writes for the caller.** `reason` says which limit was met and `advice` what to change, each as a complete sentence, and the caller reads both.
 
@@ -88,6 +88,7 @@ check_work(
 - **In a loop**, state the running total with the next step included, and ask before that step. When counting the amount is itself costly, guard the count with `has_work_policy()`, which is false when nobody will answer. In a tight loop, ask once every so many steps rather than at each.
 - **Before a subprocess**, ask in the parent, before starting it. The policy is held by the process that booted the runtime, and a child process does not hold it, so a question asked there passes. When only the child can measure the work, it reports the amount to the parent, which asks.
 - **In an activity of a distributed worker**, ask as anywhere else: the worker booted the runtime and holds the policy.
+- **Never in workflow code that an orchestrator replays**, as Temporal does. The replay may run on a worker whose policy holds another limit, and a refusal the first execution did not meet departs from the recorded history. Ask in the activity that does the work, whose outcome the orchestrator records.
 
 The caller is read from the ambient `CallerIdentity`, which is current during a pipe run, a run's setup and a validation, and which follows the work into `asyncio.to_thread`, a task and the method-load pool. A bare executor or thread does not copy the context, and a distributed leaf runs with no pipe around it: a place reached that way passes `caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata)`, or its host opens `scoped_caller_identity` around it.
 
