@@ -197,5 +197,5 @@ async def _generate_codegen_response(*, request: Request, request_data: CodegenR
     outcome = await project_resolved_method(request=request, request_data=request_data, project=_projection_response)
     if isinstance(outcome, ValidateBundleError):
         generation_report.declare_failed()
-        return invalid_crate_report_response(outcome, view=problem_view_of(request))
+        return await invalid_crate_report_response(outcome, view=problem_view_of(request))
     return outcome

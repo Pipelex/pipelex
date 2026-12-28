@@ -522,7 +522,7 @@ class PipeAbstract(ABC, BaseModel):
         for named_stuff_spec in the_needed_inputs.named_stuff_specs:
             var_name = named_stuff_spec.variable_name
 
-            if var_name not in self.inputs.variables:
+            if var_name not in input_names:
                 self.refuse_undeclared_needed_input(variable_name=var_name)
                 msg = f"Required variable '{var_name}' is not in the inputs of pipe '{self.code}'. Current inputs: {self.inputs.format_for_display()}"
                 raise PipeValidationError(
@@ -570,8 +570,9 @@ class PipeAbstract(ABC, BaseModel):
                     ).with_params(input=var_name, declared=declared_ref, expected=[required_ref])
 
         # Check that all declared inputs are actually needed
+        needed_names = set(the_needed_inputs.declared_names)
         for input_name in self.inputs.variables:
-            if input_name not in the_needed_inputs.declared_names:
+            if input_name not in needed_names:
                 msg = f"Extraneous input '{input_name}' found in the inputs of pipe {self.code}"
                 raise PipeValidationError(
                     message=msg,
