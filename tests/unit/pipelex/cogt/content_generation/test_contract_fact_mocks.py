@@ -205,3 +205,40 @@ class TestContractFactMocks:
                 mock_text(facts={"min_length": 600})
         assert tally.text_characters == 600
         assert exc_info.value.budget == 1000
+
+    def test_a_long_list_draws_no_more_than_a_short_one_from_a_pattern_taking_many_steps(self) -> None:
+        """Once a site's draws took many steps, its later mocks in the same dry run reuse a text that satisfies it."""
+        facts = {"pattern": "^(?:(?:(){50}){20}){20}[a-z]{4}$"}
+        with scoped_dry_run_mock_budget() as tally:
+            for _ in range(5):
+                mock_text(facts=facts)
+            steps_of_a_short_list = tally.draw_steps
+            texts = [mock_text(facts=facts) for _ in range(1000)]
+        assert steps_of_a_short_list > 0
+        assert tally.draw_steps == steps_of_a_short_list
+        assert all(re.fullmatch(r"[a-z]{4}", text) for text in texts)
+
+    def test_an_ordinary_pattern_keeps_giving_different_texts(self) -> None:
+        """A few hundred mocks of an ordinary pattern are each drawn anew."""
+        with scoped_dry_run_mock_budget():
+            texts = [mock_text(facts={"pattern": "^[A-Z]{6}-[0-9]{6}$"}) for _ in range(300)]
+        assert len(set(texts)) > 290
+
+    def test_a_site_with_examples_keeps_its_examples(self) -> None:
+        """A field with an example that satisfies it is mocked with it, whatever another field with the same pattern drew."""
+        pattern = "^(?:(?:(){50}){20}){20}[a-z]{4}$"
+        with scoped_dry_run_mock_budget():
+            for _ in range(5):
+                mock_text(facts={"pattern": pattern})
+            assert mock_text(facts={"pattern": pattern, "examples": ["word"]}) == "word"
+
+    def test_draws_past_the_budget_are_refused(self, mocker: MockerFixture) -> None:
+        """The steps of a dry run's draws, over all its patterns, are held to `max_dry_run_mock_text_characters`."""
+        mocker.patch.object(get_config().interpreter.method_limits, "max_dry_run_mock_text_characters", 100_000)
+        with scoped_dry_run_mock_budget() as tally:
+            for repeats in range(20, 24):
+                mock_text(facts={"pattern": f"^(?:(?:(){{50}}){{20}}){{{repeats}}}[a-z]{{4}}$"})
+            steps_before = tally.draw_steps
+            with pytest.raises(DryRunMockTextBudgetError, match="simpler patterns"):
+                mock_text(facts={"pattern": "^(?:(?:(){50}){20}){24}[a-z]{4}$"})
+        assert 0 < tally.draw_steps == steps_before <= 100_000

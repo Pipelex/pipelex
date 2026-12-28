@@ -18,7 +18,7 @@ singleton: the budgets' sizes are the configuration's, read when an item or a te
 """
 
 import threading
-from collections.abc import Generator
+from collections.abc import Generator, Hashable
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -73,11 +73,20 @@ class DryRunMockTally:
     the concurrent branches of a batch, each run as a task in its own copy of the context, and a load's worker thread
     all add to the same tally, where a copied integer would give each of them a budget of its own. Under asyncio an add
     runs between two awaits, so no other coroutine interleaves with it; the lock makes it atomic across threads too.
+
+    A count only ever adds to a tally: a negative one is a caller's bug, refused with a `RunParameterError`.
+
+    It also holds the steps the draws of mock texts from a `pattern` took, in all and for each site, a site being the
+    text facts a mock is drawn for, and a text of each site, which the dry run's later mocks of the site reuse once its
+    draws took many of them (`pipelex.cogt.content_generation.contract_fact_mocks`).
     """
 
     def __init__(self) -> None:
         self._built = 0
         self._text_characters = 0
+        self._draw_steps = 0
+        self._site_draw_steps: dict[Hashable, int] = {}
+        self._kept_texts: dict[Hashable, str] = {}
         self._lock = threading.Lock()
 
     @property
@@ -90,8 +99,20 @@ class DryRunMockTally:
         """How many characters of mock text the dry run has built so far."""
         return self._text_characters
 
+    @property
+    def draw_steps(self) -> int:
+        """How many steps the dry run's draws from patterns have taken so far."""
+        return self._draw_steps
+
+    @staticmethod
+    def _check_count(*, count: int) -> None:
+        if count < 0:
+            msg = f"A dry run's tally only ever grows: a count of at least 0 was expected, got {count}."
+            raise RunParameterError(msg)
+
     def add_within(self, *, count: int, budget: int) -> bool:
         """Add `count` mock items when the tally stays within `budget`, and say whether it did; past it, add nothing."""
+        self._check_count(count=count)
         with self._lock:
             if self._built + count > budget:
                 return False
@@ -100,11 +121,37 @@ class DryRunMockTally:
 
     def add_text_characters_within(self, *, count: int, budget: int) -> bool:
         """Add `count` characters of mock text when the tally stays within `budget`, and say whether it did; past it, add nothing."""
+        self._check_count(count=count)
         with self._lock:
             if self._text_characters + count > budget:
                 return False
             self._text_characters += count
             return True
+
+    def add_draw_steps_within(self, *, site: Hashable, count: int, budget: int) -> bool:
+        """Add `count` steps of a draw for `site` when the tally's steps stay within `budget`, and say whether it did; past it, add nothing."""
+        self._check_count(count=count)
+        with self._lock:
+            if self._draw_steps + count > budget:
+                return False
+            self._draw_steps += count
+            self._site_draw_steps[site] = self._site_draw_steps.get(site, 0) + count
+            return True
+
+    def draw_steps_of(self, *, site: Hashable) -> int:
+        """How many steps the draws for `site` have taken so far."""
+        with self._lock:
+            return self._site_draw_steps.get(site, 0)
+
+    def keep_text(self, *, site: Hashable, text: str) -> None:
+        """Keep `text` as the mock text of `site`, in place of the one kept before."""
+        with self._lock:
+            self._kept_texts[site] = text
+
+    def kept_text(self, *, site: Hashable) -> str | None:
+        """The mock text kept for `site`, or `None` when none is."""
+        with self._lock:
+            return self._kept_texts.get(site)
 
 
 _scoped_dry_run_mock_tally: ContextVar[DryRunMockTally | None] = ContextVar("scoped_dry_run_mock_tally", default=None)

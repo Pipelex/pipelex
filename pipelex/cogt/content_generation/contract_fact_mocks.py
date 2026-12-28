@@ -20,7 +20,12 @@ take many steps (`_pattern_draw_plan`). A second set of draws, at the highest re
 `MAX_PATTERN_DRAW_LENGTH`, keeps within reach the texts a site's `min_length` asks for (`_pattern_draw_plans`). A
 character class is drawn from by its character's place among its members, never by listing every character of its
 ranges, so a wide class costs a draw no more than a narrow one (`_ClassDrawingRegexFactory`). The candidates stop at
-the first one whose search against the pattern passes its time limit. The runtime searches a pattern with the `regex`
+the first one whose search against the pattern passes its time limit.
+
+The draws of all of a dry run's texts are bounded too, since a list holds a thousand texts of one site: a site's draws are
+planned once, a site whose draws took `_SITE_DRAW_STEPS` in one dry run reuses the last text that honoured it for its later
+mocks (`_site_text`), and the steps every draw takes count against the dry run's budget
+(`spend_dry_run_mock_draw_steps`). The runtime searches a pattern with the `regex`
 engine, which reads constructs polyfactory's generator cannot draw from, such as atomic groups `(?>…)`,
 possessive repeats `a++` and conditionals `(?(1)…|…)`: the first two are drawn from in their plain form, `(?:…)` and
 `a+`, whose matches are checked like any draw, and a pattern the generator still cannot read gives no draw, so the mock
@@ -33,14 +38,16 @@ draws an integer between them, so a bound past a float's precision, such as `900
 import importlib
 import random
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
+from functools import lru_cache
 from string import printable
 from typing import Any, NamedTuple, cast
 
 from polyfactory.value_generators.regex import RegexFactory
 from typing_extensions import override
 
-from pipelex.core.pipes.declared_item_count import spend_dry_run_mock_text_characters
+from pipelex.core.pipes.declared_item_count import spend_dry_run_mock_draw_steps, spend_dry_run_mock_text_characters
+from pipelex.core.pipes.declared_item_count_scope import get_scoped_dry_run_mock_tally
 from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.language.contract_facts import (
@@ -73,10 +80,17 @@ _PATTERN_DRAW_STEPS = 200_000
 character or none, as an anchor or an empty group does."""
 
 _PATTERN_DRAWS_STEPS = 1_000_000
-"""The most steps a site's draws may take together, so a pattern that takes many steps is drawn from fewer times."""
+"""The most steps a site's draws may take together for one text, so a pattern that takes many steps is drawn from fewer times."""
+
+_SITE_DRAW_STEPS = 50_000
+"""The steps a site's draws take in one dry run before its later texts reuse one it already has: a thousand or so texts of
+an ordinary pattern, such as a reference code's."""
 
 _PATTERN_DRAW_CHARACTERS = 50_000
 """The most characters a site's draws may hold together, so a pattern whose texts are long is drawn from fewer times."""
+
+_DRAW_PLANS_KEPT = 1024
+"""How many sites' draw plans are kept, each planned from the site's pattern and longest text alone."""
 
 _SATURATED_LENGTH = 1 << 62
 """Where the estimate of a draw's length stops counting: past any bound it is compared with."""
@@ -91,6 +105,27 @@ _PLAIN_MOCK_LENGTH = 5
 # character. Only the two `regex` constructs the generator does not read are rewritten, so the rest is kept as written.
 _GENERATOR_TOKENS = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\(\?>|\{\d*,?\d*\}\+|[*+?]\+|.", re.DOTALL)
 _ATOMIC_GROUP_OPENING = "(?>"
+
+
+class _DrawPlan(NamedTuple):
+    """How to draw from a pattern.
+
+    Attributes:
+        repeat_limit: The most times the generator repeats an open repeat beyond its lower count.
+        nb_draws: How many draws to make.
+        draw_steps: The most steps one draw takes, reading the pattern included.
+    """
+
+    repeat_limit: int
+    nb_draws: int
+    draw_steps: int
+
+
+class _ChosenText(NamedTuple):
+    """The text chosen for a site, and whether it honours every one of the site's facts."""
+
+    text: str
+    is_honouring: bool
 
 
 class _CharacterClass(NamedTuple):
@@ -337,9 +372,8 @@ def _draw_steps(*, items: Any, repeat_limit: int) -> int:
     return total
 
 
-def _pattern_draw_plan(*, parsed: Any, longest: int) -> tuple[int, int] | None:
-    """How to draw from a parsed pattern so no draw is longer than `longest`: the generator's repeat limit and how many
-    draws to make, or `None` when no repeat limit gives such draws.
+def _pattern_draw_plan(*, parsed: Any, pattern_length: int, longest: int) -> _DrawPlan | None:
+    """How to draw from a parsed pattern so no draw is longer than `longest`, or `None` when no repeat limit gives such draws.
 
     The repeat limit is the generator's own, lowered until the longest text the pattern can then draw fits `longest` and
     a draw takes at most `_PATTERN_DRAW_STEPS`, so no draw is ever built past them: open repeats nested `n` deep would
@@ -358,13 +392,15 @@ def _pattern_draw_plan(*, parsed: Any, longest: int) -> tuple[int, int] | None:
             max(1, _PATTERN_DRAW_CHARACTERS // max(longest_draw, 1)),
             max(1, _PATTERN_DRAWS_STEPS // max(steps, 1)),
         )
-        return repeat_limit, nb_draws
+        # The generator reads the whole pattern again for each draw.
+        return _DrawPlan(repeat_limit=repeat_limit, nb_draws=nb_draws, draw_steps=steps + pattern_length)
     return None
 
 
-def _pattern_draw_plans(*, pattern: str, longest: int) -> list[tuple[int, int]]:
-    """How to draw from a pattern for a site whose texts are at most `longest` long, each plan a repeat limit and a number
-    of draws: first draws that all fit the site, then, with a higher repeat limit, draws that may not.
+@lru_cache(maxsize=_DRAW_PLANS_KEPT)
+def _pattern_draw_plans(*, pattern: str, longest: int) -> tuple[_DrawPlan, ...]:
+    """How to draw from a pattern for a site whose texts are at most `longest` long: first draws that all fit the site,
+    then, with a higher repeat limit, draws that may not. Planned once for the texts of a site.
 
     Fitting every draw to the site lowers the repeat limit for every repeat at once, which can leave out the texts that
     reach a `min_length`, as `b{2,3}c{2,3}` drawn no longer than five never draws five characters. The second plan draws
@@ -373,13 +409,13 @@ def _pattern_draw_plans(*, pattern: str, longest: int) -> list[tuple[int, int]]:
     try:
         parsed = _PATTERN_PARSER.parse(_generator_dialect(pattern=pattern))
     except (re.error, RecursionError):
-        return []
-    plans: list[tuple[int, int]] = []
+        return ()
+    plans: list[_DrawPlan] = []
     for longest_draw_allowed in (min(longest, MAX_PATTERN_DRAW_LENGTH), MAX_PATTERN_DRAW_LENGTH):
-        plan = _pattern_draw_plan(parsed=parsed, longest=longest_draw_allowed)
-        if plan is not None and all(plan[0] != planned_limit for planned_limit, _ in plans):
+        plan = _pattern_draw_plan(parsed=parsed, pattern_length=len(pattern), longest=longest_draw_allowed)
+        if plan is not None and all(plan.repeat_limit != planned.repeat_limit for planned in plans):
             plans.append(plan)
-    return plans
+    return tuple(plans)
 
 
 def _pattern_draw(*, pattern: str, generator: RegexFactory) -> str | None:
@@ -410,10 +446,12 @@ def _text_candidates(*, facts: Mapping[str, Any]) -> Iterator[str]:
         yield format_short_sample(text_format=known_format)
     pattern = facts.get(ContractFactKey.PATTERN)
     if isinstance(pattern, str):
-        for repeat_limit, nb_draws in _pattern_draw_plans(pattern=pattern, longest=longest):
+        site = _draw_site(facts=facts)
+        for plan in _pattern_draw_plans(pattern=pattern, longest=longest):
             # A generator per site: it keeps a draw's groups while it draws, so one shared between threads would mix them.
-            generator = _ClassDrawingRegexFactory(generator_random=_RANDOM, limit=repeat_limit)
-            for _ in range(nb_draws):
+            generator = _ClassDrawingRegexFactory(generator_random=_RANDOM, limit=plan.repeat_limit)
+            for _ in range(plan.nb_draws):
+                spend_dry_run_mock_draw_steps(site=site, count=plan.draw_steps)
                 drawn = _pattern_draw(pattern=pattern, generator=generator)
                 if drawn is None:
                     break
@@ -431,7 +469,12 @@ def _text_candidates(*, facts: Mapping[str, Any]) -> Iterator[str]:
     yield "a" * min(plain_length, longest)
 
 
-def _chosen_text(*, facts: Mapping[str, Any]) -> str:
+def _draw_site(*, facts: Mapping[str, Any]) -> Hashable:
+    """What the draws of a site depend on, the same for every field stating the same text constraints."""
+    return tuple(facts.get(key) for key in (ContractFactKey.PATTERN, ContractFactKey.MIN_LENGTH, ContractFactKey.MAX_LENGTH, ContractFactKey.FORMAT))
+
+
+def _chosen_text(*, facts: Mapping[str, Any]) -> _ChosenText:
     """The first candidate honouring every one of the site's facts, or the most natural candidate when none does."""
     first_candidate: str | None = None
     for candidate in _text_candidates(facts=facts):
@@ -440,8 +483,29 @@ def _chosen_text(*, facts: Mapping[str, Any]) -> str:
         if pattern_search_overruns(value=candidate, facts=facts):
             break
         if _honours(value=candidate, facts=facts):
-            return candidate
-    return first_candidate or ""
+            return _ChosenText(text=candidate, is_honouring=True)
+    return _ChosenText(text=first_candidate or "", is_honouring=False)
+
+
+def _site_text(*, facts: Mapping[str, Any]) -> str:
+    """The text chosen for a site, the one the dry run kept for it once the site's draws took `_SITE_DRAW_STEPS`.
+
+    A list of a thousand objects asks a thousand times for a text of the same site, and a pattern whose draws take many
+    steps, or are all refused, would take them for each. So past that many steps the site's last text is reused, one that
+    honours the site when its draws gave any. A site with an honouring example is never drawn for.
+    """
+    tally = get_scoped_dry_run_mock_tally()
+    if tally is None or not isinstance(facts.get(ContractFactKey.PATTERN), str):
+        return _chosen_text(facts=facts).text
+    site = _draw_site(facts=facts)
+    kept = tally.kept_text(site=site)
+    is_drawn_enough = kept is not None and tally.draw_steps_of(site=site) >= _SITE_DRAW_STEPS
+    if kept is not None and is_drawn_enough and not any(isinstance(example, str) for example in _honouring_examples(facts=facts)):
+        return kept
+    chosen = _chosen_text(facts=facts)
+    if chosen.is_honouring or kept is None:
+        tally.keep_text(site=site, text=chosen.text)
+    return chosen.text
 
 
 def mock_text(*, facts: Mapping[str, Any]) -> str:
@@ -452,9 +516,10 @@ def mock_text(*, facts: Mapping[str, Any]) -> str:
     that backtracks catastrophically would spend that limit on every candidate.
 
     Raises:
-        DryRunMockTextBudgetError: The text would take the dry run past `max_dry_run_mock_text_characters`.
+        DryRunMockTextBudgetError: The text, or the steps of its draws, would take the dry run past
+            `max_dry_run_mock_text_characters`.
     """
-    text = _chosen_text(facts=facts)
+    text = _site_text(facts=facts)
     spend_dry_run_mock_text_characters(count=len(text), slot="a dry run's mock text")
     return text
 
