@@ -40,6 +40,12 @@
 - **The release builds its packages with pinned tools**: `pipelex` and `pipelex-api` are built with one version of `build` and of `hatchling`, checked by hash, and a release ships only a commit merged into `main` or a `pre-release/v*` branch.
 - **More files read whole are held to `max_fetch_bytes`**: a stored PDF read by the built-in extraction or drawn as page views, a stored or local file sent to Mistral OCR, a file a document engine reads as it prints, other than one of the method's own folder, and a local file a run copies to storage are now read up to `[runtime.network] max_fetch_bytes`, 100 MB by default, as a downloaded file is. One past it fails with `input.too_large`, naming the limit and the size, where it was read whatever its size. Raise the setting if your methods read larger files.
 - **A local path that is not a regular file is refused**: a file input naming a device or a named pipe is reported as a file that cannot be read, as a directory is, where reading it did not end.
+- **The graph and the Mermaid diagram of a wide batch are built faster**: the time to build them grew with the square of the number of items of a `PipeBatch`, and now grows with the number of items. The graph and the diagram are the same as before.
+- **A batch over many files starts its branches faster**: each pipe of a run copied the record of every file the caller gave, and now shares it.
+- **The stack trace of a failed pipe is cut faster when its chain of exceptions is long**: the graph keeps the same part of it.
+- **A stored text that several values of a step name is loaded once**: the content generator's `load_stored_texts` and `check_input_contracts` now receive one reference per URL, where they received one per value, and the text is kept on every value naming the URL. A host runtime that records the leaf's answer to replay it, such as a workflow engine, takes this version while no run is in flight.
+- **A trace event with many values too large for its DynamoDB row is written faster**: the event was serialized again for each value left out of it. The values left out are the same.
+- **The Langfuse span of a pipe whose output repeats its shared parts past the limits ends as a failure**: the output is held to `max_repeated_values` and `max_repeated_characters` before the span records it. The span was marked as a success and held the whole output, while the pipe failed with `pipelex.deployment.repeated_values_over_limit`.
 
 ## [v0.148.1] - 2026-12-27
 
