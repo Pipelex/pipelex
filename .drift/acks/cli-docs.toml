@@ -1,8 +1,8 @@
 contract = "cli-docs"
-digest = "sha256:daf44e203ce835bc4d660c6496df14cce2c1d4e185ffebf853cdf201298855aa"
+digest = "sha256:379f177e45580837e87be2a3c04e80250ccc67f4dba633d0f409c95fd3cd906f"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T00:20:24Z"
-rationale = "real-catch: the run and agent-cli pages said an installed method exporting the pipe comes before the caller's library, which is now searched first; the validate, build inputs, build output and codegen pages say where a default file may go and who answers a pipe code; the agent CLI guide names the note a problem carries"
+reviewed_at = "2026-12-28T00:38:02Z"
+rationale = "real-catch: the run and agent-cli pages said an installed method exporting the pipe comes before the caller's library, which is now searched first; the validate, build inputs, build output and codegen pages say where a default file may go and who answers a pipe code; reviewed again after the lookup reads each bundle as TOML, which the pages' wording, a pipe the library declares, already describes"
 
 [trigger_files]
 "pipelex/cli/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
@@ -136,7 +136,7 @@ rationale = "real-catch: the run and agent-cli pages said an installed method ex
 "pipelex/cli/exceptions.py" = "blob:f138362bebd57cedc91dc883d1624e9c0ac15016"
 "pipelex/cli/installed_methods.py" = "blob:2337be326027b119052edb2969a6d8f7c66bed2b"
 "pipelex/cli/judged_target.py" = "blob:626ccf65bc3b15e06422d9f16c0b1a8083041b59"
-"pipelex/cli/method_resolver.py" = "blob:e25a6a185ec2f3dc298a579355570d14fe079ad9"
+"pipelex/cli/method_resolver.py" = "blob:39324e5489ebbe5056ab26bc9ba8588f42362af8"
 "pipelex/cli/readiness.py" = "blob:6d185324ed0784663e1dc78d1194a28312c54798"
 "pipelex/cli/root_group.py" = "blob:18423a48c9569bccb874cdfc4c5aef3e9801caf8"
 "pipelex/cli/usage_stats_cli.py" = "blob:5ecad27459cdf338761edd12ccf3eea1408c8be9"
