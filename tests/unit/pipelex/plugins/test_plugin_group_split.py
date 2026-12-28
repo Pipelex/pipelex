@@ -55,6 +55,7 @@ KERNEL_TIER_CLAIMS: dict[str, Callable[[PluginRegistrar], None]] = {
     "isolated_execution_probe": lambda registrar: registrar.claim_isolated_execution_probe(object),
     "workflow_execution_probe": lambda registrar: registrar.claim_workflow_execution_probe(object),
     "method_file_store": lambda registrar: registrar.claim_method_file_store(object),
+    "work_policy": lambda registrar: registrar.claim_work_policy(lambda: lambda _request: None),
 }
 
 
@@ -153,7 +154,7 @@ class TestPluginGroupSplit:
     def test_a_kernel_group_plugin_may_claim_the_kernel_tier_hub_slots(self, slot: str, mocker: MockerFixture) -> None:
         """Not every hub slot is interpreter-layer, and the permission matters as much as the refusal.
 
-        These three hand back no `Pipe`-aware object and are applied in the kernel boot, so refusing
+        These hand back no `Pipe`-aware object and are applied in the kernel boot, so refusing
         them would push a plugin that needs one into the interpreter group — where a kernel-only boot
         would never load it at all. That is the silent-absence failure the split exists to remove, so
         over-restricting here is not a safe direction to err in.

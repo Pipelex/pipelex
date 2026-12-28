@@ -47,7 +47,7 @@ from pipelex.pipeline.validate_bundle_translation import (
     translate_to_validate_bundle_error,
     withholding_host_library_files,
 )
-from pipelex.system.caller_identity import CallerIdentity
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.tools.jinja2.jinja2_parsing import sharing_template_parses
 
 PYTHON_SUFFIX = ".py"
@@ -267,24 +267,25 @@ async def validate_bundle(
     listing = tree_listing if tree_listing is not None else MethodTreeListing()
     # A package the bundles call by address that this host must fetch is fetched off the method-load thread: the
     # validation stops before fetching, its library is torn down, the packages are fetched, and it runs again.
-    return await fetching_off_the_load(
-        load=lambda: _validate_in_a_fresh_library(
-            mthds_file_path=mthds_file_path,
-            mthds_contents=mthds_contents,
-            mthds_sources=mthds_sources,
-            library_dirs=library_dirs,
-            allow_signatures=allow_signatures,
-            dry_run_pipe_codes=dry_run_pipe_codes,
-            caller_identity=caller_identity,
-            library_dirs_are_callers=library_dirs_are_callers,
-            collect_dry_run_warnings=collect_dry_run_warnings,
-            submitted_files=submitted_files,
-            method_dir=method_dir,
-            methods_dirs=methods_dirs,
-            listing=listing,
-            traces_graph=traces_graph,
+    with scoped_caller_identity(caller_identity=caller_identity):
+        return await fetching_off_the_load(
+            load=lambda: _validate_in_a_fresh_library(
+                mthds_file_path=mthds_file_path,
+                mthds_contents=mthds_contents,
+                mthds_sources=mthds_sources,
+                library_dirs=library_dirs,
+                allow_signatures=allow_signatures,
+                dry_run_pipe_codes=dry_run_pipe_codes,
+                caller_identity=caller_identity,
+                library_dirs_are_callers=library_dirs_are_callers,
+                collect_dry_run_warnings=collect_dry_run_warnings,
+                submitted_files=submitted_files,
+                method_dir=method_dir,
+                methods_dirs=methods_dirs,
+                listing=listing,
+                traces_graph=traces_graph,
+            )
         )
-    )
 
 
 async def _validate_in_a_fresh_library(

@@ -40,6 +40,7 @@ from pipelex.runtime_hub import (
     get_telemetry_manager,
     resolve_effective_run_mode,
 )
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.configuration.configs import PipelineExecutionConfig
 from pipelex.system.environment import get_optional_env
 from pipelex.system.exceptions import RunParameterError
@@ -410,6 +411,9 @@ async def pipeline_run_setup(
         read_scope=read_scope,
     )
     extras = validated.extras
+    # The caller the setup works for, current while it loads the method and shapes the inputs, as each pipe run makes it
+    # current from the run's metadata.
+    caller_identity = CallerIdentity.make_from_host(user_id=user_id, extras=extras)
     method_id = validated.method_id
     max_declared_item_count = validated.max_declared_item_count
     max_loop_turns = validated.max_loop_turns
@@ -485,7 +489,7 @@ async def pipeline_run_setup(
         # Seam 1: open the library and load dirs + blueprints, in a worker thread, off the event loop. Owns its own
         # load-failure teardown, and leaves the library current in this context. The load holds every count the method
         # declares to the run's maximum, the worker thread reading it from its copy of this context.
-        with scoped_max_declared_item_count(maximum=max_declared_item_count):
+        with scoped_caller_identity(caller_identity=caller_identity), scoped_max_declared_item_count(maximum=max_declared_item_count):
             library_id, qualified_main_pipe = await acquire_library_async(
                 library_id=library_id,
                 library_dirs=library_dirs,
@@ -610,6 +614,7 @@ async def pipeline_run_setup(
         # bound here as `PipeRun.run` binds them later, so that a file read to check the inputs is this run's own fetch.
         with (
             log.context(request_id=request_id, pipeline_run_id=pipeline_run_id),
+            scoped_caller_identity(caller_identity=caller_identity),
             scoped_max_declared_item_count(maximum=max_declared_item_count),
             scoped_dry_run_mock_budget() as run_mock_tally,
         ):

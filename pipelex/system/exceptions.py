@@ -1,6 +1,7 @@
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from mthds.protocol.problem.registry import CoreCode
+from typing_extensions import override
 
 from pipelex.base_exceptions import PipelexError, PipelexUnexpectedError
 from pipelex.errors.error_code_declaration import ABSTRACT_ERROR, ErrorCodeDeclaration
@@ -84,3 +85,28 @@ class RunParameterError(PipelexError, ValueError):
     """
 
     error_code = CoreCode.REQUEST_INVALID
+
+
+class WorkRefusedError(PipelexError):
+    """The work policy a plugin installed refused a piece of work before it was done (`pipelex.system.work_policy`).
+
+    Raised by `check_work` in the place that asked, which lets it through: nothing was spent, and asking again for the
+    same work meets the same answer.
+
+    Attributes:
+        place: The place that asked, a `WorkPlace` value.
+        reason: Which limit the work met, in the policy's words, written for the caller.
+        advice: What to change so that the work passes, in the policy's words, written for the caller.
+    """
+
+    error_code = PipelexErrorCode.DEPLOYMENT_WORK_REFUSED
+
+    def __init__(self, message: str, *, place: str, reason: str, advice: str):
+        self.place = place
+        self.reason = reason
+        self.advice = advice
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"place": self.place, "reason": self.reason, "advice": self.advice}
