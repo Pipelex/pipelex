@@ -19,6 +19,7 @@ from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.tools.misc.file_fetch_utils import fetching_for_input
 from pipelex.tools.misc.image_utils import ImageFormat
 from pipelex.tools.pdf.exceptions import PdfDocumentUnreadableError, PdfTooManyPagesError
+from pipelex.tools.uri.exceptions import UriContentTooLargeError
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -67,7 +68,7 @@ async def render_page_views_and_store(
                 encode_page_view=_encode_page_view,
                 store_page_view=_store_page_view,
             )
-        except (PdfDocumentUnreadableError, PdfTooManyPagesError) as exc:
+        except (PdfDocumentUnreadableError, PdfTooManyPagesError, UriContentTooLargeError) as exc:
             if render_assignment.input_name is not None:
                 exc.with_input(input_name=render_assignment.input_name)
             raise

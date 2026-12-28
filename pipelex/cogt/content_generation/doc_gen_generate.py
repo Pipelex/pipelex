@@ -269,7 +269,7 @@ class RunRenderResources(RenderResources):
             msg = "An engine reads its resources from the worker thread it prints in, never from the event loop's own thread."
             raise RuntimeError(msg)
         timeout = self._read_timeout(position=position)
-        future = asyncio.run_coroutine_threadsafe(self._load(uri=uri, position=position), self._loop)
+        future = asyncio.run_coroutine_threadsafe(self._load(uri=uri, position=position, max_bytes=fetch_max_bytes()), self._loop)
         try:
             return future.result(timeout=timeout)
         except TimeoutError as exc:

@@ -167,6 +167,18 @@ class TestLoadBytesAndMimeTypeFromAnyUri:
         reader.assert_not_called()
         decoder.assert_not_called()
 
+    async def test_a_local_file_longer_than_the_system_reports_is_read_to_the_cap_only(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        """A file can grow once it is sized: the read stops one byte past the cap, and the refusal says the file is past it."""
+        stylesheet_path = tmp_path / "theme.css"
+        stylesheet_path.write_bytes(CSS_BYTES)
+        mocker.patch.object(uri_bytes, "_size_without_reading", new_callable=mocker.AsyncMock, return_value=0)
+        reader = mocker.spy(uri_bytes, "load_binary_async")
+
+        with pytest.raises(UriContentTooLargeError, match="is more than 5 bytes"):
+            await load_bytes_and_mime_type_from_any_uri(str(stylesheet_path), max_bytes=5)
+
+        reader.assert_awaited_once_with(path=stylesheet_path, nb_bytes=6)
+
     async def test_a_caller_s_cap_reaches_the_storage_provider(self, mocker: MockerFixture) -> None:
         """A stored object is read under the cap by its provider, which refuses one past it as far as it can unread."""
         storage_provider = InMemoryStorageProvider({"scope/assets/theme.css": CSS_BYTES})
