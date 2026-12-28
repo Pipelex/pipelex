@@ -14,7 +14,8 @@ from typing import Any, cast
 import tomli
 
 from pipelex.system.configuration.config_loader import CONFIG_NAME, ConfigLoader
-from pipelex.system.environment import CONFIG_DIR_NAME
+from pipelex.system.environment import CONFIG_DIR_NAME, get_pipelex_home_dir
+from pipelex.system.folder_trust import is_folder_trusted
 from pipelex.system.usage_stats.usage_stats_contract import SETTING_KEY, SETTING_TABLE, UsageStatsEnvVar, UsageStatsOffBy
 from pipelex.system.usage_stats.usage_stats_core import UsageStatsState, path_exists
 from pipelex.system.usage_stats.usage_stats_environment import is_truthy_flag, resolve_endpoint, tool_switch_says_off
@@ -52,7 +53,9 @@ def project_setting_says_off(*, cwd: Path) -> bool:
     The project is found the way pipelex finds its project configuration: from `cwd`, walking up to the first directory
     holding a project marker, stopping at the home directory, which is never a project, and at the filesystem root. So
     `~/.pipelex/pipelex.toml`, pipelex's home layer, is not a switch. No project, or no file there, means no setting;
-    a project or a file that cannot be looked for is a file that cannot be read, which turns statistics off.
+    a project or a file that cannot be looked for is a file that cannot be read, which turns statistics off. So is the
+    file of a folder the person has not trusted (`pipelex.system.folder_trust`): pipelex reads nothing there, and
+    reporting anyway would override a refusal it has not read.
     """
     try:
         project_root = ConfigLoader.find_project_root(cwd)
@@ -69,6 +72,9 @@ def project_setting_says_off(*, cwd: Path) -> bool:
         return True
     if not config_exists:
         return False
+    home_dir = get_pipelex_home_dir()
+    if config_path.parent.resolve() != home_dir.resolve() and not is_folder_trusted(folder=project_root, home_dir=home_dir):
+        return True
     return setting_says_off(config_path=config_path)
 
 

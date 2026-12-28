@@ -15,6 +15,7 @@ from pipelex.system.configuration.config_surface import (
 )
 from pipelex.system.environment import CONFIG_DIR_NAME, get_pipelex_home_dir
 from pipelex.system.exceptions import ConfigValidationError
+from pipelex.system.folder_trust import is_folder_trusted
 from pipelex.system.runtime import RunMode, runtime_manager
 from pipelex.tools.misc.json_utils import deep_update
 from pipelex.tools.misc.toml_utils import load_toml_from_path_and_merge_with_overrides
@@ -138,12 +139,8 @@ class ConfigLoader:
         return self.find_project_root(Path.cwd())
 
     @property
-    def project_config_dir(self) -> Path | None:
-        """Get the project config directory if it exists on disk.
-
-        Returns the path to {project_root}/.pipelex if the project root was found
-        and the .pipelex directory exists there, otherwise None.
-        """
+    def _detected_project_config_dir(self) -> Path | None:
+        """The `.pipelex` directory at the detected project root, whether or not its folder is trusted."""
         project_root = self.find_project_root(Path.cwd())
         if project_root is None:
             return None
@@ -152,12 +149,39 @@ class ConfigLoader:
             return project_config
         return None
 
+    def _applies(self, *, project_config: Path) -> bool:
+        """Whether a detected project directory may be read: its folder is trusted, or it is the home directory itself."""
+        global_dir = self.global_config_dir
+        return project_config.resolve() == global_dir.resolve() or is_folder_trusted(folder=project_config.parent, home_dir=global_dir)
+
+    @property
+    def project_config_dir(self) -> Path | None:
+        """Get the project config directory if it exists on disk and the person trusts its folder.
+
+        Returns the path to {project_root}/.pipelex if the project root was found, the .pipelex directory exists there
+        and that folder is trusted (`pipelex.system.folder_trust`), otherwise None. Every reader of the project layer
+        goes through this property, so nothing in an untrusted folder's .pipelex applies.
+        """
+        project_config = self._detected_project_config_dir
+        if project_config is None or not self._applies(project_config=project_config):
+            return None
+        return project_config
+
+    @property
+    def ignored_project_config_dir(self) -> Path | None:
+        """The project config directory that exists and is left unread because the person has not trusted its folder."""
+        project_config = self._detected_project_config_dir
+        if project_config is None or self._applies(project_config=project_config):
+            return None
+        return project_config
+
     @property
     def existing_config_dirs(self) -> list[Path]:
         """The user's configuration directories that exist on this machine, in tier order.
 
         The global directory comes first and the project one second, which is the order the load
-        merges them in. A project directory that *is* the global one — a project rooted at the home
+        merges them in. A project directory whose folder is not trusted is not one of them, since no
+        load reads it. A project directory that *is* the global one — a project rooted at the home
         directory — is listed once rather than twice.
 
         This is the loader's own answer to "where does this machine keep its configuration", and it

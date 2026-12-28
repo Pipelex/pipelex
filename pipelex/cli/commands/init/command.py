@@ -48,6 +48,7 @@ from pipelex.cli.commands.init.ui.setup_path_ui import prompt_setup_path
 from pipelex.cli.commands.init.ui.types import InitFocus
 from pipelex.cli.commands.login.command import LOGIN_PASTE_COMMAND
 from pipelex.cli.commands.migrate_cmd import apply_former_release_cleanup
+from pipelex.cli.project_trust import holds_untrusted_config, trust_command, trust_folder_being_initialized
 from pipelex.cogt.models.deck_manifest import stamp_kit_manifests
 from pipelex.core.validation import MIGRATE_COMMAND
 from pipelex.hosted.run_config import RunExecution
@@ -625,6 +626,15 @@ def init_cmd(
         console.print()
         return
 
+    project_folder = (config_manager.project_root or Path.cwd()) if local else None
+    if project_folder is not None and holds_untrusted_config(project_folder=project_folder):
+        # What stands there was not written by this person's init, and a setup reads and keeps part of it.
+        typer.echo(
+            f"{project_folder} already holds a .pipelex you have not trusted. Read it, then run: {trust_command(folder=project_folder)}",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+
     inspection = inspect_initialization(focus=focus, local=local)
     console.print(f"[dim]Target directory: {escape(str(inspection.target_config_dir))}[/dim]")
 
@@ -635,7 +645,14 @@ def init_cmd(
 
     try:
         choices = choose_initialization(console=console, inspection=inspection, skip_confirmation=skip_confirmation)
+        is_trusted = project_folder is None or trust_folder_being_initialized(project_folder=project_folder)
         execute_initialization(console=console, inspection=inspection, choices=choices)
+        if project_folder is not None and not is_trusted:
+            console.print(
+                f"[yellow]⚠ This configuration does not apply yet: the folder already held a .env, which would apply with it. "
+                f"Read that file, then run:[/yellow] [cyan]{escape(trust_command(folder=project_folder))}[/cyan]",
+                soft_wrap=True,
+            )
 
     except typer.Exit:
         # Re-raise Exit exceptions

@@ -60,7 +60,7 @@ Statistics are on unless any of these says off, and nothing can turn them back o
 | The packaged default | `[usage_stats] enabled = false` in the `pipelex.toml` Pipelex is packaged with, for a distribution or a corporate image | every user of that installation |
 | The `pytest` integration mode | Pipelex booted with `IntegrationMode.PYTEST`, as test suites do | the test process: no test suite reports |
 
-The project setting can only turn statistics off: `enabled = true` has no effect. It fails closed: a `.pipelex/pipelex.toml` that cannot be read, is not valid TOML, or holds an `enabled` that is not a boolean turns them off. Pipelex reads it from the project's own file, found from the working directory the way Pipelex finds its project configuration, and never from your home configuration in `~/.pipelex/`.
+The project setting can only turn statistics off: `enabled = true` has no effect. It fails closed: a `.pipelex/pipelex.toml` that cannot be read, is not valid TOML, or holds an `enabled` that is not a boolean turns them off, and so does one Pipelex leaves unread because its folder is not [trusted](../configuration/project-trust.md). Pipelex reads it from the project's own file, found from the working directory the way Pipelex finds its project configuration, and never from your home configuration in `~/.pipelex/`.
 
 ```toml
 # .pipelex/pipelex.toml

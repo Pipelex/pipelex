@@ -25,6 +25,7 @@ from pipelex.cli.commands.login.command import LOGIN_PASTE_COMMAND
 from pipelex.cli.commands.migrate_cmd import apply_former_release_cleanup, apply_pending_migrations
 from pipelex.cli.commands.update_cmd import update_cmd
 from pipelex.cli.exceptions import PipelexCLIError
+from pipelex.cli.project_trust import trust_command
 from pipelex.cogt.exceptions import (
     CogtError,
     InferenceBackendCredentialsError,
@@ -99,6 +100,8 @@ class ConfigLocationInfo(BaseModel):
     is_project_local: bool
     project_root: str | None = None
     global_config_dir: str
+    #: The project's `.pipelex/` when it exists and is left unread because its folder is not trusted.
+    ignored_project_config_dir: str | None = None
 
 
 def gather_config_location() -> ConfigLocationInfo:
@@ -111,12 +114,14 @@ def gather_config_location() -> ConfigLocationInfo:
     project_root = config_manager.project_root
     project_config_dir = config_manager.project_config_dir
     global_config_dir = config_manager.global_config_dir
+    ignored_project_config_dir = config_manager.ignored_project_config_dir
 
     return ConfigLocationInfo(
         config_dir=str(effective_config_dir),
         is_project_local=project_config_dir is not None,
         project_root=str(project_root) if project_root is not None else None,
         global_config_dir=str(global_config_dir),
+        ignored_project_config_dir=str(ignored_project_config_dir) if ignored_project_config_dir is not None else None,
     )
 
 
@@ -902,7 +907,13 @@ def display_health_report(
         console.print(f"  [dim]Global config: {escape(config_location.global_config_dir)}[/dim]")
     else:
         console.print(f"  [green]✓[/green] Using global config: [cyan]{escape(config_location.config_dir)}[/cyan]")
-        console.print("  [dim]No project .pipelex/ directory found[/dim]")
+        if config_location.ignored_project_config_dir is not None:
+            ignored_config_dir = config_location.ignored_project_config_dir
+            command = trust_command(folder=Path(ignored_config_dir).parent)
+            console.print(f"  [yellow]⚠[/yellow] Ignored, its folder is not trusted: [cyan]{escape(ignored_config_dir)}[/cyan]")
+            console.print(f"  [dim]If you trust what it holds, run:[/dim] [cyan]{escape(command)}[/cyan]")
+        else:
+            console.print("  [dim]No project .pipelex/ directory found[/dim]")
     console.print()
 
     # Configuration Files section

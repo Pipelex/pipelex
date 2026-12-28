@@ -69,7 +69,7 @@ pipelex login --paste
 
 On a machine where no browser can reach a local port, such as a remote server over SSH or a CI job, create a key in the Pipelex Studio on any machine, then paste it at the prompt. The key is not shown as you type. It goes through the same check and is saved the same way. Name the key when you create it in the Studio, since `--label` is refused with `--paste`.
 
-In CI, you can also skip the file entirely and set `PIPELEX_API_KEY` as a secret of the job. The job's value is read as long as no `.env` file Pipelex loads, in the home configuration directory or in the working directory, sets the variable.
+In CI, you can also skip the file entirely and set `PIPELEX_API_KEY` as a secret of the job. The job's value is read as long as no `.env` file Pipelex loads, in the home configuration directory or in the working directory when it is [trusted](../../configuration/project-trust.md), sets the variable.
 
 ## Other Apps and APIs
 

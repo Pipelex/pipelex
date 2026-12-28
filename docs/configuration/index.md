@@ -24,6 +24,9 @@ pipelex init config --local  # creates the project config at {project_root}/.pip
     3. Running `pipelex init config` **replaces** your existing `pipelex.toml` with the template once you confirm, keeping only its `[run] execution` setting, so back up anything else you changed first. On a first setup, where no `inference/backends.toml` exists yet, it asks where your runs execute instead, and for the hosted Pipelex API it signs you in through your browser unless a Pipelex API key is already set (see [Init](../tools/cli/init.md#where-your-runs-execute)).
     4. Credentials (the `.env` in `~/.pipelex/`) always remain in the global directory regardless of `--local` — only config, inference, and telemetry files are written to the project `.pipelex/`.
 
+!!! warning "A project's configuration applies once you trust its folder"
+    Pipelex ignores a project's `.pipelex/` and `.env`, and says so, until you run `pipelex trust <folder>`. `pipelex init --local` trusts the project it creates. In CI, set `PIPELEX_TRUSTED_FOLDERS`. See [Project Trust](project-trust.md).
+
 For a complete list of all possible configuration options, refer to the configuration group documentation below.
 
 ## The home configuration directory: `PIPELEX_HOME`
@@ -89,8 +92,8 @@ The exact loading sequence is (later wins, per leaf key):
 1. Base configuration from the installed Pipelex package (`pipelex.toml`)
 2. Global base configuration (`~/.pipelex/pipelex.toml`, or `pipelex.toml` in the directory `PIPELEX_HOME` names)
 3. Global override sequence, from `~/.pipelex/`: `pipelex_local.toml`, `pipelex_{environment}.toml`, `pipelex_{run_mode}.toml`, `pipelex_override.toml`, `pipelex_temporary_override.toml`
-4. Your project's base configuration (`{project_root}/.pipelex/pipelex.toml`)
-5. Project override sequence, from the project's `.pipelex/`: the same five files as step 3
+4. Your project's base configuration (`{project_root}/.pipelex/pipelex.toml`), when its folder is [trusted](project-trust.md)
+5. Project override sequence, from the same `.pipelex/`: the same five files as step 3
 6. Programmatic overrides passed in code, if any
 
 Notes on the override sequence:

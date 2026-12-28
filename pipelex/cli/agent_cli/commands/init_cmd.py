@@ -23,6 +23,7 @@ from pipelex.cli.commands.init.init_usage_stats import note_init_backends, note_
 from pipelex.cli.commands.init.setup_path import describe_project_execution_shadow, find_project_execution_shadow, write_run_execution
 from pipelex.cli.commands.init.ui.backends_ui import get_backend_options_from_toml
 from pipelex.cli.commands.login.api_key_store import find_pipelex_api_key
+from pipelex.cli.project_trust import holds_untrusted_config, trust_command, trust_folder_being_initialized
 from pipelex.cogt.models.deck_manifest import stamp_kit_manifests
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.hosted.client_factory import PIPELEX_API_KEY_ENV_KEY
@@ -446,6 +447,16 @@ def agent_init_cmd(
         # Resolve target directory
         target_dir = _resolve_target_dir(global_=global_)
 
+        project_folder = None if global_ else target_dir.parent
+        if project_folder is not None and holds_untrusted_config(project_folder=project_folder):
+            agent_argument_error(
+                f"'{project_folder}' already holds a .pipelex the person has not trusted. "
+                f"Ask them to read it, then to run: {trust_command(folder=project_folder)}",
+                argument=str(project_folder),
+                reason="not a trusted folder",
+            )
+        is_trusted = project_folder is None or trust_folder_being_initialized(project_folder=project_folder)
+
         # Step 1: Copy config files (skips inference/ directory)
         config_files_copied = init_config(reset=True, target_dir=target_dir)
 
@@ -491,8 +502,14 @@ def agent_init_cmd(
         shadow = find_project_execution_shadow(
             target_config_dir=target_dir, execution=execution, project_config_dir=config_manager.project_config_dir
         )
-        if shadow is not None:
-            result_payload["warnings"] = [describe_project_execution_shadow(shadow=shadow)]
+        warnings = [describe_project_execution_shadow(shadow=shadow)] if shadow is not None else []
+        if project_folder is not None and not is_trusted:
+            warnings.append(
+                "This configuration does not apply yet: the folder already held a .env, which would apply with it. "
+                f"Ask the person to read that file, then to run: {trust_command(folder=project_folder)}"
+            )
+        if warnings:
+            result_payload["warnings"] = warnings
 
         # Output result
         agent_success_formatted(result_payload, markdown_renderer=_format_init_markdown, output_format=output_format)
