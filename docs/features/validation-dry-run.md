@@ -69,6 +69,11 @@ A field with `examples` takes one of them, so a single example is the value the 
 !!! warning "Dividing by the difference of two values"
     A template that divides by the difference of two values from a narrow range, such as two ratings from 1 to 5, can be refused: the two mocks may be equal, and so may the values of a real run. Test for it: `{% if first.rating != second.rating %}…{% endif %}`.
 
+!!! warning "Dividing by a rounded or a bounded number"
+    Mock numbers are small, so a template that divides by a number converted to a larger unit, such as `{{ clip.words / (clip.seconds // 60) }}`, can be refused, as it would be on a real clip of 45 seconds. Declare the least value the field takes, such as `minimum = 60`, or an example, such as `examples = [240]`.
+
+    A value from a narrow range can be one of its ends, so `{{ 1 / (5 - review.stars) }}` can be refused for a rating from 1 to 5, as it would be on a real rating of 5. Give the field an example inside the range, such as `examples = [3]`, and test for the end in the template if a real value can reach it.
+
 How the values are chosen is described in [Dry Run Mock Generation](../under-the-hood/dry-run-mock-generation.md).
 
 ## Allowed-to-Fail Pipes
