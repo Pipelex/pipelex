@@ -22,6 +22,7 @@ from pipelex.core.method_trees.tree_python import (
 )
 from pipelex.errors.problem import ProblemView
 from pipelex.tools.typing.module_inspector import import_module_from_file
+from tests.helpers.cached_bytecode import write_unchecked_cached_module
 
 _LABEL = "the method tree holding probe.mthds"
 
@@ -79,6 +80,19 @@ class TestTreePython:
         assert "tree_probe_alpha.totals" not in sys.modules
         assert "tree_probe_alpha" not in sys.modules
         assert str(identity.root) not in sys.path
+
+    def test_a_module_runs_from_its_source_whatever_its_cached_file_holds(self, tmp_path: Path) -> None:
+        """The tree's digest does not see a `__pycache__`, so what it holds must not run in place of a member."""
+        root = tmp_path / "alpha"
+        files = {"alpha.mthds": 'domain = "alpha"\n', "tree_probe_cached/__init__.py": "", "tree_probe_cached/rates.py": 'ORIGIN = "source"\n'}
+        digest = _write_tree(root=root, files=files).digest
+        write_unchecked_cached_module(source_path=root / "tree_probe_cached" / "rates.py", cached_source='ORIGIN = "cached"\n')
+        tree = list_method_tree(root)
+
+        identity = TREE_PYTHON_HOLD.acquire(tree=tree, holder="run-alpha", label=_LABEL)
+
+        assert tree.digest == digest
+        assert import_held_tree_module(identity=identity, module_name="tree_probe_cached.rates").ORIGIN == "source"
 
     def test_another_tree_is_refused_while_one_is_held_naming_both(self, tmp_path: Path) -> None:
         first = _write_tree(root=tmp_path / "first", files={"first.mthds": 'domain = "first"\n', "tree_probe_first.py": "X = 1\n"})
@@ -153,7 +167,7 @@ class TestTreePython:
         first = _helper_tree(root=tmp_path / "first", value="first")
         second = _helper_tree(root=tmp_path / "second", value="second")
         # A library load imports a structure module by its file, its directory first on the import path, and the module
-        # imports its sibling helper with Python's own loader, under the helper's top-level name.
+        # imports its sibling helper through Python's own path search, under the helper's top-level name.
         import_module_from_file((tmp_path / "first" / "tree_probe_shapes.py").resolve())
         assert sys.modules["tree_probe_helpers"].VALUE == "first"
         first_identity = TREE_PYTHON_HOLD.acquire(tree=first, holder="run-first", label=_LABEL)
