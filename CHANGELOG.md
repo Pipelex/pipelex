@@ -29,6 +29,7 @@
 - **A prompt written to a `.mthds` file reads back as it was given**: with `tomlkit` 0.15.1 and later, which a fresh install picks, a prompt gained a blank line at its start each time it was written, and with an earlier `tomlkit` a prompt starting with a blank line lost it.
 - **A malformed Linkup response is reported as the provider's fault**: a search or fetch answer without a field the Linkup SDK requires fails with `provider.response_invalid`, where it came out unclassified, and its request is counted in the run's usage. A failed extraction is now counted there whenever its worker recorded usage before failing, whichever the provider.
 - **A hosted run on a broken configuration says what to fix**: `pipelex run … --hosted` and `pipelex-agent run … --runner hosted` ended in a Python traceback when `.pipelex/pipelex.toml` held an invalid value, for `run pipe` and `run method`, or was not valid TOML, for `run bundle` too. They now print `Failed to run:` with the cause, or the problem `pipelex.config.invalid` or `pipelex.config.syntax`. The other commands that read a method's folder before they start, such as `validate bundle`, report a file that is not valid TOML the same way, with the line and column.
+- **The release builds its packages with pinned tools**: `pipelex` and `pipelex-api` are built with one version of `build` and of `hatchling`, checked by hash, and a release ships only a commit merged into `main` or a `pre-release/v*` branch.
 
 ## [v0.148.1] - 2026-12-27
 
