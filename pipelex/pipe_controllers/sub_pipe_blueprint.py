@@ -41,12 +41,15 @@ class SubPipeBlueprint(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def validate_nb_output_ceiling(self) -> Self:
-        """Refuse an `nb_output` past every runtime's ceiling, whatever maximum is in force.
+    def validate_nb_output_range(self) -> Self:
+        """Refuse an `nb_output` below 1, as a `[N]` suffix is, or past every runtime's ceiling, whatever maximum is in force.
 
         The count a runtime accepts is its own limit, checked when the method loads (`pipelex.core.pipes.declared_item_count`).
-        This is the fixed bound above every such limit, the one the parser applies to a `[N]` suffix's digits.
+        The ceiling is the fixed bound above every such limit, the one the parser applies to a `[N]` suffix's digits.
         """
+        if self.nb_output is not None and self.nb_output < 1:
+            msg = f"The {self.step_label} sets `nb_output` to {self.nb_output}: a step asks its pipe for at least 1 output."
+            raise ValueError(msg)
         if self.nb_output is not None and self.nb_output > DECLARED_ITEM_COUNT_CEILING:
             msg = (
                 f"The {self.step_label} sets `nb_output` to {self.nb_output}, more than any runtime allows: "
