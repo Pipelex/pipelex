@@ -81,6 +81,10 @@ def _hydrate_list_item(raw_item: dict[str, Any] | str | StuffContent) -> StuffCo
         return raw_item
 
     class_name = raw_item.get("__pipelex_class__")
+    if class_name == ListContent.__name__:
+        # A list held in a list: each of its items carries its own markers, or is a gap's absence document.
+        nested_items = cast("list[dict[str, Any] | str | StuffContent]", raw_item["items"])
+        return ListContent(items=[_hydrate_list_item(nested_item) for nested_item in nested_items])
     if class_name is not None:
         item_class = get_class_registry().get_required_subclass(name=class_name, base_class=StuffContent)
         clean_item = {key: val for key, val in raw_item.items() if key not in {"__pipelex_class__", "__pipelex_module__"}}

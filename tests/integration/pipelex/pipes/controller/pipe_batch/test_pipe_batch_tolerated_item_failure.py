@@ -1,4 +1,4 @@
-"""A failure in a batch never vanishes: a list that may hold failed items must be declared `X?[]`, and fails where it leaves as `X[]`."""
+"""A failure in a batch never vanishes: a list missing an item for a failure fails where it leaves as `X[]`."""
 
 from typing import TYPE_CHECKING, cast
 
@@ -10,12 +10,10 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
-from pipelex.pipeline.exceptions import PipelineExecutionError, ValidateBundleError
+from pipelex.pipeline.exceptions import PipelineExecutionError
 from pipelex.pipeline.pipeline_response import PipelexRunResultExecute, RunState
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
-from pipelex.pipeline.validate_bundle import validate_bundle
 from pipelex.system.registries.func_registry import pipe_func
-from pipelex.validation_error_types import PipeValidationErrorType
 
 if TYPE_CHECKING:
     from pipelex.core.stuffs.stuff_content import StuffContent
@@ -349,11 +347,6 @@ class TestPipeBatchToleratedItemFailure:
         assert problem.location.path[0] == "main"
         assert problem.location.path[-2:] == ["handle_word", "read_word"]
 
-    async def test_items_that_all_succeed_give_their_list(self):
-        response = await _execute(_BATCH_OF_ITEMS_THAT_FAIL.format(output="Text[]", batched="handle_word"), source="one two")
-
-        assert _texts(response) == ["done one", "done two"]
-
     async def test_a_list_left_empty_by_a_tolerated_failure_is_kept_as_it_is(self):
         response = await _execute(_BATCH_OF_ITEMS_THAT_FAIL.format(output="Text[]", batched="handle_word_as_list"), source="one bad three")
 
@@ -414,54 +407,3 @@ class TestPipeBatchToleratedItemFailure:
         assert result.problem.status is None
         assert result.problem.location is not None
         assert result.problem.location.pipe == "read_word"
-
-    @pytest.mark.parametrize(
-        ("topic", "main", "site", "named_input"),
-        [
-            (
-                "a batched step",
-                """
-[pipe.main]
-type = "PipeSequence"
-description = "Batches a tolerant pipe"
-inputs = { source = "Text" }
-output = "Text[]"
-steps = [
-    { pipe = "list_words", result = "words" },
-    { pipe = "read_word", batch_over = "words", batch_as = "word", result = "results" },
-]
-""",
-                "sequence_step",
-                "results",
-            ),
-            (
-                "a PipeBatch",
-                """
-[pipe.main]
-type = "PipeBatch"
-description = "Batches a tolerant pipe"
-inputs = { words = "Text[]" }
-output = "Text[]"
-branch_pipe_code = "read_word"
-input_list_name = "words"
-input_item_name = "word"
-""",
-                "batch_result",
-                "read_word",
-            ),
-        ],
-    )
-    async def test_a_list_that_may_hold_failed_items_is_refused_where_it_leaves_as_a_plain_list(
-        self, topic: str, main: str, site: str, named_input: str
-    ):
-        with pytest.raises(ValidateBundleError) as exc_info:
-            await validate_bundle(mthds_contents=[_BUNDLE + main])
-
-        items = exc_info.value.validation_error_items()
-        assert [item.error_type for item in items] == [PipeValidationErrorType.OPTIONAL_NOT_HANDLED], topic
-        assert "'Text?[]'" in items[0].message
-        problem = exc_info.value.to_problem(view=ProblemView.CALLER)
-        assert problem.errors is not None
-        assert problem.errors[0].code == CoreCode.METHOD_OPTIONAL_UNHANDLED
-        assert problem.errors[0].params is not None
-        assert problem.errors[0].params.model_dump(exclude_none=True) == {"pipe": "main", "input": named_input, "site": site}, topic

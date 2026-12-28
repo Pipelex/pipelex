@@ -96,20 +96,24 @@ def _build_compacting_batch(*, output: str) -> PipeBatch:
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeBatchCompaction:
-    async def test_absent_branch_results_are_dropped(self, job_metadata: JobMetadata, load_empty_library: Callable[[], str]):
-        """Mixed items: rejected items resolve absent (continue) and are dropped from the list."""
+    @pytest.mark.parametrize(
+        ("texts", "expected_texts"),
+        [
+            (["good morning", "bad day", "good night"], ["GOOD MORNING", "GOOD NIGHT"]),
+            (["bad day", "worse day"], []),
+        ],
+    )
+    async def test_a_plain_list_holds_the_items_kept(
+        self, job_metadata: JobMetadata, load_empty_library: Callable[[], str], texts: list[str], expected_texts: list[str]
+    ):
+        """The rejected items resolve absent (continue) and leave no trace, down to a real empty list when every one is."""
         load_empty_library()
         batch = _build_compacting_batch(output="Text[]")
-
         items_stuff = StuffFactory.make_stuff(
             concept=batch.inputs.get_required_stuff_spec("items").concept,
-            content=ListContent[TextContent](
-                items=[TextContent(text="good morning"), TextContent(text="bad day"), TextContent(text="good night")],
-            ),
+            content=ListContent[TextContent](items=[TextContent(text=text) for text in texts]),
             name="items",
         )
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(items_stuff)
-
         run_params = _make_live_run_params()
         # Guard the fixture, not the factory: this is the suite where an accidentally-unbounded
         # fan-out would change behavior without failing anything.
@@ -117,14 +121,13 @@ class TestPipeBatchCompaction:
 
         pipe_output = await batch.run_pipe(
             job_metadata=job_metadata,
-            working_memory=working_memory,
+            working_memory=WorkingMemoryFactory.make_from_single_stuff(items_stuff),
             pipe_run_params=run_params,
         )
 
         list_content = pipe_output.main_stuff.content
         assert isinstance(list_content, ListContent)
-        texts = [item.require_text() for item in cast("ListContent[TextContent]", list_content).items]
-        assert texts == ["GOOD MORNING", "GOOD NIGHT"]
+        assert [item.require_text() for item in cast("ListContent[TextContent]", list_content).items] == expected_texts
 
     async def test_a_batch_declared_with_missing_items_keeps_the_place_of_each_skipped_one(
         self, job_metadata: JobMetadata, load_empty_library: Callable[[], str]
@@ -154,25 +157,3 @@ class TestPipeBatchCompaction:
         assert gap.record.producing_pipe == "opt_batch_gate"
         with pytest.raises(StuffContentTypeError, match="main_stuff_as_list_with_gaps"):
             pipe_output.main_stuff_as_items(item_type=TextContent)
-
-    async def test_all_branches_absent_yields_empty_list(self, job_metadata: JobMetadata, load_empty_library: Callable[[], str]):
-        """Every item rejected: the batch still delivers a real (empty) list output."""
-        load_empty_library()
-        batch = _build_compacting_batch(output="Text[]")
-
-        items_stuff = StuffFactory.make_stuff(
-            concept=batch.inputs.get_required_stuff_spec("items").concept,
-            content=ListContent[TextContent](items=[TextContent(text="bad day"), TextContent(text="worse day")]),
-            name="items",
-        )
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(items_stuff)
-
-        pipe_output = await batch.run_pipe(
-            job_metadata=job_metadata,
-            working_memory=working_memory,
-            pipe_run_params=_make_live_run_params(),
-        )
-
-        list_content = pipe_output.main_stuff.content
-        assert isinstance(list_content, ListContent)
-        assert cast("ListContent[TextContent]", list_content).items == []

@@ -8,8 +8,9 @@ import re
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Self, cast
 
+from mthds.protocol.absence import is_absence_document
 from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, computed_field, field_validator, model_serializer, model_validator
 
 from pipelex.errors.problem import PipelexProblem
@@ -417,6 +418,17 @@ def index_reader_node_ids(*, input_specs_by_node: Iterable[tuple[str, Sequence[I
     return reader_node_ids
 
 
+def _items_of(*, data: IOData | None) -> list[Any] | None:
+    """The items of a recorded list, ``None`` for any other value."""
+    items = data.get("items") if isinstance(data, dict) else data
+    return cast("list[Any]", items) if isinstance(items, list) else None
+
+
+def _holds_gaps(*, data: IOData | None) -> bool:
+    """Whether a recorded value is a list holding the gap of a missing item."""
+    return any(is_absence_document(item) for item in _items_of(data=data) or [])
+
+
 def lift_io_data(*, io_spec: IOSpec, stuff_data: dict[str, IOData]) -> IOSpec:
     """The io item as a graph node keeps it: its data recorded once in ``stuff_data``, under its digest.
 
@@ -426,7 +438,10 @@ def lift_io_data(*, io_spec: IOSpec, stuff_data: dict[str, IOData]) -> IOSpec:
     it, and every node's item reaches it through its ``digest``. The value kept is the last one
     written: a live run's stuff keeps one content, so every copy is the same, but a dry run
     writes a condition's one stuff from each of its outcomes in turn, and the condition, which
-    ends after them, writes the value it returns last. An item with data but no digest names no
+    ends after them, writes the value it returns last. One pair of copies differs in a live run:
+    a list that keeps the gaps of its missing items is handed without them to a pipe reading or
+    giving it as ``X[]``. The list with its gaps is the one kept, whichever was written last, since
+    it alone says which items are missing and why. An item with data but no digest names no
     entry to keep it under, which no recording site writes; its data is dropped.
 
     One helper for both graph builders (the in-process GraphTracer and the event-replay assembler),
@@ -442,7 +457,9 @@ def lift_io_data(*, io_spec: IOSpec, stuff_data: dict[str, IOData]) -> IOSpec:
     if io_spec.data is None:
         return io_spec
     if io_spec.digest is not None:
-        stuff_data[io_spec.digest] = io_spec.data
+        held_data = stuff_data.get(io_spec.digest)
+        if not (_holds_gaps(data=held_data) and _items_of(data=io_spec.data) is not None and not _holds_gaps(data=io_spec.data)):
+            stuff_data[io_spec.digest] = io_spec.data
     return io_spec.model_copy(update={"data": None})
 
 

@@ -478,9 +478,16 @@ class PipeAbstract(ABC, BaseModel):
             ):
                 spec_to_render: StuffSpec = declared_stuff_spec
             else:
-                spec_to_render = named_stuff_spec
+                spec_to_render = self._needed_spec_as_declared(needed_stuff_spec=named_stuff_spec, declared_stuff_spec=declared_stuff_spec)
             expected_inputs[var_name] = spec_to_render.to_bundle_representation(relative_to_domain=self.domain_code)
         return expected_inputs
+
+    @staticmethod
+    def _needed_spec_as_declared(*, needed_stuff_spec: StuffSpec, declared_stuff_spec: StuffSpec | None) -> StuffSpec:
+        """The spec an input must be declared with, keeping the author's word that the items of its list may be missing."""
+        if declared_stuff_spec is None or not declared_stuff_spec.optional_items or needed_stuff_spec.multiplicity is not True:
+            return needed_stuff_spec
+        return StuffSpec(concept=needed_stuff_spec.concept, multiplicity=True, optional_items=True)
 
     def _declared_inputs_for_fix(self) -> dict[str, str] | None:
         """Render the currently declared inputs the same way, or ``None`` for operators.
@@ -559,7 +566,8 @@ class PipeAbstract(ABC, BaseModel):
                     # (bare `Number` / `Text[]`, qualified only for foreign domains) — never the
                     # Python repr of the Concept/StuffSpec objects.
                     declared_ref = declared_stuff_spec.to_bundle_representation(relative_to_domain=self.domain_code)
-                    required_ref = needed_stuff_spec.to_bundle_representation(relative_to_domain=self.domain_code)
+                    required_stuff_spec = self._needed_spec_as_declared(needed_stuff_spec=needed_stuff_spec, declared_stuff_spec=declared_stuff_spec)
+                    required_ref = required_stuff_spec.to_bundle_representation(relative_to_domain=self.domain_code)
                     msg = (
                         f"In pipe '{self.code}', input '{var_name}' is declared as '{declared_ref}' "
                         f"but its step needs '{required_ref}'. Update the input to '{required_ref}'."

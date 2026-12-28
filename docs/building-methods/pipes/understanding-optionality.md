@@ -109,6 +109,7 @@ A batch makes such lists ([When an item gives nothing](pipe-controllers/PipeBatc
 |---|---|
 | enters a pipe through an input declared `X[]` | The pipe gets the items that exist, and an empty list when there is none. The list kept in working memory is unchanged, so a later pipe still sees the gaps. |
 | enters a pipe through an input declared `X?[]` | The pipe gets every slot. |
+| is read by a path that goes on past it, such as `{ from = "visuals.caption" }` in a sequence | The path reads the items that exist. No gap is kept, not even one due to a failure. When a missing entry matters, read the list itself, whose gaps stay in place, or declare the input of the pipe that follows `X?[]`. |
 | leaves a pipe declared `X[]`, or feeds a field of a parallel's structure | The gaps are left out, unless one of them is due to a failure: the pipe then fails with the first such failure. |
 | leaves a pipe declared `X?[]`, or is a component of a `Composite` | The gaps stay. |
 

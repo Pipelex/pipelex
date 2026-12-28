@@ -422,7 +422,8 @@ def _batched_list_key(*, list_path: tuple[str, ...], receiver: FileFormatReceive
 
 def _batched_list_holds_an_item(*, list_key: _BatchedListKey, entry_contents: Mapping[str, Any]) -> bool:
     """Whether the list holds an item. An item segment whose position is not known stands for any item: the list holds an item
-    when any of those lists does. A gap is no item: the step batched over it is skipped, or runs without it.
+    when any of those lists does. A gap is no item: the step batched over it is skipped, or runs without it
+    and then judges its slots itself.
     """
     input_name, *segments = list_key.list_path
     root_value = entry_contents.get(input_name)

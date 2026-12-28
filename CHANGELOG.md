@@ -10,8 +10,6 @@
 - **A caller may leave an item out**: a list sent for an input declared `X?[]` may hold an absence document, from an earlier run or written by hand. The run keeps its reason alone. Any other list refuses one as `input.invalid`.
 - **Contracts and forms state `optional_items`**: `pipe_io_contracts`, `input_form` and `output_form` carry `optional_items: true` on a list declared `X?[]`, and its JSON Schema accepts an absence document as an item.
 - **The error registry states `stops_batch`**: an entry says whether a failure of one item keeps a batch from starting the others, and the code's page shows it.
-- **A run can carry the work policy its workflow code asks**: a host whose orchestrator replays its workflow code opens `scoped_run_work_policy(policy=...)` around a run, and the bindings, branches, constructs, judgments and other places that ask the work policy from that code then ask this one, which answers from what the run carries so that a replay receives the same answers. Workflow code never asks the policy of its process, and activities and every other process ask it as before. See `docs/under-the-hood/work-policy-plugins.md`.
-- **`python_parse` states the size of the file about to be parsed**: the work policy receives it as the new measure `item_bytes`, beside the total of the files parsed.
 
 ### Changed
 
@@ -19,12 +17,26 @@
 - **A failure from before a batch is no longer lost with the items skipped for it (Breaking)**: when every item reads a value that a tolerated failure left absent, the batch used to give an empty list. A pipe giving that list as `X[]` now fails with the failure. Declare it `X?[]` to go on.
 - **The runtime implements MTHDS 14.0.0 (Breaking)**: a package whose `METHODS.toml` caps `mthds_version` below 14, such as `^13.0.0`, is warned about. Widen the constraint to include 14.0.0.
 - **`mthds` and `pipelex-sdk` versions (Breaking)**: the pins move to `mthds==0.36.0`, which holds the types of MTHDS 14.0.0, and `pipelex-sdk==0.98.0`, the release built on it. Everyone downstream inherits those exact versions.
-- **`forbid_tolerance` (Breaking)**: `mark_request_refusal` of `pipelex.pipe_run.tolerable_failure` takes this name. A host also calls it on a failure it rebuilds across a process boundary, when the far side found that no output declared `??` tolerates it.
 
 ### Fixed
 
 - **A prompt loops over a list of images or documents**: `{% for photo in photos %}{{ photo.caption }}{% endfor %}` over an input declared `Image[]` or `Document[]` walked the letters of the text printed for the list, such as `[Image 1], [Image 2]`. It now walks the files, and `$photo` prints the number each is sent under.
-- **The graph of a completed run holds no stack trace**: when an output declared `??` tolerated a failure, the failed pipes in the graph the run returned carried the exception's stack trace, text included, in `error_stack`. They now carry their problem alone, and a failed run's trace keeps its stack traces.
+- **A list held inside a list keeps its items on a worker**: a list of lists typed `Anything` lost the content of its inner items when a distributed run carried it to a worker, each arriving as an empty value.
+
+## [v0.150.0] - 2026-12-28
+
+### Added
+
+- **A run can carry the work policy its workflow code asks**: a host whose orchestrator replays its workflow code opens `scoped_run_work_policy(policy=...)` around a run, and the bindings, branches, constructs, judgments and other places that ask the work policy from that code then ask this one, which answers from what the run carries so that a replay receives the same answers. Workflow code never asks the policy of its process, and activities and every other process ask it as before. See `docs/under-the-hood/work-policy-plugins.md`.
+- **`python_parse` states the size of the file about to be parsed**: the work policy receives it as the new measure `item_bytes`, beside the total of the files parsed.
+
+### Changed
+
+- **`mark_request_refusal` is now `forbid_tolerance` (Breaking)**: the function of `pipelex.pipe_run.tolerable_failure` takes this name, and a host that calls it changes the import. A host also calls it on a failure it rebuilds across a process boundary, when the far side found that no output declared `??` tolerates it.
+
+### Fixed
+
+- **The graph of a completed run states a tolerated failure by its problem alone**: when an output declared `??` tolerated a failure, the failed pipes in the graph the run returns keep their `error` and have no `error_stack`, whatever `error_stack_traces` asks for. A failed run's trace keeps its stack traces.
 - **The warning of a tolerated failure names the original error**: for a failure that crossed a process boundary, `error.type` named the transport's exception. It now names the class raised on the far side.
 
 ## [v0.149.0] - 2026-12-28

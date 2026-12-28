@@ -10,6 +10,7 @@ from pipelex.core.memory.exceptions import InputShapingError, MissingItemRefused
 from pipelex.core.memory.input_shaper import InputShaper
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.inputs.input_stuff_specs_factory import InputStuffSpecsFactory
+from pipelex.core.stuffs.exceptions import StuffFactoryError
 from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff import DictStuff
@@ -65,6 +66,20 @@ class TestMissingItems:
     @pytest.mark.parametrize("declared", ["Text?[]", "Page?[]", "Anything?[]"])
     def test_a_list_missing_every_item_is_a_list_of_gaps(self, declared: str) -> None:
         assert _shape(declared, value=[_OWN, _OWN]).items == [_gap("The page is blank.")] * 2
+
+    @pytest.mark.parametrize("concept", ["native.Image", "native.Number", "nowhere.Unknown"])
+    def test_an_envelope_of_gaps_alone_is_refused_for_its_concept(self, concept: str) -> None:
+        with pytest.raises((InputShapingError, StuffFactoryError)):
+            _shape("Text?[]", value={"concept": concept, "content": [_OWN]})
+
+    def test_an_envelope_of_gaps_alone_keeps_its_concept(self) -> None:
+        memory = InputShaper.shape(
+            {"notes": {"concept": "native.Text", "content": [_OWN, _OWN]}},
+            concept_provider=get_concept_library(),
+            input_specs=_specs("Anything?[]"),
+            read_scope=None,
+        )
+        assert memory.get_stuff("notes").concept.concept_ref == "native.Text"
 
     @pytest.mark.parametrize(
         ("topic", "declared", "value"),
