@@ -4,9 +4,11 @@ import atexit
 import shutil
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 
+from pipelex.base_exceptions import PipelexConfigError
 from pipelex.cli.exceptions import DuplicateMethodNameError, ExportedPipeAmbiguousError, ExportedPipeNotFoundError, MethodNotFoundError
 from pipelex.cli.installed_methods import (
     InstalledMethod,
@@ -14,6 +16,8 @@ from pipelex.cli.installed_methods import (
     discover_method_at,
     find_method_by_name,
 )
+from pipelex.libraries.exceptions import MethodTreeLoadError
+from pipelex.libraries.method_trees import list_library_bundle_files
 from pipelex.methods.exceptions import MethodRefError
 from pipelex.methods.fetching import fetch_method_package
 from pipelex.methods.method_ref import looks_like_method_ref, parse_method_ref
@@ -23,8 +27,15 @@ from pipelex.methods.structures_check import (
     describe_structured_content_violations,
     scan_structured_content_classes,
 )
+from pipelex.mthds_parsing.helpers import is_pipelex_file
+from pipelex.system.environment import get_pipelexpath_dirs
 from pipelex.system.usage_stats.usage_stats_contract import UsageStatsMethodSource
 from pipelex.system.usage_stats.usage_stats_runs import declare_method_source
+from pipelex.tools.misc.exceptions import TomlError
+from pipelex.tools.misc.toml_utils import load_toml_from_bytes
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 def _get_all_exported_pipes(method: InstalledMethod) -> set[str]:
@@ -269,25 +280,65 @@ def method_output_base_dir(*, method: InstalledMethod) -> Path:
     return Path.cwd()
 
 
-def resolve_pipe_from_exports(
-    pipe_code: str,
-) -> list[str] | None:
-    """Check installed methods' exports for a pipe code.
+def _library_defines_pipe(*, pipe_code: str, library_dirs: Sequence[str | Path]) -> bool:
+    """Whether a bundle the library directories load declares the pipe, read from the files alone, before any boot.
 
-    If found in exactly one method, returns the library dirs for that method.
-    If not found, returns None (caller should proceed without extra dirs).
+    A library that cannot be listed, or a bundle that names the pipe and does not parse, counts as declaring it: nothing
+    says the pipe is not there, so the caller loads the library, which reports the fault, rather than run another pipe
+    of the same code.
+    """
+    code_bytes = pipe_code.encode()
+    try:
+        bundle_paths: list[Path] = []
+        for library_dir in library_dirs:
+            library_path = Path(library_dir)
+            if library_path.is_dir():
+                bundle_paths.extend(bundle_file.tree_bundle.location for bundle_file in list_library_bundle_files(library_dirs=[library_path]))
+            elif is_pipelex_file(library_path):
+                bundle_paths.append(library_path)
+        for bundle_path in bundle_paths:
+            bundle_data = bundle_path.read_bytes()
+            if code_bytes not in bundle_data:
+                continue
+            declared_pipes = load_toml_from_bytes(data=bundle_data, source=bundle_path).get("pipe")
+            if isinstance(declared_pipes, dict) and pipe_code in declared_pipes:
+                return True
+    except (MethodTreeLoadError, PipelexConfigError, TomlError, UnicodeDecodeError, OSError):
+        return True
+    return False
+
+
+def resolve_pipe_from_exports(pipe_code: str, *, library_dirs: Sequence[str | Path] | None) -> InstalledMethod | None:
+    """The installed method that answers for a pipe code the caller's own library does not declare.
+
+    The library is the one the command would load without this lookup: the `-L` directories, else `PIPELEXPATH`'s. It is
+    searched first, so an installed method exporting the same code never takes the place of the caller's own pipe.
 
     Args:
-        pipe_code: The pipe code to look up in installed methods' exports.
+        pipe_code: The pipe code to look up.
+        library_dirs: The `-L` directories, or None when the command was given none.
 
     Returns:
-        Library dirs if the pipe code was found in an installed method, None otherwise.
+        The installed method exporting the pipe, or None when the library declares it or no installed method exports it:
+        the caller proceeds with its own library.
 
     Raises:
-        ExportedPipeAmbiguousError: If the pipe code is found in multiple methods (ambiguous).
+        ExportedPipeAmbiguousError: If the library does not declare the pipe and several installed methods export it.
     """
+    searched_dirs = library_dirs if library_dirs is not None else get_pipelexpath_dirs() or []
     try:
         method = _find_method_by_exported_pipe(pipe_code)
-        return [str(method.path)]
     except ExportedPipeNotFoundError:
         return None
+    except ExportedPipeAmbiguousError:
+        if _library_defines_pipe(pipe_code=pipe_code, library_dirs=searched_dirs):
+            return None
+        raise
+    if _library_defines_pipe(pipe_code=pipe_code, library_dirs=searched_dirs):
+        return None
+    return method
+
+
+def describe_answering_method(*, pipe_code: str, method: InstalledMethod) -> str:
+    """The line telling the caller that an installed method answers for the pipe they named, and which one."""
+    return f"Pipe '{pipe_code}' comes from the installed method '{method.name}' ({method.manifest.address}), in {method.path}"

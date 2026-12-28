@@ -24,7 +24,7 @@ pipelex validate pipe <PIPE_CODE>
 pipelex validate pipe --all
 ```
 
-Validates and dry-runs a specific pipe from your imported packages, or all pipes at once.
+Validates and dry-runs a specific pipe, or all pipes at once. A pipe is looked up in your library first, the `-L` directories, else `PIPELEXPATH`'s, then among the pipes installed methods export, as [`pipelex run pipe`](run.md#run-pipe) does, and the command says on stderr which installed method answered.
 
 **Arguments:**
 

@@ -73,6 +73,8 @@ _agent_cli_error_format: ContextVar[CliOutputFormat] = ContextVar("agent_cli_err
 # The ``--error-format`` given to the program itself, before the command (``pipelex-agent --error-format json validate
 # bundle …``), which a command's own ``--format`` does not override.
 _agent_cli_root_error_format: ContextVar[CliOutputFormat | None] = ContextVar("agent_cli_root_error_format", default=None)
+# What the invocation has to tell its caller beside its outcome (``set_agent_cli_note``), a member of any problem it reports.
+_agent_cli_note: ContextVar[str | None] = ContextVar("agent_cli_note", default=None)
 
 
 def set_agent_cli_error_format(error_format: CliOutputFormat) -> None:
@@ -92,6 +94,7 @@ def start_agent_cli_error_format(*, root_error_format: CliOutputFormat | None = 
     leak into a later command of the same process.
     """
     _agent_cli_root_error_format.set(root_error_format)
+    _agent_cli_note.set(None)
     _agent_cli_error_format.set(root_error_format or CliOutputFormat.JSON)
 
 
@@ -108,6 +111,23 @@ def use_agent_cli_error_format(*, error_format: CliOutputFormat | None, output_f
 # -------------------------------------------------------------------------------------------------
 # The problem of a failure
 # -------------------------------------------------------------------------------------------------
+
+
+def set_agent_cli_note(*, note: str) -> None:
+    """Record what the invocation tells its caller beside its outcome, such as the installed method a pipe comes from.
+
+    stderr holds one problem and nothing else when a command fails, so nothing is printed here: a problem reported
+    afterwards carries the note as its ``note`` member, and a command that succeeds prints it with
+    :func:`print_agent_cli_note` once its result is out.
+    """
+    _agent_cli_note.set(note)
+
+
+def print_agent_cli_note() -> None:
+    """Print the invocation's note on stderr, if it has one, for a command that succeeded."""
+    note = _agent_cli_note.get()
+    if note is not None:
+        print(note, file=sys.stderr)
 
 
 def agent_problem(
@@ -345,6 +365,10 @@ def _print_problem(
     The Markdown lists ``markdown_extras`` under its Details when they are given, in place of ``extras``, for a command
     whose own members the footer already says in prose, and prints ``tip``, which the JSON problem never carries.
     """
+    note = _agent_cli_note.get()
+    if note is not None:
+        extras = {**extras, "note": note}
+        markdown_extras = None if markdown_extras is None else {**markdown_extras, "note": note}
     match get_agent_cli_error_format():
         case CliOutputFormat.JSON:
             print(clean_json_dumps(problem_payload(problem=problem, message=message, extras=extras), indent=2), file=sys.stderr)

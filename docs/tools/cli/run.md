@@ -20,7 +20,7 @@ pipelex run method ...    # Run an installed method package
 pipelex run pipe <PIPE_CODE> [OPTIONS]
 ```
 
-Runs a pipe by code from your project's pipe library.
+Runs a pipe by code from your project's pipe library: the `-L` directories, else `PIPELEXPATH`'s. When no bundle there declares the pipe, the installed method that exports it answers, and the command says which one on stderr. A pipe your library declares always wins over an installed method exporting the same code. Several installed methods exporting a pipe your library does not declare are refused as ambiguous.
 
 **Arguments:**
 
@@ -213,7 +213,7 @@ Every request a hosted run sends names its client in its `User-Agent` as `pipele
 **What a hosted run sends** is what a local run would load:
 
 - `run bundle` sends the bundle, then every `.mthds` file of its library directories' method trees (the method's folder for `run bundle <dir>`, then `-L`; for a bundle file with no `-L`, `PIPELEXPATH`), each once, so a bundle the membership rule keeps out is never sent. Without `--pipe`, the pipe is the one a local run would start at: the bundle's `main_pipe`, or for a folder the method's, selected here as a local run selects it and sent as `domain.pipe_code`, so the hosted API starts at that pipe even when another domain sent with it defines the same code.
-- `run pipe` sends every `.mthds` file of its library directories: the installed method exporting the pipe and `-L`, else `PIPELEXPATH`. With none of them, the run is refused and asks for `-L`.
+- `run pipe` sends every `.mthds` file of its library directories: `-L`, else `PIPELEXPATH`. When they do not declare the pipe, the installed method exporting it is sent, with `-L`. With none of them, the run is refused and asks for `-L`.
 - `run method` sends an installed or local method's files. A published address goes as a reference and a catalog id (`mt_…`) as an id, both resolved by the hosted API: nothing is fetched or read locally, `-L` is refused with them, and a relative `--inputs` path resolves against the working directory rather than the method's. A method installed under a name spelled like a catalog id, such as `mt_reports`, is that installed method, not an id.
 
 The files go as one method tree, the MTHDS protocol's `files` map, which the hosted API reads for both the signature and the run: each bundle under its path in its method's tree, so the method's own bundles keep the paths they have in its folder, a tree nested in that folder keeps its place there, and each library directory beside the method goes under a top-level folder of its own, named after the directory, numbered when that name is already taken (`shared-2/`), or `library-1/` when the name is not one a method tree may hold, such as a hidden directory's. A tree of 256 KiB or less travels inline; a larger one travels by the hash of each file, once the files the hosted API does not hold yet are uploaded, and nothing of the run starts when that upload fails: the next step says to run again, or to report a file the hosted API's storage refused, which running again does not change.
