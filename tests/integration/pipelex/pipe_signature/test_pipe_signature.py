@@ -1,9 +1,13 @@
+import threading
 from typing import TYPE_CHECKING, Callable
 
 import pytest
+from pytest_mock import MockerFixture
 
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
+from pipelex.core.pipes.inputs.input_stuff_specs import TypedNamedStuffSpec
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.stuff import Stuff
 from pipelex.interpreter_hub import get_current_library
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
@@ -122,6 +126,34 @@ class TestPipeSignature:
         if expected_length is not None:
             list_content: ListContent[TextContent] = main_stuff.content  # type: ignore[assignment]
             assert len(list_content.items) == expected_length
+
+    @pytest.mark.asyncio
+    async def test_the_mock_output_is_built_off_the_event_loop(
+        self,
+        setup_signature_library: Callable[[], None],
+        make_signature_blueprint: Callable[..., PipeSignatureBlueprint],
+        mocker: MockerFixture,
+    ) -> None:
+        """A signature's mock output is built in a thread of the dry-run mock pool, as every other mock is."""
+        setup_signature_library()
+        runtime = _make_runtime(make_signature_blueprint(inputs={}, output="Text[3]"), pipe_code="sig_off_loop")
+        build_threads: list[str] = []
+        make_mock_stuff = WorkingMemoryFactory.make_mock_stuff
+
+        def recording_make_mock_stuff(typed_named_stuff_spec: TypedNamedStuffSpec) -> Stuff:
+            build_threads.append(threading.current_thread().name)
+            return make_mock_stuff(typed_named_stuff_spec)
+
+        mocker.patch.object(WorkingMemoryFactory, "make_mock_stuff", side_effect=recording_make_mock_stuff)
+        await runtime.run_pipe(
+            job_metadata=JobMetadata(
+                run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id=DRY_RUN_USER_ID, pipeline_run_id="dry_run_signature")
+            ),
+            working_memory=WorkingMemoryFactory.make_empty(),
+            pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=PipeRunMode.DRY),
+        )
+        assert build_threads
+        assert all(name.startswith("pipelex-dry-run-mock") for name in build_threads)
 
     @pytest.mark.asyncio
     async def test_live_run_raises_signature_error(

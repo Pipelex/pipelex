@@ -28,6 +28,7 @@ from pipelex.pipe_operators.exceptions import PipeOperatorModelAvailabilityError
 from pipelex.pipelex import Pipelex
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.validation_render import format_validate_markdown
+from pipelex.system.exceptions import WorkRefusedError
 
 
 def validate_method_cmd(
@@ -79,7 +80,7 @@ def validate_method_cmd(
             library_dirs=library_dir,
             raise_ref_errors=True,
         )
-    except MethodRefError as exc:
+    except (MethodRefError, WorkRefusedError) as exc:
         # Method-reference failure (parse, fetch, location, bounds, refusal): no verdict could be
         # produced, so exit 2 with its problem (not the human CLI's red text).
         agent_error(str(exc), cause=exc, exit_code=2)

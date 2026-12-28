@@ -53,7 +53,7 @@ from pipelex.tools.log.exceptions import GcpLogSinkCredentialsError
 from pipelex.tools.log.json_log_sink import EXCEPTION_KEY, FIXED_KEYS, LOGGER_KEY, MESSAGE_KEY
 from pipelex.tools.log.log_context import PIPE_RUN_ID_FIELD, PIPELINE_RUN_ID_FIELD, REQUEST_ID_FIELD
 from pipelex.tools.log.log_fields import COLLIDING_FIELD_PREFIX, carried_attributes
-from pipelex.tools.log.log_sink import LogSink, LogSinkMethod, render_json
+from pipelex.tools.log.log_sink import LogSink, LogSinkMethod, render_json, spell_unencodable
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -301,12 +301,16 @@ def trace_name(*, project: str, trace_id: int) -> str:
 def _payload_value(*, value: Any) -> Any:
     """The value as a Cloud Logging struct payload can carry it.
 
-    A string, a bool, an int, a finite float and ``None`` ride as they are. Everything else — a
+    A bool, an int, a finite float and ``None`` ride as they are, and so does a string, except that a
+    character UTF-8 cannot encode is written as its escape: the client library encodes a whole batch at
+    once, so one such character would lose every record of it. Everything else — a
     mapping, a sequence, a model, a non-finite float, an object JSON refuses outright — goes through
     the wire renderer and comes back as whatever JSON made of it, so the payload is always something
     the client library can turn into a protobuf value and a serialization failure never costs the line.
     """
-    if value is None or isinstance(value, (str, bool, int)):
+    if isinstance(value, str):
+        return spell_unencodable(text=value)
+    if value is None or isinstance(value, (bool, int)):
         return value
     if isinstance(value, float) and math.isfinite(value):
         return value
@@ -336,17 +340,17 @@ def _entry_payload(*, record: logging.LogRecord) -> dict[str, Any]:
     ``field_`` prefix when its name is one of them.
     """
     payload: dict[str, Any] = {
-        MESSAGE_KEY: record.getMessage(),
-        LOGGER_KEY: record.name,
+        MESSAGE_KEY: spell_unencodable(text=record.getMessage()),
+        LOGGER_KEY: spell_unencodable(text=record.name),
     }
     exception_text = _exception_text(record=record)
     if exception_text is not None:
-        payload[EXCEPTION_KEY] = exception_text
+        payload[EXCEPTION_KEY] = spell_unencodable(text=exception_text)
     payload.update(pipelex_trace_fields_for_logs())
     for name, value in carried_attributes(record=record).items():
         if name in LABEL_ATTRIBUTES:
             continue
-        key = name
+        key = spell_unencodable(text=name)
         while key in payload or key in FIXED_PAYLOAD_KEYS:
             key = f"{COLLIDING_FIELD_PREFIX}{key}"
         payload[key] = _payload_value(value=value)
@@ -376,7 +380,7 @@ def _entry_labels(*, record: logging.LogRecord) -> dict[str, str]:
     for name in LABEL_ATTRIBUTES:
         value = getattr(record, name, None)
         if value is not None:
-            labels[name] = value if isinstance(value, str) else str(value)
+            labels[name] = spell_unencodable(text=str(value))
     return labels
 
 

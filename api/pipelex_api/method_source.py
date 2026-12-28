@@ -6,7 +6,7 @@ layered extension policy's Rule 3: an address needs no catalog, so it is a layer
 the hosted-only `method_id` never reaches this server). The grammar, the fetch-at-tag, the
 manifest-identity package location and the bounds all live in `pipelex.methods`; this module
 composes them behind the SHA-keyed clone cache (`pipelex_api.method_cache`), so a package is
-cached by its commit and a second request for the same commit fetches nothing.
+cached by its commit and a second request for the package at the same commit fetches nothing.
 
 The package is a method tree (`mthds/docs/spec/method-tree.md`): the files of the package's directory in the resolved
 commit, read from the commit's git objects as stored, with no checkout filter, line-ending conversion or
@@ -71,6 +71,7 @@ from pipelex.methods.fetch_limits import MAX_FETCHED_PACKAGE_MATCH_STEPS
 from pipelex.methods.fetching import FetchedMethodPackage, MethodProvenance
 from pipelex.methods.method_ref import parse_method_ref
 from pipelex.methods.package_reason import MethodPackageReason
+from pipelex.system.caller_identity import CallerIdentity
 from pipelex.tools.misc.async_utils import WorkerThreads
 
 from pipelex_api.exceptions import RunnerRequestError
@@ -306,14 +307,14 @@ def _read_package_method(*, package: FetchedMethodPackage) -> RequestMethod:
 
 
 @contextmanager
-def _fetched_package(method_ref: str) -> Generator[FetchedMethodPackage, None, None]:
+def _fetched_package(method_ref: str, *, caller_identity: CallerIdentity) -> Generator[FetchedMethodPackage, None, None]:
     """Parse the reference and fetch its package through the SHA-keyed clone cache, its clone pinned in the block.
 
     Every failure mode is a distinct pipelex `MethodRefError` subclass, rendered by the
     global handler as the `problem+json` document of its code, with the status its code declares.
     """
     ref = parse_method_ref(method_ref)
-    with get_method_clone_cache().pinned_package(ref=ref) as package:
+    with get_method_clone_cache().pinned_package(ref=ref, caller_identity=caller_identity) as package:
         # The tag and the commit say which version of the package a hosted run executed; the tag is `None` when the
         # reference named none and the default branch was fetched.
         log.info(
@@ -328,19 +329,21 @@ def _fetched_package(method_ref: str) -> Generator[FetchedMethodPackage, None, N
         yield package
 
 
-def fetched_method(method_ref: str) -> FetchedMethod:
+def fetched_method(method_ref: str, *, caller_identity: CallerIdentity) -> FetchedMethod:
     """Fetch a `method_ref`'s package and read it as a method tree, with the dependency trees it ships.
 
     Args:
         method_ref: The raw `method_ref` string from the request.
+        caller_identity: The caller of the request, whom the work policy is told a package is fetched for.
 
     Raises:
         MethodRefError subclasses: parse, fetch, location and bounds failures, each rendered as `problem+json` by the
             global handler.
         MethodTreeLoadError: The standard refused the package's tree (a 422 naming the package by its address).
         RequestMethodError: A tree past this runner's limits, or a shipped package without a manifest (422s).
+        WorkRefusedError: The work policy refuses the clone or the package (a 422).
     """
-    with _fetched_package(method_ref) as package:
+    with _fetched_package(method_ref, caller_identity=caller_identity) as package:
         request_method = _read_package_method(package=package)
     # The package's own provenance already holds the address, the tag, the commit and the manifest's display name;
     # only the digest of the tree this runner read is added here.
@@ -374,17 +377,18 @@ class MethodFetches:
         """How many fetches of `caller_id` run or wait for a thread."""
         return self._in_flight.get(caller_id, 0)
 
-    async def fetch(self, *, method_ref: str, caller_id: str) -> FetchedMethod:
-        """Fetch a `method_ref`'s package for `caller_id` in the method-fetch pool, and read it as a method tree.
+    async def fetch(self, *, method_ref: str, caller_identity: CallerIdentity) -> FetchedMethod:
+        """Fetch a `method_ref`'s package for `caller_identity` in the method-fetch pool, and read it as a method tree.
 
         The fetch runs in a copy of the caller's context. A cancellation of the caller withdraws a fetch still waiting
         for a thread, and lets a running one end in its thread.
 
         Raises:
-            RunnerRequestError: A 429 `runtime.unavailable` when `caller_id` already has `max_per_caller` fetches running
+            RunnerRequestError: A 429 `runtime.unavailable` when the caller's user already has `max_per_caller` fetches running
                 or waiting, or a 503 `runtime.unavailable` when the fetch did not end within `deadline_seconds`.
             The failures of `fetched_method`.
         """
+        caller_id = caller_identity.user_id
         if self.in_flight(caller_id=caller_id) >= self.max_per_caller:
             msg = f"This caller already has {self.max_per_caller} method_ref fetches running or waiting for a fetch thread"
             raise (
@@ -393,7 +397,7 @@ class MethodFetches:
                 .with_params(dependency=METHOD_FETCHES_DEPENDENCY)
             )
         self._in_flight[caller_id] = self.in_flight(caller_id=caller_id) + 1
-        fetch = asyncio.create_task(self.threads.run(fetched_method, method_ref))
+        fetch = asyncio.create_task(self.threads.run(fetched_method, method_ref, caller_identity=caller_identity))
         self._fetches.add(fetch)
         fetch.add_done_callback(lambda ended: self._fetch_ended(fetch=ended, caller_id=caller_id))
         try:
@@ -424,13 +428,13 @@ METHOD_FETCHES = MethodFetches(
 )
 
 
-async def fetched_method_async(*, method_ref: str, caller_id: str) -> FetchedMethod:
-    """Fetch a `method_ref`'s package for `caller_id` and read it as a method tree in the method-fetch pool, off the event loop.
+async def fetched_method_async(*, method_ref: str, caller_identity: CallerIdentity) -> FetchedMethod:
+    """Fetch a `method_ref`'s package for `caller_identity` and read it as a method tree in the method-fetch pool, off the event loop.
 
-    The caller is the one the request's authentication binds (`get_request_user_id`): under a deployment that binds no
+    The caller is the request's (`get_request_caller_identity`), its user the one the request's authentication binds: under a deployment that binds no
     identity, every request is the one caller `single-tenant`.
 
     Raises:
         The refusals of `MethodFetches.fetch`, and the failures of `fetched_method`.
     """
-    return await METHOD_FETCHES.fetch(method_ref=method_ref, caller_id=caller_id)
+    return await METHOD_FETCHES.fetch(method_ref=method_ref, caller_identity=caller_identity)

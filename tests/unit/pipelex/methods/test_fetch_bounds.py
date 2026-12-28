@@ -23,9 +23,9 @@ from pipelex.methods.fetch_on_miss import (
     fetching_off_the_load,
     resolve_address_based_method,
 )
+from pipelex.methods.fetch_turns import FetchTurns
 from pipelex.methods.fetching import FetchedMethodPackage
 from pipelex.methods.method_ref import MethodRef, parse_method_ref
-from pipelex.tools.misc.async_utils import WorkerThreads
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -207,12 +207,12 @@ class TestFetchBounds:
         fetch_mock.assert_not_called()
 
     @pytest.mark.usefixtures("isolated_methods_dirs")
-    def test_a_load_waits_for_a_fetch_slot_no_longer_than_its_time(self, mocker: MockerFixture) -> None:
+    def test_a_load_waits_for_its_turn_to_fetch_no_longer_than_its_time(self, mocker: MockerFixture) -> None:
         mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
         mocker.patch("pipelex.methods.fetch_on_miss.LOAD_FETCH_SECONDS", 0.05)
-        busy_slots = threading.BoundedSemaphore(1)
-        busy_slots.acquire()
-        mocker.patch("pipelex.methods.fetch_on_miss._FETCH_SLOTS", busy_slots)
+        busy_turns = FetchTurns(max_running=1)
+        busy_turns.ask(caller_id=None)
+        mocker.patch("pipelex.methods.fetch_on_miss._FETCH_TURNS", busy_turns)
         fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package")
 
         with pytest.raises(MethodDependencyFetchError, match="seconds of fetching"):
@@ -334,26 +334,24 @@ class TestFetchesOffTheLoad:
 
     @pytest.mark.asyncio
     async def test_a_fetch_still_waiting_for_its_turn_when_the_time_runs_out_is_withdrawn(self, mocker: MockerFixture) -> None:
-        """A fetch the pool has not started within the load's time never runs, and the load is told its time ran out."""
+        """A fetch whose turn has not come within the load's time never runs, and the load is told its time ran out."""
         mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
         mocker.patch("pipelex.methods.fetch_on_miss.LOAD_FETCH_SECONDS", 0.1)
-        one_thread_pool = WorkerThreads(name="pipelex-test-fetch-pool", max_workers=1)
-        mocker.patch("pipelex.methods.fetch_on_miss._FETCH_THREADS", one_thread_pool)
+        turns = FetchTurns(max_running=1)
+        mocker.patch("pipelex.methods.fetch_on_miss._FETCH_TURNS", turns)
         fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package")
-        pool_released = threading.Event()
-        holding_the_pool = asyncio.ensure_future(one_thread_pool.run(pool_released.wait, 5))
+        running_turn = turns.ask(caller_id=None)
 
         def load() -> Path:
             return resolve_address_based_method(full_address=FULL_ADDRESS).path
 
-        try:
-            with pytest.raises(MethodDependencyFetchError, match="seconds of fetching"):
-                await fetching_off_the_load(load=lambda: run_method_load(load))
-        finally:
-            pool_released.set()
-            await holding_the_pool
+        with pytest.raises(MethodDependencyFetchError, match="seconds of fetching"):
+            await fetching_off_the_load(load=lambda: run_method_load(load))
+        turns.end(turn=running_turn)
 
         fetch_mock.assert_not_called()
+        # The fetch gave its place up: the turn that freed is there for the next one.
+        assert turns.ask(caller_id=None).is_given
 
     @pytest.mark.asyncio
     async def test_a_cancelled_load_waits_for_the_fetch_its_thread_started(self, tmp_path: Path, mocker: MockerFixture) -> None:
