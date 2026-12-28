@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 from kajson.json_encoder import UniversalJSONEncoder
+from pydantic_core import to_json
 from rich.json import JSON
 from typing_extensions import override
 
@@ -13,7 +14,7 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.misc.markdown_utils import convert_to_markdown
-from pipelex.tools.misc.structured_text import indented_json, indented_json_or_compact, writing_json_compactly
+from pipelex.tools.misc.structured_text import ask_about_indenting, indented_json, indented_json_or_compact, writing_json_compactly
 from tests.helpers.recording_work_policy import recording_work_policy
 
 _ORDER: dict[str, Any] = {"order": {"lines": [{"sku": "A1", "sizes": [1, 2]}, "a\nb"], "note": None, "empty": [], "accent": "é"}, "paid": True}
@@ -75,6 +76,17 @@ class TestStructuredText:
             assert indented_json_or_compact(nested, indent=2) == json.dumps(nested)
             with writing_json_compactly():
                 assert indented_json(nested, indent=4) == json.dumps(nested)
+
+    @pytest.mark.parametrize("indent", [2, 4])
+    def test_the_length_asked_about_is_the_length_once_indented(self, indent: int) -> None:
+        values: list[Any] = [1, 1.5, float("nan"), True, None, "", 'quo"te\\', 'Été\n{"a": [1, 2]}', "\u2028"]
+        data: dict[str, Any] = {"values": values, 'k"e:y,[': [[], {}, [[]], [{}], {"a": {"b": values}}], "": _nested_lists(depth=5, width=2)}
+
+        with recording_work_policy(limits={}) as policy:
+            ask_about_indenting(compact_json=to_json(data).decode(), indent=indent)
+
+        asked = policy.amounts_at(place=WorkPlace.STRUCTURED_TEXT, measure=WorkMeasure.CHARACTERS)
+        assert asked == [len(to_json(data, indent=indent).decode())]
 
     def test_a_wide_value_is_refused_before_all_of_it_is_converted(self) -> None:
         """What each value is certain to write counts as it is converted, so a refusal leaves the rest unread."""

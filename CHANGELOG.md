@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- **The graph files ask the work policy about their indentation**: `graphspec.json` and the graph embedded in `reactflow.html` state the length of their indented text at `structured_text`, like the run's other JSON files. When the policy refuses, the same JSON is written without indentation.
+- **A template with `| with_images` references loads with less memory**: references to the same structure share the list of its image fields.
+- **Dry runs draw the mock texts of some patterns faster**: a repeated part of a `pattern` that adds no character to the text is no longer drawn turn by turn.
+- **A `PipeDocGen` step that updates a Table or fills a sheet range loads with less memory**: the check of `match_on`, `match_row` and `sheet_range` writes out the paths of the step's lists only in a refusal, whose text it states to the work policy at `input_shapes`.
 - **A refusal finds the nearest names faster**: comparing a name that matched nothing with each declared one takes a fraction of the time it took when the names are long and alike, and the names offered, and their order, are the same.
 - **Each concept a bundle's inputs refer to is read once**: when several pipes declare an input whose concept refines others, the parser reads each of these concepts once for all the pipes, whether or not they have a structure. A refusal that names what a concept refines names the first and the last of a long line of concepts, with the number in between, and up to ten one by one as before.
 - **The file formats of nested lists are checked in one reading**: when a method batches over a list held by the items of another, one reading of these lists says which steps run with each file.
