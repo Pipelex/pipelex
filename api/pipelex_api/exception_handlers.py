@@ -44,12 +44,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from mthds.protocol.problem.registry import CoreCode, ProblemDomain
 from pipelex import log
-from pipelex.base_exceptions import ErrorDomain, PipelexError, iter_traceback_chain
+from pipelex.base_exceptions import ErrorDomain, PipelexError, iter_pipelex_cause_chain, iter_traceback_chain
 from pipelex.cogt.exceptions import find_inference_error_category_in_chain
 from pipelex.errors.code_location import traceback_locations
 from pipelex.errors.problem import PipelexProblem, ProblemDiagnostics, ProblemView
 from pipelex.errors.security_event import emit_security_event
 from pipelex.errors.unexpected_failure import make_unexpected_failure
+from pipelex.libraries.method_derivation_threads import run_method_derivation
+from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.plugins.registrar import HttpErrorMapperFn
 from pipelex.system.error_tracking.error_report import operator_problem_of as build_reported_problem
 from pipelex.system.error_tracking.error_tracking import has_error_trackers, reaches_error_trackers, report_exception, report_problem
@@ -405,9 +407,14 @@ async def handle_pipelex_error(request: Request, exc: Exception) -> Response:
     emit_security_event(error=error, extras=_run_extras_of(request))
     # A refusal may keep a status its code does not declare, as a caller past its own share of a capacity is answered 429.
     status = error.answered_status if isinstance(error, RunnerRequestError) else None
-    return problem_response(
-        operator_problem_of(error, request=request), error=error, request=request, headers=_challenge_headers(error), status=status
-    )
+    problem: PipelexProblem
+    if any(isinstance(cause, ValidateBundleError) for cause in iter_pipelex_cause_chain(error)):
+        # An invalid method's problem has an item per fault, each with the close matches of the name it misses, which takes
+        # long to build for a method of many: a thread of the method-derivation pool builds it, never the event loop.
+        problem = await run_method_derivation(operator_problem_of, error, request=request)
+    else:
+        problem = operator_problem_of(error, request=request)
+    return problem_response(problem, error=error, request=request, headers=_challenge_headers(error), status=status)
 
 
 def _challenge_headers(error: PipelexError) -> dict[str, str] | None:

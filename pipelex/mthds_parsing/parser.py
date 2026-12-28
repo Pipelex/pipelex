@@ -9,7 +9,11 @@ from pipelex.core.method_trees.file_references import BundleFileOrigin, BundleVa
 from pipelex.mthds_parsing.bundle_elaborator import BundleElaborator
 from pipelex.mthds_parsing.exceptions import BundleElaboratorError, MthdsParserError
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipelexBundleBlueprint
-from pipelex.mthds_parsing.validation_error_categorizer import PIPELEX_BUNDLE_BLUEPRINT_SOURCE_FIELD, categorize_blueprint_validation_error
+from pipelex.mthds_parsing.validation_error_categorizer import (
+    PIPELEX_BUNDLE_BLUEPRINT_SOURCE_FIELD,
+    categorize_blueprint_validation_error,
+    make_raw_bundle_concept_resolver,
+)
 from pipelex.tools.misc.exceptions import TomlError
 from pipelex.tools.misc.toml_utils import load_toml_from_bytes, load_toml_from_content
 from pipelex.tools.typing.pydantic_utils import format_pydantic_validation_error
@@ -157,8 +161,11 @@ class MthdsParser(BaseModel):
             # union-branch noise is left out, its table branch reporting the same fault.
             blueprint_validation_errors: list[PipelexBundleBlueprintValidationErrorData] = []
 
+            concept_resolver = make_raw_bundle_concept_resolver(blueprint_dict=blueprint_dict)
             for error in exc.errors():
-                categorized_error = categorize_blueprint_validation_error(blueprint_dict=blueprint_dict, error=error)
+                categorized_error = categorize_blueprint_validation_error(
+                    blueprint_dict=blueprint_dict, error=error, concept_resolver=concept_resolver
+                )
                 if categorized_error:
                     blueprint_validation_errors.append(categorized_error)
 

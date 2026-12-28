@@ -17,7 +17,7 @@ from pipelex.errors.code_location import reported_raise_site
 from pipelex.errors.problem import DiagnosticCause, PipelexProblem, ProblemDiagnostics, ProblemView, cap_problem_text, make_problem
 from pipelex.interpreter_hub import get_current_library, get_library_manager, get_required_concept
 from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
-from pipelex.libraries.concepts_libraries import typed_by_crate_concepts
+from pipelex.libraries.concepts_libraries import typed_by_crate_concepts, typed_by_crate_concepts_off_loop
 from pipelex.pipe_machinery.received_file_formats import checking_fetched_files
 from pipelex.pipe_operators.func.exceptions import PipeFuncRaisedError, PipeFuncTransportError
 from pipelex.pipe_operators.func.pipe_func_execution_dtos import (
@@ -137,7 +137,7 @@ async def inline_stored_values_for_sandbox(
     inline request goes to the sandbox by upload, never through a workflow's history.
 
     The memory is typed by the run's own library when this process holds it, such as in a local run, and otherwise by
-    a library loaded from the crate's concepts (`typed_by_crate_concepts`).
+    a library loaded from the crate's concepts (`typed_by_crate_concepts_off_loop`).
 
     A value may be given by an http(s) address rather than a storage URL, and is then fetched here. When an input of the
     step or of an enclosing pipe holds a file at that same address, the response is judged against that input's
@@ -163,7 +163,7 @@ async def inline_stored_values_for_sandbox(
             holding that file takes.
         PipeReceivedFileFormatError: It serves one an earlier step produced, in none of them.
     """
-    with typed_by_crate_concepts(crate=request.crate):
+    async with typed_by_crate_concepts_off_loop(crate=request.crate):
         working_memory = hydrate_working_memory(request.working_memory_raw)
         stored_values = find_unloaded_stored_values(roots={stuff_name: stuff.content for stuff_name, stuff in working_memory.root.items()})
         if not stored_values:
@@ -222,7 +222,7 @@ async def write_input_files_for_sandbox(
     if pipe_blueprint is None:
         msg = f"The crate of the PipeFunc call holds no pipe '{request.pipe_code}'"
         raise PipeFuncTransportError(msg)
-    with typed_by_crate_concepts(crate=request.crate):
+    async with typed_by_crate_concepts_off_loop(crate=request.crate):
         files_to_read = find_input_files(
             working_memory=hydrate_working_memory(request.working_memory_raw),
             input_names=list(pipe_blueprint.input_names),
@@ -287,7 +287,7 @@ async def store_large_values_of_sandbox_response(
     if pipe_blueprint is None:
         msg = f"The crate of the PipeFunc call holds no pipe '{request.pipe_code}'"
         raise PipeFuncTransportError(msg)
-    with typed_by_crate_concepts(crate=request.crate):
+    async with typed_by_crate_concepts_off_loop(crate=request.crate):
         received = received_file_addresses(
             working_memory=hydrate_working_memory(request.working_memory_raw), input_names=list(pipe_blueprint.input_names)
         )

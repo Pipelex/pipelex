@@ -275,6 +275,32 @@ class TestContractFacts:
         assert exc_info.value.fact == ContractFactKey.PATTERN
         assert exc_info.value.reason == ContractFactReason.MALFORMED
 
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            "(?<=[a-z])x",
+            "(?<=[a-z]+)x",
+            "(?<![A-Z]|[0-9]{2})x",
+            "(?i)(?<=[a-z]{2})[^a-z]",
+            "(?P<year>[0-9]{4})(?P<year>[0-9]{2})",
+            "[z-a]",
+            "[a-z",
+            "([0-9])(?(1)[a-z]|[A-Z])",
+            "(?>[a-z]+)[0-9]++",
+            "(?s:[a-z].)(?x: [a-z] # letters\n)",
+        ],
+    )
+    def test_a_pattern_is_judged_as_the_standard_library_compiles_it(self, pattern: str) -> None:
+        """The refusal Python's `re` words, about a character class or what surrounds one, is the one given."""
+        expected: str | None = None
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            expected = str(exc)
+        message = pattern_compile_error(pattern=pattern)
+        assert (message is None) == (expected is None)
+        assert expected is None or expected in str(message)
+
     def test_a_kept_pattern_counts_its_source_text_against_the_cache_bound(self) -> None:
         """A pattern kept for the next search counts its own text, a long comment included, not only its compiled form."""
         _COMPILED_PATTERNS.clear()  # pyright: ignore[reportPrivateUsage]

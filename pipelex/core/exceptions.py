@@ -1,6 +1,6 @@
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SkipValidation
 
 from pipelex.errors.error_codes import ErrorCode
 from pipelex.validation_error_types import PipeFactoryErrorType, PipeValidationErrorType
@@ -63,8 +63,9 @@ class PipelexBundleBlueprintValidationErrorData(BaseModel):
     column: int | None = None
 
     # The bare codes of the concepts the validated bundle declares in ``domain_code``, set on an
-    # ``unresolved_concept`` error so the author sees what the reference could have named.
-    declared_concepts: list[str] | None = None
+    # ``unresolved_concept`` error so the author sees what the reference could have named. Every error about one domain
+    # holds the same list, which ``SkipValidation`` keeps shared rather than copied for each.
+    declared_concepts: SkipValidation[list[str] | None] = None
 
     # The name an ``invalid_pipe_code_syntax`` error is about, as the method writes it: the declaration key, or the
     # ``main_pipe`` value, which ``field_path`` (``main_pipe``) tells apart.
@@ -148,7 +149,8 @@ class PipesAndConceptValidationErrorData(BaseModel):
     variable_names: list[str] | None = Field(default=None, description="Variable names (for input errors)")
 
     # === Declared concepts (for unresolved_concept errors) ===
-    declared_concepts: list[str] | None = Field(
+    # Shared by every error about one domain, as the blueprint error data's.
+    declared_concepts: SkipValidation[list[str] | None] = Field(
         default=None,
         description="The bare codes of the concepts the validated bundle declares in the domain the reference was looked up in",
     )
