@@ -33,7 +33,9 @@ def trust_cmd(*, folders: list[Path]) -> None:
         except (OSError, ValueError) as exc:
             typer.echo(f"{resolved} could not be recorded as trusted: {exc}", err=True)
             raise typer.Exit(1) from exc
-        held = [name for name in (CONFIG_DIR_NAME, ".env") if (resolved / name).exists()]
+        held = [CONFIG_DIR_NAME] if (resolved / CONFIG_DIR_NAME).is_dir() else []
+        if (resolved / ".env").is_file():
+            held.append(".env")
         applies: str
         match held:
             case []:

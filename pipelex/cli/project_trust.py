@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from pipelex.system.configuration.config_loader import config_manager
 from pipelex.system.configuration.ignored_project_files import find_ignored_project_files, note_ignored_project_files_reported
 from pipelex.system.environment import CONFIG_DIR_NAME
-from pipelex.system.folder_trust import is_folder_trusted, record_trusted_folder, render_trust_command
+from pipelex.system.folder_trust import holds_configuration, is_folder_trusted, record_trusted_folder, render_trust_command
 
 
 def print_ignored_project_files() -> None:
@@ -39,7 +39,8 @@ def _holds_home_config(*, project_folder: Path) -> bool:
 
 def holds_untrusted_config(*, project_folder: Path) -> bool:
     """Whether a folder already holds a `.pipelex` that the person has not trusted, which a command must not build upon."""
-    if not os.path.lexists(project_folder / CONFIG_DIR_NAME) or _holds_home_config(project_folder=project_folder):
+    config_dir = project_folder / CONFIG_DIR_NAME
+    if not os.path.lexists(config_dir) or not holds_configuration(config_dir=config_dir) or _holds_home_config(project_folder=project_folder):
         return False
     return not is_folder_trusted(folder=project_folder, home_dir=config_manager.global_config_dir)
 
@@ -77,7 +78,7 @@ def trust_created_config(*, project_folder: Path | None) -> Generator[CreatedCon
         yield outcome
     finally:
         if os.path.lexists(project_folder / CONFIG_DIR_NAME):
-            if os.path.lexists(project_folder / ".env"):
+            if (project_folder / ".env").is_file():
                 outcome.untrusted_because = "the folder also holds a .env, which would apply with it and has to be read first"
             else:
                 try:

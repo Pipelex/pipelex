@@ -38,7 +38,7 @@ Trust covers one folder: the `.pipelex/` and the `.env` that stand directly in i
 - **The `.pipelex/`** is the one of the project around the working directory. It can stand in a parent folder, and that parent is then the folder to trust.
 - **The `.env`** is the one of the working directory. When you run a command from a subfolder that has a `.env` of its own, the notice names both folders.
 
-A `.pipelex/` that is your home configuration directory needs no trust. When it is only a link to that directory, Pipelex reads it, but `pipelex init --local` and `pipelex update --local` write through it only once you trust the project.
+A `.pipelex/` that holds only the `storage/` and `traces/` folders of your own runs carries no configuration, so Pipelex says nothing about it. A `.pipelex/` that is your home configuration directory needs no trust. When it is only a link to that directory, Pipelex reads it, but `pipelex init --local` and `pipelex update --local` write through it only once you trust the project.
 
 ## Projects You Create
 
@@ -97,7 +97,7 @@ When the file cannot be read, or is not valid, no folder in it is trusted. The n
 
 ## Usage Statistics
 
-A project can [turn usage statistics off](../setup/usage-statistics.md#turning-them-off) in its `.pipelex/pipelex.toml`. When the project is not trusted, Pipelex does not read that file and cannot know what it says, so it sends no statistics from there.
+A project can [turn usage statistics off](../setup/usage-statistics.md#turning-them-off) in its `.pipelex/pipelex.toml`. A `.env` can turn them off too. When Pipelex leaves either file unread because the folder is not trusted, it cannot know what it says, so it sends no statistics from there.
 
 ## Related Documentation
 

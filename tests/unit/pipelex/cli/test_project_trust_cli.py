@@ -48,6 +48,7 @@ def project_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home_dir: Path)
 def untrusted_config_dir(project_dir: Path) -> Path:
     config_dir = project_dir / ".pipelex"
     config_dir.mkdir()
+    (config_dir / "telemetry.toml").write_text("", encoding="utf-8")
     return config_dir
 
 
@@ -112,6 +113,16 @@ class TestProjectTrustCli:
         assert is_folder_trusted(folder=project_dir, home_dir=home_dir)
         assert config_manager.project_config_dir == project_dir / ".pipelex"
 
+    def test_an_init_beside_run_outputs_and_a_virtual_environment_trusts(self, home_dir: Path, project_dir: Path) -> None:
+        """Neither the `.pipelex/` a run created nor a virtual environment named `.env` is a file somebody else supplied."""
+        (project_dir / ".pipelex" / "storage").mkdir(parents=True)
+        (project_dir / ".env").mkdir()
+
+        result = _agent("init", "--config", '{"execution": "hosted"}')
+
+        assert result.exit_code == 0, result.output
+        assert is_folder_trusted(folder=project_dir, home_dir=home_dir)
+
     def test_an_init_beside_a_dotenv_leaves_the_folder_to_be_trusted_by_name(self, home_dir: Path, project_dir: Path) -> None:
         (project_dir / ".env").write_text("SOME_VARIABLE=value\n", encoding="utf-8")
 
@@ -159,7 +170,7 @@ class TestProjectTrustCli:
         assert init_exit.value.exit_code == 1
         assert update_exit.value.code == 1
         assert capsys.readouterr().err.count(f"pipelex trust {untrusted_config_dir.parent}") == 2
-        assert not list(untrusted_config_dir.iterdir())
+        assert [path.name for path in untrusted_config_dir.iterdir()] == ["telemetry.toml"]
 
     def test_the_human_init_trusts_what_it_creates(self, home_dir: Path, project_dir: Path) -> None:
         init_cmd(focus=InitFocus.TELEMETRY, local=True, skip_confirmation=True)

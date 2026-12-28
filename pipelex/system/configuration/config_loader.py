@@ -15,7 +15,7 @@ from pipelex.system.configuration.config_surface import (
 )
 from pipelex.system.environment import CONFIG_DIR_NAME, get_pipelex_home_dir
 from pipelex.system.exceptions import ConfigValidationError
-from pipelex.system.folder_trust import is_folder_trusted
+from pipelex.system.folder_trust import holds_configuration, is_folder_trusted
 from pipelex.system.runtime import RunMode, runtime_manager
 from pipelex.tools.misc.json_utils import deep_update
 from pipelex.tools.misc.toml_utils import load_toml_from_path_and_merge_with_overrides
@@ -169,9 +169,12 @@ class ConfigLoader:
 
     @property
     def ignored_project_config_dir(self) -> Path | None:
-        """The project config directory that exists and is left unread because the person has not trusted its folder."""
+        """The project config directory that is left unread because the person has not trusted its folder.
+
+        One that holds only what pipelex's own runs wrote there has nothing to read, so it is not one.
+        """
         project_config = self._detected_project_config_dir
-        if project_config is None or self._applies(project_config=project_config):
+        if project_config is None or self._applies(project_config=project_config) or not holds_configuration(config_dir=project_config):
             return None
         return project_config
 

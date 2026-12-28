@@ -452,8 +452,8 @@ def agent_init_cmd(
             agent_argument_error(
                 f"'{project_folder}' already holds a .pipelex the person has not trusted. "
                 f"Ask them to read it, then to run: {trust_command(folder=project_folder)}",
-                argument=str(project_folder),
-                reason="not a trusted folder",
+                argument="--global",
+                reason="omitted in a project whose folder is not trusted",
             )
 
         with trust_created_config(project_folder=project_folder) as created_trust:

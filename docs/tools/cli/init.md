@@ -15,7 +15,7 @@ pipelex init --local [FOCUS]
 
 By default, `pipelex init` writes to the home configuration directory (`~/.pipelex/`, or `PIPELEX_HOME`; see [Configuration](../../configuration/index.md#the-home-configuration-directory-pipelex_home)). Use `--local` to create a project-level `.pipelex/` directory at the detected project root. Credentials always remain in the home configuration directory regardless of `--local`.
 
-`pipelex init --local` [trusts](../../configuration/project-trust.md) the folder it creates the `.pipelex/` in, so the configuration applies at once. When the folder already holds a `.env`, it leaves the trust to you and prints the command. When it already holds a `.pipelex/` you have not trusted, it changes nothing and exits with code `1`.
+`pipelex init --local` [trusts](../../configuration/project-trust.md) the folder it creates the `.pipelex/` in, so the configuration applies at once. When the folder already holds a `.env`, it leaves the trust to you and prints the command. When it already holds a `.pipelex/` with a configuration you have not trusted, it changes nothing and exits with code `1`.
 
 Whenever [usage statistics](../../setup/usage-statistics.md) are on, `pipelex init` shows their notice on stderr ahead of its own output, once per run; with them off, it shows nothing about them.
 

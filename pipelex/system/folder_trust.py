@@ -13,7 +13,6 @@ it imports nothing of pipelex but the atomic write, which is standard library on
 
 import os
 import shlex
-import subprocess  # ruff: ignore[suspicious-subprocess-import]
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
@@ -32,6 +31,11 @@ TRUSTED_FOLDERS_ENV_KEY = "PIPELEX_TRUSTED_FOLDERS"
 #: The file of the home configuration directory that records the folders trusted with `pipelex trust`.
 TRUSTED_FOLDERS_FILE_NAME = "trusted_folders.toml"
 
+#: Where a run writes under a project's `.pipelex/` by default (`local_storage_path` and `traces_dir` in `pipelex.toml`).
+_RUN_OUTPUT_DIR_NAMES: frozenset[str] = frozenset({"storage", "traces"})
+
+_EXPANDED_IN_WINDOWS_QUOTES: frozenset[str] = frozenset("$`%")
+
 _FOLDERS_KEY = "folders"
 
 _NEW_FILE_TEXT = """\
@@ -49,9 +53,29 @@ class RecordedTrust(NamedTuple):
 
 
 def render_trust_command(*, folders: list[Path]) -> str:
-    """The exact command that trusts these folders, quoted for this system's shell."""
-    command = ["pipelex", "trust", *(str(folder) for folder in folders)]
-    return subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
+    """The exact command that trusts these folders, quoted for this system's shell.
+
+    On Windows the person may paste it in Command Prompt or in PowerShell. Double quotes hold a path in both, except one
+    with a character that either expands inside them: the command then leaves the path for the person to type.
+    """
+    if os.name != "nt":
+        return shlex.join(["pipelex", "trust", *(str(folder) for folder in folders)])
+    quoted = ['"<folder>"' if _EXPANDED_IN_WINDOWS_QUOTES.intersection(str(folder)) else f'"{folder}"' for folder in folders]
+    return " ".join(["pipelex", "trust", *quoted])
+
+
+def holds_configuration(*, config_dir: Path) -> bool:
+    """Whether a project's `.pipelex` holds anything but what pipelex's own runs write there, so that it is subject to trust.
+
+    A run in a project with no configuration creates the directory for the files it stores and its traces. A link, or a
+    directory that cannot be listed, counts as configuration.
+    """
+    if config_dir.is_symlink():
+        return True
+    try:
+        return any(entry.name not in _RUN_OUTPUT_DIR_NAMES for entry in config_dir.iterdir())
+    except OSError:
+        return True
 
 
 def trusted_folders_file_path(*, home_dir: Path) -> Path:

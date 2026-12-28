@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from pytest_mock import MockerFixture
 
 from pipelex.system.configuration.config_loader import ConfigLoader
 from pipelex.system.environment import PIPELEX_HOME_ENV_KEY
@@ -62,6 +63,29 @@ class TestProjectConfigTrust:
 
         assert loader.ignored_project_config_dir is None
         assert loader.existing_config_dirs == [project_dir / ".pipelex"]
+
+    @pytest.mark.usefixtures("home_dir")
+    def test_a_directory_of_run_outputs_is_no_configuration(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A run in a project with no configuration creates `.pipelex/` itself, for the files it stores and its traces."""
+        project = tmp_path / "bare"
+        (project / ".git").mkdir(parents=True)
+        for name in ("storage", "traces"):
+            (project / ".pipelex" / name).mkdir(parents=True)
+        monkeypatch.chdir(project)
+
+        assert ConfigLoader().ignored_project_config_dir is None
+
+        (project / ".pipelex" / "telemetry.toml").write_text("", encoding="utf-8")
+
+        assert ConfigLoader().ignored_project_config_dir == project / ".pipelex"
+
+    @pytest.mark.usefixtures("home_dir")
+    def test_an_unread_dotenv_keeps_statistics_off(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        assert not project_setting_says_off(cwd=tmp_path)
+
+        mocker.patch("pipelex.system.usage_stats.usage_stats_switches.get_ignored_dotenv", return_value=tmp_path / ".env")
+
+        assert project_setting_says_off(cwd=tmp_path)
 
     def test_an_unread_project_setting_keeps_statistics_off(self, home_dir: Path, project_dir: Path) -> None:
         """The file may refuse statistics, and pipelex has not read it: it is a file that cannot be read, which says off."""

@@ -67,6 +67,15 @@ class TestTrustedFolders:
 
         assert command == expected
 
+    @pytest.mark.parametrize(("folder", "expected"), [("/a&b", '"/a&b"'), ("/a$(b)", '"<folder>"'), ("/%a%", '"<folder>"')])
+    def test_a_windows_command_lets_no_path_be_read_as_syntax(self, mocker: MockerFixture, folder: str, expected: str) -> None:
+        path = Path(folder)
+        mocker.patch("pipelex.system.folder_trust.os.name", "nt")
+        command = render_trust_command(folders=[path])
+        mocker.stopall()
+
+        assert command == f"pipelex trust {expected}"
+
     def test_recording_keeps_the_file_s_other_lines_and_adds_no_duplicate(self, home_dir: Path, project_dir: Path, tmp_path: Path) -> None:
         home_dir.mkdir()
         file_path = trusted_folders_file_path(home_dir=home_dir)
