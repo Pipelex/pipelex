@@ -12,6 +12,7 @@ file in its own process, through no blob store, so the sweep is never handed one
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,7 +20,8 @@ import pytest
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.errors.bundle_validation_failure import BundleValidationFailure
-from pipelex.errors.problem import ProblemView
+from pipelex.errors.problem import PipelexProblem, ProblemView
+from pipelex.libraries.method_derivation_threads import METHOD_DERIVATION_THREADS
 from pipelex.pipeline.direct_bundle_validator import DirectBundleValidator
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.system.caller_identity import CallerIdentity
@@ -76,6 +78,14 @@ class TestDirectBundleValidator:
     async def test_validate_bundle_error_becomes_the_invalid_arm(self, mocker: MockerFixture) -> None:
         """An invalid bundle's ValidateBundleError is converted to the invalid arm, its operator's problem and its items, not propagated."""
         error = ValidateBundleError("bundle is invalid")
+        building_threads: list[str] = []
+        to_problem = error.to_problem
+
+        def to_problem_after_noting_the_thread(*, view: ProblemView) -> PipelexProblem:
+            building_threads.append(threading.current_thread().name)
+            return to_problem(view=view)
+
+        mocker.patch.object(error, "to_problem", side_effect=to_problem_after_noting_the_thread)
         mocker.patch(
             "pipelex.pipeline.direct_bundle_validator.validate_bundles_in_process",
             new=mocker.AsyncMock(side_effect=error),
@@ -102,6 +112,8 @@ class TestDirectBundleValidator:
         assert verdict.problem.diagnostics is not None
         assert verdict.problem.diagnostics.error_class == ValidateBundleError.__name__
         assert verdict.validation_errors == error.validation_error_items()
+        # A verdict of many items takes long to build, so the event loop never builds one, and no slow load delays it.
+        assert building_threads[0].startswith(METHOD_DERIVATION_THREADS.name)
 
     async def test_other_errors_propagate_as_no_verdict_faults(self, mocker: MockerFixture) -> None:
         """A non-ValidateBundleError (a genuine infra fault) propagates — the host maps it to a 5xx."""
