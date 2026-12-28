@@ -271,6 +271,7 @@ _REPEATED_STEPS = [
         "{% set b = ['x' * 1000] * 100 %}{% for i in range(20) %}{% set s = '{!s:.0}'.format(b) %}{% endfor %}", id="str_format_cut_in_loop"
     ),
     pytest.param("{% set m = ('x' * 100000) | safe %}{% for i in range(20) %}{% set s = '{!s:.0}'.format(m) %}{% endfor %}", id="str_format_markup"),
+    pytest.param("{% set a = ['x' * 100000] %}{% for i in range(20) %}{% if a is lt([a[0] ~ '', 1]) %}{% endif %}{% endfor %}", id="ordering_test"),
     pytest.param("{% set r = range(10000) %}{% for i in range(20) %}{% if 1.5 in r %}{% endif %}{% endfor %}", id="in_range"),
     pytest.param("{% set r = range(10000) %}{% for i in range(20) %}{% if 1.5 in r == true %}{% endif %}{% endfor %}", id="in_range_chained"),
     pytest.param("{% set r = range(10000) %}{% for i in range(20) %}{% if i / 3 in r == true %}{% endif %}{% endfor %}", id="in_range_computed"),
@@ -890,6 +891,15 @@ class TestRenderBudget:
     def test_reading_part_of_a_large_value_stays_cheap(self, template_source: str) -> None:
         context: dict[str, Any] = {"doc": "x" * 2_000_000, "lookup": {f"k{index}": index for index in range(100_000)}, "numbers": range(10**9)}
         assert _render(template_source, **context) == _render_stock(template_source, **context)
+
+    @pytest.mark.parametrize(
+        "condition", ["rows == none", "none == rows", "rows != 'x'", "rows == []", "rows == fewer", "rows in []", "rows in [none, '', []]"]
+    )
+    def test_telling_a_long_list_apart_at_once_stays_cheap(self, condition: str) -> None:
+        rows = [{"id": index} for index in range(5000)]
+        template_source = f"{{% for i in range(20) %}}{{{{ {condition} }}}}{{% endfor %}}"
+        context: dict[str, Any] = {"rows": rows, "fewer": rows[1:]}
+        assert _render(template_source, budget=4 * _SMALL_BUDGET, **context) == _render_stock(template_source, **context)
 
     @pytest.mark.parametrize("template_source", _LINEAR_OPERATIONS)
     def test_a_linear_operation_costs_about_what_it_reads(self, template_source: str) -> None:

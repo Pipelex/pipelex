@@ -702,8 +702,28 @@ def comparison_units(*, operator: str, left: Any, right: Any, limit: int) -> int
         if isinstance(right, (list, tuple, _DICT_VALUES_TYPE)):
             return _scan_units(elements=cast("Collection[Any]", right), left=left, element_units=8, limit=limit)
         return _data_scan_units(left=left, right=right, limit=limit)
-    left_weight = compare_weight(left, limit=limit)
-    return min(left_weight, compare_weight(right, limit=left_weight))
+    if operator in {"eq", "ne"} and _is_told_apart_at_once(left=left, right=right):
+        return 8
+    # The weight of the first operand bounds the walk through the second, so one that holds nothing goes first.
+    first, second = (right, left) if _holds_nothing(value=right) else (left, right)
+    first_weight = compare_weight(first, limit=limit)
+    return min(first_weight, compare_weight(second, limit=first_weight))
+
+
+_SCALAR_TYPES: Final[frozenset[type]] = frozenset({str, int, float, bool, type(None)})
+_PLAIN_CONTAINER_TYPES: Final[frozenset[type]] = frozenset({list, tuple, dict})
+
+
+def _holds_nothing(*, value: Any) -> bool:
+    """Whether `value` is text, a number, nothing or an empty container, which weighs the same without going through it."""
+    return type(value) in _SCALAR_TYPES or (type(value) in _PLAIN_CONTAINER_TYPES and not value)
+
+
+def _is_told_apart_at_once(*, left: Any, right: Any) -> bool:
+    """Whether Python finds two containers unequal without comparing an element: their types or their lengths differ."""
+    return (
+        type(left) in _PLAIN_CONTAINER_TYPES and type(right) in _PLAIN_CONTAINER_TYPES and (type(left) is not type(right) or len(left) != len(right))
+    )
 
 
 _EMPTY_DICT: Final[dict[object, object]] = {}
@@ -713,8 +733,11 @@ _HASHED_CONTAINER_TYPES: Final[tuple[type, ...]] = (dict, set, frozenset, type(_
 
 def _scan_units(*, elements: Collection[Any], left: Any, element_units: int, limit: int) -> int:
     """What comparing `left` with every one of `elements` costs, at `element_units` a comparison besides their weights."""
-    left_weight = compare_weight(left, limit=limit)
     total = element_units * len(elements)
+    if not isinstance(left, (str, bytes, bytearray, int, float)) and all(_holds_nothing(value=element) for element in elements):
+        # A value that holds others is told apart from each of these at once, whatever it holds.
+        return total + 8 * len(elements)
+    left_weight = compare_weight(left, limit=limit)
     if left_weight <= 8:
         # No element makes comparing it with a number or a short text cost more than a step.
         return total + left_weight * len(elements)
@@ -1384,6 +1407,7 @@ class TestCost(NamedTuple):
 
 _TESTS: Final = cast("dict[str, Callable[..., Any]]", jinja2.tests.TESTS)
 _EQUALITY: Final = TestCost(comparison="eq")
+_ORDERING: Final = TestCost(comparison="lt")
 
 TEST_COSTS: Final[dict[Callable[..., Any], TestCost]] = {
     **{
@@ -1412,7 +1436,8 @@ TEST_COSTS: Final[dict[Callable[..., Any], TestCost]] = {
             "undefined",
         )
     },
-    **{_TESTS[name]: _EQUALITY for name in ("==", "!=", "<", "<=", ">", ">=")},
+    **{_TESTS[name]: _EQUALITY for name in ("==", "!=")},
+    **{_TESTS[name]: _ORDERING for name in ("<", "<=", ">", ">=")},
     _TESTS["in"]: TestCost(comparison="in"),
     _TESTS["lower"]: TestCost(scans_text=True),
     _TESTS["upper"]: TestCost(scans_text=True),
