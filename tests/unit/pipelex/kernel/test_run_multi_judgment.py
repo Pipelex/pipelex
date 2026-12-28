@@ -27,8 +27,11 @@ from pipelex.kernel.judgment_results import MultiJudgmentResult
 from pipelex.kernel.pipelex_kernel import PipelexKernel
 from pipelex.kernel.prompt_assembly import UserPromptContent
 from pipelex.kernel.templating_style_ops import resolve_templating_style
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.jinja2.template_category import TemplateCategory
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.unit.pipelex.cogt.judgment.fake_judgment_worker import FakeJudgmentWorker, make_fake_judgment_model
 from tests.unit.pipelex.kernel.cases import (
     AliasedDefaultedTriage,
@@ -232,3 +235,19 @@ class TestRunMultiJudgment:
         assert named in str(exc_info.value)
         assert JudgedTriage.__name__ in str(exc_info.value)
         assert not worker.was_called
+
+    async def test_the_work_policy_is_asked_about_all_the_questions_together(self, mocker: MockerFixture) -> None:
+        """Each question adds to the total stated, before it is rendered and once its text is known."""
+        with recording_work_policy() as policy:
+            _worker, result = await self._run(mocker, answers=MultiJudgmentTestCases.ANSWERS)
+
+        texts = [judgment.rendered_question or "" for judgment in result.judgments.values()]
+        assert policy.amounts_at(place=WorkPlace.JUDGMENT_QUESTIONS, measure=WorkMeasure.ITEMS) == [1, 1, 2, 2, 3, 3]
+        assert policy.amounts_at(place=WorkPlace.JUDGMENT_QUESTIONS, measure=WorkMeasure.CHARACTERS)[-1] == sum(map(len, texts))
+
+    async def test_a_refused_question_stops_the_judgment_before_it_asks(self, mocker: MockerFixture) -> None:
+        worker = FakeJudgmentWorker(make_fake_judgment_model(), answers=MultiJudgmentTestCases.ANSWERS)
+        with recording_work_policy(limits={WorkPlace.JUDGMENT_QUESTIONS: 1}), pytest.raises(WorkRefusedError) as exc_info:
+            await self._run(mocker, answers=MultiJudgmentTestCases.ANSWERS, worker=worker)
+        assert exc_info.value.place == WorkPlace.JUDGMENT_QUESTIONS
+        assert worker.judged_jobs == []

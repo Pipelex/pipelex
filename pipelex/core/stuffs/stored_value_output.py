@@ -23,6 +23,7 @@ from typing import NamedTuple
 from pipelex import log
 from pipelex.base_exceptions import PipelexError
 from pipelex.core.stuffs.held_values import count_written_characters
+from pipelex.core.stuffs.refused_rendering import refusal_text
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.core.stuffs.stored_value_loader import load_stored_values
 from pipelex.core.stuffs.stored_value_walker import (
@@ -35,7 +36,8 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, has_work_policy
 from pipelex.tools.log.error_fields import error_fields
-from pipelex.tools.misc.json_utils import clean_json_dumps
+from pipelex.tools.misc.json_utils import clean_json_content
+from pipelex.tools.misc.structured_text import indented_json, indented_json_or_compact
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 
 # The name each stored value's path starts with, which a refusal to load it, and the description of one not loaded, name.
@@ -138,7 +140,7 @@ def _ask_to_render(*, content: StuffContent) -> None:
 
 def render_reference_form_json(*, content: StuffContent) -> str:
     """The content's JSON with each stored value as its reference, the shape the wire carries, loaded or not."""
-    return clean_json_dumps(content.smart_dump(), indent=2)
+    return indented_json_or_compact(clean_json_content(content.smart_dump()), indent=2)
 
 
 def render_unloaded_output_markdown(*, content: StuffContent, refusal: str | None = None) -> str:
@@ -155,9 +157,12 @@ def render_unloaded_output_markdown(*, content: StuffContent, refusal: str | Non
         f"- `{stored_value.path}`: {' '.join(_described_lines(content=stored_value.content))}"
         for stored_value in _find_described_values(content=content, is_refused=refusal is not None)
     ]
-    reference_json = render_reference_form_json(content=content)
-    intro = _described_values_intro(is_refused=refusal is not None)
-    return f"{lead}{intro}\n\n" + "\n".join(described_values) + f"\n\n```json\n{reference_json}\n```\n"
+    introduction = f"{lead}{_described_values_intro(is_refused=refusal is not None)}\n\n" + "\n".join(described_values)
+    try:
+        reference_json = indented_json(clean_json_content(content.smart_dump()), indent=2)
+    except WorkRefusedError as exc:
+        return f"{introduction}\n\n{refusal_text(refusal=exc, is_html=False)}"
+    return f"{introduction}\n\n```json\n{reference_json}\n```\n"
 
 
 def render_unloaded_output_html(*, content: StuffContent, refusal: str | None = None) -> str:
@@ -169,9 +174,12 @@ def render_unloaded_output_html(*, content: StuffContent, refusal: str | None = 
         f"<li><code>{html.escape(stored_value.path)}</code>: {html.escape(' '.join(_described_lines(content=stored_value.content)))}</li>"
         for stored_value in _find_described_values(content=content, is_refused=refusal is not None)
     )
-    reference_json = html.escape(render_reference_form_json(content=content))
-    intro = _described_values_intro(is_refused=refusal is not None)
-    return f"{lead}<p>{intro}</p><ul>{described_values}</ul><pre>{reference_json}</pre>"
+    introduction = f"{lead}<p>{_described_values_intro(is_refused=refusal is not None)}</p><ul>{described_values}</ul>"
+    try:
+        reference_json = indented_json(clean_json_content(content.smart_dump()), indent=2)
+    except WorkRefusedError as exc:
+        return f"{introduction}{refusal_text(refusal=exc, is_html=True)}"
+    return f"{introduction}<pre>{html.escape(reference_json)}</pre>"
 
 
 def render_unloaded_output_viewer(*, content: StuffContent, title: str, refusal: str | None = None) -> str:

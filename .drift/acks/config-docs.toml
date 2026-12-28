@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:ec598b82869fbee4ff9f16b61c5913f771717c80745e6d80aa3f6436dc92a439"
+digest = "sha256:15ee41f2e903aba83a440d25d2c64717028237a07c6d0dd6f2127291d0b2f11c"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T02:00:07Z"
-rationale = "clean-pass: beside the changes acknowledged on dev, only the comments and docstring of max_dry_run_mock_items and max_dry_run_mock_text_characters changed, no field, key or default, so no migration is needed; docs/configuration/config-technical/library-config.md, read against the merged code, states what both budgets count, and the walk's thousand steps per visit"
+reviewed_at = "2026-12-28T02:24:21Z"
+rationale = "real-catch: the library configuration page said max_repeated_characters counts texts alone; it names the field names and integers it now counts too, read again beside the dry-run budgets merged from dev"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "clean-pass: beside the changes acknowledged on dev, only the commen
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:30ce7acfc333c0a9999de860585332fafd3033f5"
+"pipelex/pipelex.toml" = "blob:5a100981d372a9dffb450c9e6eeeac300da215e0"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:0aaf2e340a139bfcb98ce9de7e2c5632626f439b"
