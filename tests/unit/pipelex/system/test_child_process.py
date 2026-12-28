@@ -40,7 +40,8 @@ class TestChildProcess:
     def test_it_receives_the_packages_of_this_process_and_none_of_its_secrets(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setenv("OPENAI_API_KEY", "a-secret")
         monkeypatch.setenv("LC_ALL", "C.UTF-8")
-        monkeypatch.setattr(sys, "path", [str(tmp_path / "packages"), *sys.path])
+        # Imports pass over an entry that is no text.
+        monkeypatch.setattr(sys, "path", [tmp_path, str(tmp_path / "packages"), *sys.path])
         program = _program(directory=tmp_path, code="import json, os, sys\nprint(json.dumps([dict(os.environ), sys.path]))")
 
         environment, search_path = json.loads(_output_of(ChildProcess(program=program, place=ProcessPlace.PDF_READING_PROCESS)))

@@ -29,7 +29,7 @@ from pipelex.system.exceptions import ProcessOutOfMemoryError
 from pipelex.system.process_memory import ProcessPlace, process_memory_cap
 from pipelex.tools.pdf import pdf_reader_program
 from pipelex.tools.pdf.exceptions import PdfReadingStoppedError
-from pipelex.tools.pdf.pdf_reader_program import Frame, PdfReader, read_frame, write_frame
+from pipelex.tools.pdf.pdf_reader_program import Frame, PdfReader, read_frame, skip_to_start, write_frame
 
 PdfInput = str | Path | bytes
 
@@ -172,7 +172,7 @@ class _ReaderInAProcess(_ReaderLink):
         """Start the process.
 
         Raises:
-            _ProcessNotStartedError: The system could not start it.
+            _ProcessNotStartedError: The system could not start it, or the thread that reads its answers.
         """
         try:
             self._process = ChildProcess(program=_PROGRAM, place=ProcessPlace.PDF_READING_PROCESS, absent_modules=_ABSENT_MODULES)
@@ -182,7 +182,13 @@ class _ReaderInAProcess(_ReaderLink):
         # Read in a thread of its own, since not every system lets a wait on a pipe be given a time.
         self._answers: queue.SimpleQueue[Frame | None] = queue.SimpleQueue()
         self._reader_thread = threading.Thread(target=self._read_answers, name="pipelex-pdf-answers", daemon=True)
-        self._reader_thread.start()
+        try:
+            self._reader_thread.start()
+        except RuntimeError as exc:
+            # The system refuses one more thread.
+            self._process.end()
+            msg = f"The process that reads a PDF could not be listened to: {exc}"
+            raise _ProcessNotStartedError(msg) from exc
 
     @override
     def wait_until_ready(self) -> None:
@@ -199,14 +205,18 @@ class _ReaderInAProcess(_ReaderLink):
             raise _ProcessNotStartedError(msg)
 
     def _read_answers(self) -> None:
-        while True:
-            try:
+        try:
+            skip_to_start(stream=self._process.from_child)
+            while True:
                 # Given no name, so that a page's pixels are gone once whoever asked for them is done with them.
                 self._answers.put(read_frame(stream=self._process.from_child))
-            except (EOFError, OSError, ValueError, MemoryError, OverflowError):
-                # The process has gone, or it wrote something else than a frame, whose length then means nothing.
-                self._answers.put(None)
-                return
+        except MemoryError:
+            # It is this process that has no room for the answer.
+            self._answers.put(Frame(header={"failure": pdf_reader_program.MEMORY_FAILURE}))
+        except (EOFError, OSError, ValueError, OverflowError):
+            # The process has gone, or it wrote something else than a frame, whose length then means nothing.
+            pass
+        self._answers.put(None)
 
     @override
     def answer(self, request: Frame, *, while_waiting: Callable[[], None] | None) -> Frame:

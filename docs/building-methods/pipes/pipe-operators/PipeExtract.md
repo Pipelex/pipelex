@@ -94,7 +94,7 @@ The defaults leave every ordinary document untouched. If you run the runtime you
 
 ### The process a PDF is read in
 
-The runtime draws page views, and reads a PDF with `pypdfium2-extract-pdf`, in a process of its own that it starts for the document and that ends with it. A few pages are worked on at once, as many as the machine has processors but at least two and at most four, and the pages of other documents wait for their turn. A caller the runtime knows leaves at least one of these turns to the others. Twice as many documents may be open at once, so one whose page views are being stored does not hold up the next. Nothing needs to be set, and what is read does not depend on the process. Where no process can be started, as in an application frozen into one executable, the runtime reads the PDF itself, one page at a time.
+The runtime draws page views, and reads a PDF with `pypdfium2-extract-pdf`, in a process of its own that it starts for the document and that ends with it. A few pages are worked on at once, as many as the machine has processors but at least two and at most four, and the pages of other documents wait for their turn. A caller the runtime knows leaves at least one of these turns to the others. Twice as many documents may be open at once, not counting those that wait more than a second for a page view to be stored, so a slow storage does not hold up the other documents. Nothing needs to be set, and what is read does not depend on the process. Where no process can be started, as in an application frozen into one executable, the runtime reads the PDF itself, one page at a time.
 
 If you run the runtime yourself, this is what you see when a PDF does not go well:
 

@@ -4,7 +4,8 @@ It is run as a file by ``pipelex.system.child_process``, so it imports nothing o
 most documents. The other side is ``pipelex.tools.pdf.pdf_session``, which decides everything: which pages to read, what the
 limits and the work policy let through, and what to keep. Where no process can be started, that side calls `PdfReader` itself.
 
-A frame is the lengths of its two parts, then a JSON object, then bytes. A request names one of `PdfReader`'s calls in `call`,
+The program first writes a mark, which tells its frames from what the interpreter may have printed as it started. A frame is
+the lengths of its two parts, then a JSON object, then bytes. A request names one of `PdfReader`'s calls in `call`,
 with its arguments beside it. Its answer holds what the call returns, or `failure` and `message` when it failed.
 """
 
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
 import struct
 import sys
 from io import BufferedWriter, BytesIO, FileIO
@@ -25,6 +27,7 @@ from pypdfium2.raw import FPDFBitmap_BGRA
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+_START_MARK = b"\x00pipelex-pdf-reader\x00"
 _LENGTHS = struct.Struct(">IQ")
 
 PDFIUM_FAILURE = "pdfium"
@@ -45,6 +48,30 @@ class Frame(NamedTuple):
 
     header: dict[str, Any]
     body: bytes | memoryview = b""
+
+
+def write_start(*, stream: IO[bytes]) -> None:
+    """Say that frames follow, the first of them that the program is ready, before it has read anything.
+
+    So the other side tells a process that never ran the program from one its document ended.
+    """
+    stream.write(_START_MARK)
+    write_frame(Frame(header={"is_ready": True}), stream=stream)
+
+
+def skip_to_start(*, stream: IO[bytes]) -> None:
+    """Read up to the first frame, past anything written before the program ran.
+
+    Raises:
+        EOFError: The stream ended first.
+    """
+    last_read = b""
+    while last_read != _START_MARK:
+        byte = stream.read(1)
+        if not byte:
+            msg = "The stream ended before its first frame."
+            raise EOFError(msg)
+        last_read = (last_read + byte)[-len(_START_MARK) :]
 
 
 def write_frame(frame: Frame, *, stream: IO[bytes]) -> None:
@@ -266,7 +293,7 @@ class PdfReader:
         return Frame(header={}, body=encoded.getvalue())
 
 
-def _failure_of(exc: Exception) -> Frame:  # kw-only: ignore
+def _failure_of(*, exc: Exception) -> Frame:
     match exc:
         case pdfium.PdfiumError():
             failure = PDFIUM_FAILURE
@@ -286,7 +313,7 @@ def _answer_of(*, reader: PdfReader, request: Frame) -> Frame:
     try:
         return reader.answer(request)
     except Exception as exc:  # ruff: ignore[blind-except] - whatever PDFium's bindings and Pillow raise is the other side's to judge
-        return _failure_of(exc)
+        return _failure_of(exc=exc)
 
 
 def _memory_returner() -> Callable[[], object]:
@@ -301,11 +328,14 @@ def _memory_returner() -> Callable[[], object]:
 
 def main() -> None:
     requests = sys.stdin.buffer
-    # Not `sys.stdout.buffer`, which with PYTHONUNBUFFERED set may write a part of what it is given and leave the rest.
-    answers = BufferedWriter(FileIO(sys.stdout.fileno(), "w", closefd=False))
+    # The standard output under another number, the number itself leading nowhere from now on, so that nothing a library prints
+    # comes between two frames. Nor is it `sys.stdout.buffer`, which with PYTHONUNBUFFERED set may write a part of what it is
+    # given and leave the rest.
+    answers = BufferedWriter(FileIO(os.dup(sys.stdout.fileno()), "w"))
+    with open(os.devnull, "wb") as nowhere:
+        os.dup2(nowhere.fileno(), sys.stdout.fileno())
     return_memory = _memory_returner()
-    # Said before anything is read, so that the other side tells a process that never ran from one its document ended.
-    write_frame(Frame(header={"is_ready": True}), stream=answers)
+    write_start(stream=answers)
     reader = PdfReader()
     while True:
         try:

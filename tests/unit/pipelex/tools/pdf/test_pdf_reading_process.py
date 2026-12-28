@@ -10,11 +10,12 @@ import tempfile
 import threading
 import tracemalloc
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
 from pypdfium2 import PdfiumError
+from typing_extensions import override
 
 from pipelex.base_exceptions import PipelexUnexpectedError
 from pipelex.config import PDF_READING_FALLBACK
@@ -25,11 +26,11 @@ from pipelex.system.exceptions import ProcessOutOfMemoryError, WorkRefusedError
 from pipelex.system.process_memory import ProcessPlace
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.misc.image_utils import ImageFormat
-from pipelex.tools.pdf import pdf_reader_program
+from pipelex.tools.pdf import pdf_reader_program, pdf_session
 from pipelex.tools.pdf import pypdfium2_renderer as renderer_module
 from pipelex.tools.pdf.exceptions import PdfDocumentUnreadableError, PdfReadingStoppedError
-from pipelex.tools.pdf.pdf_reader_program import Frame, read_frame, write_frame
-from pipelex.tools.pdf.pdf_session import DrawnPage, PdfSession
+from pipelex.tools.pdf.pdf_reader_program import Frame, read_frame, skip_to_start, write_frame
+from pipelex.tools.pdf.pdf_session import DrawnPage, EmptyAnswer, LoadedText, PageSizes, PdfSession
 from pipelex.tools.pdf.pypdfium2_renderer import PdfInput, pypdfium2_renderer
 from pipelex.tools.pdf.reading_turns import ReadingTurns
 from tests.helpers.pdf_reading import read_pdfs_here, read_pdfs_with, record_processes
@@ -57,6 +58,7 @@ needs_signals = pytest.mark.skipif(sys.platform == "win32", reason="Windows has 
 # Says it is ready, as the program Pipelex ships does, then does something else once it is asked for a page.
 _READY = """
 import json, os, signal, struct, sys, time
+sys.stdout.buffer.write(b"\\x00pipelex-pdf-reader\\x00")
 def answer(**header):
     data = json.dumps(header).encode()
     sys.stdout.buffer.write(struct.pack(">IQ", len(data), 0) + data)
@@ -287,12 +289,71 @@ class TestPdfReadingProcess:
 
         assert nb_pages_of_others == [2, 2]
 
+    async def test_a_document_whose_page_view_is_slow_to_be_stored_holds_up_no_other(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(renderer_module, "_DOCUMENT_TURNS", ReadingTurns(max_turns=1))
+        monkeypatch.setattr(renderer_module, "_LONGEST_COUNTED_STORING_SECONDS", 0.01)
+        pdf = blank_pages_pdf(page_sizes=[(20, 20)] * 2)
+
+        async def read_another(_encoded: object) -> int:
+            return await asyncio.wait_for(pypdfium2_renderer.count_pdf_pages(pdf_input=pdf), timeout=20)
+
+        nb_pages_of_others = await pypdfium2_renderer.render_page_views(
+            pdf_input=pdf, dpi=72, limits=PDF_READING_FALLBACK, encode_page_view=_keep_pixels, store_page_view=read_another
+        )
+
+        assert nb_pages_of_others == [2, 2]
+
+    async def test_what_the_interpreter_prints_as_it_starts_is_passed_over(
+        self, tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+    ):
+        (tmp_path / "sitecustomize.py").write_text("print('Welcome', flush=True)", encoding="utf-8")
+        monkeypatch.setattr(sys, "path", [str(tmp_path), *sys.path])
+        read_here = mocker.spy(pdf_reader_program.PdfReader, "answer")
+
+        texts = await asyncio.wait_for(pypdfium2_renderer.extract_text_from_pdf_pages(pdf_input=text_pages_pdf(page_texts=["Note"])), timeout=20)
+
+        assert texts == ["Note"]
+        read_here.assert_not_called()
+
+    async def test_where_the_system_refuses_one_more_thread_the_pdf_is_read_here(self, monkeypatch: pytest.MonkeyPatch):
+        processes = record_processes(monkeypatch=monkeypatch)
+
+        class _RefusedThread(threading.Thread):
+            @override
+            def start(self) -> None:
+                msg = "can't start new thread"
+                raise RuntimeError(msg)
+
+        monkeypatch.setattr(pdf_session.threading, "Thread", _RefusedThread)
+        session = pdf_session.PdfSession()
+        try:
+            nb_pages = session.open(pdf_input=blank_pages_pdf(page_sizes=[(20, 20)] * 2))
+        finally:
+            session.close()
+
+        assert nb_pages == 2
+        [process] = processes
+        assert process.wait_for_exit() != 0
+
+    async def test_an_answer_this_process_has_no_room_for_says_that_memory_ran_out(self, monkeypatch: pytest.MonkeyPatch):
+        def read_all_but_text(*, stream: IO[bytes]) -> Frame:
+            frame = read_frame(stream=stream)
+            if "nb_characters" in frame.header:
+                raise MemoryError
+            return frame
+
+        monkeypatch.setattr(pdf_session, "read_frame", read_all_but_text)
+
+        with pytest.raises(ProcessOutOfMemoryError):
+            await pypdfium2_renderer.extract_text_from_pdf_pages(pdf_input=text_pages_pdf(page_texts=["Note"]))
+
     @needs_signals
     async def test_a_process_paused_as_it_answers_gives_its_whole_answer(self, monkeypatch: pytest.MonkeyPatch):
         """A write that a pause interrupts returns early, having written a part."""
         monkeypatch.setenv("PYTHONUNBUFFERED", "1")
         process = ChildProcess(program=Path(pdf_reader_program.__file__), place=ProcessPlace.PDF_READING_PROCESS)
         try:
+            skip_to_start(stream=process.from_child)
             read_frame(stream=process.from_child)
             write_frame(Frame(header={"call": "open"}, body=blank_pages_pdf(page_sizes=[(1000, 1000)])), stream=process.to_child)
             read_frame(stream=process.from_child)
@@ -335,6 +396,34 @@ class TestPdfReadingProcess:
         )
 
         assert most_held[-1] - most_held[0] < bitmap_bytes / 2
+
+    @pytest.mark.skipif(sys.platform != "linux", reason="Only Linux tells the memory a process holds")
+    async def test_the_process_gives_back_the_memory_of_a_page_once_it_is_done_with_it(self, monkeypatch: pytest.MonkeyPatch):
+        processes = record_processes(monkeypatch=monkeypatch)
+        session = pdf_session.PdfSession()
+        held: list[int] = []
+
+        def note_held() -> None:
+            process_id = processes[0]._process.pid  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+            status = Path(f"/proc/{process_id}/status").read_text(encoding="ascii")
+            held.append(int(status.partition("VmRSS:")[2].split()[0]) * 1024)
+
+        try:
+            # Many strings, since PDFium reads each up to a length.
+            session.open(pdf_input=text_pages_pdf(page_texts=[") Tj (".join(["word " * 5000] * 20)]))
+            note_held()
+            session.ask("load_text", answer_type=LoadedText, page_index=0)
+            note_held()
+            session.ask("take_text", answer_type=EmptyAnswer)
+            # Given back once the answer is written, before the next request is read.
+            session.ask("page_sizes", answer_type=PageSizes)
+            note_held()
+        finally:
+            session.close()
+
+        opened, loaded, left = held
+        assert loaded - opened > 10 * _MEGABYTE
+        assert left - opened < (loaded - opened) / 2
 
     async def test_nothing_here_keeps_the_pixels_of_a_page_its_reader_is_done_with(self):
         session = PdfSession()

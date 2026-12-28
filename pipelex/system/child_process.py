@@ -55,8 +55,10 @@ def _child_environment() -> dict[str, str]:
     working_directory: str | None = None
     with contextlib.suppress(OSError):
         working_directory = os.getcwd()
-    entries = [entry for entry in sys.path if entry and entry != working_directory]
-    if working_directory is not None and len(entries) < len(sys.path):
+    # Imports pass over an entry that is no text, such as a `Path`.
+    search_path = [entry for entry in sys.path if isinstance(entry, str)]  # pyright: ignore[reportUnnecessaryIsInstance]
+    entries = [entry for entry in search_path if entry and entry != working_directory]
+    if working_directory is not None and len(entries) < len(search_path):
         entries.append(working_directory)
     environment["PYTHONPATH"] = os.pathsep.join(entries)
     return environment

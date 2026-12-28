@@ -36,7 +36,7 @@ from pipelex.tools.pdf.pdf_session import (
     PdfInput,
     PdfSession,
 )
-from pipelex.tools.pdf.reading_turns import ReadingTurns
+from pipelex.tools.pdf.reading_turns import HeldTurn, ReadingTurns
 from pipelex.tools.uri.resolved_uri import (
     ResolvedBase64DataUrl,
     ResolvedHttpUrl,
@@ -75,6 +75,9 @@ _PAGE_TURNS = ReadingTurns(max_turns=min(max(os.cpu_count() or 1, 2), 4))
 # How many PDFs are open at once. Between two of its pages, as while a page view is stored, a document leaves the turn to
 # another one, and its process then usually holds a few tens of megabytes.
 _DOCUMENT_TURNS = ReadingTurns(max_turns=2 * _PAGE_TURNS.max_turns)
+# A document that waits longer than this for one page view to be stored no longer counts among them, so that a storage that
+# answers slowly or not at all never holds up the PDFs that do not wait for it.
+_LONGEST_COUNTED_STORING_SECONDS = 1.0
 # Each reading waits for its process in one of these threads, one call at a time.
 PDF_READING_THREADS = WorkerThreads(name="pipelex-pdf-reading", max_workers=_DOCUMENT_TURNS.max_turns)
 # Encoding a page view to PNG is Pillow's work, done in this process: its `run` waits for a call that has started
@@ -355,8 +358,9 @@ def _extract_found_image(
 class _PdfReading:
     """A PDF being read, a page or so at a time, by calls made off the event loop."""
 
-    def __init__(self, *, caller_id: str | None) -> None:
+    def __init__(self, *, turn: HeldTurn, caller_id: str | None) -> None:
         self.session = PdfSession()
+        self.turn = turn
         self._caller_id = caller_id
 
     async def run(self, func: Callable[_P, _T], /, *args: _P.args, **kwargs: _P.kwargs) -> _T:
@@ -398,8 +402,8 @@ async def _reading_pdf(*, pdf_input: PdfInput, unopened_advice: str | None = Non
     """
     caller_identity = get_current_caller_identity()
     caller_id = caller_identity.user_id if caller_identity is not None else None
-    async with _DOCUMENT_TURNS.turn(caller_id=caller_id):
-        reading = _PdfReading(caller_id=caller_id)
+    async with _DOCUMENT_TURNS.turn(caller_id=caller_id) as turn:
+        reading = _PdfReading(turn=turn, caller_id=caller_id)
         try:
             try:
                 nb_pages = await reading.run(reading.session.open, pdf_input=pdf_input)
@@ -605,7 +609,8 @@ class PyPdfium2Renderer:
                 encoded_page_view = await PAGE_VIEW_ENCODE_THREADS.run(
                     self._encode_page_view_sync, page_view=page_view, encode_page_view=encode_page_view
                 )
-                stored_page_views.append(await store_page_view(encoded_page_view))
+                with reading.turn.given_back_after(seconds=_LONGEST_COUNTED_STORING_SECONDS):
+                    stored_page_views.append(await store_page_view(encoded_page_view))
             return stored_page_views
 
     async def count_pdf_pages(self, *, pdf_input: PdfInput) -> int:
