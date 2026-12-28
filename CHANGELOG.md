@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **The render budget follows more closely what template operations compute**: the estimates of comparisons, `groupby`, `pprint`, `urlize`, `str.format` conversions and printed composites now match the work they do. The budget itself is unchanged, and a template of ordinary size renders as before. One that compares very large lists of objects again and again can now be refused with `pipe.template_budget_exceeded`, and looking a small record up in a list of records is faster.
 - **The built-in PDF extraction reads the embedded images one page at a time**: the other PDF work of the process goes on between two pages, as it already did while the text is read. The work policy is asked about `extracted_images` before each page as well as before each image.
 - **The work policy knows what the files of a caller's prints hold together**: `document_prints` now also states `bytes`, as a print starts and as its template and each of its files is read, for all the prints the caller has working or waiting in the process. See `docs/under-the-hood/work-policy-plugins.md`.
 - **The document prints of one caller leave room for those of the others**: they hold part of the print threads at most, and the caller's further prints wait for one of them to end. The time a print waits to start is no longer taken from the time its files may take to be read.

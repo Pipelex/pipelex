@@ -32,6 +32,7 @@ to text is charged for its time before it runs, wherever a template sets it off 
 from __future__ import annotations
 
 import itertools
+import re
 import sys
 from collections.abc import AsyncIterator, Iterator, Sized
 from contextlib import contextmanager
@@ -77,6 +78,15 @@ ELEMENT_UNITS: Final[int] = 64
 # long, for the units it is charged, as converting Markdown does.
 DATA_OBJECT_UNITS: Final[int] = 2048
 DATA_FIELD_UNITS: Final[int] = 128
+
+# The cost of weighing one container before a comparison and each element it holds (`compare_weight`), charged once for
+# each container a walk enters: the walk takes about a microsecond a container and a tenth of one an element, however
+# little comparing them weighs.
+WEIGHED_CONTAINER_UNITS: Final[int] = 512
+WEIGHED_ELEMENT_UNITS: Final[int] = 32
+
+# The cost of the equality of an object of the run's data, a method of its own, besides what comparing its parts weighs.
+_OBJECT_EQUALITY_UNITS: Final[int] = 64
 
 # The cost, at every element a loop draws, of each node of the loop's body: what no hook charges in it, a test on a
 # name, `and`, `or`, `not`, a conditional, still takes some time at every turn, so a loop's turn costs more the longer
@@ -666,10 +676,10 @@ def _data_children(*, value: object) -> Iterator[object] | None:
 
 def _model_parts(*, model: BaseModel) -> Iterator[object]:
     """The values a model holds: its fields, and the extra fields pydantic keeps apart from them, where a composite
-    holds its parts.
+    holds its parts, with their names, which are the run's data like their values.
     """
     extra = model.model_extra
-    return itertools.chain(vars(model).values(), extra.values() if extra else ())
+    return itertools.chain(vars(model).values(), _dict_children(value=extra) if extra else ())
 
 
 def _model_part_count(*, model: BaseModel) -> int:
@@ -886,10 +896,16 @@ def _charge_held_data_models(*, value: object, limit: int) -> None:
     budget.charge(units=units, operation=_CONVERTING, kind=BudgetKind.OUTPUT)
 
 
+# A line break of `str.splitlines()` followed by more white space, `\r\n` counting as one break.
+_BREAK_BEFORE_SPACE: Final = re.compile(r"(?!\r\n)[\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029](?=\s)")
+
+
 def _printed_lines(value: Any) -> int:
-    """At most the lines `pprint` prints a leaf on: it may break a text after each run of spaces, and bytes every four."""
+    """At most the lines `pprint` prints a leaf on: it may break a text after each run of spaces, and after each line
+    break inside one, and bytes every four.
+    """
     if isinstance(value, str):
-        return len(value.split()) + 1
+        return len(value.split()) + len(_BREAK_BEFORE_SPACE.findall(value)) + 1
     return len(cast("Sized", value)) // 4 + 1 if isinstance(value, (bytes, bytearray)) else 1
 
 
@@ -960,8 +976,31 @@ def _compare_container_units(value: Any) -> int:
     if isinstance(value, (list, tuple, dict, set, frozenset)):
         return 8 * len(cast("Sized", value))
     if isinstance(value, BaseModel):
-        return 8 * _model_part_count(model=value)
-    return 0
+        return _OBJECT_EQUALITY_UNITS + 8 * _model_part_count(model=value)
+    if isinstance(value, _DICT_VIEW_TYPES):
+        return 0
+    # A wrapper of the run's data, whose equality compares what it wraps.
+    return _OBJECT_EQUALITY_UNITS
+
+
+def _weighed_element_count(*, value: Any) -> int:
+    """The elements a comparison's walk visits under a container (`_compare_children`)."""
+    if isinstance(value, BaseModel):
+        return _model_part_count(model=value)
+    return len(cast("Sized", value)) if isinstance(value, (list, tuple, dict, set, frozenset, *_DICT_VIEW_TYPES)) else 1
+
+
+_COMPARING: Final = "a comparison"
+
+
+def _weighed_container_units(*, value: object, limit: int, budget: RenderBudget | None) -> int:
+    """What a container adds to a comparison's weight, going through it charged to `budget` before its elements are visited."""
+    units = _compare_container_units(value)
+    if budget is not None:
+        # A container already past the limit is left after its first element.
+        visited = _weighed_element_count(value=value) if units <= limit else 1
+        budget.charge(units=WEIGHED_CONTAINER_UNITS + WEIGHED_ELEMENT_UNITS * visited, operation=_COMPARING, kind=BudgetKind.LOOP)
+    return units
 
 
 def compare_weight(value: Any, *, limit: int) -> int:
@@ -970,6 +1009,18 @@ def compare_weight(value: Any, *, limit: int) -> int:
     A string costs its length, since two strings of the same length are compared character by
     character; a container costs a reference per element plus the weight of each element, counted at
     every reference, since comparing two containers compares their elements in turn. A pydantic model
-    is a container of its fields.
+    is a container of its fields, whose equality costs a little of its own.
+
+    Weighing a container takes longer than comparing one that holds little, so the render running now is charged for
+    each container the walk enters, before its elements are visited, besides the weight its caller charges.
     """
-    return _walk(root=value, leaf_units=_compare_leaf_units, container_units=_compare_container_units, limit=limit, children=_compare_children)
+    if type(value) in _LEAF_TYPES:
+        return _compare_leaf_units(value)
+    budget = active_render_budget()
+    return _walk(
+        root=value,
+        leaf_units=_compare_leaf_units,
+        container_units=lambda container: _weighed_container_units(value=container, limit=limit, budget=budget),
+        limit=limit,
+        children=_compare_children,
+    )
