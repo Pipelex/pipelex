@@ -43,14 +43,22 @@ if TYPE_CHECKING:
 # The families of the codes that no wrapper may turn into a tolerated failure: a refusal made for security, and the end of the run.
 _NEVER_TOLERATED_FAMILIES = ("security.", "pipelex.security.", "run.")
 
-# Marks a failure that refused a run's request before its first pipe started. On the error itself, whatever its class: a builtin
-# exception can be neither held weakly nor, for some, hashed.
-_REQUEST_REFUSAL_ATTRIBUTE = "_is_request_refusal"
+# Marks a failure that no output tolerates whatever its code. On the error itself, whatever its class: a builtin exception can
+# be neither held weakly nor, for some, hashed.
+_TOLERANCE_FORBIDDEN_ATTRIBUTE = "_is_tolerance_forbidden"
 
 
-def mark_request_refusal(*, error: BaseException) -> None:
-    """Record that `error` refused the run's request at its entry pipe's gate, before any pipe started, so that no output tolerates it."""
-    setattr(error, _REQUEST_REFUSAL_ATTRIBUTE, True)
+def forbid_tolerance(*, error: BaseException) -> None:
+    """Record on `error` that no output tolerates it, whatever its code and whatever wraps it.
+
+    For a failure whose code alone would let an output declared `??` tolerate it:
+
+    - the refusal of a run's request at its entry pipe's gate, before any pipe started, which the gate marks itself;
+    - a failure a host rebuilds on the near side of a process boundary, when the far side found that no output tolerates it. The
+      mark is an attribute of the exception, which no transport carries: the far side sends its decision
+      (`hides_untolerable_failure`) beside the problem, and the host marks the error it rebuilds.
+    """
+    setattr(error, _TOLERANCE_FORBIDDEN_ATTRIBUTE, True)
 
 
 def declares_tolerance(*, output: StuffSpec, pipe_run_params: PipeRunParams) -> bool:
@@ -84,7 +92,7 @@ def is_tolerable_failure(*, error: BaseException) -> bool:
 def hides_untolerable_failure(*, error: BaseException) -> bool:
     """Whether `error` or any failure it stands for is one no output tolerates, whatever code wraps it.
 
-    That is a refusal made for security, a cancellation, the end of the run, the refusal of the run's request, or the failure of a
+    That is a refusal made for security, a cancellation, the end of the run, a failure marked by `forbid_tolerance`, or the failure of a
     sibling branch or item whose own code is not tolerable.
     """
     return any(_forbids_tolerance(error=node) or _has_untolerable_sibling(error=node) for node in _iter_errors_below(error=error))
@@ -107,7 +115,7 @@ def _has_untolerable_sibling(*, error: BaseException) -> bool:
 
 
 def _forbids_tolerance(*, error: BaseException) -> bool:
-    if isinstance(error, asyncio.CancelledError) or getattr(error, _REQUEST_REFUSAL_ATTRIBUTE, False):
+    if isinstance(error, asyncio.CancelledError) or getattr(error, _TOLERANCE_FORBIDDEN_ATTRIBUTE, False):
         return True
     if not isinstance(error, PipelexError):
         return False

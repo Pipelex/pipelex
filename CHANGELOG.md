@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **`forbid_tolerance` (Breaking)**: `mark_request_refusal` of `pipelex.pipe_run.tolerable_failure` takes this name. A host also calls it on a failure it rebuilds across a process boundary, when the far side found that no output declared `??` tolerates it.
+
+### Fixed
+
+- **The graph of a completed run holds no stack trace**: when an output declared `??` tolerated a failure, the failed pipes in the graph the run returned carried the exception's stack trace, text included, in `error_stack`. They now carry their problem alone, and a failed run's trace keeps its stack traces.
+- **The warning of a tolerated failure names the original error**: for a failure that crossed a process boundary, `error.type` named the transport's exception. It now names the class raised on the far side.
+
 ## [v0.149.0] - 2026-12-28
 
 ### Highlights
