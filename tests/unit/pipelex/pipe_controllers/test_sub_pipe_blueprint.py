@@ -82,6 +82,8 @@ class TestSubPipeBlueprint:
         "blueprint_fields",
         [
             pytest.param({"nb_output": 3, "multiple_output": True}, id="both-counts"),
+            pytest.param({"nb_output": 0}, id="no-output"),
+            pytest.param({"nb_output": -3}, id="a-negative-count"),
             pytest.param({"batch_over": "items"}, id="batch-over-alone"),
             pytest.param({"batch_as": "item"}, id="batch-as-alone"),
             pytest.param({"batch_over": "items", "batch_as": "items"}, id="batch-as-is-batch-over"),
