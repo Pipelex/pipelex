@@ -125,6 +125,21 @@ def test_function():
         drop_module_dirs_inserted_under(directory=tmp_path.resolve())
         assert folder in sys.path
 
+    def test_a_folder_listed_first_through_a_link_runs_from_its_source(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        """The import path finds the helper under the link's name, which is the same file as the folder's."""
+        folder = tmp_path.resolve() / "folder"
+        folder.mkdir()
+        link = tmp_path.resolve() / "link"
+        link.symlink_to(folder, target_is_directory=True)
+        monkeypatch.setattr(sys, "path", [str(link), str(folder), *sys.path])
+        helper_path = folder / "source_probe_linked_helper.py"
+        helper_path.write_text('ORIGIN = "source"\n', encoding="utf-8")
+        write_unchecked_cached_module(source_path=helper_path, cached_source='ORIGIN = "cached"\n')
+        shapes_path = folder / "source_probe_linked_shapes.py"
+        shapes_path.write_text("from source_probe_linked_helper import ORIGIN\n", encoding="utf-8")
+
+        assert import_module_from_file(shapes_path).ORIGIN == "source"
+
     def test_a_virtual_environment_beneath_the_folder_keeps_its_own_loader(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         site_packages = tmp_path / ".venv" / "site-packages"
         site_packages.mkdir(parents=True)

@@ -3,6 +3,7 @@ import importlib.abc
 import importlib.machinery
 import importlib.util
 import inspect
+import os
 import sys
 import threading
 from collections.abc import Sequence
@@ -60,11 +61,16 @@ class _SourceOnlyDirFinder(importlib.abc.MetaPathFinder):
         source_paths: set[str] = set()
         for module_dir in _source_only_dirs:
             module_path = Path(module_dir, *fullname.split("."))
-            source_paths.update(str(source_path) for source_path in (module_path / "__init__.py", Path(f"{module_path}.py")) if source_path.is_file())
+            source_paths.update(
+                os.path.realpath(source_path) for source_path in (module_path / "__init__.py", Path(f"{module_path}.py")) if source_path.is_file()
+            )
         if not source_paths:
             return None
         spec = importlib.machinery.PathFinder.find_spec(fullname, path)
-        if spec is None or spec.origin not in source_paths or not isinstance(spec.loader, importlib.machinery.SourceFileLoader):
+        if spec is None or spec.origin is None or not isinstance(spec.loader, importlib.machinery.SourceFileLoader):
+            return None
+        # Resolved, since the path search may find the file under another name of its directory, a link listed before it.
+        if os.path.realpath(spec.origin) not in source_paths:
             return None
         spec.loader = SourceOnlyLoader(fullname, spec.origin)
         return spec
