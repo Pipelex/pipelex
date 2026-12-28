@@ -2410,18 +2410,89 @@ paths:
                 $ref: '#/components/schemas/ServiceIdentity'
 components:
   schemas:
+    Absence:
+      properties:
+        variable_name:
+          type: string
+          title: Variable Name
+        kind:
+          anyOf:
+          - $ref: '#/components/schemas/AbsenceKind'
+          - type: string
+          title: Kind
+        reason:
+          type: string
+          title: Reason
+        producing_pipe:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Producing Pipe
+        problem:
+          anyOf:
+          - $ref: '#/components/schemas/Problem'
+          - type: 'null'
+        upstream:
+          anyOf:
+          - $ref: '#/components/schemas/Absence'
+          - type: 'null'
+      additionalProperties: true
+      type: object
+      required:
+      - variable_name
+      - kind
+      - reason
+      title: Absence
+      description: 'What an absence says: the members of an absence document except `_absent`, which is the form `upstream`
+        holds.'
+    AbsenceDocument:
+      properties:
+        variable_name:
+          type: string
+          title: Variable Name
+        kind:
+          anyOf:
+          - $ref: '#/components/schemas/AbsenceKind'
+          - type: string
+          title: Kind
+        reason:
+          type: string
+          title: Reason
+        producing_pipe:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Producing Pipe
+        problem:
+          anyOf:
+          - $ref: '#/components/schemas/Problem'
+          - type: 'null'
+        upstream:
+          anyOf:
+          - $ref: '#/components/schemas/Absence'
+          - type: 'null'
+        _absent:
+          type: boolean
+          const: true
+          title: Absent
+      additionalProperties: true
+      type: object
+      required:
+      - variable_name
+      - kind
+      - reason
+      - _absent
+      title: AbsenceDocument
+      description: The object written wherever the content of an absent value would stand.
     AbsenceKind:
       type: string
       enum:
       - declared_absent
       - skipped
       - not_provided
+      - failed
       title: AbsenceKind
-      description: "How a slot came to hold no value.\n\n- DECLARED_ABSENT: a producer with an optional (`?`) output declared\
-        \ it produced nothing\n  (e.g. a PipeCondition `continue` outcome, or — phase 2 — an LLM maybe-wrapper), or a binding\n\
-        \  step's path reached a field holding nothing.\n- SKIPPED: the producing pipe was lifted (skipped) because one of\
-        \ its plain inputs was absent,\n  or a binding step was, because its root was.\n- NOT_PROVIDED: the caller omitted\
-        \ an optional method input from the pipeline inputs."
+      description: How a value came to be absent. The kinds can grow, so a reader may meet one that is not listed here.
     AbsenceRecord:
       properties:
         variable_name:
@@ -2437,6 +2508,10 @@ components:
           - type: string
           - type: 'null'
           title: Producing Pipe
+        problem:
+          anyOf:
+          - $ref: '#/components/schemas/PipelexProblem'
+          - type: 'null'
         upstream:
           anyOf:
           - $ref: '#/components/schemas/AbsenceRecord'
@@ -2455,7 +2530,17 @@ components:
 
         fact: who produced it, why, and which upstream absence it chains to. Provenance is captured
 
-        at the moment absence is produced, not reconstructed at failure time.'
+        at the moment absence is produced, not reconstructed at failure time.
+
+
+        The kinds and the members are those of the standard''s absence document (`mthds.protocol.absence`), which `as_document`
+
+        writes. A record of the kind `failed` is a failure that an output declared `??` tolerated: it carries the failure''s
+
+        problem in the caller''s view, without a status, and its reason is that problem''s detail. Being written wherever
+        a run''s
+
+        result is, a record never holds what only an operator may read.'
     Aggregate:
       type: string
       enum:
@@ -7136,6 +7221,26 @@ components:
       title: OutcomeTable
       description: 'A condition''s outcome written as a table: its pipe reference (or special outcome), and the words for
         people.'
+    OutputPresenceMarker:
+      type: string
+      enum:
+      - plain
+      - optional
+      - tolerant
+      title: OutputPresenceMarker
+      description: 'The authored presence marker of a pipe''s output, verbatim and three-valued.
+
+
+        `plain` (no marker) means that a successful run gives a value, `optional` (`?`) that it may
+
+        leave the output absent, and `tolerant` (`??`) that it may, and does so when the pipe fails with
+
+        a failure `??` tolerates (`mthds.protocol.problem.tolerance.is_tolerable_code`).
+
+
+        An input''s markers are `PresenceMarker`: `!` MUST NOT appear on an output, because it is an
+
+        assertion made where a value is used.'
     PipeBatchBlueprint:
       properties:
         source:
@@ -8435,6 +8540,8 @@ components:
           - type: integer
           - type: 'null'
           title: Item Count
+        presence:
+          $ref: '#/components/schemas/OutputPresenceMarker'
         optional:
           type: boolean
           title: Optional
@@ -8448,6 +8555,7 @@ components:
       - concept_ref
       - multiplicity
       - item_count
+      - presence
       - optional
       - json_schema
       title: PipeOutputContract
@@ -8455,18 +8563,14 @@ components:
         and the shape of its payload.
 
 
-        Deliberately asymmetric with the input side in exactly one place, and no longer in a second.
+        Both sides state a `presence`, with different values: `!` MUST NOT appear on an output and `??`
 
-        An output carries a two-valued `optional` where an input carries a three-valued `presence`,
+        MUST NOT appear on an input. An output also states `optional`, derived from `presence`, so that
 
-        because `!` MUST NOT appear on an output — a force marker is a use-site assertion about an
-
-        input, so a three-valued output slot would have an arm nothing can ever produce. That
-
-        asymmetry is a language fact and it stays.
+        a consumer asking whether to expect an absence need not list the markers that allow one.
 
 
-        The schema asymmetry was not. An output used to carry none, on the reasoning that "the payload
+        An output carries a payload schema, as an input does. It used to carry none, on the reasoning that "the payload
 
         a run produces is the run''s own result" — which answers *what did this run produce?*, correctly
 
@@ -9579,7 +9683,12 @@ components:
 
         would destroy it for every consumer at once. A consumer that only needs "may this be absent?"
 
-        answers it as `is_optional`, in exactly one place.'
+        answers it as `is_optional`, in exactly one place.
+
+
+        An output''s markers are `OutputPresenceMarker`: `??` MUST NOT appear on an input, because the
+
+        failure it tolerates is that of the pipe giving the value.'
     PresetMatch:
       properties:
         category:
@@ -9612,6 +9721,101 @@ components:
       - description
       title: PresetMatch
       description: What a preset reference is in one category.
+    Problem:
+      properties:
+        type:
+          type: string
+          title: Type
+        title:
+          type: string
+          title: Title
+        status:
+          anyOf:
+          - type: integer
+            ge: 100
+            le: 599
+          - type: 'null'
+          title: Status
+        detail:
+          type: string
+          title: Detail
+        code:
+          type: string
+          pattern: ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,2}$
+          title: Code
+        domain:
+          anyOf:
+          - $ref: '#/components/schemas/ProblemDomain'
+          - type: string
+          title: Domain
+        retry:
+          anyOf:
+          - $ref: '#/components/schemas/RetryVerdict'
+          - type: string
+          title: Retry
+        retry_after:
+          anyOf:
+          - anyOf:
+            - type: integer
+            - type: number
+            ge: 0
+          - type: 'null'
+          title: Retry After
+        next_step:
+          $ref: '#/components/schemas/NextStep'
+        params:
+          anyOf:
+          - $ref: '#/components/schemas/ProblemParams'
+          - type: 'null'
+        location:
+          anyOf:
+          - $ref: '#/components/schemas/ProblemLocation'
+          - type: 'null'
+        errors:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/ProblemItem'
+            type: array
+            minItems: 1
+          - type: 'null'
+          title: Errors
+        pipeline_run_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Pipeline Run Id
+      additionalProperties: true
+      type: object
+      required:
+      - type
+      - title
+      - detail
+      - code
+      - domain
+      - retry
+      - next_step
+      title: Problem
+      description: 'An RFC 9457 problem document carrying the MTHDS core members.
+
+
+        `type`, `title`, `status` and `detail` are the RFC''s; `code`, `domain`, `retry`, `retry_after`,
+
+        `next_step`, `params`, `location`, `errors` and `pipeline_run_id` are the core''s. A program
+
+        branches on `code`, and on `effective_domain`, `effective_retry` and `effective_step_kind`,
+
+        which read every value the protocol lists; for one it does not, the domain and the step kind fall
+
+        back on the code''s family and the retry verdict reads as `no`. The sentences (`detail`,
+
+        `next_step.detail`) are for a person and are never parsed.
+
+
+        `status` is the HTTP status of the answer the problem is the body of: a runner always writes it,
+
+        the client fills it from the answer when a body leaves it out, and a problem the client builds for
+
+        a failure of its own has none. `retry_after` is the delay before a retry, when known.'
     ProblemDeleteKeyOp:
       properties:
         kind:
@@ -11838,7 +12042,7 @@ components:
           title: Aliases
         absences:
           additionalProperties:
-            $ref: '#/components/schemas/AbsenceRecord'
+            $ref: '#/components/schemas/AbsenceDocument'
           type: object
           title: Absences
       additionalProperties: false

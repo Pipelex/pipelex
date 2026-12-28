@@ -14,6 +14,7 @@ description: "The Daytona sandbox could not be started: what the Pipelex error c
 | [Domain](https://mthds.ai/latest/spec/protocol/#domain-who-must-act) | `runtime`: nobody could have acted beforehand, so whoever made the call waits, retries or reports the problem |
 | [Retry](https://mthds.ai/latest/spec/protocol/#retry) | `yes`: repeating the operation may succeed, after `retry_after` seconds when the problem gives it |
 | HTTP status | `503` |
+| [Tolerated by `??`](https://mthds.ai/latest/language/optionality/#tolerating-a-failure) | yes: a pipe whose output is declared `??` and that fails with this code gives an absence that carries the problem |
 | Raised as | a problem document, sent as the body of an HTTP response or kept in a run's record |
 
 ## What it means

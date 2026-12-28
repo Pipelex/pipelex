@@ -108,6 +108,26 @@ class WorkPlace(StrEnum):
     # cell's included.
     FILLED_FORMULAS = "filled_formulas"
 
+    # Numbering the images and documents one prompt presents. ITEMS: how many the prompt references, a file listed twice counted twice,
+    # with the images the `with_images` filter found once its templates are rendered.
+    PROMPT_FILES = "prompt_files"
+
+    # Rendering the template fields of one construct. ITEMS: the fields rendered. CHARACTERS: the texts they rendered to, all kept together.
+    CONSTRUCT_TEXTS = "construct_texts"
+
+    # Rebuilding values as another concept's structure in one construct. VALUES: the values written out for it, a shared part at each place.
+    CONSTRUCT_COPIES = "construct_copies"
+
+    # Rendering the questions of one judgment. ITEMS: the questions rendered. CHARACTERS: the texts they rendered to, all kept together.
+    JUDGMENT_QUESTIONS = "judgment_questions"
+
+    # Describing the inputs of a document step for its template. ITEMS: the fields and items described, at each place that holds them.
+    # CHARACTERS: their names, titles and descriptions, counted the same way.
+    INPUT_SHAPES = "input_shapes"
+
+    # Writing one value out as indented JSON or as Markdown. CHARACTERS: the text written, its indentation included, a list's items together.
+    STRUCTURED_TEXT = "structured_text"
+
 
 class WorkMeasure(StrEnum):
     """What an amount counts. The place's own entry in :class:`WorkPlace` says of what."""

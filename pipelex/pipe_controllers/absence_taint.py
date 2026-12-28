@@ -28,7 +28,7 @@ from pydantic.dataclasses import dataclass
 
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker, VariableMultiplicity
+from pipelex.core.pipes.variable_multiplicity import AuthoredPresence, VariableMultiplicity
 from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo
 from pipelex.pipe_machinery.memory_writes import SlotTaint
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -205,17 +205,17 @@ def scan_taint_triggers(
     for variable_name, needed_stuff_spec in needed_inputs.root.items():
         incoming_taint = slot_taints.get(variable_name)
         match effective_consumption_presence(pipe=pipe, variable_name=variable_name, needed_stuff_spec=needed_stuff_spec):
-            case PresenceMarker.PLAIN:
+            case AuthoredPresence.PLAIN:
                 if incoming_taint is not None:
                     trigger_names.append(variable_name)
                     if trigger_taint is None:
                         trigger_taint = incoming_taint
-            case PresenceMarker.FORCE:
+            case AuthoredPresence.FORCE:
                 if incoming_taint is not None:
                     asserting_force_names.append(variable_name)
                 else:
                     redundant_force_names.append(variable_name)
-            case PresenceMarker.OPTIONAL:
+            case AuthoredPresence.OPTIONAL | AuthoredPresence.TOLERANT:
                 continue
     if memo is not None and trigger_taint is not None:
         memo.count_lookups(nb_lookups=trigger_taint.chain_length)
@@ -248,7 +248,7 @@ def is_plural_step_result(
     ).is_multiple_outputs_enabled
 
 
-def effective_consumption_presence(*, pipe: PipeAbstract, variable_name: str, needed_stuff_spec: StuffSpec) -> PresenceMarker:
+def effective_consumption_presence(*, pipe: PipeAbstract, variable_name: str, needed_stuff_spec: StuffSpec) -> AuthoredPresence:
     """The presence marker governing how `pipe` consumes the given needed input.
 
     The pipe's OWN input declaration wins when it exists — that is the boundary contract

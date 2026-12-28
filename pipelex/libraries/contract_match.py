@@ -38,7 +38,7 @@ def _canonical_concept_spec(spec: str, *, domain_code: str) -> str:
     The suffix is projected through the shared multiplicity rule to decide that, rather than tested for
     the literal ``"1"``, so this function cannot come to rule a count differently from the parser.
 
-    The presence marker (``"?"`` / ``"!"``) is likewise preserved verbatim, so ``Brief`` and
+    The presence marker (``"?"`` / ``"??"`` / ``"!"``) is likewise preserved verbatim, so ``Brief`` and
     ``Brief?`` denote different contracts (D5: method-boundary signatures are explicit about
     optionality, so a header and its definition must agree on the marker).
 
@@ -58,7 +58,7 @@ def _canonical_concept_spec(spec: str, *, domain_code: str) -> str:
         return spec
     concept_ref_or_code = match.group(1)
     bracket_content = match.group(2)  # None -> no brackets; "" -> "[]"; digits -> "[N]"
-    marker_symbol = match.group(3) or ""  # None -> no marker; "?" / "!" kept verbatim
+    marker_symbol = match.group(3) or ""  # None -> no marker; "?" / "??" / "!" kept verbatim
     if bracket_content is not None and multiplicity_from_bracket_content(bracket_content=bracket_content) is None:
         bracket_content = None  # the suffix collapsed: `[1]` IS the bare spelling
     suffix = ("" if bracket_content is None else f"[{bracket_content}]") + marker_symbol

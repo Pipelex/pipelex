@@ -10,6 +10,8 @@ projection from the dry-run status map, the per-file ``tree_file_readers`` view 
 Pure unit test (no Pipelex boot): blueprints from the interpreter, hand-built status map.
 """
 
+from mthds.protocol.pipe_io_contracts import OutputPresenceMarker
+
 from pipelex.base_exceptions import ValidationErrorCategory, ValidationErrorItem
 from pipelex.core.method_trees.tree_file_reads import TreeFileRead, TreeFileUse
 from pipelex.mthds_parsing.parser import MthdsParser
@@ -53,6 +55,7 @@ class TestBuildValidationReport:
                     concept_ref="native.Text",
                     multiplicity=IOMultiplicity.SINGLE,
                     item_count=None,
+                    presence=OutputPresenceMarker.PLAIN,
                     optional=False,
                     # The payload's schema: `native.Text` resolves to its content model, which
                     # wraps the value under `text`.

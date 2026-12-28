@@ -22,6 +22,7 @@ from mthds.protocol.input_form import PipeInputFormDescriptor, TextField
 from mthds.protocol.output_form import PipeOutputFormDescriptor
 from mthds.protocol.pipe_io_contracts import (
     IOMultiplicity,
+    OutputPresenceMarker,
     PipeInputContract,
     PipeIOContract,
     PipeOutputContract,
@@ -164,6 +165,7 @@ def _echo_pipe_io_artifacts() -> PipeIOArtifacts:
                     concept_ref="native.Text",
                     multiplicity=IOMultiplicity.SINGLE,
                     item_count=None,
+                    presence=OutputPresenceMarker.PLAIN,
                     optional=False,
                     json_schema={"type": "string"},
                 ),

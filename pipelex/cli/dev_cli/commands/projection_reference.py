@@ -35,7 +35,7 @@ to a guess.
 
 from typing import Any
 
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker, format_concept_with_multiplicity
+from pipelex.core.pipes.variable_multiplicity import AuthoredPresence, format_concept_with_multiplicity
 from pipelex.pipeline.input_form import (
     FieldKind,
     InputFormField,
@@ -296,7 +296,7 @@ def slot_bundle_representation(*, field: InputFormField) -> str:
     shipped projections have: the concept ref, the multiplicity the `list` node states, and the
     presence marker.
     """
-    presence = field.presence if field.presence is not None else PresenceMarker.PLAIN
+    presence = AuthoredPresence(field.presence) if field.presence is not None else AuthoredPresence.PLAIN
     if isinstance(field, ListItem):
         multiplicity = field.item_count if field.item_count is not None else True
     else:

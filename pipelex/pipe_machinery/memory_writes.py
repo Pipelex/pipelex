@@ -370,3 +370,20 @@ def write_after_lift(*, memory_write: MemoryWrite, lift_taint: SlotTaint) -> Mem
     if memory_write.stuff_spec is not None and memory_write.stuff_spec.is_multiple():
         return memory_write
     return memory_write.model_copy(update={"absence": lift_taint})
+
+
+def writes_after_tolerated_failure(*, pipe_code: str, writes: dict[str, MemoryWrite]) -> dict[str, MemoryWrite]:
+    """What a pipe whose output is declared `??` stores, joining a failure it tolerates with a run, since either may happen.
+
+    A tolerated failure leaves the memory as the pipe found it, then resolves every name the pipe always stores as a lift
+    does (`write_after_lift`), so such a single name may hold an absence. A name that may hold one already keeps its own reason.
+    """
+    return {
+        written_name: memory_write
+        if memory_write.absence is not None
+        else write_after_lift(
+            memory_write=memory_write,
+            lift_taint=SlotTaint(source=f"a failure that pipe '{pipe_code}' tolerates (`??`)", origin_slot_name=written_name),
+        )
+        for written_name, memory_write in writes.items()
+    }

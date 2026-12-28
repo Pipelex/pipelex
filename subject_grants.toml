@@ -2816,6 +2816,10 @@ rationale = "Verb-object: removes the stuff named; single operand."
 param = "name"
 rationale = "Entity-keyed getter on working memory."
 
+["pipelex/core/memory/working_memory.py::WorkingMemory.restore_snapshot"]
+param = "snapshot"
+rationale = "the snapshot is the one subject of the call, as in take_snapshot's counterpart"
+
 ["pipelex/core/memory/working_memory.py::WorkingMemory.set_alias"]
 param = "alias"
 rationale = "Verb-object: the alias being set; its target stays keyword."
@@ -6383,6 +6387,14 @@ rationale = "Transforms the snake_str; single operand."
 ["pipelex/tools/misc/string_utils.py::snake_to_title_case"]
 param = "snake_str"
 rationale = "Transforms the snake_str; single operand."
+
+["pipelex/tools/misc/structured_text.py::indented_json"]
+param = "data"
+rationale = "The call reads as writing the data given, the one operand, as json.dumps(data) does."
+
+["pipelex/tools/misc/structured_text.py::indented_json_or_compact"]
+param = "data"
+rationale = "The call reads as writing the data given, the one operand, as json.dumps(data) does."
 
 ["pipelex/tools/misc/tenacity_utils.py::log_retry"]
 param = "retry_state"

@@ -23,9 +23,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from mthds.protocol.pipe_io_contracts import OutputPresenceMarker
 from pydantic import PydanticUserError
 
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker
+from pipelex.core.pipes.variable_multiplicity import AuthoredPresence
 from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, set_current_library
 from pipelex.pipeline.exceptions import PipeIOContractError
 from pipelex.pipeline.pipe_io_contracts import IOMultiplicity, build_pipe_io_contracts
@@ -214,13 +215,15 @@ class TestBuildPipeIOContracts:
             _teardown_validation_library(outer_library_id)
 
         assess = io_contracts["optional_contracts_test.assess"]
-        assert assess.inputs["doc"].presence == PresenceMarker.PLAIN
-        assert assess.inputs["hint"].presence == PresenceMarker.OPTIONAL
-        assert assess.inputs["brief"].presence == PresenceMarker.FORCE
+        assert assess.inputs["doc"].presence == AuthoredPresence.PLAIN
+        assert assess.inputs["hint"].presence == AuthoredPresence.OPTIONAL
+        assert assess.inputs["brief"].presence == AuthoredPresence.FORCE
         assert assess.output.optional is False
+        assert assess.output.presence == OutputPresenceMarker.PLAIN
 
         gate = io_contracts["optional_contracts_test.gate"]
         assert gate.output.optional is True
+        assert gate.output.presence == OutputPresenceMarker.OPTIONAL
 
     async def test_structureless_output_renders_its_schema(self, load_empty_library: Callable[[], str]) -> None:
         """A pipe RESOLVING TO `native.Anything` carries its schema rather than failing the build.

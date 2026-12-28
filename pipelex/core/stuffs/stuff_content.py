@@ -1,12 +1,15 @@
 from typing import TYPE_CHECKING, Any, TypeVar, final
 
-from kajson import kajson
+from kajson.json_encoder import UniversalJSONEncoder
 from mthds.protocol.stuff import StuffContentAbstract
 from typing_extensions import override
 
 from pipelex.core.stuffs.exceptions import StoredValueNotLoadedError
+from pipelex.core.stuffs.json_view import make_json_view
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.tools.markdown.markdown_parser import sharing_markdown_allowance
-from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode, PrettyRenderable, pretty_print, require_rich_for_rendering
+from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode, PrettyRenderable, pretty_print
+from pipelex.tools.misc.structured_text import indented_json
 from pipelex.tools.templating.text_format import TextFormat
 from pipelex.tools.typing.pydantic_utils import CustomBaseModel
 
@@ -75,9 +78,9 @@ class StuffContent(PrettyRenderable, CustomBaseModel, StuffContentAbstract):
     def rendered_json(self) -> str:
         """Render content as a JSON string for data exchange.
 
-        Defaults to kajson.dumps of smart_dump. Override in subclasses for custom JSON output.
+        Defaults to the kajson encoding of smart_dump. Override in subclasses for custom JSON output.
         """
-        return kajson.dumps(self.smart_dump(), indent=4)
+        return indented_json(self.smart_dump(), indent=4, encoder_class=UniversalJSONEncoder)
 
     @final
     def rendered_for_prompt(self, *, text_format: TextFormat = TextFormat.PLAIN) -> str:
@@ -133,13 +136,16 @@ class StuffContent(PrettyRenderable, CustomBaseModel, StuffContentAbstract):
             title: Optional title for the rendering
             depth: Current nesting depth, used to prevent nesting too many sub-tables which would end up too narrow in the console
         """
-        require_rich_for_rendering()
-        from rich.json import JSON
-
-        json_data = self.smart_dump()
-        return JSON.from_data(json_data, indent=4)
+        return make_json_view(data=self.smart_dump())
 
     def pretty_print_content(self, *, title: str | None = None) -> None:
+        # A print only shows a value its step already has, so a text the work policy refuses never fails that step.
+        try:
+            self._pretty_print_content(title=title)
+        except WorkRefusedError as exc:
+            pretty_print(f"{exc.reason} {exc.advice}", title=title)
+
+    def _pretty_print_content(self, *, title: str | None) -> None:
         # The mode is read before anything is rendered: a silent printer builds nothing, and a poor one
         # prints the plain rendering rather than building a Rich tree it would only flatten again.
         match PrettyPrinter.mode:

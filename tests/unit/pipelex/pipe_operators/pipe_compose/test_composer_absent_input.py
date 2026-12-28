@@ -171,7 +171,7 @@ class TestStructuredContentComposerAbsentInput:
             ),
         )
         working_memory_with_absent_sender.record_absence(
-            AbsenceRecord(variable_name=_ABSENT_NAME, kind=AbsenceKind.SKIPPED, reason="Noted beside the value")
+            AbsenceRecord(variable_name=_ABSENT_NAME, kind=AbsenceKind.NOT_PROVIDED, reason="Noted beside the value")
         )
         composer = self._make_composer(
             construct={"required_name": {"from": f"{_ABSENT_NAME}.name"}},

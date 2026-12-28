@@ -40,8 +40,8 @@ registry (`to_registrations`), and hands the snapshot to its leaf, which rebuild
 nested images a `with_images` filter registers while rendering still come after every direct one.
 """
 
-from collections.abc import Sequence
-from typing import Any, Self, cast
+from collections.abc import Mapping, Sequence
+from typing import Any, Self, TypeVar, cast
 
 from mthds.protocol.problem.registry import CoreCode
 from pydantic import BaseModel, ConfigDict, Field
@@ -59,6 +59,7 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.kernel.exceptions import PromptContentError
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
 from pipelex.kernel.undeclared_prompt_files import PresentedFiles, UndeclaredFileGuard
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 from pipelex.tools.jinja2.document_tokens import DocumentTokens
 from pipelex.tools.jinja2.image_registry import ImageRegistry
 from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
@@ -68,6 +69,8 @@ from pipelex.tools.misc.dict_utils import substitute_nested_in_context
 from pipelex.tools.misc.exceptions import ContextProviderError
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 from pipelex.tools.templating.templating_style import TemplatingStyle
+
+_ItemT = TypeVar("_ItemT")
 
 
 class UserPromptContent(BaseModel):
@@ -142,6 +145,9 @@ class PromptFiles:
         # order their references were registered, which is the order their tokens number them.
         self._documents: dict[str, PromptDocument] = {}
         self._list_document_paths: list[str] = []
+        # What the prompt references, counted for the work policy: its files, and how many distinct images they registered.
+        self._referenced_file_count = 0
+        self._referenced_image_count = 0
 
     @classmethod
     def make_from_references(
@@ -162,6 +168,7 @@ class PromptFiles:
         Raises:
             PromptContentError: when a reference names something the context does not hold, unless its
                 root input is optional and absent, or holds it as the wrong type.
+            WorkRefusedError: the work policy refuses the files the prompt references, asked before they are numbered.
         """
         prompt_files = cls(dynamic_input_names=dynamic_input_names, presented_files=presented_files)
         for image_reference in image_references:
@@ -179,6 +186,7 @@ class PromptFiles:
                     # Registered while rendering, by the `with_images` filter, which reads the registry
                     # from the context.
                     pass
+        prompt_files._referenced_image_count = prompt_files._image_registry.image_count
         for document_reference in document_references:
             if _is_absent_optional(
                 variable_path=document_reference.variable_path, is_optional=document_reference.is_optional, context_provider=context_provider
@@ -197,11 +205,17 @@ class PromptFiles:
         """Rebuild the registry an operator snapshot with `to_registrations`, as it stood before any template rendered.
 
         The images are registered again in their registry order, so each takes back the index it had, and the
-        documents keep the order their tokens number them.
+        documents keep the order their tokens number them. The work policy is asked here again, since the operator that
+        made the snapshot may be workflow code, which never asks it.
+
+        Raises:
+            WorkRefusedError: the work policy refuses the files the prompt references.
         """
         prompt_files = cls(dynamic_input_names=registrations.dynamic_input_names)
+        prompt_files._count_referenced_files(added=registrations.referenced_file_count)
         for image_content in registrations.images:
             prompt_files._image_registry.register_image(image_content)
+        prompt_files._referenced_image_count = len(registrations.images)
         prompt_files._image_registry_indices = dict(registrations.image_registry_indices)
         prompt_files._list_image_paths = list(registrations.list_image_paths)
         prompt_files._documents = dict(registrations.documents)
@@ -221,6 +235,7 @@ class PromptFiles:
             documents=dict(self._documents),
             list_document_paths=list(self._list_document_paths),
             dynamic_input_names=list(self._dynamic_input_names),
+            referenced_file_count=self._referenced_file_count,
         )
 
     def template_params(self, *, extra_params: dict[str, Any] | None) -> dict[str, Any]:
@@ -230,16 +245,16 @@ class PromptFiles:
         printed where the template prints the value, by the image registry or the render's document tokens.
         """
         params = dict(extra_params) if extra_params else {}
+        list_image_paths = set(self._list_image_paths)
         for image_path, registry_index in self._image_registry_indices.items():
             # A list's items are rendered through the list's own parameter below, a dotted path through finalize.
-            if "[" in image_path or "." in image_path or image_path in self._list_image_paths:
+            if "[" in image_path or "." in image_path or image_path in list_image_paths:
                 continue
             params[image_path] = _image_token(registry_index=registry_index)
         for list_path in self._list_image_paths:
             list_tokens = [
                 _image_token(registry_index=registry_index)
-                for image_path, registry_index in self._image_registry_indices.items()
-                if image_path.startswith(f"{list_path}[")
+                for registry_index in _items_by_position(list_path=list_path, by_path=self._image_registry_indices)
             ]
             if list_tokens:
                 params[list_path] = ", ".join(list_tokens)
@@ -253,7 +268,7 @@ class PromptFiles:
         """The token of each referenced document, and of each referenced list of them, its items' tokens joined."""
         tokens_by_path = {document_path: f"[Document {document_index}]" for document_index, document_path in enumerate(self._documents, start=1)}
         for list_path in self._list_document_paths:
-            list_tokens = [document_token for document_path, document_token in tokens_by_path.items() if document_path.startswith(f"{list_path}[")]
+            list_tokens = _items_by_position(list_path=list_path, by_path=tokens_by_path)
             if list_tokens:
                 tokens_by_path[list_path] = "\n".join(list_tokens)
         return tokens_by_path
@@ -332,7 +347,13 @@ class PromptFiles:
         image came from, the first path that registered it, lets a failed fetch of its URL, or a backend's refusal of the
         image, name that input. An image a filter registered while the template rendered carries the input the filter's
         value is, which the registry recorded, and none when the value was no input, such as a field of one.
+
+        Raises:
+            WorkRefusedError: the work policy refuses the prompt's files, once the images a filter registered are counted.
         """
+        filter_image_count = self._image_registry.image_count - self._referenced_image_count
+        if filter_image_count > 0:
+            self._ask_for_files(file_count=self._referenced_file_count + filter_image_count)
         input_names: dict[int, str] = {}
         for image_path, registry_index in self._image_registry_indices.items():
             input_names.setdefault(registry_index, image_path)
@@ -349,6 +370,15 @@ class PromptFiles:
         """Every referenced document in the order its token numbers it."""
         return list(self._documents.values())
 
+    def _count_referenced_files(self, *, added: int) -> None:
+        """Count files the prompt references, asking the work policy before they are numbered."""
+        self._referenced_file_count += added
+        self._ask_for_files(file_count=self._referenced_file_count)
+
+    def _ask_for_files(self, *, file_count: int) -> None:
+        if file_count > 0 and is_work_policy_askable():
+            check_work(place=WorkPlace.PROMPT_FILES, amounts={WorkMeasure.ITEMS: file_count})
+
     def _register_direct_image(self, *, image_reference: ImageReference, context_provider: ContextProviderAbstract) -> None:
         try:
             image_content = context_provider.get_typed_object_or_attribute(
@@ -362,6 +392,7 @@ class PromptFiles:
         if not isinstance(image_content, ImageContent):
             msg = f"Image reference '{image_reference.variable_path}' is of type '{type(image_content).__name__}', expected ImageContent"
             raise PromptContentError(msg).with_error_code(CoreCode.METHOD_WIRING_INVALID)
+        self._count_referenced_files(added=1)
         self._image_registry_indices[image_reference.variable_path] = self._image_registry.register_image(image_content)
 
     def _register_direct_list_images(self, *, image_reference: ImageReference, context_provider: ContextProviderAbstract) -> None:
@@ -380,7 +411,9 @@ class PromptFiles:
                 "expected list or tuple of ImageContent"
             )
             raise PromptContentError(msg).with_error_code(CoreCode.METHOD_WIRING_INVALID)
-        for list_position, image_item in enumerate(cast("list[Any] | tuple[Any, ...]", image_items), start=1):
+        listed_images = cast("list[Any] | tuple[Any, ...]", image_items)
+        self._count_referenced_files(added=len(listed_images))
+        for list_position, image_item in enumerate(listed_images, start=1):
             if not isinstance(image_item, ImageContent):
                 msg = f"Item of '{image_reference.variable_path}' is of type '{type(image_item).__name__}', expected ImageContent"
                 raise PromptContentError(msg).with_error_code(CoreCode.METHOD_WIRING_INVALID)
@@ -402,6 +435,7 @@ class PromptFiles:
         if not isinstance(document_content, DocumentContent):
             msg = f"Document reference '{document_reference.variable_path}' is of type '{type(document_content).__name__}', expected DocumentContent"
             raise PromptContentError(msg).with_error_code(CoreCode.METHOD_WIRING_INVALID)
+        self._count_referenced_files(added=1)
         self._documents[document_reference.variable_path] = PromptDocumentFactory.make_prompt_document(
             uri=document_content.url,
             mime_type=document_content.mime_type,
@@ -430,7 +464,9 @@ class PromptFiles:
                 "expected list or tuple of DocumentContent"
             )
             raise PromptContentError(msg).with_error_code(CoreCode.METHOD_WIRING_INVALID)
-        for list_position, document_item in enumerate(cast("list[Any] | tuple[Any, ...]", document_items), start=1):
+        listed_documents = cast("list[Any] | tuple[Any, ...]", document_items)
+        self._count_referenced_files(added=len(listed_documents))
+        for list_position, document_item in enumerate(listed_documents, start=1):
             if not isinstance(document_item, DocumentContent):
                 msg = f"Item of '{document_reference.variable_path}' is of type '{type(document_item).__name__}', expected DocumentContent"
                 raise PromptContentError(msg).with_error_code(CoreCode.METHOD_WIRING_INVALID)
@@ -444,6 +480,14 @@ class PromptFiles:
 
 def _image_token(*, registry_index: int) -> str:
     return f"[Image {registry_index + 1}]"
+
+
+def _items_by_position(*, list_path: str, by_path: Mapping[str, _ItemT]) -> list[_ItemT]:
+    """What is held for each item of a referenced list, whose items are keyed `album[1]`, `album[2]` and on, in their order."""
+    held_items: list[_ItemT] = []
+    while (item_path := f"{list_path}[{len(held_items) + 1}]") in by_path:
+        held_items.append(by_path[item_path])
+    return held_items
 
 
 def _items_of_list(*, list_value: Any) -> Any:

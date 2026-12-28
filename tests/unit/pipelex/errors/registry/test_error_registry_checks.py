@@ -151,6 +151,9 @@ class TestErrorRegistryChecks:
             ("a null status on a client code", _set_member("pipelex.catalog.link_conflict", "status", None)),
             ("a null status on a problem", _set_member("pipelex.storage.unavailable", "status", None)),
             ("a null list of references", _set_member("pipelex.storage.unavailable", "see", None)),
+            ("a null tolerance", _set_member("pipelex.storage.unavailable", "tolerable", None)),
+            ("a tolerance on a warning", _set_member("pipelex.docgen.template_warning", "tolerable", True)),
+            ("a tolerance on a client code", _set_member("pipelex.catalog.link_conflict", "tolerable", False)),
             (
                 "null items on a parameter that is not a list",
                 _add_param("pipelex.storage.unavailable", "name", {"type": "identifier", "items": None, "description": "A name."}),
