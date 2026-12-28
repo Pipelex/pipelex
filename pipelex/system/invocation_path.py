@@ -19,12 +19,16 @@ A step or a branch that batches runs as the `PipeBatch` the runtime makes for it
 or the branch's segment, its items under it.
 """
 
+import re
 from urllib.parse import quote
 
 from pipelex.system.exceptions import InvocationPathError
 
 PATH_SEPARATOR = "/"
 DEFAULT_OUTCOME_SEGMENT = "default"
+
+# A segment that numbers the pipes one controller runs, as `step_3` does. An outcome's key may end with a number too.
+_NUMBERED_SEGMENT = re.compile(r"(step|branch|item)_([0-9]+)")
 
 
 def _ordinal(*, segment_kind: str, number: int) -> int:
@@ -62,6 +66,12 @@ def outcome_segment(*, outcome_key: str) -> str:
     split a segment.
     """
     return f"outcome_{quote(outcome_key, safe='')}"
+
+
+def numbered_segment(*, segment: str) -> tuple[str, int] | None:
+    """The kind and the number of a step's, a branch's or an item's segment, `None` for a condition's outcome."""
+    matched = _NUMBERED_SEGMENT.fullmatch(segment)
+    return (matched[1], int(matched[2])) if matched else None
 
 
 def child_path(*, parent_path: str, segment: str) -> str:

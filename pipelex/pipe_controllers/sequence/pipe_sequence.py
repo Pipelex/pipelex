@@ -1207,7 +1207,9 @@ class PipeSequence(PipeController):
             pipe_output = await sub_pipe.run_pipe(
                 calling_pipe_code=self.code,
                 working_memory=evolving_memory,
-                job_metadata=job_metadata.for_child_at(segment=step_segment(step_number=self._step_number(step_index=sub_pipe_index))),
+                job_metadata=job_metadata.for_child_at(
+                    segment=step_segment(step_number=self._step_number(step_index=sub_pipe_index)), run_mode=pipe_run_params.run_mode
+                ),
                 sub_pipe_run_params=sub_pipe_run_params,
                 library_crate=library_crate,
             )

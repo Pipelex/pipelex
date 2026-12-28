@@ -333,7 +333,7 @@ class PipeBatch(PipeController):
             # item at index 0 of the list is `item_1`. A router that runs the item as an execution of its own hands it
             # this metadata, so every path that execution stamps continues the item's. It leaves out the constraints on the
             # files that only the other items hold, and no other.
-            branch_job_metadata = job_metadata.for_child_at(segment=item_segment(item_number=branch_index + 1))
+            branch_job_metadata = job_metadata.for_child_at(segment=item_segment(item_number=branch_index + 1), run_mode=pipe_run_params.run_mode)
             if branch_job_metadata.fetched_file_constraints:
                 branch_job_metadata = branch_job_metadata.model_copy(
                     update={"fetched_file_constraints": branch_file_constraints.for_branch(branch_index=branch_index)}

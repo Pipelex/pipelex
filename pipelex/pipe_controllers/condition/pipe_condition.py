@@ -879,7 +879,7 @@ class PipeCondition(PipeController):
         pipe_output = await get_pipe_router().run(
             pipe_job=PipeJobFactory.make_pipe_job(
                 pipe=chosen_pipe,
-                job_metadata=job_metadata.for_child_at(segment=self.outcome_group_segment(pipe=chosen_pipe)),
+                job_metadata=job_metadata.for_child_at(segment=self.outcome_group_segment(pipe=chosen_pipe), run_mode=pipe_run_params.run_mode),
                 working_memory=working_memory,
                 pipe_run_params=wrap.giving_run_params() if wrap else pipe_run_params,
                 output_name=output_name,
@@ -1060,7 +1060,7 @@ class PipeCondition(PipeController):
             outcome_run_params = pipe_run_params if is_last_outcome else pipe_run_params.make_deep_copy()
             wrap = self._owed_wrap(outcome_pipe=outcome_pipe, pipe_run_params=outcome_run_params)
             outcome_output = await outcome_pipe.run_pipe(
-                job_metadata=job_metadata.for_child_at(segment=self.outcome_group_segment(pipe=outcome_pipe)),
+                job_metadata=job_metadata.for_child_at(segment=self.outcome_group_segment(pipe=outcome_pipe), run_mode=pipe_run_params.run_mode),
                 working_memory=working_memory if is_last_outcome else working_memory.make_deep_copy(),
                 pipe_run_params=wrap.giving_run_params() if wrap else outcome_run_params,
                 output_name=output_name,
