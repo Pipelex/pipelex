@@ -172,7 +172,7 @@ Controls AI span tracing to your PostHog instance. It decides only whether your 
 
 ### `[custom_posthog.tracing.capture]` Settings
 
-Privacy controls for what data is included in spans sent to **your** PostHog.
+Privacy controls for what data is included in spans sent to **your** PostHog. When it is the only destination of your spans, `content` and `content_max_length` also decide how much of a prompt and an answer a span holds before it is exported.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|

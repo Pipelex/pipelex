@@ -35,6 +35,7 @@ from pipelex.core.pipes.exceptions import PipeOperatorModelChoiceError
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.output_html import render_output_html
 from pipelex.core.stuffs.stored_value_output import (
+    OutputLoad,
     load_stored_values_of_output,
     render_reference_form_json,
     render_unloaded_output_html,
@@ -347,15 +348,22 @@ async def _execute_run(
     # The output's stored values are loaded before anything prints or saves it, under the run's own read scope: a value
     # that cannot be loaded, such as a local file that is gone, prints its description and saves as its reference.
     is_pretty_printed = not no_pretty_print and not dry_run
-    is_main_output_loaded = True
+    output_load = OutputLoad(is_loaded=True)
     if not isinstance(main_resolved, AbsenceRecord) and (is_pretty_printed or save_main_stuff):
-        is_main_output_loaded = await load_stored_values_of_output(
+        output_load = await load_stored_values_of_output(
             content=main_resolved.content, read_scope=run_read_scope, storage_provider=get_storage_provider()
         )
+    if output_load.refusal is not None and not is_pretty_printed:
+        typer.secho(output_load.refusal, fg=typer.colors.YELLOW, err=True)
     if is_pretty_printed:
         if isinstance(main_resolved, AbsenceRecord):
             get_console().print(
                 f"Final output of pipe [red]{pipe_code}[/red] resolved absent: {main_resolved.reason}",
+            )
+        elif output_load.refusal is not None:
+            # What prints is the refusal and what each stored value is, never the values themselves.
+            get_console().print(
+                render_unloaded_output_markdown(content=main_resolved.content, refusal=output_load.refusal), markup=False, emoji=False
             )
         else:
             title = f"Final output of pipe [red]{pipe_code}[/red]"
@@ -416,21 +424,22 @@ async def _execute_run(
             main_stuff_md: str
             main_stuff_html: str
             main_stuff_viewer: str
-            if is_main_output_loaded:
+            if output_load.is_loaded:
                 main_stuff_json = await main_stuff.content.rendered_json_async()
                 main_stuff_md = await main_stuff.content.rendered_markdown_async()
                 main_stuff_html = await render_output_html(content=main_stuff.content)
                 main_stuff_viewer = await render_stuff_viewer(main_stuff)
             else:
-                typer.secho(
-                    "The output holds stored values that could not be loaded: its files describe them and its JSON keeps their references.",
-                    fg=typer.colors.YELLOW,
-                    err=True,
-                )
+                if output_load.refusal is None:
+                    typer.secho(
+                        "The output holds stored values that could not be loaded: its files describe them and its JSON keeps their references.",
+                        fg=typer.colors.YELLOW,
+                        err=True,
+                    )
                 main_stuff_json = render_reference_form_json(content=main_stuff.content)
-                main_stuff_md = render_unloaded_output_markdown(content=main_stuff.content)
-                main_stuff_html = render_unloaded_output_html(content=main_stuff.content)
-                main_stuff_viewer = render_unloaded_output_viewer(content=main_stuff.content, title=main_stuff.title)
+                main_stuff_md = render_unloaded_output_markdown(content=main_stuff.content, refusal=output_load.refusal)
+                main_stuff_html = render_unloaded_output_html(content=main_stuff.content, refusal=output_load.refusal)
+                main_stuff_viewer = render_unloaded_output_viewer(content=main_stuff.content, title=main_stuff.title, refusal=output_load.refusal)
             main_stuff_json_path = output_path / "main_stuff.json"
             main_stuff_json_path.write_text(main_stuff_json, encoding="utf-8")
             saved_main_stuff_formats.append("json")

@@ -32,6 +32,7 @@ from pipelex.core.stuffs.time_content import TimeContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
 from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivation, BindingValueKind
 from pipelex.pipe_controllers.binding.exceptions import BindingStepRunError
+from pipelex.pipe_run.pipe_run_budget import get_copied_values_tally
 
 
 class FoundNothing(NamedTuple):
@@ -53,9 +54,11 @@ def bind_content(*, root_content: StuffContent, derivation: BindingDerivation) -
 
     Raises:
         BindingStepRunError: When the value contradicts its declared structure, or its shape the derived multiplicity.
+        WorkRefusedError: When the work policy refuses the copy.
     """
     _refuse_shape_mismatch(root_content=root_content, derivation=derivation)
     if derivation.is_bare_name:
+        get_copied_values_tally().ask_to_bind(value=root_content)
         return copy.deepcopy(root_content)
 
     values: list[Any]
@@ -88,6 +91,7 @@ def bind_content(*, root_content: StuffContent, derivation: BindingDerivation) -
                 next_values.append(field_value)
         values = next_values
 
+    get_copied_values_tally().ask_to_bind(value=values)
     if derivation.is_plural:
         stored_items = [_store_value(value=value, leaf_kind=derivation.leaf_kind, path=derivation.path) for value in values if value is not None]
         return ListContent[StuffContent](items=stored_items)

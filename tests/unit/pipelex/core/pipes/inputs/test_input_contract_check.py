@@ -4,6 +4,7 @@ import pytest
 from pydantic import create_model
 from pytest_mock import MockerFixture
 
+from pipelex.core.pipes.inputs import input_contract_check
 from pipelex.core.pipes.inputs.input_contract_check import (
     UNREAD_VALUE_MESSAGE,
     InputContractBreak,
@@ -17,7 +18,10 @@ from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.language.contract_facts import PatternSearchBudget
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.uri.uri_read_scope import UriReference
+from tests.helpers.recording_work_policy import recording_work_policy
 
 _STORED_URL = "pipelex-storage://org/runs/run_1/code.txt"
 
@@ -126,3 +130,34 @@ class TestInputContractCheck:
         assert isinstance(notes, TextContent)
         assert notes.url == _STORED_URL
         assert not notes.is_loaded
+
+    def test_a_text_given_again_is_checked_once_and_what_is_checked_is_stated(self, mocker: MockerFixture) -> None:
+        """The same text meets the same verdict, so a slot holding it many times costs one check."""
+        break_spy = mocker.spy(input_contract_check, "contract_break")
+        values: list[TextContent | NumberContent] = [*[TextContent(text="ABC")] * 5, TextContent(text="ABCDE"), NumberContent(number=3)]
+
+        with recording_work_policy() as policy:
+            found_break = find_input_contract_break(check=_check(values=values, facts={"min_length": 3}), texts=[])
+
+        assert found_break is None
+        assert break_spy.call_count == 3
+        assert policy.amounts_at(place=WorkPlace.INPUT_CONTRACT_CHECK, measure=WorkMeasure.ITEMS) == [1, 2, 3]
+        assert policy.amounts_at(place=WorkPlace.INPUT_CONTRACT_CHECK, measure=WorkMeasure.CHARACTERS) == [3, 8, 8]
+
+    def test_a_refused_check_raises_before_the_value_is_checked(self, mocker: MockerFixture) -> None:
+        break_spy = mocker.spy(input_contract_check, "contract_break")
+
+        with recording_work_policy(limits={WorkPlace.INPUT_CONTRACT_CHECK: 4}), pytest.raises(WorkRefusedError):
+            find_input_contract_break(check=_check(values=[TextContent(text="ABCDE")], facts={"min_length": 3}), texts=[])
+
+        break_spy.assert_not_called()
+
+    def test_a_text_outside_the_options_is_refused_showing_them(self) -> None:
+        values: list[TextContent | NumberContent] = [TextContent(text="low"), TextContent(text="high"), TextContent(text="medium")]
+        check = InputContractCheck(uri_references=[], slots={"level": InputContractSlot(choice_values=["low", "high"], values=values)})
+
+        found_break = find_input_contract_break(check=check, texts=[])
+
+        assert found_break is not None
+        assert "medium" in found_break.message
+        assert "['low', 'high']" in found_break.message

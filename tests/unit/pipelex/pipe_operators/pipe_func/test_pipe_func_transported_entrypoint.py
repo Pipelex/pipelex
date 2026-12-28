@@ -19,7 +19,10 @@ from pipelex.pipe_operators.func.pipe_func_execution_transport import (
     pipe_func_raised_report,
     read_pipe_func_raised_report,
 )
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.unit.pipelex.pipe_operators.pipe_func.sandbox_helpers import run_entrypoint, sandbox_hosted_request
 
 #: What the function's own text quotes: the run's input, which no report may carry.
@@ -234,3 +237,14 @@ class TestPipeFuncTransportedEntrypoint:
         assert problem.diagnostics is not None
         assert problem.diagnostics.runtime_version == kept
         assert problem_metadata(problem=problem).runtime_version == kept
+
+    def test_the_size_of_a_report_is_asked_about_before_it_is_parsed(self) -> None:
+        result_json = PipeFuncRaisedReport(problem=_genuine_report_problem()).model_dump_json()
+        nb_bytes = len(result_json.encode("utf-8"))
+
+        with recording_work_policy(limits={WorkPlace.FUNCTION_RESPONSE_READ: nb_bytes}) as policy:
+            assert read_pipe_func_raised_report(result_json=result_json) is not None
+        with recording_work_policy(limits={WorkPlace.FUNCTION_RESPONSE_READ: nb_bytes - 1}), pytest.raises(WorkRefusedError):
+            read_pipe_func_raised_report(result_json=result_json.encode("utf-8"))
+
+        assert policy.amounts_at(place=WorkPlace.FUNCTION_RESPONSE_READ, measure=WorkMeasure.BYTES) == [nb_bytes]

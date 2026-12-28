@@ -138,6 +138,14 @@ def find_stored_value_contents(*, roots: Mapping[str, Any]) -> list[StoredValueA
     return found
 
 
+def iter_stored_values_at_every_place(*, roots: Mapping[str, Any]) -> Iterator[StoredValueAtPath]:
+    """Every content under the given roots whose value lives in storage, met again at each place that holds it, as a render writes it."""
+    for root_name, root_value in roots.items():
+        for stored_value in _walk(value=root_value, path=root_name, segments=(root_name,)):
+            if stored_value.content.is_stored:
+                yield stored_value
+
+
 def _walk(*, value: Any, path: str, segments: tuple[str, ...]) -> Iterator[StoredValueAtPath]:
     if isinstance(value, StoredValueContent):
         yield StoredValueAtPath(path=path, content=value, segments=segments)

@@ -42,6 +42,9 @@ class UriReference(BaseModel):
         uri: The URL the payload will read.
         position: Where the URL sits, in the caller's words: "image 2 of the prompt", "the document to extract".
         input_name: The input whose value the URL is, when the reader knows it, which a refusal to read it names.
+        json_tree_count: How many values will parse the text at the URL as JSON, each into a tree of its own, which the
+            leaf asks the work policy about before it answers the text: whoever parses it may be workflow code, which
+            cannot ask.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -49,6 +52,7 @@ class UriReference(BaseModel):
     uri: str
     position: str
     input_name: str | None = None
+    json_tree_count: int = 0
 
 
 def authorize_uri_read(*, uri: str, read_scope: str | None, position: str, input_name: str | None = None, field: str | None = None) -> None:
