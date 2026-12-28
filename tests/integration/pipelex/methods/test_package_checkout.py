@@ -176,7 +176,10 @@ class TestPackageCheckout:
         assert (fetched.package_dir / "notes.txt").read_bytes() == text.encode()
         assert (fetched.package_dir / "wide.txt").read_bytes() == text.encode()
         written_bytes = sum((fetched.package_dir / path).stat().st_size for path in _files(fetched.package_dir))
-        assert [request.amounts.get(WorkMeasure.BYTES) for request in asked if request.place == WorkPlace.METHOD_PACKAGE_FETCH] == [None, written_bytes]
+        assert [request.amounts.get(WorkMeasure.BYTES) for request in asked if request.place == WorkPlace.METHOD_PACKAGE_FETCH] == [
+            None,
+            written_bytes,
+        ]
 
     def test_a_submodule_of_the_package_leaves_no_directory(self, remote: Path, tmp_path: Path) -> None:
         commit_sha = run_git("rev-parse", "HEAD", repo_dir=remote)
@@ -187,9 +190,7 @@ class TestPackageCheckout:
 
         assert {path.name for path in fetched.package_dir.iterdir()} == {"METHODS.toml", "scoring.mthds", "templates"}
 
-    def test_a_manifest_whose_download_is_stopped_is_skipped_and_the_others_read(
-        self, remote: Path, tmp_path: Path, mocker: MockerFixture
-    ) -> None:
+    def test_a_manifest_whose_download_is_stopped_is_skipped_and_the_others_read(self, remote: Path, tmp_path: Path, mocker: MockerFixture) -> None:
         """A download weighing more than manifests can is stopped: the large one is found, left out and named."""
         _write(remote / "methods" / "large" / "METHODS.toml", random.Random(9).randbytes(OTHER_FILE_BYTES))
         commit_directory(remote)
@@ -214,9 +215,7 @@ class TestPackageCheckout:
         assert "methods/large/METHODS.toml: exceeds the manifest size ceiling" in message
         assert sum(len(object_shas) for object_shas in brought) == 2
 
-    def test_a_file_whose_name_only_ends_like_a_manifest_is_no_manifest(
-        self, remote: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_a_file_whose_name_only_ends_like_a_manifest_is_no_manifest(self, remote: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("pipelex.methods.package_locator.MAX_SCANNED_MANIFESTS", 2)
         for name in ("a\tMETHODS.toml", "MY_METHODS.toml"):
             _write(remote / name, "not a manifest")

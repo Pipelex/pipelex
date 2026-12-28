@@ -1,10 +1,10 @@
 """Locate a package inside a fetched repository by manifest identity.
 
 Package location is by manifest identity, not directory path: the repository's `METHODS.toml`
-files are read, by a fetch from the commit it cloned and elsewhere from a clone's directory, and the requested package is the one whose manifest `address` equals
-the requested address (a repo-root package) or whose `address + "/" + name` equals it (a
-package in a library repo). No match, or more than one, is a loud error listing the
-packages the clone does contain.
+files are read, by a fetch from the commit it cloned and elsewhere from a clone's directory,
+and the requested package is the one whose manifest `address` equals the requested address (a
+repo-root package) or whose `address + "/" + name` equals it (a package in a library repo). No match, or
+more than one, is a loud error listing the packages the clone does contain.
 
 Address comparison is case-insensitive: GitHub owner and repository names are
 case-insensitive, and manifests in the wild mix their casing.
@@ -180,7 +180,8 @@ def scan_packages_in_clone(*, clone_root: Path) -> PackageScan:
     return scan_manifests(
         clone_root=clone_root,
         manifests=[
-            _read_manifest_file(manifest_path=manifest_path, path=manifest_path.relative_to(clone_root).as_posix()) for manifest_path in manifest_paths
+            _read_manifest_file(manifest_path=manifest_path, path=manifest_path.relative_to(clone_root).as_posix())
+            for manifest_path in manifest_paths
         ],
     )
 

@@ -188,11 +188,11 @@ class TestFetchShares:
         fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=refusal)
         addresses = [f"{REPOSITORY_ADDRESS}/{name}" for name in ("scoring", "ranking", "sorting")]
 
-        async def load() -> None:
+        def load_missing() -> None:
             defer_fetches(full_addresses=addresses, extra_search_dirs=None, load_fetches=LoadFetches())
 
         with pytest.raises(WorkRefusedError, match="Use a smaller one"):
-            await fetching_off_the_load(load=load)
+            await fetching_off_the_load(load=lambda: run_method_load(load_missing))
 
         assert fetch_mock.call_count == 1
 
