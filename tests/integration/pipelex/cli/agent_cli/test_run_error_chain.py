@@ -47,7 +47,7 @@ class TestRunErrorChain:
         # command's own boot/teardown is stubbed — only the worker call fails.
         mocker.patch(f"{RUN_PIPE_MODULE}.make_pipelex_for_agent_cli")
         mocker.patch(f"{RUN_PIPE_MODULE}.Pipelex.teardown_if_needed")
-        mocker.patch(f"{RUN_PIPE_MODULE}.resolve_pipe_from_exports", return_value=[])
+        mocker.patch(f"{RUN_PIPE_MODULE}.resolve_pipe_from_exports", return_value=None)
         mocker.patch(f"{RUN_PIPE_MODULE}.parse_cli_inputs", return_value=ParsedCliInputs(pipeline_inputs=None, inputs_base_dir=None))
 
         # The advice a worker's classification attaches to a transient failure, which every wrapper lets through as the hint.
