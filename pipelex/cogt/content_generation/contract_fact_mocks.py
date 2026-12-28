@@ -61,6 +61,7 @@ from pipelex.cogt.content_generation.mock_draws import (
     RANK_SPACING,
     MockRank,
     MockValueKind,
+    scoped_site_texts,
     seeded_random,
     take_mock_rank,
     take_mock_text_number,
@@ -763,8 +764,9 @@ class _SiteTexts:
 def _site_text(*, facts: Mapping[str, Any]) -> str:
     """The text a mock of a site takes: an honouring example, or the site's text of the number the mock's rank gives.
 
-    A site's texts are kept for the dry run, so each is drawn once. A site with an honouring example is never drawn for, and
-    its example is not kept, as the other fields stating the same constraints would take it.
+    A site's texts are kept for the dry run, or for the open scope of mocks when no tally counts the dry run, so each is
+    drawn once. A site with an honouring example is never drawn for, and its example is not kept, as the other fields
+    stating the same constraints would take it.
     """
     example = next((example for example in _honouring_examples(facts=facts) if isinstance(example, str)), None)
     if example is not None:
@@ -776,8 +778,8 @@ def _site_text(*, facts: Mapping[str, Any]) -> str:
     site = tuple(site_facts.items())
     number = take_mock_text_number(site=site)
     tally = get_scoped_dry_run_mock_tally()
-    site_texts = tally.site_texts(site=site, make=lambda: _SiteTexts(facts=site_facts)) if tally is not None else _SiteTexts(facts=site_facts)
-    return site_texts.text(number=number)
+    keep_site_texts = tally.site_texts if tally is not None else scoped_site_texts
+    return keep_site_texts(site=site, make=lambda: _SiteTexts(facts=site_facts)).text(number=number)
 
 
 def mock_text(*, facts: Mapping[str, Any]) -> str:

@@ -132,7 +132,7 @@ A field's `examples` and its mock format come before all of these: a field with 
 
 A text field with a `pattern` takes texts drawn from it. The texts of a site, which is a pattern with the lengths and the format stated beside it, are numbered: they are drawn in one order seeded from the site, no two are the same, and a mock takes the text of the number its rank gives it. So the items of a list hold different references, and a text depends on the site and the number alone, never on which mock asked first.
 
-How to draw from a pattern is planned once. A site draws no other text once its draws have taken `_SITE_DRAW_STEPS` steps in one dry run, or give no new text, and its later mocks then start over from its first text, so a long list of objects costs no more draws than a short one. When a `min_length` asks for more than the few repeats a draw makes of an open repeat (`+`, `*`, `{n,}`), the repeat is drawn about as many times as that length takes.
+How to draw from a pattern is planned once, and each text of a site is drawn once: the dry run's tally of mock items keeps the texts, or the open scope of mocks (`scoped_mock_draws`) where no tally counts, as for the mock inputs of a validation called directly. A site draws no other text once its draws have taken `_SITE_DRAW_STEPS` steps, or give no new text, and its later mocks then start over from its first text, so a long list of objects costs no more draws than a short one. When a `min_length` asks for more than the few repeats a draw makes of an open repeat (`+`, `*`, `{n,}`), the repeat is drawn about as many times as that length takes.
 
 ### Collections of Distinct Values
 

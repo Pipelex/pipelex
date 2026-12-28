@@ -293,9 +293,10 @@ def _without_fractional_arm(*, field_meta: FieldMeta) -> FieldMeta:
     A whole number is valid wherever a fractional one is, while a loop or an index refuses a float, even a whole one.
     """
     children = field_meta.children or []
+    if not {int, float} <= {child.annotation for child in children if isinstance(child.annotation, type)}:
+        return field_meta
     # The children of a container are its items, or its keys and values, each of its own type.
-    is_either = is_union(field_meta.annotation) or is_union(unwrap_annotation(field_meta.annotation))
-    if not is_either or not {int, float} <= {child.annotation for child in children if isinstance(child.annotation, type)}:
+    if not is_union(field_meta.annotation) and not is_union(unwrap_annotation(field_meta.annotation)):
         return field_meta
     whole_field_meta = copy.copy(field_meta)
     whole_field_meta.children = [child for child in children if child.annotation is not float]

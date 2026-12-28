@@ -31,13 +31,14 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from enum import StrEnum
 from functools import lru_cache
-from typing import Any, Final, NamedTuple, TypeVar
+from typing import Any, Final, NamedTuple, TypeVar, cast
 
 from faker import Faker
 from typing_extensions import override
 
 from pipelex.system.invocation_path import numbered_segment
 
+_T = TypeVar("_T")
 _MockT = TypeVar("_MockT")
 
 _SEED: Final[str] = "pipelex-dry-run-mock"
@@ -215,6 +216,7 @@ class MockRanks:
     def __init__(self, *, place: _PlaceNumbers) -> None:
         self._place = place
         self._nb_taken: dict[Hashable, int] = {}
+        self._site_texts: dict[Hashable, Any] = {}
         self._nb_sought = 0
         self._nb_repeats = 0
         self._retry: _Retry | None = None
@@ -238,6 +240,12 @@ class MockRanks:
         """The number of the next text of a site, the one after the site's text the mock took last."""
         try_number = self._retry.try_number if self._retry is not None else 0
         return self._place.shared % _FIRST_TEXTS + self._place.number + self._count(key=site) + try_number
+
+    def site_texts(self, *, site: Hashable, make: Callable[[], _T]) -> _T:
+        """What the scope keeps the texts of `site` in, made by `make` when the first mock of the site asks for it."""
+        if site not in self._site_texts:
+            self._site_texts[site] = make()
+        return cast("_T", self._site_texts[site])
 
     @contextmanager
     def seeking(self, *, count: int) -> Generator[None, None, None]:
@@ -283,6 +291,11 @@ def take_mock_rank(*, kind: MockValueKind) -> MockRank:
 def take_mock_text_number(*, site: Hashable) -> int:
     """The number of the next text of a site in the open scope: consecutive mocks of the site take consecutive texts."""
     return _open_ranks().take_text_number(site=site)
+
+
+def scoped_site_texts(*, site: Hashable, make: Callable[[], _T]) -> _T:
+    """What the open scope keeps the texts of a site in, for the mocks built where no dry run's tally keeps them."""
+    return _open_ranks().site_texts(site=site, make=make)
 
 
 @contextmanager

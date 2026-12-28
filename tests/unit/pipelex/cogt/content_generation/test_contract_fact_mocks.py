@@ -326,10 +326,10 @@ class TestContractFactMocks:
     def test_draws_past_the_budget_are_refused(self, mocker: MockerFixture) -> None:
         """The steps of a dry run's draws, over all its patterns, are held to `max_dry_run_mock_text_characters`."""
         mocker.patch.object(get_config().interpreter.method_limits, "max_dry_run_mock_text_characters", 100_000)
+        # One draw from each pattern takes over ten thousand steps, so a single one fits and all of them together do not.
+        patterns = [f"^(?:(?:(){{50}}){{20}}){{{count}}}[a-z]{{4}}$" for count in range(14, 25)]
         with scoped_dry_run_mock_budget() as tally:
-            mock_text(facts={"pattern": "^(?:(?:(){50}){20}){20}[a-z]{4}$"})
-            steps_before = tally.draw_steps
             for _ in range(2):
                 with pytest.raises(DryRunMockTextBudgetError, match="simpler patterns"):
-                    mock_text(facts={"pattern": "^(?:(?:(){50}){20}){24}[a-z]{4}$"})
-        assert 0 < steps_before <= tally.draw_steps <= 100_000
+                    _ = [mock_text(facts={"pattern": pattern}) for pattern in patterns]
+        assert 0 < tally.draw_steps <= 100_000

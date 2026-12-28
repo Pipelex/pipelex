@@ -359,6 +359,27 @@ class TestMockDraws:
             build_mock_object(_Refusing)
         assert 1 < builds.call_count <= 10
 
+    def test_a_list_built_with_no_tally_open_draws_each_text_once(self, mocker: MockerFixture) -> None:
+        """A validation builds its mock inputs before any pipe run opens a tally."""
+        draws = mocker.spy(contract_fact_mocks, "_pattern_draw")
+        with scoped_dry_run_mock_budget():
+            expected = build_mock_objects(_Ticket, count=60)
+        nb_draws = draws.call_count
+        draws.reset_mock()
+        assert build_mock_objects(_Ticket, count=60) == expected
+        assert draws.call_count == nb_draws
+
+    def test_a_site_stops_drawing_with_no_tally_open(self, mocker: MockerFixture) -> None:
+        """Once a site's draws took many steps, its mocks share the texts it has."""
+        mocker.patch.object(contract_fact_mocks, "_SITE_DRAW_STEPS", 200)
+        draws = mocker.spy(contract_fact_mocks, "_pattern_draw")
+        with scoped_mock_draws(slot="a list of tickets", type_name="Ticket"):
+            build_mock_objects(_Ticket, count=30)
+            nb_draws = draws.call_count
+            tickets = build_mock_objects(_Ticket, count=30)
+        assert draws.call_count == nb_draws > 1
+        assert len({ticket.reference for ticket in tickets}) < 30
+
     def test_an_input_keeps_its_texts_whatever_the_other_inputs_are(self) -> None:
         """Each input draws from its own seed, so adding an input to a pipe leaves the texts of the others as they were."""
         alone = WorkingMemoryFactory.make_mock_inputs([_spec(name="invoice")])
