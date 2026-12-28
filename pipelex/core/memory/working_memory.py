@@ -27,6 +27,7 @@ from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.date_content import DateContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.file_content import FileContent
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.html_content import HtmlContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
@@ -682,7 +683,8 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
                     )
                 the_items: list[Any] = []
                 list_content: ListContent[Any] = base_stuff.content  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
-                for item in list_content.items:
+                # A path that goes on past a list leaves its gaps out, which have no such attribute.
+                for item in list_content.values:
                     item_content = attrgetter(attr_path_str)(item)
                     # check type
                     if isinstance(item_content, list):
@@ -766,8 +768,8 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         Used to collect specific content types (e.g., Images, Documents) from lists
         that require special handling when passed to LLMs.
 
-        Flattens nested lists and filters out None values. If any item fails type
-        validation, returns None to indicate failure.
+        Flattens nested lists and filters out None values and gaps, which hold no such content. If any item
+        fails type validation, returns None to indicate failure.
 
         Args:
             list_content: The ListContent to extract items from
@@ -779,7 +781,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             or None if any item fails validation
         """
         the_items: list[Any] = []
-        for item in list_content.items:
+        for item in list_content.values:
             item_content = item
             # check type
             if isinstance(item_content, list):
@@ -808,8 +810,17 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     def get_stuff_as_list(self, name: str, *, item_type: type[StuffContentType]) -> ListContent[StuffContentType]:
         """Get stuff content as ListContent with items of type StuffContentType.
         If the items are of possibly various types, use item_type=StuffContent.
+
+        A list with a missing item is refused: `get_stuff_as_list_with_gaps` reads it.
         """
         return self.get_stuff(name=name).as_list_of_fixed_content_type(item_type=item_type)
+
+    def get_stuff_as_list_with_gaps(self, name: str, *, item_type: type[StuffContentType]) -> ListContent[StuffContentType | GapContent]:
+        """Get stuff content as a ListContent in which a `GapContent` stands in the place of each missing item.
+
+        It is how a function reads an input declared `X?[]`: a gap is false, and its `reason` says why the item is missing.
+        """
+        return self.get_stuff(name=name).as_list_with_gaps(item_type=item_type)
 
     def get_list_stuff_first_item_as(self, name: str, *, item_type: type[StuffContentType]) -> StuffContentType:
         """Get stuff content as ListContent with items of type StuffContentType then return the first item."""
@@ -884,6 +895,10 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         If the items are of possibly various types, use item_type=StuffContent.
         """
         return self.get_stuff_as_list(name=MAIN_STUFF_NAME, item_type=item_type)
+
+    def main_stuff_as_list_with_gaps(self, item_type: type[StuffContentType]) -> ListContent[StuffContentType | GapContent]:
+        """Get main stuff content as a ListContent in which a `GapContent` stands in the place of each missing item."""
+        return self.get_stuff_as_list_with_gaps(name=MAIN_STUFF_NAME, item_type=item_type)
 
     def main_list_stuff_first_item_as(self, item_type: type[StuffContentType]) -> StuffContentType:
         """Get main stuff content as first list item of type StuffContentType."""
@@ -1026,7 +1041,11 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
 
 
 def _encode_content_with_class_markers(content: StuffContent) -> dict[str, Any]:
-    """Serialize one StuffContent with pipelex-private class markers for hydration."""
+    """Serialize one StuffContent with pipelex-private class markers for hydration, a list's gap as its absence document alone,
+    which says what it is.
+    """
+    if isinstance(content, GapContent):
+        return content.model_dump()
     if isinstance(content, CompositeContent):
         content_dict = _encode_composite_for_transport(content)
     else:

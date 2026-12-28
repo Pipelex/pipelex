@@ -50,6 +50,8 @@ from pipelex.interpreter_hub import clear_current_library, get_concept_library, 
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.pipe_operators.exceptions import PipeOperatorModelAvailabilityError
+from pipelex.pipe_run.exceptions import MissingItemFailureError
+from pipelex.pipe_run.missing_item_failure import values_for_a_field
 from pipelex.pipelex import Pipelex
 from pipelex.pipeline.exceptions import PipelineExecutionError, ValidateBundleError
 from pipelex.pipeline.execution_seams import acquire_library
@@ -519,7 +521,16 @@ async def _execute_run(
                 err=True,
             )
             raise typer.Exit(1)
-        csv_list_content = cast("ListContent[StuffContent]", csv_content)
+        # A row cannot say that an item is missing, so the rows are those of the items that exist, and a failed one is refused.
+        try:
+            csv_list_content = cast("ListContent[StuffContent]", values_for_a_field(content=csv_main_stuff.as_list_content(), list_label="the main output"))
+        except MissingItemFailureError as exc:
+            typer.secho(
+                f"Failed to --save-csv: {exc} The JSON output holds every item, and the reason each missing one is missing.",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(1) from exc
         # expanduser so a quoted/`=`-form `~/out.csv` writes to the home dir, not a literal `./~` dir.
         csv_path = Path(save_csv).expanduser()
         # A CSV-save failure (output concept with no structure class, non-flat output, a failed bundle

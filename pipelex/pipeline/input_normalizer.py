@@ -50,6 +50,7 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.file_content import FILE_CONTENT_CLASSES, FileContent, file_name_of, format_file_value_path, iter_file_contents
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.json_content import JSON_FILE_TYPE, JSONContent
 from pipelex.core.stuffs.list_content import ListContent
@@ -558,6 +559,10 @@ async def _prepare_list_content(
 
     if not has_changes:
         return list_content, False
+
+    if any(isinstance(item, GapContent) for item in prepared_items):
+        # The parametrized classes below hold files alone, and a gap is none.
+        return ListContent(items=prepared_items), True
 
     # Check the type of the first item to determine the ListContent type
     first_item = prepared_items[0]

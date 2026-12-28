@@ -19,8 +19,22 @@ if TYPE_CHECKING:
     from pipelex.pipe_run.pipe_run_params import PipeRunParams
 
 
+def make_missing_item_failure(*, absence: "AbsenceRecord", preamble: str) -> MissingItemFailureError:
+    """The failure an absence starts with, as an error to raise again.
+
+    Args:
+        absence: An absence whose chain starts with a tolerated failure.
+        preamble: What went wrong, as the message begins, before the failure's own reason.
+    """
+    origin = absence.origin()
+    if origin.problem is None:
+        msg = f"The absence of '{absence.variable_name}' starts with no failure, so there is none to raise"
+        raise PipelexUnexpectedError(msg)
+    return MissingItemFailureError(f"{preamble}: {origin.reason}", problem=origin.problem)
+
+
 def raise_missing_item_failure(*, absence: "AbsenceRecord", preamble: str, giving_pipe_code: str, pipe_run_params: "PipeRunParams") -> NoReturn:
-    """Fail with the problem of the failure an absence starts with.
+    """Fail with the problem of the failure an absence starts with, located at the pipe that failed.
 
     Args:
         absence: An absence whose chain starts with a tolerated failure.
@@ -31,12 +45,8 @@ def raise_missing_item_failure(*, absence: "AbsenceRecord", preamble: str, givin
     Raises:
         PipeRouterError: The failure, located at the pipe that failed.
     """
-    origin = absence.origin()
-    if origin.problem is None:
-        msg = f"The absence of '{absence.variable_name}' starts with no failure, so there is none to raise"
-        raise PipelexUnexpectedError(msg)
-    failure = MissingItemFailureError(f"{preamble}: {origin.reason}", problem=origin.problem)
-    location = origin.problem.location
+    failure = make_missing_item_failure(absence=absence, preamble=preamble)
+    location = failure.problem.location
     failed_pipe_code = location.pipe if location is not None and location.pipe is not None else giving_pipe_code
     failed_pipe_path = location.path if location is not None and location.path else [*pipe_run_params.pipe_stack, failed_pipe_code]
     raise PipeRouterError.make_located(
@@ -46,6 +56,18 @@ def raise_missing_item_failure(*, absence: "AbsenceRecord", preamble: str, givin
         output_name=None,
         pipe_stack=failed_pipe_path,
     ) from failure
+
+
+def _first_failed_item(*, content: "ListContent[Any]") -> tuple[int, GapContent] | None:
+    """The first gap of a list that is due to a failure, with the number of its item, counted from 1."""
+    for item_number, item in enumerate(content.items, start=1):
+        if isinstance(item, GapContent) and item.is_due_to_failure:
+            return item_number, item
+    return None
+
+
+def _missing_item_preamble(*, item_number: int, list_label: str) -> str:
+    return f"Item {item_number} of {list_label} is missing because a pipe failed, and the list is given without its missing items"
 
 
 def leave_gaps_out(*, content: "ListContent[Any]", list_label: str, giving_pipe_code: str, pipe_run_params: "PipeRunParams") -> "ListContent[Any]":
@@ -60,12 +82,28 @@ def leave_gaps_out(*, content: "ListContent[Any]", list_label: str, giving_pipe_
     Raises:
         PipeRouterError: The problem of the first gap, in the order of the list, that is due to a failure.
     """
-    for slot_index, gap in enumerate(content.items):
-        if isinstance(gap, GapContent) and gap.is_due_to_failure:
-            raise_missing_item_failure(
-                absence=gap.record,
-                preamble=f"Item {slot_index + 1} of {list_label} is missing because a pipe failed, and the list is given without its missing items",
-                giving_pipe_code=giving_pipe_code,
-                pipe_run_params=pipe_run_params,
-            )
+    failed_item = _first_failed_item(content=content)
+    if failed_item is not None:
+        item_number, gap = failed_item
+        raise_missing_item_failure(
+            absence=gap.record,
+            preamble=_missing_item_preamble(item_number=item_number, list_label=list_label),
+            giving_pipe_code=giving_pipe_code,
+            pipe_run_params=pipe_run_params,
+        )
+    return content.without_gaps()
+
+
+def values_for_a_field(*, content: "ListContent[Any]", list_label: str) -> "ListContent[Any]":
+    """The list as a field of a structure holds it, for a pipe that builds one from its inputs: a field cannot hold a gap.
+
+    It is `leave_gaps_out` for a list met inside the pipe's own work, whose failure the router then locates at that pipe.
+
+    Raises:
+        MissingItemFailureError: The problem of the first gap, in the order of the list, that is due to a failure.
+    """
+    failed_item = _first_failed_item(content=content)
+    if failed_item is not None:
+        item_number, gap = failed_item
+        raise make_missing_item_failure(absence=gap.record, preamble=_missing_item_preamble(item_number=item_number, list_label=list_label))
     return content.without_gaps()

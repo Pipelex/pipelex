@@ -1,4 +1,4 @@
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from mthds.protocol.pipe_output import PipeOutputAbstract
 from pydantic import Field, PrivateAttr
@@ -23,6 +23,9 @@ from pipelex.graph.graphspec import GraphSpec
 from pipelex.graph.method_source import MethodSource
 from pipelex.reporting.reporting_types import AnyTokensUsage
 from pipelex.system.job_metadata import JobMetadata, SpecialPipelineId
+
+if TYPE_CHECKING:
+    from pipelex.core.stuffs.gap_content import GapContent
 
 
 class PipeOutput(PipeOutputAbstract[WorkingMemory]):
@@ -112,6 +115,13 @@ class PipeOutput(PipeOutputAbstract[WorkingMemory]):
         If the items are of possibly various types, use item_type=StuffContent.
         """
         return self.working_memory.main_stuff_as_list(item_type=item_type)
+
+    def main_stuff_as_list_with_gaps(self, item_type: type[StuffContentType]) -> "ListContent[StuffContentType | GapContent]":
+        """Get main stuff content as a ListContent in which a `GapContent` stands in the place of each missing item.
+
+        It reads the output of a pipe declared `X?[]`, whose gaps `main_stuff_as_list` refuses.
+        """
+        return self.working_memory.main_stuff_as_list_with_gaps(item_type=item_type)
 
     def main_stuff_as_items(self, item_type: type[StuffContentType]) -> list[StuffContentType]:
         """Get main stuff content as ListContent with items of type StuffContentType.

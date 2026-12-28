@@ -42,6 +42,7 @@ from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.choice_content import ChoiceContent
 from pipelex.core.stuffs.date_content import DateContent
 from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.html_content import HtmlContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.json_content import JSONContent
@@ -256,6 +257,8 @@ def _scalar(value: Any) -> tuple[bool, LayoutScalar]:
             return True, datetime.datetime.combine(value.date, value.time)
         case TimeContent():
             return True, value.time
+        case GapContent():
+            return True, value.reason
         case _:
             return False, None
 

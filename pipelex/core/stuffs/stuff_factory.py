@@ -15,6 +15,7 @@ from pipelex.core.concepts.exceptions import ConceptLibraryConceptNotFoundError,
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.concepts.validation import validate_concept_ref
 from pipelex.core.stuffs.exceptions import StuffFactoryError
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff import DictStuff, Stuff
 from pipelex.core.stuffs.stuff_content import StuffContent
@@ -428,11 +429,13 @@ class StuffFactory:
             if isinstance(stuff_content_or_data, ListContent):
                 list_content = cast("ListContent[StuffContent]", stuff_content_or_data)
 
-                if len(list_content.items) == 0:
-                    msg = f"Cannot create Stuff '{name}' from empty ListContent"
+                # The items that exist say what the list is of: a gap holds no concept.
+                values = list_content.values
+                if len(values) == 0:
+                    msg = f"Cannot create Stuff '{name}' from a ListContent holding no item"
                     raise StuffFactoryError(msg)
 
-                first_item = list_content.items[0]
+                first_item = values[0]
 
                 # Check that items are StuffContent
                 if not isinstance(first_item, StuffContent):  # pyright: ignore[reportUnnecessaryIsInstance]
@@ -445,7 +448,7 @@ class StuffFactory:
 
                 # Check all items are of the same type
                 for item_index, item in enumerate(list_content.items):
-                    if not isinstance(item, type(first_item)):
+                    if not isinstance(item, (type(first_item), GapContent)):
                         # The item is the run's data: the message names its position and its type, never its value.
                         msg = (
                             f"Trying to create a Stuff '{name}' from a ListContent of '{type(first_item).__name__}' "

@@ -491,8 +491,8 @@ def _items_by_position(*, list_path: str, by_path: Mapping[str, _ItemT]) -> list
 
 
 def _items_of_list(*, list_value: Any) -> Any:
-    """The items of a list held in a field, as a plain list whether the field holds one or a `ListContent`."""
-    return cast("ListContent[Any]", list_value).items if isinstance(list_value, ListContent) else list_value
+    """The items that exist of a list held in a field, as a plain list whether the field holds one or a `ListContent`."""
+    return cast("ListContent[Any]", list_value).values if isinstance(list_value, ListContent) else list_value
 
 
 def _is_field_without_document(*, document_reference: DocumentReference, context_provider: ContextProviderAbstract) -> bool:
