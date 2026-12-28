@@ -1,17 +1,17 @@
 # Changelog
 
-## [v0.149.0] - 2026-12-28
-
-### Highlights
-
-**Your project's configuration applies once you trust its folder.** Run `pipelex trust <folder>` once for each project you already have, and set `PIPELEX_TRUSTED_FOLDERS` in CI, in containers and on servers. This version also lets an output declared `??` tolerate its pipe's failure, implements MTHDS 13.0.0, lets a plugin answer before costly work is done, and loads, validates and prints large methods and documents faster.
+## [Unreleased]
 
 ### Added
 
 - **A run can carry the work policy its workflow code asks**: a host whose orchestrator replays its workflow code opens `scoped_run_work_policy(policy=...)` around a run, and the bindings, branches, constructs, judgments and other places that ask the work policy from that code then ask this one, which answers from what the run carries so that a replay receives the same answers. Workflow code never asks the policy of its process, and activities and every other process ask it as before. See `docs/under-the-hood/work-policy-plugins.md`.
 - **`python_parse` states the size of the file about to be parsed**: the work policy receives it as the new measure `item_bytes`, beside the total of the files parsed.
 
-## [Unreleased]
+## [v0.149.0] - 2026-12-28
+
+### Highlights
+
+**Your project's configuration applies once you trust its folder.** Run `pipelex trust <folder>` once for each project you already have, and set `PIPELEX_TRUSTED_FOLDERS` in CI, in containers and on servers. This version also lets an output declared `??` tolerate its pipe's failure, implements MTHDS 13.0.0, lets a plugin answer before costly work is done, and loads, validates and prints large methods and documents faster.
 
 ### Added
 
