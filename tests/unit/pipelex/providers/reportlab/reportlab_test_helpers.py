@@ -130,10 +130,14 @@ def embedded_font_names(*, pdf_data: bytes) -> set[str]:
     return {name.decode("latin-1").split("+")[-1] for name in re.findall(rb"/BaseFont /([A-Za-z0-9+\-]+)", pdf_data)}
 
 
-def png_bytes(*, width: int, height: int, color: tuple[int, int, int] = (40, 90, 200)) -> bytes:
+def image_bytes(*, width: int, height: int, image_format: str, color: tuple[int, int, int] = (40, 90, 200)) -> bytes:
     buffer = io.BytesIO()
-    PilImage.new("RGB", (width, height), color).save(buffer, "PNG")
+    PilImage.new("RGB", (width, height), color).save(buffer, image_format)
     return buffer.getvalue()
+
+
+def png_bytes(*, width: int, height: int, color: tuple[int, int, int] = (40, 90, 200)) -> bytes:
+    return image_bytes(width=width, height=height, image_format="PNG", color=color)
 
 
 def png_data_url(*, width: int, height: int, color: tuple[int, int, int] = (40, 90, 200)) -> str:

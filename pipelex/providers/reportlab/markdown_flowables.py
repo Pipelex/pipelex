@@ -25,8 +25,9 @@ italics, as `[image: alt]`. A node the converter does not know prints its text, 
 from markdown_it.tree import SyntaxTreeNode
 from reportlab.lib.styles import ParagraphStyle  # type: ignore[import-untyped]
 from reportlab.pdfbase import pdfmetrics  # type: ignore[import-untyped]
-from reportlab.platypus import Flowable, HRFlowable, ListFlowable, Paragraph, Preformatted, Spacer  # type: ignore[import-untyped]
+from reportlab.platypus import Flowable, HRFlowable, ListFlowable, Spacer  # type: ignore[import-untyped]
 
+from pipelex.providers.reportlab.flowing_text import FlowingParagraph, FlowingPreformatted
 from pipelex.providers.reportlab.pdf_elements import (
     BOX_PADDING,
     LINK_COLOR_HEX,
@@ -90,9 +91,9 @@ class _MarkdownWriter:
         match node.type:
             case "paragraph":
                 style = self._styles.list_body if list_depth else self._styles.body
-                return [Paragraph(inline_markup(nodes=node.children), style)]
+                return [FlowingParagraph(inline_markup(nodes=node.children), style)]
             case "heading":
-                heading = Paragraph(inline_markup(nodes=node.children), self._styles.heading(level=heading_level(tag=node.tag)))
+                heading = FlowingParagraph(inline_markup(nodes=node.children), self._styles.heading(level=heading_level(tag=node.tag)))
                 if is_contained:
                     return [heading]
                 return [heading_break(), heading]
@@ -113,7 +114,7 @@ class _MarkdownWriter:
                 text = plain_text(nodes=[node]).strip()
                 if not text:
                     return []
-                return [Paragraph(escape_text(text=text), self._styles.body)]
+                return [FlowingParagraph(escape_text(text=text), self._styles.body)]
 
     def _list(self, *, node: SyntaxTreeNode, available_width: float, list_depth: int) -> list[Flowable]:
         items = [child for child in node.children if child.type == "list_item"]
@@ -171,7 +172,7 @@ class _MarkdownWriter:
                 if column_index < len(row):
                     cell = row[column_index]
                     style = self._cell_style(alignment=cell_alignment(node=cell), is_header=is_header)
-                    cells.append(Paragraph(inline_markup(nodes=cell.children), style))
+                    cells.append(FlowingParagraph(inline_markup(nodes=cell.children), style))
                 else:
                     cells.append("")
             table_rows.append(cells)
@@ -193,7 +194,7 @@ class _MarkdownWriter:
         code_style = self._styles.code
         character_width = pdfmetrics.stringWidth("0", MONO_FONT, code_style.fontSize)
         line_length = max(int((available_width - 2 * BOX_PADDING) // character_width), _MINIMUM_CODE_LINE_LENGTH)
-        preformatted = Preformatted(code, code_style, maxLineLength=line_length, newLineChars="")
+        preformatted = FlowingPreformatted(code, code_style, max_line_length=line_length)
         return [boxed(flowables=[preformatted], width=available_width, is_code=True)]
 
 

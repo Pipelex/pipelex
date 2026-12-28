@@ -6,14 +6,21 @@ from rich.text import Text
 
 from pipelex.config import get_config
 from pipelex.core.stuffs import stuff_content as stuff_content_module
+from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.markdown_content import MarkdownContent
+from pipelex.core.stuffs.page_content import PageContent
+from pipelex.core.stuffs.text_and_images_content import TextAndImagesContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.tools.markdown.exceptions import MarkdownTooLargeError
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, sharing_markdown_allowance
 from pipelex.tools.markdown.pretty_markdown import pretty_markdown
 from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode
 from tests.helpers.markdown_documents import long_report, reused_reference, wide_tables
+
+
+def _rich_markdown(*, markdown_text: str) -> Markdown:
+    return Markdown(markdown_text)
 
 
 class TestPrettyMarkdown:
@@ -61,3 +68,22 @@ class TestPrettyMarkdown:
         assert print_spy.call_count == 1
         assert parse_spy.call_count == 2
         assert isinstance(parse_spy.spy_exception, MarkdownTooLargeError)
+
+    @pytest.mark.parametrize("url", ["https://a.example/one.png", "https://a.example/" + "path/" * 600, "https://a.example/a) **b** c"])
+    def test_the_address_of_an_image_is_formatted_within_the_allowance(self, mocker: MockerFixture, url: str) -> None:
+        image = ImageContent(url=url)
+        contents = [
+            image,
+            TextAndImagesContent(text=None, images=[image]),
+            PageContent(text_and_images=TextAndImagesContent(text=None, images=None), page_view=image),
+        ]
+        pretty_texts = [PrettyPrinter.pretty_text(content.rendered_pretty(), width=100) for content in contents]
+        for module in ("image_content", "text_and_images_content", "page_content"):
+            mocker.patch(f"pipelex.core.stuffs.{module}.pretty_markdown", side_effect=_rich_markdown)
+        assert pretty_texts == [PrettyPrinter.pretty_text(content.rendered_pretty(), width=100) for content in contents]
+
+        mocker.stopall()
+        parse_spy = mocker.spy(MarkdownAllowance, "parse")
+        for content in contents:
+            content.rendered_pretty()
+        assert parse_spy.call_count == len(contents)

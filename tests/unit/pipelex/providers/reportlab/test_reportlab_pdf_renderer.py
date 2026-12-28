@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from mthds.protocol.problem.registry import ProblemDomain
+from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
 from reportlab.platypus import Table  # type: ignore[import-untyped]
 from reportlab.platypus.doctemplate import BaseDocTemplate, LayoutError  # type: ignore[import-untyped]
 
@@ -36,6 +37,7 @@ from tests.unit.pipelex.providers.reportlab.reportlab_test_helpers import (
     document_text,
     embedded_font_names,
     get_test_renderer,
+    image_bytes,
     image_count,
     page_texts,
     pdf_title,
@@ -117,6 +119,17 @@ class TestReportlabPdfRenderer:
         assert image_count(pdf_data=pdf_data) == 2
         assert "The first figure\nAppendix" in document_text(pdf_data=pdf_data)
 
+    def test_an_image_printed_several_times_is_decoded_once_by_each_pass(self, mocker: MockerFixture) -> None:
+        draw_image = mocker.spy(Canvas, "drawImage")
+        repeated = png_data_url(width=64, height=32)
+        other = png_data_url(width=32, height=64, color=(200, 40, 40))
+
+        pdf_data = render_layout(blocks=[ImageBlock(url=url, caption=None) for url in (repeated, other, repeated, repeated)])
+
+        assert image_count(pdf_data=pdf_data) == 4
+        # The document is built twice, the second time knowing its number of pages.
+        assert draw_image.call_count == 2 * 2
+
     def test_a_large_image_is_scaled_into_one_page(self) -> None:
         pdf_data = render_layout(blocks=[ImageBlock(url=png_data_url(width=4000, height=6000), caption="Huge")])
         assert len(page_texts(pdf_data=pdf_data)) == 1
@@ -128,10 +141,33 @@ class TestReportlabPdfRenderer:
         pdf_data = render_layout(blocks=[ImageBlock(url="pipelex-storage://run/chart", caption=None)], resources=resources)
         assert image_count(pdf_data=pdf_data) == 1
 
-    def test_a_file_that_is_not_an_image_is_refused_with_its_position(self) -> None:
-        resources = StubRenderResources(answer=b"<svg xmlns='http://www.w3.org/2000/svg'/>")
-        with pytest.raises(DocGenRenderError, match="image 1 of the document") as exc_info:
-            render_layout(blocks=[ImageBlock(url="pipelex-storage://run/chart.svg", caption=None)], resources=resources)
+    @pytest.mark.parametrize("image_format", ["PNG", "JPEG", "GIF", "WEBP"])
+    def test_an_image_prints_in_each_format_the_engine_reads(self, image_format: str) -> None:
+        resources = StubRenderResources(answer=image_bytes(width=64, height=32, image_format=image_format))
+        pdf_data = render_layout(blocks=[ImageBlock(url="pipelex-storage://run/chart", caption=None)], resources=resources)
+        assert image_count(pdf_data=pdf_data) == 1
+
+    def test_a_jpeg_with_several_exif_segments_prints(self) -> None:
+        jpeg = image_bytes(width=64, height=32, image_format="JPEG")
+        resources = StubRenderResources(answer=jpeg[:2] + b"\xff\xe1\x00\x0aExif\0\0MM" * 3 + jpeg[2:])
+        pdf_data = render_layout(blocks=[ImageBlock(url="pipelex-storage://run/photo", caption=None)], resources=resources)
+        assert image_count(pdf_data=pdf_data) == 1
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+            image_bytes(width=64, height=64, image_format="ICO"),
+            image_bytes(width=64, height=64, image_format="ICNS"),
+            image_bytes(width=64, height=64, image_format="EPS"),
+            image_bytes(width=64, height=64, image_format="BMP"),
+        ],
+        ids=["svg", "ico", "icns", "eps", "bmp"],
+    )
+    def test_a_file_in_a_format_the_engine_does_not_read_is_refused_with_its_position(self, answer: bytes) -> None:
+        resources = StubRenderResources(answer=answer)
+        with pytest.raises(DocGenRenderError, match="image 1 of the document: its file is not a PNG, JPEG, GIF or WebP image") as exc_info:
+            render_layout(blocks=[ImageBlock(url="pipelex-storage://run/chart", caption=None)], resources=resources)
         # The run's data the engine cannot lay out: the caller's to change, told which element in the code's sentence.
         caller = exc_info.value.to_problem(view=ProblemView.CALLER)
         assert caller.params is not None

@@ -6,6 +6,7 @@ from typing_extensions import override
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.text_and_images_content import TextAndImagesContent
+from pipelex.tools.markdown.pretty_markdown import pretty_markdown
 from pipelex.tools.misc.pretty import require_rich_for_rendering
 
 if TYPE_CHECKING:
@@ -22,7 +23,6 @@ class PageContent(StructuredContent):
     def rendered_pretty(self, *, title: str | None = None, depth: int = 0) -> "PrettyPrintable":
         require_rich_for_rendering()
         from rich.console import Group
-        from rich.markdown import Markdown
         from rich.text import Text
 
         # If there's no page_view, just return the text_and_images rendering
@@ -37,7 +37,7 @@ class PageContent(StructuredContent):
 
         # Add the page view section
         group.renderables.append(Text("\nPage View:", style="bold cyan"))
-        url_markdown = Markdown(f"[{self.page_view.url}…]({self.page_view.url})")
+        url_markdown = pretty_markdown(markdown_text=f"[{self.page_view.url}…]({self.page_view.url})")
         group.renderables.append(url_markdown)
         link = self.page_view.public_url
         if link is not None:
