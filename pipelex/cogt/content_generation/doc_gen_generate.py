@@ -85,6 +85,7 @@ from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.runtime_hub import get_report_delegate, get_template_file_stage
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, sharing_markdown_allowance
+from pipelex.tools.misc.image_utils import without_repeated_exif
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.tabular.exceptions import TableRangeUnclearError
 from pipelex.tools.uri.uri_bytes import load_bytes_and_mime_type_from_any_uri
@@ -223,7 +224,8 @@ class RunRenderResources(RenderResources):
 
         The images are read one after the other, each no larger than the fetch cap, and the pixels each one's header
         declares are counted against `[runtime.doc_gen_limits]` as it is read, so an image past them stops the reads
-        still to come. An image whose bytes are not one Pillow identifies is kept for the engine to report.
+        still to come. Each header is read on a worker thread. An image whose bytes are not in a format an engine prints
+        is kept for the engine to report, and a JPEG is kept with its first Exif segment alone.
 
         Raises:
             DocGenRenderError: the reads did not end within their limits (`pipelex.docgen.print_timeout`), an image could
@@ -254,11 +256,12 @@ class RunRenderResources(RenderResources):
                     .with_error_code(PipelexErrorCode.DOCGEN_CONTENT_UNPRINTABLE)
                     .with_params(reason="image_unreadable", element=position)
                 ) from exc
-            declared_size = declared_image_size(data=resource.data, position=position)
+            data = await asyncio.to_thread(without_repeated_exif, data=resource.data)
+            declared_size = await asyncio.to_thread(declared_image_size, data=data, position=position)
             if declared_size is not None:
                 width_px, height_px = declared_size
                 pixels.charge(width_px=width_px, height_px=height_px, position=position)
-            self._preloaded[uri] = resource
+            self._preloaded[uri] = resource.model_copy(update={"data": data})
 
     @override
     def load(self, *, uri: str, position: str) -> LoadedResource:

@@ -103,6 +103,7 @@ from pipelex.providers.reportlab.pdf_elements import (
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.tools.markdown.exceptions import MarkdownTooLargeError
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, ParsedMarkdown, markdown_syntax_tree
+from pipelex.tools.misc.image_utils import OPENED_IMAGE_FORMATS, without_repeated_exif
 
 PAGE_WIDTH, PAGE_HEIGHT = A4
 LEFT_MARGIN = RIGHT_MARGIN = 18 * mm
@@ -275,12 +276,15 @@ class _RenderImages:
 def _decode_image(*, data: bytes, position: str, limits: DocGenLimitsConfig, pixels: LayoutImagePixels) -> _LoadedImage:
     """Decode an image fully, so a file that is not an image, or a truncated one, fails here and names its position.
 
+    A PNG, JPEG, GIF or WebP image is one it reads, and a file in any other format is not.
+
     Its size is read from its header first, and an image past the limits is refused before it is decoded. One whose
     longer side is past `max_image_side_pixels` is scaled down to it and stored again, so the build embeds the smaller
     one; the size returned stays the file's, which decides the size it prints at.
     """
+    data = without_repeated_exif(data=data)
     try:
-        with PilImage.open(io.BytesIO(data)) as pil_image:
+        with PilImage.open(io.BytesIO(data), formats=OPENED_IMAGE_FORMATS) as pil_image:
             width_px, height_px = pil_image.size
             pixels.charge(width_px=width_px, height_px=height_px, position=position)
             embedded = _embedded_image_bytes(pil_image=pil_image, data=data, limits=limits, position=position)
@@ -288,7 +292,7 @@ def _decode_image(*, data: bytes, position: str, limits: DocGenLimitsConfig, pix
         # Pillow's own bound, past ours unless the deployment raised ours: the warning is an error where the process escalates warnings.
         raise image_too_large_error(position=position, detail="it has more pixels than the image library decodes") from exc
     except (OSError, ValueError, SyntaxError) as exc:
-        msg = f"The PDF engine cannot print {position}: its file is not an image it reads, such as PNG, JPEG, GIF or WebP."
+        msg = f"The PDF engine cannot print {position}: its file is not a PNG, JPEG, GIF or WebP image it can read."
         raise (
             DocGenRenderError(msg)
             .with_error_code(PipelexErrorCode.DOCGEN_CONTENT_UNPRINTABLE)

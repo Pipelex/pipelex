@@ -92,6 +92,7 @@ from pipelex.providers.typesafe.typesafe_exceptions import (
     TypesafeJudgmentResponseError,
     TypesafeQuestionUnsupportedError,
 )
+from pipelex.tools.misc.image_utils import OPENED_IMAGE_FORMATS, without_repeated_exif
 
 # The longest rating scale this API answers, probed at the boundary in the campaign's spike: ten
 # levels are accepted and eleven are refused with a 400. The vendor's own advice explains why the
@@ -272,8 +273,9 @@ def to_typesafe_evidence(
 def _check_image_is_read(*, image_number: int, image: TypesafeImageFile, model_name: str) -> None:
     """Refuse an image Jev does not read, naming it by its token and naming the limit it breaks.
 
-    The header is read first, which is cheap whatever the file holds, and the pixels are decoded only
-    once the size is known to be within Jev's limits, which bounds what decoding can cost.
+    The header is read first, which is cheap in the formats opened here, and the pixels are decoded only
+    once the size is known to be within Jev's limits, which bounds what decoding can cost. A file in any
+    other format is refused as one that cannot be read.
     """
     image_token = _image_token(image_number=image_number)
     input_param = _input_param(image=image)
@@ -284,7 +286,7 @@ def _check_image_is_read(*, image_number: int, image: TypesafeImageFile, model_n
         # Pillow warns about an image past its decompression-bomb threshold, which is far past Jev's limits too and
         # is refused below as too large. The warning is left to the process's filters: silencing it here would change
         # them for every thread, and this runs on one.
-        with PILImage.open(io.BytesIO(image.data)) as pil_image:
+        with PILImage.open(io.BytesIO(without_repeated_exif(data=image.data)), formats=OPENED_IMAGE_FORMATS) as pil_image:
             image_format = pil_image.format
             width, height = pil_image.size
             is_animated = bool(getattr(pil_image, "is_animated", False)) and image_format == "PNG"

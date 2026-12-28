@@ -352,6 +352,23 @@ class TestRunRenderResources:
         assert loaded.data == b"\x89PNG chart"
         loader.assert_awaited_once()
 
+    async def test_an_engine_is_handed_a_jpeg_with_its_first_exif_alone(self, mocker: MockerFixture) -> None:
+        exif = b"\xff\xe1\x00\x0aExif\0\0MM"
+        mocker.patch.object(
+            doc_gen_generate,
+            "load_bytes_and_mime_type_from_any_uri",
+            new_callable=mocker.AsyncMock,
+            return_value=UriBytes(data=b"\xff\xd8" + exif * 3 + b"\xff\xd9", mime_type="image/jpeg"),
+        )
+        resources = RunRenderResources(
+            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract), read_scope=None, loop=asyncio.get_running_loop()
+        )
+
+        await resources.preload_images(layout=LayoutDocument(title="Report", blocks=[ImageBlock(url="https://example.com/photo.jpg")]))
+        loaded = await asyncio.to_thread(resources.load, uri="https://example.com/photo.jpg", position="image 1 of the document")
+
+        assert loaded == LoadedResource(data=b"\xff\xd8" + exif + b"\xff\xd9", mime_type="image/jpeg")
+
     async def test_the_reads_of_a_print_end_at_its_deadline_even_when_each_read_is_within_its_own_limit(self, mocker: MockerFixture) -> None:
         """Images that each arrive within the per-read limit still fail the print once their reads pass the print's limit."""
 
