@@ -11,15 +11,13 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pytest_mock import MockerFixture
-from typing_extensions import override
 
-from pipelex.base_exceptions import PipelexError
 from pipelex.config import get_config
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.text_content import TextContent
-from pipelex.errors.problem import PipelexProblem, ProblemView
+from pipelex.errors.problem import ProblemView
 from pipelex.graph.graphspec import NodeStatus
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_operators.func.exceptions import PipeFuncRaisedError
@@ -37,6 +35,7 @@ from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManager
 from pipelex.tools.network.exceptions import SsrfBlockedError
 from pipelex.tracing.graphspec_assembler import GraphSpecAssembler
 from pipelex.tracing.in_memory_event_log import InMemoryEventLog
+from tests.helpers.recovered_problem import RecoveredProblemError
 
 _MODULE = "tests.integration.pipelex.pipes.optionals.test_tolerated_failure"
 
@@ -372,20 +371,6 @@ steps = [{ pipe = "write", nb_output = 2, result = "lines" }]
 """
 
 
-class _CarrierError(PipelexError):
-    """Carries a problem recovered across a process boundary, as a host's carrier does."""
-
-    error_code = CoreCode.RUNTIME_UNEXPECTED
-
-    def __init__(self, *, problem: PipelexProblem):
-        super().__init__("recovered")
-        self.problem = problem
-
-    @override
-    def recovered_problem(self) -> PipelexProblem | None:
-        return self.problem
-
-
 @pipe_func()
 def tolerated_fragile(working_memory: WorkingMemory) -> TextContent:
     source = working_memory.get_stuff_as_str(name="source")
@@ -395,9 +380,10 @@ def tolerated_fragile(working_memory: WorkingMemory) -> TextContent:
         msg = "This address is not one a run may read"
         raise SsrfBlockedError(msg)
     if source == "remote":
-        far_failure = PipeFuncRaisedError("raised on the far side")
+        far_failure = PipeFuncRaisedError(_SECRET)
         far_failure.__cause__ = ValueError(_SECRET)
-        raise _CarrierError(problem=far_failure.to_problem(view=ProblemView.OPERATOR)) from ConnectionError("the transport's own")
+        transport_failure = ConnectionError("the transport's own")
+        raise RecoveredProblemError("recovered", problem=far_failure.to_problem(view=ProblemView.OPERATOR)) from transport_failure
     return TextContent(text=f"read {source}")
 
 

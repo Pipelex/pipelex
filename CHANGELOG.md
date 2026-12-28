@@ -4,7 +4,7 @@
 
 ### Added
 
-- **An output declared `??` tolerates the pipe's failure**: a pipe whose output is written `Text??` turns its own failure into a recorded absence that carries the problem, and the run goes on and completes, where any failure ended the run. It works on a step, a parallel's branch, a condition's outcome and a whole controller. Only a failure about the run's content, or a provider or a service that did not serve, is tolerated: a key the provider refuses and a call that takes too long are tolerated, while a mistake in the method, a security refusal, a fault in Pipelex's configuration, a cancellation and the run's own time limit still end the run. A step asking the pipe for several items gets no tolerance. The run's graph shows the failed pipes with their problem and no stack trace. See `docs/building-methods/pipes/understanding-optionality.md`.
+- **An output declared `??` tolerates the pipe's failure**: a pipe whose output is written `Text??` turns its own failure into a recorded absence that carries the problem, and the run goes on and completes, where any failure ended the run. It works on a step, a parallel's branch, a condition's outcome and a whole controller. Only a failure about the run's content, or a provider or a service that did not serve, is tolerated: a key the provider refuses and a call that takes too long are tolerated, while a mistake in the method, a security refusal, a fault in Pipelex's configuration, a cancellation and the run's own time limit still end the run. A step asking the pipe for several items gets no tolerance. See `docs/building-methods/pipes/understanding-optionality.md`.
 - **Each error page says whether `??` tolerates the error**: the Pipelex error registry states `tolerable` for its codes, and the index of the error codes shows it.
 - **A plugin can answer before costly work is done**: a plugin may claim the new work policy with `registrar.claim_work_policy(...)`. The runtime asks it, with what the work is about to spend and for whom, and it lets the work pass or refuses it with a reason and advice, which the caller receives as `pipelex.deployment.work_refused`, HTTP 422. A runtime without such a plugin behaves as before. This adds the question alone: each place that asks it has its own entry when it starts asking. See `docs/under-the-hood/work-policy-plugins.md`.
 - **Fetching a method package asks the work policy**: a plugin holding the work policy is asked while git downloads the repository (`method_repository_clone`), before the package's files are downloaded and again before they are written (`method_package_fetch`), and before a package missing while a method loads waits for its turn (`method_fetch_queue`). On the API server it is told the request's caller. `docs/under-the-hood/work-policy-plugins.md` lists the places and what they state.
@@ -13,6 +13,7 @@
 
 ### Changed
 
+- **`forbid_tolerance` (Breaking)**: `mark_request_refusal` of `pipelex.pipe_run.tolerable_failure` takes this name. A host also calls it on a failure it rebuilds across a process boundary, when the far side found that no output declared `??` tolerates it.
 - **`mthds` and `pipelex-sdk` versions (Breaking)**: the pins move to `mthds==0.35.0`, which holds the types of MTHDS 13.0.0, and `pipelex-sdk==0.97.0`, the release built on it. Everyone downstream inherits those exact versions.
 - **A hosted run never sends a bundle that holds a secret (Breaking)**: `pipelex run … --hosted` and `pipelex-agent run … --runner hosted` refuse a method with a `.mthds` file that looks like a secret, such as one with an API key written in it, before anything of the method is sent, and name the file with the reason.
 - **A hosted run whose output is absent says why**: `pipelex run … --hosted` prints the reason the value is missing instead of the absence document as JSON.
@@ -41,6 +42,8 @@
 
 ### Fixed
 
+- **The graph of a completed run holds no stack trace**: when an output declared `??` tolerated a failure, the failed pipes in the graph the run returned carried the exception's stack trace, text included, in `error_stack`. They now carry their problem alone, and a failed run's trace keeps its stack traces.
+- **The warning of a tolerated failure names the original error**: for a failure that crossed a process boundary, `error.type` named the transport's exception. It now names the class raised on the far side.
 - **A prompt listing many images or documents is assembled in less time**: numbering them took a time that grew with the square of their number.
 - **Data nested in many lists is written as Markdown in less time**: each list around a text rewrote its lines, and they are now written once. The Markdown is the same.
 - **A step's many templates no longer hold the event loop from the first to the last**: the template fields of a construct and the questions of a judgment let the process's other runs go on between two renders.
