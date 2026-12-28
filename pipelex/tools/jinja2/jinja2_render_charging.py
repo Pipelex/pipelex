@@ -229,7 +229,8 @@ class _ChargedFormatter(SandboxedFormatter):
     @override
     def convert_field(self, value: Any, conversion: Any) -> Any:
         # `!r`, `!s` and `!a` convert the value in full before its spec, which may cut the text, formats it.
-        if conversion is not None and not (conversion == "s" and isinstance(value, str)):
+        # `str()` returns a plain text as it is, and copies a marked-up one.
+        if conversion is not None and not (conversion == "s" and type(value) is str):
             limit = self._budget.remaining
             units = text_size(value, limit=limit) if conversion == "s" else repr_size(value, limit=limit, is_ascii=conversion == "a")
             self._budget.charge(units=units, operation=_FORMATTING, kind=BudgetKind.PAD)
@@ -564,6 +565,9 @@ def charged_filter(*, name: str, function: Callable[..., Any]) -> Callable[..., 
         budget = render_budget_of(context)
         budget.charge(units=_inputs_units(values=(value, *args) if cost.reads_value else args, keywords=kwargs), operation=operation, kind=kind)
         value = charged_if_lazy(value=value, budget=budget)
+        if any(type(argument) not in EAGER_TYPES for argument in (*args, *kwargs.values())):
+            args = tuple(charged_if_lazy(value=argument, budget=budget) for argument in args)
+            kwargs = {name: charged_if_lazy(value=argument, budget=budget) for name, argument in kwargs.items()}
         if cost.materializes and type(value) not in EAGER_TYPES:
             if hasattr(value, "__aiter__"):
                 return _materialize_then(

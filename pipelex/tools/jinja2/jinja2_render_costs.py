@@ -32,6 +32,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     READ_UNITS,
     RENDERED_DATA_HOOK,
     STEP_UNITS,
+    WEIGHED_CONTAINER_UNITS,
     BudgetKind,
     charge_data_conversion,
     charge_text_conversion,
@@ -717,13 +718,19 @@ def _scan_units(*, elements: Collection[Any], left: Any, element_units: int, lim
     if left_weight <= 8:
         # No element makes comparing it with a number or a short text cost more than a step.
         return total + left_weight * len(elements)
+    # Weighing a container costs more than comparing it with a light value, which then stands for its weight.
+    is_light = left_weight <= WEIGHED_CONTAINER_UNITS
     weights: dict[int, int] = {}
     for element in elements:
         if total > limit:
             break
         weight = weights.get(id(element))
         if weight is None:
-            weight = min(compare_weight(element, limit=left_weight), left_weight)
+            weight = (
+                left_weight
+                if is_light and element is not None and not isinstance(element, (str, bytes, bytearray, int, float))
+                else min(compare_weight(element, limit=left_weight), left_weight)
+            )
             weights[id(element)] = weight
         total += weight
     return total
@@ -1019,7 +1026,7 @@ def _linking_work(*, inputs: CostInputs) -> int:
     It looks for the punctuation ending a word, or the newline ending the spaces between two, from every character of
     the runs of them inside the piece, moves the
     brackets that balance those of the link out of that ending one at a time, copying it each time, and compares every
-    piece of the text no other rule links, spaces included, with each of the extra schemes.
+    piece of the text no other rule links, spaces included, with each of the extra schemes, which it first reads whole.
     """
     text = _value_text(value=inputs.value, limit=inputs.limit)
     if text is None:
@@ -1027,6 +1034,13 @@ def _linking_work(*, inputs: CostInputs) -> int:
     schemes = inputs.arg(index=4, name="extra_schemes")
     pieces = 2 * _count_any(text=text, characters=_ASCII_WHITESPACE if text.isascii() else _WHITESPACE) + 1
     total = 16 * pieces * _length(value=schemes)
+    if isinstance(schemes, Collection) and not isinstance(schemes, str):
+        for scheme in cast("Collection[object]", schemes):
+            if total > inputs.limit:
+                return total
+            if isinstance(scheme, str):
+                # A piece shorter than the scheme is told apart at once, so comparing it reads the text once at most.
+                total += len(scheme) + min(pieces * len(scheme), len(text)) // 32
     for piece_match in _SCANNED_PIECE.finditer(text):
         word = piece_match.group()
         if not word.endswith(_LINK_TAIL_ENDS):
@@ -1083,6 +1097,9 @@ def _attribute_of(*, value: Any, path: list[Any], environment: Any, default: Any
             found = environment.getitem(current, part)
             if isinstance(found, Undefined):
                 found = _MISSING
+        if default is not None and isinstance(found, Undefined):
+            # An undefined value the item holds is replaced as a missing one is.
+            found = _MISSING
         if found is _MISSING:
             if default is None:
                 return cast("object", current)

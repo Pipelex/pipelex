@@ -166,14 +166,19 @@ _AMPLIFIERS = [
     pytest.param("{{ ([{'a,b': 1, 'a': 'a' * 1000000, 'b': 1}] * 1000) | sort(attribute='a,b') | length }}", id="sort_by_two_attributes"),
     pytest.param("{{ [1, 2, 3] | sort(attribute=',' * 1000000) | length }}", id="sort_by_many_attributes"),
     pytest.param("{{ ([{}] * 1000) | groupby('x', default='a' * 1000000) | length }}", id="groupby_default"),
+    pytest.param("{{ ([{'x': {}.y}] * 1000) | groupby('x', default='a' * 1000000) | length }}", id="groupby_default_for_an_undefined_item"),
+    pytest.param("{{ ([[{}.y]] * 1000) | groupby(0, default='a' * 1000000) | length }}", id="groupby_default_for_an_undefined_element"),
     pytest.param("{{ ([0] * 1000) | tojson(indent='x' * 500000) | length }}", id="tojson_text_indent"),
     pytest.param("{{ {'k' * 100000: range(5000) | list} | pprint | length }}", id="pprint_long_key"),
     pytest.param("{{ {'k' * 100000: 'a ' * 5000} | pprint | length }}", id="pprint_long_key_over_words"),
+    pytest.param("{{ {'k' * 100000: '\\n' * 5000} | pprint | length }}", id="pprint_long_key_over_empty_lines"),
     pytest.param("{{ 1 | round(3000000, 'ceil') }}", id="round_precision"),
     pytest.param("{{ 1 | round(-10000000) }}", id="round_negative_precision"),
     pytest.param("{{ ('.' * 20000 ~ 'a.') | urlize | length }}", id="urlize_punctuation"),
     pytest.param("{{ ('ab: ' * 50000) | urlize(extra_schemes=['ab:'] * 1000) | length }}", id="urlize_schemes"),
     pytest.param("{{ ('ab: ' * 50000) | urlize(none, false, none, none, ['ab:'] * 1000) | length }}", id="urlize_schemes_by_position"),
+    pytest.param("{{ 'hello' | urlize(extra_schemes=['a' * 100000 ~ ':'] * 5000) | length }}", id="urlize_long_schemes"),
+    pytest.param("{{ 'hello' | urlize(extra_schemes=(['a' * 100000 ~ ':'] * 5000) | reverse) | length }}", id="urlize_long_schemes_lazy"),
     pytest.param("{{ ('&gt;' * 5000 ~ 'a&gt;') | safe | urlize | length }}", id="urlize_escaped_brackets"),
     pytest.param("{{ ('\\n' * 20000 ~ ' \\n') | urlize | length }}", id="urlize_newlines"),
     pytest.param("{{ ('a' * 1000000).strip('b' * 1000000 ~ 'a') | length }}", id="strip_many_characters"),
@@ -265,6 +270,7 @@ _REPEATED_STEPS = [
     pytest.param(
         "{% set b = ['x' * 1000] * 100 %}{% for i in range(20) %}{% set s = '{!s:.0}'.format(b) %}{% endfor %}", id="str_format_cut_in_loop"
     ),
+    pytest.param("{% set m = ('x' * 100000) | safe %}{% for i in range(20) %}{% set s = '{!s:.0}'.format(m) %}{% endfor %}", id="str_format_markup"),
     pytest.param("{% set r = range(10000) %}{% for i in range(20) %}{% if 1.5 in r %}{% endif %}{% endfor %}", id="in_range"),
     pytest.param("{% set r = range(10000) %}{% for i in range(20) %}{% if 1.5 in r == true %}{% endif %}{% endfor %}", id="in_range_chained"),
     pytest.param("{% set r = range(10000) %}{% for i in range(20) %}{% if i / 3 in r == true %}{% endif %}{% endfor %}", id="in_range_computed"),
@@ -307,6 +313,7 @@ _DATA_AMPLIFIERS = [
     pytest.param("{{ (blob * 200000000) | length }}", id="bytes_repetition"),
     pytest.param("{{ ('%(text)s' * 20000) % artefact }}", id="percent_reading_fields"),
     pytest.param("{{ ([composite] * 400) | string | length }}", id="composite_parts"),
+    pytest.param("{{ ([named_composite] * 400) | string | length }}", id="composite_part_names"),
     pytest.param("{{ nested_json }}", id="indented_json"),
 ]
 
@@ -317,6 +324,15 @@ _DATA_SCANS = [
     pytest.param("{% for i in range(20) %}{% if listed['short_desc'] %}{% endif %}{% endfor %}", id="computed_property_by_item"),
     pytest.param("{% for i in range(20) %}{% if composite == same_composite %}{% endif %}{% endfor %}", id="composite_equality"),
     pytest.param("{% for i in range(20) %}{% if record == same_record %}{% endif %}{% endfor %}", id="record_equality"),
+]
+
+# Items that hold little, so that going through them takes longer than reading what they hold.
+_SMALL_ITEMS = [
+    pytest.param(dict, id="empty_dict"),
+    pytest.param(lambda: {"a": 1}, id="dict"),
+    pytest.param(lambda: as_template_value(value={}), id="empty_record"),
+    pytest.param(lambda: as_template_value(value={"a": 1}), id="record"),
+    pytest.param(lambda: _text_content("a"), id="model"),
 ]
 
 # Every operation that hashes the tuple `key`, whose elements are hashed again each time.
@@ -633,6 +649,7 @@ class TestRenderBudget:
                 )
             ),
             "composite": CompositeContent.model_validate({"part": ["x" * 100] * 100}),
+            "named_composite": CompositeContent.model_validate({"x" * 10_000: 1}),
             "nested_json": JSONContent(json_obj={"nested": _nested_list(depth=300, length=4000)}),
         }
         template = PipelexTemplateEnvironment(render_budget_units=_SMALL_BUDGET).from_string(template_source)
@@ -650,6 +667,30 @@ class TestRenderBudget:
         }
         with pytest.raises(RenderBudgetExceededError):
             _render(template_source, budget=_SMALL_BUDGET, **context)
+
+    @pytest.mark.parametrize("make_item", _SMALL_ITEMS)
+    def test_comparing_many_small_items_is_charged_for_going_through_them(self, make_item: Callable[[], Any]) -> None:
+        left, right = ([make_item() for _ in range(1000)] for _ in range(2))
+        # One comparison fits in the budget, and every comparison goes through the items again.
+        assert _render("{{ left == right }}", budget=3 * _SMALL_BUDGET, left=left, right=right) == "True"
+        with pytest.raises(RenderBudgetExceededError):
+            _render("{% for i in range(5) %}{% if left == right %}{% endif %}{% endfor %}", budget=3 * _SMALL_BUDGET, left=left, right=right)
+
+    def test_comparing_a_record_held_many_times_is_charged_every_time(self) -> None:
+        # The two records are gone through once, and compared at every place the lists hold them.
+        left, right = (as_template_value(value={}) for _ in range(2))
+        template_source = "{% set a = [left] * 5000 %}{% set b = [right] * 5000 %}{% for i in range(5) %}{% if a == b %}{% endif %}{% endfor %}"
+        with pytest.raises(RenderBudgetExceededError):
+            _render(template_source, budget=_SMALL_BUDGET, left=left, right=right)
+
+    def test_records_are_looked_up_among_hundreds(self) -> None:
+        records = as_template_value(value=[{"id": index, "name": f"row {index}"} for index in range(500)])
+        models = [_text_content(f"row {index}") for index in range(500)]
+        template_source = (
+            "{% set ns = namespace(found=0) %}{% for r in rows %}{% if r in rows %}{% set ns.found = ns.found + 1 %}{% endif %}{% endfor %}"
+        )
+        for rows in (records, models):
+            assert _render(template_source + "{{ ns.found }}", rows=rows) == "500"
 
     @pytest.mark.parametrize("template_source", _KEY_HASHINGS)
     @pytest.mark.parametrize("is_async", [False, True])

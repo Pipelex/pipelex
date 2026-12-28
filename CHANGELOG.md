@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **The render budget follows more closely what template operations compute**: the estimates of comparisons, `groupby`, `pprint`, `urlize`, `str.format` conversions and printed composites now match the work they do. The budget itself is unchanged, and a template of ordinary size renders as before. One that compares very large lists of objects again and again can now be refused with `pipe.template_budget_exceeded`, and looking a small record up in a list of records is faster.
+
 ## [v0.150.0] - 2026-12-28
 
 ### Added
