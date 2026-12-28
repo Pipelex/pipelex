@@ -114,6 +114,7 @@ from pipelex.system.telemetry.telemetry_manager_abstract import (
     TelemetryManagerAbstract,
 )
 from pipelex.system.telemetry.workflow_execution import workflow_execution_slot
+from pipelex.system.work_policy import work_policy_slot
 from pipelex.test_extras.registry_test_models import TestRegistryModels
 from pipelex.tools.audio_conversion.audio_converter_factory import make_optional_audio_converter_from_config
 from pipelex.tools.document_conversion.document_converter_factory import make_optional_document_converter_from_config
@@ -728,6 +729,13 @@ If you need help, drop by our Discord: we're happy to assist: {URLs.discord}.
         if workflow_execution_probe_factory is not None:
             workflow_execution_slot.install(probe=workflow_execution_probe_factory())
 
+        # --- Work policy -----------------------------------------------------------------------
+        # The one plugin that answers the question costly work asks before it is done. Unclaimed, the slot stays empty
+        # and every question passes. Teardown resets it.
+        work_policy_factory = plugin_registrar.slot_claims.get(HubSlot.WORK_POLICY)
+        if work_policy_factory is not None:
+            work_policy_slot.install(policy=work_policy_factory())
+
         # --- Method file store -----------------------------------------------------------------
         # Where an activity reads a method file, by its tree's digest: a PipeFunc call's tree, a PipeDocGen step's
         # template file. Claimed by a host whose activities run apart from the process that listed the run's trees
@@ -842,6 +850,7 @@ If you need help, drop by our Discord: we're happy to assist: {URLs.discord}.
             self.runtime_hub.reset_boot_state()
             class_registry_scoping.reset()
             workflow_execution_slot.reset()
+            work_policy_slot.reset()
             # The same three ``_release_after_failed_boot`` releases, deliberately kept identical: these are
             # the ones that *poison* the next boot rather than merely dangle, so they must not sit above a
             # step that can raise. ``KajsonManager`` is the sharp one, and it is easy to get backwards — it
@@ -963,6 +972,7 @@ If you need help, drop by our Discord: we're happy to assist: {URLs.discord}.
             self.runtime_hub.reset_boot_state()
             class_registry_scoping.reset()
             workflow_execution_slot.reset()
+            work_policy_slot.reset()
             KajsonManager.teardown()
             TemplateLoader.reset()
             TemplateRegistry.clear()

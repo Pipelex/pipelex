@@ -755,6 +755,7 @@ plugins:
         - under-the-hood/secrets-provider-plugins.md: "Secrets Provider Plugins"
         - under-the-hood/log-sink-plugins.md: "Log Sink Plugins"
         - under-the-hood/error-tracker-plugins.md: "Error Tracker Plugins"
+        - under-the-hood/work-policy-plugins.md: "Work Policy Plugins"
         - under-the-hood/document-engine-plugins.md: "Document Engine Plugins"
         - under-the-hood/error-model.md: "Error Model"
         - errors/index.md: "Error Codes"
@@ -1024,6 +1025,7 @@ nav:
       - Secrets Provider Plugins: under-the-hood/secrets-provider-plugins.md
       - Log Sink Plugins: under-the-hood/log-sink-plugins.md
       - Error Tracker Plugins: under-the-hood/error-tracker-plugins.md
+      - Work Policy Plugins: under-the-hood/work-policy-plugins.md
       - Document Engine Plugins: under-the-hood/document-engine-plugins.md
       - Error Model: under-the-hood/error-model.md
       - Runtime Bridge & Transport: under-the-hood/runtime-bridge-and-transport.md

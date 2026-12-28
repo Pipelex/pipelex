@@ -196,6 +196,12 @@ if TYPE_CHECKING:
 # (``pipelex.pipeline.pipe_run_order``), where it took the ``PipeJob`` a start set up before it dispatched, and the worker
 # sets the run up with ``ordered_run_setup``. An orchestrator written against v18 would pass discovery and fail every
 # ``/start`` with a ``TypeError``; the bump turns that into a discovery-time mismatch naming the plugin.
+#
+# ``claim_work_policy`` joined the menu under v19 without a bump, on the reasoning of ``add_log_sink``: a plugin claims it
+# to answer the question costly work asks before it is done (``pipelex.system.work_policy``), and a process where no
+# plugin claims it runs as before. What a policy uses there is part of the contract: ``WorkRequest``, ``WorkRefusal``,
+# ``WorkPolicyFn`` and the values of ``WorkPlace`` and ``WorkMeasure``. A new place or measure is an addition, so a
+# policy lets pass a place it does not know.
 PLUGIN_API_VERSION: int = 19
 
 
