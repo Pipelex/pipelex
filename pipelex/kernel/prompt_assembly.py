@@ -290,10 +290,10 @@ class PromptFiles:
     def _put_file_lists(self, *, context: dict[str, Any]) -> list[tuple[FileListArtefact, str]]:
         """Have the context hold each referenced list input as its files' tokens print it, and return each with its token."""
         document_tokens_by_path = self._document_tokens_by_path()
-        tokens_by_list = self._image_list_tokens()
-        tokens_by_list |= {
-            list_path: document_tokens_by_path[list_path] for list_path in self._list_document_paths if list_path in document_tokens_by_path
-        }
+        image_list_tokens = self._image_list_tokens()
+        # An empty list has no token, and its text is empty.
+        tokens_by_list = {list_path: image_list_tokens.get(list_path, "") for list_path in self._list_image_paths}
+        tokens_by_list |= {list_path: document_tokens_by_path.get(list_path, "") for list_path in self._list_document_paths}
         file_lists: list[tuple[FileListArtefact, str]] = []
         for list_path, list_token in tokens_by_list.items():
             artefact = context.get(list_path)

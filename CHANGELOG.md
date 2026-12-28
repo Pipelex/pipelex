@@ -22,7 +22,7 @@
 
 ### Fixed
 
-- **A prompt loops over a list of images or documents**: `{% for photo in photos %}{{ photo.caption }}{% endfor %}` over an input declared `Image[]` or `Document[]` walked the letters of the text printed for the list, such as `[Image 1], [Image 2]`. It now walks the files, and `$photo` prints the number each is sent under.
+- **A prompt loops over a list of images or documents**: `{% for photo in photos %}{{ photo.caption }}{% endfor %}` over an input declared `Image[]` or `Document[]` walked the letters of the text printed for the list, such as `[Image 1], [Image 2]`. It now walks the files, `$photo` prints the number each is sent under, and an index, as in `photos[0]`, gives a file.
 - **A list held inside a list keeps its items on a worker**: a list of lists typed `Anything` lost the content of its inner items when a distributed run carried it to a worker, each arriving as an empty value.
 
 ## [v0.150.0] - 2026-12-28

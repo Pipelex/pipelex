@@ -248,7 +248,8 @@ class _ItemGuardWalker:
 
     def _walk_if(self, *, node: nodes.If) -> None:
         """An `if` opens no frame: after it, a name holds what any of its branches may have left in it."""
-        outcomes: list[dict[str, _Binding]] = []
+        # What each way through the `if` bound, with the keys of the items that its conditions show to exist.
+        outcomes: list[tuple[dict[str, _Binding], list[str]]] = []
         mark = len(self._journal)
         # A branch is reached when every condition before it fails.
         passed_keys: list[str] = []
@@ -257,16 +258,18 @@ class _ItemGuardWalker:
                 tested = self._test(node=branch.test)
                 with self._guarding(keys=tested.keys_if_true):
                     self.walk_body(body=branch.body)
+            outcomes.append((self._undo_to(mark=mark), [*passed_keys, *tested.keys_if_true]))
             passed_keys += tested.keys_if_false
-            outcomes.append(self._undo_to(mark=mark))
         with self._guarding(keys=passed_keys):
             self.walk_body(body=node.else_)
-        outcomes.append(self._undo_to(mark=mark))
-        for name in sorted({name for outcome in outcomes for name in outcome}):
+        outcomes.append((self._undo_to(mark=mark), passed_keys))
+        for name in sorted({name for bound, _ in outcomes for name in bound}):
             previous = self._bindings.get(name)
-            bindings = [outcome.get(name, previous) for outcome in outcomes]
-            # An item that a guard around the whole `if` shows to exist is still one, whichever branch ran.
-            candidates = [self._unless_guarded(held=binding.held) if binding is not None else None for binding in bindings]
+            candidates: list[_Held | None] = []
+            for bound, shown_keys in outcomes:
+                binding = bound.get(name, previous)
+                with self._guarding(keys=shown_keys):
+                    candidates.append(self._unless_guarded(held=binding.held) if binding is not None else None)
             self._bind(name=name, held=self._any_held(candidates=candidates))
 
     def _walk_for(self, *, node: nodes.For) -> None:
@@ -309,7 +312,8 @@ class _ItemGuardWalker:
                 right_held = self._unless_guarded(held=right.held)
             # A gap on the left gives way to the right, so the left counts only for a list.
             held = self._any_held(candidates=[left.held if left.held is not None and left.held.depth else None, right_held])
-            return _Tested(held=held, keys_if_true=[], keys_if_false=left.keys_if_false + right.keys_if_false)
+            shown_by_both = [key for key in left.keys_if_true if key in right.keys_if_true]
+            return _Tested(held=held, keys_if_true=shown_by_both, keys_if_false=left.keys_if_false + right.keys_if_false)
         held = self._evaluate(node=node)
         return _Tested(held=held, keys_if_true=[held.key] if held is not None and self._may_be_gap(held=held) else [], keys_if_false=[])
 
@@ -409,9 +413,10 @@ class _ItemGuardWalker:
 
     def _evaluate_filter(self, *, node: nodes.Filter) -> _Held | None:
         held = self._evaluate(node=node.node) if node.node is not None else None
-        held_arguments = [self._evaluate(node=argument) for argument in (*node.args, *(keyword.value for keyword in node.kwargs))]
+        held_arguments = [self._evaluate(node=argument) for argument in node.args]
+        held_keywords = {str(keyword.key): self._evaluate(node=keyword.value) for keyword in node.kwargs}
         if node.name in _DEFAULT_FILTERS:
-            fallback = self._unless_guarded(held=held_arguments[0]) if held_arguments else None
+            fallback = self._unless_guarded(held=held_arguments[0] if held_arguments else held_keywords.get("default_value"))
             replaces_gaps = held is not None and held.depth == 0 and _replaces_false_values(node=node)
             return self._any_held(candidates=[None if replaces_gaps else held, fallback]) if fallback is not None or replaces_gaps else held
         if held is None or held.is_loop:

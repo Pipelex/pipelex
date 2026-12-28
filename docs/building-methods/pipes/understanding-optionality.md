@@ -243,7 +243,7 @@ You never discover an unhandled absence at run time. Validation walks every cont
 | `optional_output_required` | A `continue`-reachable PipeCondition without a `?` output. |
 | `optional_input_unguarded` | An unguarded template reference to a declared-optional input, or to a field of an item of an input declared `X?[]`, an `output_filename` included, under the code `method.optional_unhandled`. |
 | `optional_branch_required_field` | A maybe-absent parallel branch feeding a required structure field. |
-| `optional_input_required_field` | A `from` path of a PipeCompose construct reading a declared-optional input into a required field, or under `list_to_dict_keyed_by`, under the code `method.optional_unhandled`. |
+| `optional_input_required_field` | A `from` path of a PipeCompose construct reading a declared-optional input into a required field, or under `list_to_dict_keyed_by`, or reading an input declared `X?[]` into any field, under the code `method.optional_unhandled`. |
 
 Two more facts surface on the **valid** report (`pipelex validate`, the agent CLI, and the API) — the first about optionality, the second a mixed bag of advisories that the same report carries:
 

@@ -126,6 +126,8 @@ class TestPromptMissingItems:
             ("added to a text", "{{ 'All: ' + items }}", "All: [Image 1], [Image 2]"),
             ("indented", "{{ items | indent(2, true) }}", "  [Image 1], [Image 2]"),
             ("written as JSON", "{{ items | tojson }}", '"[Image 1], [Image 2]"'),
+            ("read with the methods of a text", "{{ items }} {{ items.replace('Image', 'Photo') }}", "[Image 1], [Image 2] [Photo 1], [Photo 2]"),
+            ("formatted to a width", "{{ '{:>24}'.format(items) }}", "    [Image 1], [Image 2]"),
             ("wrapped", "{{ items | wordwrap(10) }}", "[Image 1],\n[Image 2]"),
             ("shortened", "{{ items | truncate(12, true, '...', 0) }}", "[Image 1]..."),
             ("printed in lower case and counted", "{{ items | lower }} {{ items | length }}", "[image 1], [image 2] 2"),
@@ -145,9 +147,10 @@ class TestPromptMissingItems:
     @pytest.mark.parametrize(("concept_code", "brackets"), [("Image", "?[]"), ("Document", "[]")])
     async def test_an_empty_list_of_files_sends_none(self, load_test_library: Callable[[list[Path]], None], concept_code: str, brackets: str) -> None:
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
+        prompt = "{% if items %}$items{% else %}nothing{% endif %} {{ items | tojson }}"
 
-        llm_prompt = await _prompt(concept_code=concept_code, brackets=brackets, prompt="{% if items %}$items{% else %}nothing{% endif %}", items=[])
+        llm_prompt = await _prompt(concept_code=concept_code, brackets=brackets, prompt=prompt, items=[])
 
-        assert llm_prompt.user_text == "nothing"
+        assert llm_prompt.user_text == 'nothing ""'
         assert not llm_prompt.user_images
         assert not llm_prompt.user_documents
