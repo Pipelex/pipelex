@@ -5,7 +5,8 @@ from typing import Annotated
 
 import typer
 
-from pipelex.cli.commands.build.output._output_core import execute_generate_output
+from pipelex.cli.commands.build.output._output_core import default_output_file_name, execute_generate_output
+from pipelex.cli.default_output_path import default_output_path_or_exit
 from pipelex.cli.method_resolver import method_output_base_dir, resolve_method_target
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
 
@@ -77,14 +78,11 @@ def build_output_method_cmd(
     if output_path:
         output_path_path: Path | None = Path(output_path)
     else:
-        results_dir = method_output_base_dir(method=method) / "results"
-        match concept_format:
-            case ConceptRepresentationFormat.JSON:
-                output_path_path = results_dir / "output.json"
-            case ConceptRepresentationFormat.PYTHON:
-                output_path_path = results_dir / "output.py"
-            case ConceptRepresentationFormat.SCHEMA:
-                output_path_path = results_dir / "output_schema.json"
+        output_path_path = default_output_path_or_exit(
+            base_dir=method_output_base_dir(method=method),
+            relative_path=Path("results") / default_output_file_name(output_format=concept_format),
+            command="build output",
+        )
 
     execute_generate_output(
         pipe_code=pipe_code,

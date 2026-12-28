@@ -156,12 +156,13 @@ class MethodLimitsConfig(ConfigModel):
     slots: the per-slot maximum leaves their sum and their products unbounded, such as many inputs each declaring the
     maximum, or a batch over a list whose every branch builds another list. A distributed dry run counts each of its
     worker activities against a budget of its own. A request cannot change it. A mock object counts as many items as it
-    holds objects, itself and every object nested in it at any depth.
+    holds objects, itself and every object nested in it at any depth, and an object with many fields as several.
 
     `max_dry_run_mock_text_characters` is the most characters of mock text one in-process validation or dry run builds
     in all, such as the texts a dry run fills to a field's `min_length`, which the mock-item budget counts once whatever
-    their length. A distributed dry run counts each of its worker activities against a budget of its own. A request
-    cannot change it.
+    their length. The steps its draws of texts from a `pattern` take are held to the same number, on a count of their
+    own. A distributed dry run counts each of its worker activities against a budget of its own. A request cannot change
+    it.
 
     `max_method_load_pattern_search_seconds` is the most time the searches of authored `pattern` facts in the examples
     and defaults of one method load may take together, each search still stopped at its own time limit: a load past it
@@ -181,8 +182,9 @@ class MethodLimitsConfig(ConfigModel):
 
     `max_file_input_walk_visits` is the most pipes run setup visits when it walks the entry pipe to find the steps that
     will read a run's file inputs (`pipelex.pipeline.file_input_consumers`), a pipe reached with the same tracked inputs
-    being visited once. A method whose walk would visit more is refused as the method's own: by its validation, whose
-    dry run on mock inputs walks as a run with files would, and by a run's setup before any of its inputs is stored.
+    being visited once, and a thousand of the steps and tracked inputs the visits go through counting as one more visit. A
+    method whose walk would visit more is refused as the method's own: by its validation, whose dry run on mock inputs
+    walks as a run with files would, and by a run's setup before any of its inputs is stored.
 
     `max_needed_inputs_walk_steps` is the most steps the walks finding what a method's pipes need may take in all, one for
     each pipe they look at and one for each input or stored name they carry from it. All the walks made in one state of the

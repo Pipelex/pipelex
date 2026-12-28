@@ -1,7 +1,6 @@
 """Writing a value as indented text: the same text as before, measured as it grows."""
 
 import json
-from collections.abc import ItemsView
 from typing import Any
 
 import pytest
@@ -76,15 +75,15 @@ class TestStructuredText:
 
     def test_a_wide_value_is_refused_before_all_of_it_is_converted(self) -> None:
         """What each value is certain to write counts as it is converted, so a refusal leaves the rest unread."""
-        read_keys: list[str] = []
+        converted_sizes: list[int] = []
 
-        class _Row(dict[str, Any]):
+        class _Size(int):
             @override
-            def items(self) -> ItemsView[str, Any]:
-                read_keys.append("row")
-                return super().items()
+            def __str__(self) -> str:
+                converted_sizes.append(1)
+                return "size"
 
-        rows = [_Row(name="x" * 100, size=index) for index in range(10_000)]
+        rows = [{"name": "x" * 100, "size": _Size(index)} for index in range(10_000)]
         with recording_work_policy(limits={WorkPlace.STRUCTURED_TEXT: 100_000}), pytest.raises(WorkRefusedError):
             convert_to_markdown(rows)
-        assert 0 < len(read_keys) < 2_000
+        assert 0 < len(converted_sizes) < 2_000

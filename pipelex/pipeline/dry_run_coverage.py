@@ -41,7 +41,7 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_machinery.pipe_run_watch import WatchedPipe, watching_pipe_runs
-from pipelex.pipe_run.dry_run_warning_collector import collecting_subtree_dry_run_warnings
+from pipelex.pipe_run.dry_run_warning_collector import DistinctWarnings, collecting_subtree_dry_run_warnings
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 
 
@@ -149,9 +149,11 @@ class DryRunCoverage:
     def __init__(self) -> None:
         # The names of the inputs each pipe needs, read once per pipe: a controller's walks its subtree.
         self._needed_input_names: dict[int, tuple[str, ...]] = {}
-        self._succeeded: dict[PipeRunSignature, list[ValidationErrorItem]] = {}
-        # The pipes a run of which succeeded, by identity (`PipeRunSignature.pipe_key`).
-        self._succeeded_pipe_keys: set[str] = set()
+        # The warnings of each run that succeeded, by its pipe's identity (`PipeRunSignature.pipe_key`), then by its signature.
+        # A pipe is a key only while a success of it stands.
+        self._succeeded: dict[str, dict[PipeRunSignature, list[ValidationErrorItem]]] = {}
+        # The pipes a run of which succeeded since the last entry point's pass was held as proof: each one's ref, by identity.
+        self._newly_succeeded_pipes: dict[str, str] = {}
         # The pipes an entry point's pass ran successfully, which no root dry run runs again: each one's ref, by identity.
         self._proven_pipes: dict[str, str] = {}
         self._executions: Counter[PipeRunSignature] = Counter()
@@ -180,17 +182,18 @@ class DryRunCoverage:
         self._executions[signature] += 1
         with collecting_subtree_dry_run_warnings() as subtree_warnings:
             yield
-        if signature not in self._succeeded:
-            self._succeeded[signature] = subtree_warnings.warnings if subtree_warnings is not None else []
-            self._succeeded_pipe_keys.add(signature.pipe_key)
+        succeeded_runs = self._succeeded.setdefault(signature.pipe_key, {})
+        if signature not in succeeded_runs:
+            succeeded_runs[signature] = subtree_warnings.warnings if subtree_warnings is not None else []
+            self._newly_succeeded_pipes[signature.pipe_key] = signature.pipe_ref
 
     def has_succeeded_runs_of(self, *, pipe: WatchedPipe) -> bool:
         """Whether a run of this pipe succeeded in the sweep, whatever its signature."""
-        return pipe.visit_key in self._succeeded_pipe_keys
+        return pipe.visit_key in self._succeeded
 
     def succeeded_warnings(self, *, signature: PipeRunSignature) -> list[ValidationErrorItem] | None:
         """The warnings of a run with this signature that succeeded, None when no such run succeeded."""
-        warnings = self._succeeded.get(signature)
+        warnings = self._succeeded.get(signature.pipe_key, {}).get(signature)
         if warnings is None:
             return None
         return list(warnings)
@@ -202,10 +205,12 @@ class DryRunCoverage:
         output meets, such as its values repeating past the run's limits (`PipeRun`). A root run failing one of them must
         not leave a success behind for a later root dry run of the same signature to take.
         """
-        if self._succeeded.pop(signature, None) is None:
+        succeeded_runs = self._succeeded.get(signature.pipe_key)
+        if succeeded_runs is None or succeeded_runs.pop(signature, None) is None:
             return
-        if not any(recorded.pipe_key == signature.pipe_key for recorded in self._succeeded):
-            self._succeeded_pipe_keys.discard(signature.pipe_key)
+        if not succeeded_runs:
+            del self._succeeded[signature.pipe_key]
+            self._newly_succeeded_pipes.pop(signature.pipe_key, None)
 
     def prove_succeeded_runs(self) -> None:
         """Hold every pipe a run of which has succeeded so far as proven: called once an entry point's pass is over.
@@ -214,8 +219,8 @@ class DryRunCoverage:
         them, so a pipe it ran successfully is valid as the method runs it. A root dry run of that pipe on mocked inputs
         would only judge it on values the method never gives it, such as a mocked list of another length.
         """
-        for signature in self._succeeded:
-            self._proven_pipes[signature.pipe_key] = signature.pipe_ref
+        self._proven_pipes.update(self._newly_succeeded_pipes)
+        self._newly_succeeded_pipes.clear()
 
     def is_proven(self, *, pipe: WatchedPipe) -> bool:
         """Whether an entry point's pass ran this pipe successfully (see :meth:`prove_succeeded_runs`)."""
@@ -223,14 +228,11 @@ class DryRunCoverage:
 
     def proven_warnings(self, *, pipe: WatchedPipe) -> list[ValidationErrorItem]:
         """The warnings the succeeded runs of this pipe found, each once, in the order they were recorded."""
-        warnings: list[ValidationErrorItem] = []
-        for signature, recorded_warnings in self._succeeded.items():
-            if signature.pipe_key != pipe.visit_key:
-                continue
+        warnings = DistinctWarnings()
+        for recorded_warnings in self._succeeded.get(pipe.visit_key, {}).values():
             for warning in recorded_warnings:
-                if warning not in warnings:
-                    warnings.append(warning)
-        return warnings
+                warnings.add(warning=warning)
+        return warnings.listed()
 
     def note_reused(self, *, signature: PipeRunSignature) -> None:
         """Note that a dry run took the verdict of an earlier run with this signature instead of running."""
@@ -277,6 +279,35 @@ def scoped_dry_run_coverage() -> Generator[DryRunCoverage, None, None]:
         _dry_run_coverage.reset(token)
 
 
+class PipeReachWalk:
+    """The walk of what each of several entry points can run among the same pipes, which goes through each pipe once.
+
+    What a pipe reaches does not depend on the entry point reaching it, so a pipe an earlier entry point reached is not gone
+    through again: the walk from each one gives what it reaches that none before it did.
+    """
+
+    def __init__(self, *, pipes: Sequence[PipeAbstract]) -> None:
+        self._pipes_by_ref: dict[str, PipeAbstract] = {}
+        for pipe in pipes:
+            self._pipes_by_ref.setdefault(pipe.pipe_ref, pipe)
+        # The pipes gone through so far, by the object's identity: two pipes may share a ref, each with its own dependencies.
+        self._seen: set[int] = set()
+
+    def newly_reached_from(self, *, entry_pipe: PipeAbstract) -> list[PipeAbstract]:
+        """The pipes ``entry_pipe`` can run that no walk before this one reached, in the order of :func:`pipes_reached_from`."""
+        reached: list[PipeAbstract] = []
+        stack: list[PipeAbstract] = [entry_pipe]
+        while stack:
+            pipe = stack.pop()
+            if id(pipe) in self._seen:
+                continue
+            self._seen.add(id(pipe))
+            reached.append(pipe)
+            dependencies = [self._pipes_by_ref.get(pipe_code) for pipe_code in sorted(pipe.pipe_dependencies())]
+            stack.extend(dependency for dependency in reversed(dependencies) if dependency is not None)
+        return reached
+
+
 def pipes_reached_from(*, main_pipe: PipeAbstract, pipes: Sequence[PipeAbstract]) -> list[PipeAbstract]:
     """The pipes among ``pipes`` that ``main_pipe`` can run, itself first, each once, in the order a depth-first walk meets them.
 
@@ -285,21 +316,7 @@ def pipes_reached_from(*, main_pipe: PipeAbstract, pipes: Sequence[PipeAbstract]
     pipe of that ref among ``pipes``. A reference to none of them, such as one to another package's pipe, is not followed:
     what such a pipe runs is not the method's to validate, and a dry run reaching it notes what it ran.
     """
-    pipes_by_ref: dict[str, PipeAbstract] = {}
-    for pipe in pipes:
-        pipes_by_ref.setdefault(pipe.pipe_ref, pipe)
-    reached: list[PipeAbstract] = []
-    seen: set[str] = set()
-    stack: list[PipeAbstract] = [main_pipe]
-    while stack:
-        pipe = stack.pop()
-        if pipe.pipe_ref in seen:
-            continue
-        seen.add(pipe.pipe_ref)
-        reached.append(pipe)
-        dependencies = [pipes_by_ref.get(pipe_code) for pipe_code in sorted(pipe.pipe_dependencies())]
-        stack.extend(dependency for dependency in reversed(dependencies) if dependency is not None)
-    return reached
+    return PipeReachWalk(pipes=pipes).newly_reached_from(entry_pipe=main_pipe)
 
 
 def ordered_callers_first(pipes: Sequence[PipeAbstract]) -> list[PipeAbstract]:
@@ -316,10 +333,11 @@ def ordered_callers_first(pipes: Sequence[PipeAbstract]) -> list[PipeAbstract]:
         pipes_by_ref.setdefault(pipe.pipe_ref, []).append(pipe)
     ordered: list[PipeAbstract] = []
     placed: set[int] = set()
+    reach_walk = PipeReachWalk(pipes=pipes)
     for pipe in pipes:
         if pipe.pipe_ref in called_refs:
             continue
-        for reached in pipes_reached_from(main_pipe=pipe, pipes=pipes):
+        for reached in reach_walk.newly_reached_from(entry_pipe=pipe):
             for listed in pipes_by_ref.get(reached.pipe_ref, []):
                 if id(listed) not in placed:
                     placed.add(id(listed))
