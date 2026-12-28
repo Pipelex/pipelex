@@ -10,7 +10,7 @@ the `ManifestPackageReason` the format names. `check_manifest_presentation` appl
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Container, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any, NamedTuple, cast
 
@@ -19,6 +19,7 @@ from mthds.package.manifest.package_reason import ManifestPackageReason
 from mthds.package.manifest.schema import MethodsManifest
 from mthds.protocol.problem.registry import CoreCode, MethodResourceMissingReason
 
+from pipelex.core.concepts.concept import Concept
 from pipelex.interpreter_hub import get_concept_library
 from pipelex.libraries.method_trees import read_tree_file_as_listed
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -61,10 +62,33 @@ class ManifestPresentationFault(NamedTuple):
         return params
 
 
+class _AcceptedConcepts:
+    """The crate keys a stuff of one input may name, each judged when an example first names it.
+
+    A library may hold many concepts and a pipe take many inputs, while an example names one concept for each input it gives.
+    """
+
+    def __init__(self, *, declared: Concept, concepts_by_name: Mapping[str, Sequence[Concept]]) -> None:
+        self._declared = declared
+        self._concepts_by_name = concepts_by_name
+        self._answers: dict[str, bool] = {declared.concept_ref: True, declared.simple_concept_ref: True}
+
+    def __contains__(self, name: object) -> bool:
+        if not isinstance(name, str):
+            return False
+        if name not in self._answers:
+            concept_library = get_concept_library()
+            self._answers[name] = any(
+                concept_library.is_compatible(tested_concept=candidate, wanted_concept=self._declared)
+                for candidate in self._concepts_by_name.get(name, ())
+            )
+        return self._answers[name]
+
+
 class ExampleInputSlot(NamedTuple):
     """What an example input set must honour about one input of the main pipe."""
 
-    accepted_concepts: frozenset[str]
+    accepted_concepts: Container[str]
     """The crate keys a stuff of this input may name: its declared concept's and those of the concepts refining it."""
     required: bool
     """Whether its presence is not marked optional with `?`, so an example must hold it."""
@@ -156,16 +180,14 @@ def example_inputs_fault(*, example_path: str, file_text: str, inputs: Mapping[s
 
 def example_input_slots(*, pipe: PipeAbstract) -> dict[str, ExampleInputSlot]:
     """What an example must honour about each input of the main pipe: the concepts it may name, and its presence."""
-    concept_library = get_concept_library()
+    concepts_by_name: dict[str, list[Concept]] = {}
+    for concept in get_concept_library().list_concepts():
+        for name in {concept.concept_ref, concept.simple_concept_ref}:
+            concepts_by_name.setdefault(name, []).append(concept)
     slots: dict[str, ExampleInputSlot] = {}
     for input_name, stuff_spec in pipe.inputs.items:
-        declared = stuff_spec.concept
-        accepted = {declared.concept_ref, declared.simple_concept_ref}
-        for candidate in concept_library.list_concepts():
-            if concept_library.is_compatible(tested_concept=candidate, wanted_concept=declared):
-                accepted.update({candidate.concept_ref, candidate.simple_concept_ref})
         slots[input_name] = ExampleInputSlot(
-            accepted_concepts=frozenset(accepted),
+            accepted_concepts=_AcceptedConcepts(declared=stuff_spec.concept, concepts_by_name=concepts_by_name),
             required=not stuff_spec.presence.is_optional,
             is_variable_list=stuff_spec.multiplicity is True,
         )

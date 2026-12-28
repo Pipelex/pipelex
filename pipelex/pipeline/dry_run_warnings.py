@@ -14,6 +14,7 @@ made it, so a surface that dry-runs a single pipe carries it too.
 from collections.abc import Mapping
 
 from pipelex.base_exceptions import ValidationErrorItem
+from pipelex.pipe_run.dry_run_warning_collector import DistinctWarnings
 from pipelex.pipeline.bundle_validator import DryRunOutput
 
 
@@ -31,9 +32,8 @@ def build_dry_run_warnings(dry_run_result: Mapping[str, DryRunOutput]) -> list[V
     Returns:
         The findings, deduplicated, in sweep order.
     """
-    warnings: list[ValidationErrorItem] = []
+    warnings = DistinctWarnings()
     for dry_run_output in dry_run_result.values():
         for warning in dry_run_output.warnings:
-            if warning not in warnings:
-                warnings.append(warning)
-    return warnings
+            warnings.add(warning=warning)
+    return warnings.listed()

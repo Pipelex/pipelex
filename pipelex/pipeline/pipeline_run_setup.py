@@ -16,12 +16,14 @@ from pipelex.interpreter_hub import (
     clear_current_library,
     get_current_library_id_or_none,
     get_library_manager,
+    get_optional_entry_pipe,
     get_pipeline_manager,
     get_required_entry_pipe,
     get_required_pipe,
     get_selectable_own_pipe_refs,
     set_current_library,
 )
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.libraries.method_tree_listing import MethodTreeListing
 from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipe_run.pipe_run_params import (
@@ -174,6 +176,17 @@ def validate_run_parameters(
         storage_scope=storage_scope,
         read_scope=read_scope,
     )
+
+
+async def _resolve_entry_pipe(*, pipe_code: str) -> "PipeAbstract":
+    """The pipe a caller's code names, refused as `get_required_entry_pipe` refuses one that names none.
+
+    That refusal offers the nearest pipes, which compares the code with every pipe of the method, so it is made off the event loop.
+    """
+    pipe = get_optional_entry_pipe(pipe_code=pipe_code)
+    if pipe is not None:
+        return pipe
+    return await run_method_derivation(get_required_entry_pipe, pipe_code=pipe_code)
 
 
 async def pipeline_run_setup(
@@ -512,7 +525,7 @@ async def pipeline_run_setup(
         pipe: PipeAbstract
         if mthds_contents:
             if pipe_code:
-                pipe = get_required_entry_pipe(pipe_code=pipe_code)
+                pipe = await _resolve_entry_pipe(pipe_code=pipe_code)
             elif qualified_main_pipe:
                 # main_pipe is validated as snake_case (no dots), so acquire_library returns it already
                 # domain-qualified. See PipelexBundleBlueprint.validate_main_pipe_syntax.
@@ -523,7 +536,7 @@ async def pipeline_run_setup(
                 candidates = sorted(get_selectable_own_pipe_refs())
                 raise PipeExecutionError(message=msg).with_error_code(CoreCode.REQUEST_PIPE_UNSPECIFIED).with_params(candidates=candidates)
         elif pipe_code:
-            pipe = get_required_entry_pipe(pipe_code=pipe_code)
+            pipe = await _resolve_entry_pipe(pipe_code=pipe_code)
         else:
             msg = "Either provide pipe_code or mthds_contents to the pipeline API."
             raise PipeExecutionError(message=msg)

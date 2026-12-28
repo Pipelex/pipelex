@@ -312,6 +312,14 @@ class TestTemplateReadsAndSizes:
             parse_jinja2_template(jinja2_env=env, template_source=_LONG_TEMPLATE)
         parse_jinja2_template(jinja2_env=env, template_source="{{ a }}" * 10)
 
+    def test_the_names_an_import_lists_count_toward_the_limit(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(jinja2_parsing, "MAX_TEMPLATE_NODES", 50)
+        env = make_jinja2_env_without_loader(template_category=TemplateCategory.LLM_PROMPT)
+        parse_jinja2_template(jinja2_env=env, template_source="{% from 'macros' import heading, footer as foot %}")
+        names = ", ".join(f"name_{index}" for index in range(50))
+        with pytest.raises(TemplateSizeError, match="50"):
+            parse_jinja2_template(jinja2_env=env, template_source="{% from 'macros' import " + names + " %}")
+
     def test_the_parse_check_names_the_limit_and_not_the_source(self, mocker: MockerFixture) -> None:
         mocker.patch.object(jinja2_parsing, "MAX_TEMPLATE_NODES", 50)
         with pytest.raises(Jinja2TemplateSyntaxError) as exc_info:

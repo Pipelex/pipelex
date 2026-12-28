@@ -11,6 +11,7 @@ from pipelex.tools.typing.pydantic_utils import (
     empty_dict_factory_of,
     empty_list_factory_of,
     format_validation_error_without_input,
+    iter_located_validation_errors,
     validation_error_locations,
 )
 
@@ -53,6 +54,11 @@ class _Aliases(BaseModel):
     chosen: int = Field(default=0, validation_alias=AliasChoices("chosen_one", AliasPath("chosen_path", "inner")))
 
 
+class _SharedAliases(BaseModel):
+    outer: dict[str, int] = Field(default_factory=dict)
+    inner: _Leaf | None = Field(default=None, validation_alias=AliasPath("outer", "leaf"))
+
+
 class _Ledger(RootModel[dict[str, _Leaf]]):
     pass
 
@@ -80,6 +86,8 @@ class TestValidationErrorLocations:
             ("a field's alias", _Outer, {"Aliased": "high"}, ["Aliased"]),
             ("a root model's dict", _Ledger, {_PAYLOAD_KEY: {"score": "high"}}, ["<key>.score"]),
             ("an alias path", _Aliases, {"outer": ["high"]}, ["outer.0"]),
+            ("the longest of two paths that fit", _SharedAliases, {"outer": {"leaf": {"score": "high"}}}, ["outer.leaf", "outer.leaf.score"]),
+            ("a tag none of the choices has", _Outer, {"pet": {"kind": "bird"}}, ["pet"]),
             ("an alias choice's path", _Aliases, {"chosen_path": {"inner": "high"}}, ["chosen_path.inner"]),
         ],
     )
@@ -161,3 +169,40 @@ class TestValidationErrorLocations:
 
         assert first == second == [f"either.{position}.{choice}" for position in range(3) for choice in ("int", "_Leaf")]
         assert spy.call_count == 2
+
+    def test_a_field_is_read_off_the_schema_once_for_all_the_errors_under_it(self, mocker: MockerFixture) -> None:
+        """The items of a refused list all go through the same model, whose fields are gathered once."""
+        spy = mocker.spy(pydantic_utils, "_field_paths")
+        with pytest.raises(ValidationError) as caught:
+            _Outer.model_validate({"items": [{"score": "high"} for _ in range(40)]})
+
+        locations = validation_error_locations(validation_error=caught.value, validated_type=_Outer)
+
+        assert locations == [f"items.{position}.score" for position in range(40)]
+        assert spy.call_count == 2
+
+    def test_the_first_errors_are_located_without_the_others(self, mocker: MockerFixture) -> None:
+        spy = mocker.spy(pydantic_utils, "_schema_location_parts")
+        with pytest.raises(ValidationError) as caught:
+            _Outer.model_validate({"items": [{"score": "high"} for _ in range(40)]})
+
+        first = next(iter_located_validation_errors(validation_error=caught.value, validated_type=_Outer))
+
+        assert first.location == "items.0.score"
+        assert spy.call_count == 1
+
+    def test_an_input_refused_for_very_many_reasons_says_how_many_more_there_are(self, mocker: MockerFixture) -> None:
+        """Each reason up to the last one written is told as it always was, and a repeated one takes no room."""
+        mocker.patch.object(pydantic_utils, "_MAX_WRITTEN_ERRORS", 3)
+        reason = "Input should be a valid integer, unable to parse string as an integer"
+
+        def formatted(*, nb_items: int) -> str:
+            with pytest.raises(ValidationError) as caught:
+                _Outer.model_validate({"items": [{"score": "high"} for _ in range(nb_items)]})
+            return format_validation_error_without_input(validation_error=caught.value, validated_type=_Outer)
+
+        assert formatted(nb_items=3) == "; ".join(f"items.{position}.score: {reason}" for position in range(3))
+        assert formatted(nb_items=8) == f"{'; '.join(f'items.{position}.score: {reason}' for position in range(3))}; and 5 more"
+        with pytest.raises(ValidationError) as caught:
+            _Outer.model_validate({"items": [{"score": "high"} for _ in range(8)]})
+        assert format_validation_error_without_input(validation_error=caught.value) == reason

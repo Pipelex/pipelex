@@ -182,8 +182,9 @@ class MethodLimitsConfig(ConfigModel):
 
     `max_file_input_walk_visits` is the most pipes run setup visits when it walks the entry pipe to find the steps that
     will read a run's file inputs (`pipelex.pipeline.file_input_consumers`), a pipe reached with the same tracked inputs
-    being visited once. A method whose walk would visit more is refused as the method's own: by its validation, whose
-    dry run on mock inputs walks as a run with files would, and by a run's setup before any of its inputs is stored.
+    being visited once, and a thousand of the steps and tracked inputs the visits go through counting as one more visit. A
+    method whose walk would visit more is refused as the method's own: by its validation, whose dry run on mock inputs
+    walks as a run with files would, and by a run's setup before any of its inputs is stored.
 
     `max_needed_inputs_walk_steps` is the most steps the walks finding what a method's pipes need may take in all, one for
     each pipe they look at and one for each input or stored name they carry from it. All the walks made in one state of the
