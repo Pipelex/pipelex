@@ -27,7 +27,7 @@ from pipelex.system.telemetry.otel_constants import OTelLogAttr
 from pipelex.system.work_policy import is_work_policy_askable
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.string_utils import snake_to_title_case
-from pipelex.tools.misc.structured_text import indented_json
+from pipelex.tools.misc.structured_text import ask_about_indenting
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -72,9 +72,10 @@ def _graphspec_text(*, graph_spec: GraphSpec) -> str:
         return graph_spec.to_json()
     compact_json = graph_spec.model_dump_json(serialize_as_any=True, by_alias=True)
     try:
-        return indented_json(json.loads(compact_json), indent=2, ensure_ascii=False)
+        ask_about_indenting(compact_json=compact_json, indent=2)
     except WorkRefusedError:
         return compact_json
+    return graph_spec.to_json()
 
 
 async def generate_graph_outputs(
