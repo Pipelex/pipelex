@@ -7,7 +7,7 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.pipe_run import result_line
-from pipelex.pipe_run.result_line import collapse_line, render_result_line, result_line_of_run, wire_output_content
+from pipelex.pipe_run.result_line import as_template_value, collapse_line, render_result_line, result_line_of_run, wire_output_content
 
 
 class FieldsNamedLikeDictMethods(StructuredContent):
@@ -60,6 +60,15 @@ class TestResultLine:
         """`output.items` reads the field `items`, never the dict method, as the line reads in every engine."""
         content = FieldsNamedLikeDictMethods(items=["a", "b"], values="V", update="U", get="G", verdict="ok")
         assert await render_result_line(result_line=template, content=content, pipe_code="review") == expected
+
+    def test_a_field_is_converted_once_however_it_is_read(self) -> None:
+        record = as_template_value(value={"rows": [{"name": "a"}], "count": 1})
+        rows = record.rows
+        assert record["rows"] is rows
+        assert record.get("rows") is rows
+        assert record.values() == [rows, 1]
+        assert record.items() == [("rows", rows), ("count", 1)]
+        assert rows[0].name == "a"
 
     async def test_dict_methods_stay_callable_without_a_field_of_their_name(self) -> None:
         """A record without a field named `items` still iterates its fields with `items()`, as a dict does."""

@@ -20,7 +20,13 @@ from pipelex.errors.problem import PipelexProblem, ProblemView, make_location
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.pipe_run.exceptions import find_failure_location
 from pipelex.pipe_run.located_failure import failure_location_of, locate_failure_message, located_problem, located_root_fault
-from pipelex.pipeline.validation_errors import ValidationItemCode, build_validation_error_items, problem_item_of, validation_item_code
+from pipelex.pipeline.validation_errors import (
+    ConceptSuggestions,
+    ValidationItemCode,
+    build_validation_error_items,
+    problem_item_of,
+    validation_item_code,
+)
 from pipelex.system.pipe_run_mode import PipeRunMode
 
 
@@ -525,7 +531,11 @@ class ValidateBundleError(PipelexError):
         On a withheld verdict (:meth:`withholding_files`), every item is withheld whole, its sentence, its parameters and
         its locators, whichever channel each came from.
         """
-        items = [problem_item_of(item=item, code=item_code.code, params=item_code.params) for item, item_code in self._coded_items()]
+        concept_suggestions = ConceptSuggestions()
+        items = [
+            problem_item_of(item=item, code=item_code.code, params=item_code.params, concept_suggestions=concept_suggestions)
+            for item, item_code in self._coded_items()
+        ]
         if self._file_withholding is not None:
             file_withholding = self._file_withholding
             items = [file_withholding.withheld_item(item=item) for item in items]

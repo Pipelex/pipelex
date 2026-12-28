@@ -1,3 +1,4 @@
+from collections import Counter
 from typing import Literal, Self
 
 from pydantic import Field, ValidationInfo, model_validator
@@ -288,7 +289,7 @@ class PipeDocGenBlueprint(PipeBlueprint):
             if not match_on:
                 msg = "PipeDocGen's 'match_on' names the fields whose columns are the Table's key, and it names none."
                 raise ValueError(msg)
-            repeated = sorted({field_name for field_name in match_on if match_on.count(field_name) > 1})
+            repeated = sorted(field_name for field_name, nb_occurrences in Counter(match_on).items() if nb_occurrences > 1)
             if repeated:
                 msg = f"PipeDocGen's 'match_on' names each key field once, and it repeats {', '.join(repr(name) for name in repeated)}."
                 raise ValueError(msg)

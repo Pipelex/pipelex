@@ -90,26 +90,42 @@ class WireRecord:
     dict. Here a field always wins: `{{ output.items }}` reads the field `items`. Without a field of that name, `get`,
     `items`, `keys` and `values` are the methods a template may call, as on a dict. Printed, the record is the plain
     object it wraps, as the dict printed before.
+
+    Each field is converted at its first read and kept, so that a loop reading a large field again and again converts it
+    once.
     """
 
-    __slots__ = ("_fields",)
+    __slots__ = ("_converted", "_fields")
     _fields: dict[str, Any]
+    _converted: dict[str, Any]
 
     __template_surface__ = TemplateSurface(callable_names=frozenset({"get", "items", "keys", "values"}), private_names=frozenset())
 
     def __init__(self, *, fields: dict[str, Any]) -> None:
         object.__setattr__(self, "_fields", fields)
+        object.__setattr__(self, "_converted", {})
+
+    def _field_value(self, *, key: str) -> Any:
+        """The field `key` as a template reads it."""
+        converted = self._converted
+        if key not in converted:
+            converted[key] = as_template_value(value=self._fields[key])
+        return converted[key]
+
+    def _rendered_data(self) -> dict[str, Any]:
+        """The data the render budget measures and compares the record by (`RENDERED_DATA_HOOK`)."""
+        return self._fields
 
     @override
     def __getattribute__(self, key: str) -> Any:
         if not key.startswith("_"):
             fields: dict[str, Any] = object.__getattribute__(self, "_fields")
             if key in fields:
-                return as_template_value(value=fields[key])
+                return object.__getattribute__(self, "_field_value")(key=key)
         return object.__getattribute__(self, key)
 
     def __getitem__(self, key: str) -> Any:
-        return as_template_value(value=self._fields[key])
+        return self._field_value(key=key)
 
     def __contains__(self, key: object) -> bool:
         return key in self._fields
@@ -142,11 +158,11 @@ class WireRecord:
 
     def get(self, key: str, default: Any = None) -> Any:  # kw-only: ignore (a template calls it as a dict's get)
         """The field `key`, or `default` when the record has none."""
-        return as_template_value(value=self._fields[key]) if key in self._fields else default
+        return self._field_value(key=key) if key in self._fields else default
 
     def items(self) -> list[tuple[str, Any]]:
         """The record's fields and their values, in order."""
-        return [(key, as_template_value(value=value)) for key, value in self._fields.items()]
+        return [(key, self._field_value(key=key)) for key in self._fields]
 
     def keys(self) -> list[str]:
         """The record's field names, in order."""
@@ -154,7 +170,7 @@ class WireRecord:
 
     def values(self) -> list[Any]:
         """The record's field values, in order."""
-        return [as_template_value(value=value) for value in self._fields.values()]
+        return [self._field_value(key=key) for key in self._fields]
 
 
 def collapse_line(*, rendered: str) -> str:

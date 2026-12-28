@@ -259,11 +259,7 @@ class PipeCondition(PipeController):
         for outcome_pipe, trigger_scan in self._outcome_trigger_scans(input_taints=input_taints, visited_pipes=visited_pipes, memo=memo):
             trigger_taint = trigger_scan.trigger_taint
             if trigger_taint is not None:
-                return SlotTaint(
-                    source=trigger_taint.source,
-                    origin_slot_name=trigger_taint.origin_slot_name,
-                    chain=(*trigger_taint.chain, f"pipe '{outcome_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"),
-                )
+                return trigger_taint.carried_on(step=f"pipe '{outcome_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent")
             absence = asked_single_output_taint(
                 called_pipe=outcome_pipe,
                 is_one_value_asked=True,
@@ -287,13 +283,8 @@ class PipeCondition(PipeController):
         return {
             written_name: write_after_lift(
                 memory_write=memory_write,
-                lift_taint=SlotTaint(
-                    source=trigger_taint.source,
-                    origin_slot_name=trigger_taint.origin_slot_name,
-                    chain=(
-                        *trigger_taint.chain,
-                        f"pipe '{outcome_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent → slot '{written_name}'",
-                    ),
+                lift_taint=trigger_taint.carried_on(
+                    step=f"pipe '{outcome_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent → slot '{written_name}'"
                 ),
             )
             for written_name, memory_write in writes.items()

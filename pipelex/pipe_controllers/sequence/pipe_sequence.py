@@ -52,7 +52,7 @@ from pipelex.pipe_controllers.sequence.sequence_typed_flow import (
     SequenceStep,
     SequenceTypedFlow,
     authored_step_count,
-    authored_step_number,
+    authored_step_numbers,
     build_sequence_typed_flow,
     derive_binding_spec,
     step_memory_writes,
@@ -103,7 +103,10 @@ class PipeSequence(PipeController):
 
     def _step_number(self, *, step_index: int) -> int:
         """The number messages give a step: its place among the steps the author wrote, counting from 1."""
-        return authored_step_number(steps=self.sequential_sub_pipes, step_index=step_index)
+        memo = self._current_flow_memo()
+        if memo.step_numbers is None:
+            memo.step_numbers = authored_step_numbers(steps=self.sequential_sub_pipes)
+        return memo.step_numbers[step_index]
 
     @override
     def traced_step_count(self) -> int:
@@ -1001,14 +1004,9 @@ class PipeSequence(PipeController):
             step_output_taint: SlotTaint | None = None
             if not is_plural_result:
                 if step_lifted and trigger_taint is not None:
-                    step_output_taint = SlotTaint(
-                        source=trigger_taint.source,
-                        origin_slot_name=trigger_taint.origin_slot_name,
-                        chain=(
-                            *trigger_taint.chain,
-                            f"pipe '{sub_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"
-                            + (f" → slot '{output_slot_name}'" if output_slot_name else ""),
-                        ),
+                    step_output_taint = trigger_taint.carried_on(
+                        step=f"pipe '{sub_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"
+                        + (f" → slot '{output_slot_name}'" if output_slot_name else "")
                     )
                 elif sub_pipe.output.presence.is_optional:
                     step_output_taint = SlotTaint(
@@ -1039,13 +1037,8 @@ class PipeSequence(PipeController):
                     # becoming a guaranteed empty list (D4), while a name only some runs store keeps what a run leaves.
                     memory_write = write_after_lift(
                         memory_write=step_write,
-                        lift_taint=SlotTaint(
-                            source=trigger_taint.source,
-                            origin_slot_name=trigger_taint.origin_slot_name,
-                            chain=(
-                                *trigger_taint.chain,
-                                f"pipe '{sub_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent → slot '{written_name}'",
-                            ),
+                        lift_taint=trigger_taint.carried_on(
+                            step=f"pipe '{sub_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent → slot '{written_name}'"
                         ),
                     )
                 written_taint = taint_after_write(prior_taint=slot_taints.get(written_name), memory_write=memory_write)
@@ -1085,13 +1078,8 @@ class PipeSequence(PipeController):
         if derivation is not None and derivation.is_plural:
             return None
         if root_taint is not None:
-            return SlotTaint(
-                source=root_taint.source,
-                origin_slot_name=root_taint.origin_slot_name,
-                chain=(
-                    *root_taint.chain,
-                    (f"{binding_step.label} may be skipped when '{binding_step.root_name}' is absent → slot '{binding_step.output_name}'"),
-                ),
+            return root_taint.carried_on(
+                step=f"{binding_step.label} may be skipped when '{binding_step.root_name}' is absent → slot '{binding_step.output_name}'"
             )
         if derivation is not None and derivation.may_find_nothing:
             return SlotTaint(

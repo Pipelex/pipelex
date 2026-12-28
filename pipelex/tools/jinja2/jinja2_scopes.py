@@ -26,6 +26,8 @@ binding maps a name to the input path it stands for when that can be followed, w
 attribute chain, and to None otherwise.
 """
 
+from collections import ChainMap
+from collections.abc import Iterable
 from typing import Protocol
 
 from jinja2 import nodes
@@ -35,7 +37,9 @@ LIST_ITEM_SEGMENT = "[]"
 
 # The names a template binds where a node stands, each mapped to the input path it stands for, or to None when it
 # cannot be followed (a `set`, a macro argument, `loop`). A name absent from the bindings is an input, or a global.
-ScopeBindings = dict[str, tuple[str, ...] | None]
+# Each frame that binds names lays them over the bindings it opens in, which are never copied. A walk goes on binding
+# names in its own frame, so a handler reads the bindings while it deals with its node and does not keep them.
+ScopeBindings = ChainMap[str, tuple[str, ...] | None]
 
 
 def assigned_target_names(target: nodes.Node) -> list[str]:
@@ -109,20 +113,24 @@ def _loaded_names(expression: nodes.Node) -> set[str]:
     return {name.name for name in names if isinstance(name, nodes.Name) and name.ctx == "load"}
 
 
-def _collect_reads_before_bound(*, statements: list[nodes.Node], bound: set[str], read: set[str]) -> None:
-    bound = set(bound)
+def _collect_reads_before_bound(*, statements: list[nodes.Node], bound: ScopeBindings, read: set[str]) -> None:
+    bound = bound.new_child()
     for statement in statements:
         if isinstance(statement, nodes.If):
             for branch in (statement, *statement.elif_):
-                read |= _loaded_names(branch.test) - bound
+                read.update(name for name in _loaded_names(branch.test) if name not in bound)
                 _collect_reads_before_bound(statements=branch.body, bound=bound, read=read)
             _collect_reads_before_bound(statements=statement.else_, bound=bound, read=read)
         elif isinstance(statement, nodes.ScopedEvalContextModifier):
             _collect_reads_before_bound(statements=statement.body, bound=bound, read=read)
         else:
             for part in _frame_level_parts(statement):
-                read |= _loaded_names(part) - bound
-        bound |= definitely_assigned_names(statement)
+                read.update(name for name in _loaded_names(part) if name not in bound)
+        bound.update(_unfollowed(names=definitely_assigned_names(statement)))
+
+
+def _unfollowed(*, names: Iterable[str]) -> dict[str, tuple[str, ...] | None]:
+    return dict.fromkeys(names)
 
 
 def names_read_before_bound(statements: list[nodes.Node]) -> set[str]:
@@ -132,7 +140,7 @@ def names_read_before_bound(statements: list[nodes.Node]) -> set[str]:
     input when it is called before the binding.
     """
     read: set[str] = set()
-    _collect_reads_before_bound(statements=statements, bound=set(), read=read)
+    _collect_reads_before_bound(statements=statements, bound=ChainMap(), read=read)
     return read
 
 
@@ -190,10 +198,7 @@ class ReadHandler(Protocol):
 
 
 def _with_unfollowed(*, bindings: ScopeBindings, names: set[str]) -> ScopeBindings:
-    extended = dict(bindings)
-    for name in names:
-        extended[name] = None
-    return extended
+    return bindings.new_child(_unfollowed(names=names))
 
 
 class _ReadWalk:
@@ -207,7 +212,7 @@ class _ReadWalk:
         statements: list[nodes.Node],
         bindings: ScopeBindings,
         context: ScopeBindings | None,
-        look_ahead: set[str] | None = None,
+        look_ahead: dict[str, tuple[str, ...] | None] | None = None,
     ) -> ScopeBindings:
         """Walk a statement list in the frame it runs in, and return the bindings after it.
 
@@ -218,19 +223,26 @@ class _ReadWalk:
         names the context takes on as they are set.
         """
         if look_ahead is None:
-            look_ahead = names_assigned_by_statements(statements) - names_read_before_bound(statements)
-        scope = dict(bindings)
+            look_ahead = _unfollowed(names=names_assigned_by_statements(statements) - names_read_before_bound(statements))
+        scope = bindings
         for statement in statements:
             if isinstance(statement, nodes.If):
                 self._walk_if(node=statement, bindings=scope, context=context, look_ahead=look_ahead)
             elif isinstance(statement, nodes.Macro):
-                self.walk(node=statement, bindings=_with_unfollowed(bindings=scope, names=look_ahead), context=context)
+                self.walk(node=statement, bindings=scope.new_child(look_ahead), context=context)
             else:
                 self.walk(node=statement, bindings=scope, context=context)
-            scope = _with_unfollowed(bindings=scope, names=definitely_assigned_names(statement))
+            assigned_names = _unfollowed(names=definitely_assigned_names(statement))
+            if assigned_names:
+                # The names bound here are laid once over the bindings the statements started from, then added to
+                if scope is bindings:
+                    scope = bindings.new_child()
+                scope.update(assigned_names)
         return scope
 
-    def _walk_if(self, *, node: nodes.If, bindings: ScopeBindings, context: ScopeBindings | None, look_ahead: set[str]) -> None:
+    def _walk_if(
+        self, *, node: nodes.If, bindings: ScopeBindings, context: ScopeBindings | None, look_ahead: dict[str, tuple[str, ...] | None]
+    ) -> None:
         # An `if` opens no frame: every branch, and every `elif` test, starts from the bindings before it
         for branch in (node, *node.elif_):
             self.walk(node=branch.test, bindings=bindings, context=context)
@@ -337,4 +349,4 @@ def walk_template_reads(*, template: nodes.Template, global_names: set[str], han
         global_names: The environment's globals (`range`, `namespace`, `dict`...)
         handle_read: What to do with a node that may read a variable
     """
-    _ReadWalk(global_names=global_names, handle_read=handle_read).walk_statements(statements=template.body, bindings={}, context=None)
+    _ReadWalk(global_names=global_names, handle_read=handle_read).walk_statements(statements=template.body, bindings=ChainMap(), context=None)

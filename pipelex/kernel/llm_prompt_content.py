@@ -156,7 +156,7 @@ async def render_llm_prompt(
     """
     # The memory is typed again where the leaf runs: the operator's own in-process, and otherwise from its transport form,
     # in a library holding the run's concepts, current while the templates render.
-    with get_memory_transport().unpacked(transported_memory=unrendered_prompt.context) as memory:
+    async with get_memory_transport().unpacked(transported_memory=unrendered_prompt.context) as memory:
         # Keyed by the names the templates read the stuffs by, an alias included, so a read path through an alias matches.
         read_contents: dict[str, Any] = {stuff_name: stuff.content for stuff_name, stuff in memory.root.items()}
         for alias, target in memory.aliases.items():

@@ -392,16 +392,11 @@ class PipeParallel(PipeController):
             ):
                 continue
             if trigger_scan.trigger_names and trigger_scan.trigger_taint is not None:
-                branch_taints[sub_pipe.output_name] = SlotTaint(
-                    source=trigger_scan.trigger_taint.source,
-                    origin_slot_name=trigger_scan.trigger_taint.origin_slot_name,
-                    chain=(
-                        *trigger_scan.trigger_taint.chain,
-                        (
-                            f"branch '{branch_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"
-                            f" → result '{sub_pipe.output_name}'"
-                        ),
-                    ),
+                branch_taints[sub_pipe.output_name] = trigger_scan.trigger_taint.carried_on(
+                    step=(
+                        f"branch '{branch_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"
+                        f" → result '{sub_pipe.output_name}'"
+                    )
                 )
             elif branch_pipe.output.presence.is_optional:
                 branch_taints[sub_pipe.output_name] = SlotTaint(

@@ -174,15 +174,11 @@ def asked_single_output_taint(
         if absence is not None and absence.source == _optional_input_taint(pipe=called_pipe, input_name=input_name).source:
             # The absence is the caller's, so it is told from where it started there rather than from the called pipe's input.
             # Both ways may go through the same pipes, whose steps are told once.
-            return SlotTaint(
-                source=caller_taint.source,
-                origin_slot_name=caller_taint.origin_slot_name,
-                chain=tuple(dict.fromkeys((*caller_taint.chain, *absence.chain, nothing_given))),
-            )
+            return caller_taint.carried_through(inner_absence=absence, step=nothing_given)
     own_absence = called_pipe.single_output_absence(absent_input_name=None, visited_pipes=visited_pipes)
     if own_absence is None:
         return None
-    return SlotTaint(source=own_absence.source, origin_slot_name=own_absence.origin_slot_name, chain=(*own_absence.chain, nothing_given))
+    return own_absence.carried_on(step=nothing_given)
 
 
 def scan_taint_triggers(
@@ -222,7 +218,7 @@ def scan_taint_triggers(
             case AuthoredPresence.OPTIONAL | AuthoredPresence.TOLERANT:
                 continue
     if memo is not None and trigger_taint is not None:
-        memo.count_lookups(nb_lookups=len(trigger_taint.chain))
+        memo.count_lookups(nb_lookups=trigger_taint.chain_length)
     return TaintTriggerScan(
         trigger_names=tuple(trigger_names),
         trigger_taint=trigger_taint,
