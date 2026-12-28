@@ -20,8 +20,8 @@ class _Stretch(NamedTuple):
     """A part of a formula: a format with a `%s` for each column that moves and a `%%d` for each row that does."""
 
     text_format: str
-    columns: array[int]
-    rows: array[int]
+    columns: "array[int]"
+    rows: "array[int]"
 
 
 class FilledFormula:
