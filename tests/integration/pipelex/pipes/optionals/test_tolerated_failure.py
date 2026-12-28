@@ -378,7 +378,22 @@ class TestToleratedFailure:
         assert nodes["main"].status == NodeStatus.SUCCEEDED
         assert _SECRET not in nodes["fragile"].error.model_dump_json()
 
-        assert sum(FAILURE_TOLERATED_MESSAGE in record.getMessage() for record in caplog.records) == 1
+        (tolerated,) = [record for record in caplog.records if FAILURE_TOLERATED_MESSAGE in record.getMessage()]
+        # The absence holds no diagnostics: the line names the class of what the function raised, and never its text.
+        assert "ValueError" in str(tolerated.__dict__)
+        assert _SECRET not in str(tolerated.__dict__)
+
+    async def test_a_memory_that_cannot_be_kept_fails_the_step_it_was_kept_for(self, mocker: MockerFixture):
+        mocker.patch.object(WorkingMemory, "take_snapshot", side_effect=TypeError("cannot copy a lock"))
+        failing = mocker.spy(PipeRouter, "_after_failing_run")
+
+        with pytest.raises(PipelineExecutionError) as exc_info:
+            await _execute(_GUARDED, source="good")
+
+        location = exc_info.value.to_problem(view=ProblemView.CALLER).location
+        assert location is not None
+        assert location.pipe == "fragile"
+        assert [call.args[1].pipe.code for call in failing.call_args_list] == ["fragile", "main"]
 
     async def test_a_tolerated_failure_is_observed_as_a_failure(self, mocker: MockerFixture):
         """The host's observer and the pipe's span are told that the pipe failed. Only the trace's outcome is the completed run's."""

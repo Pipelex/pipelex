@@ -389,9 +389,5 @@ def execute_hosted_run(
             console.print(f"    [green]✓[/green] {escape(saved_name)}")
     if graphspec_path is not None:
         console.print(f"  View the run's graph with: pipelex graph render {escape(str(graphspec_path))}")
-    if outcome.withheld_files:
-        console.print("  [yellow]![/yellow] Files of the method left out of what was sent, since they look like secrets:")
-        for withheld_file in outcome.withheld_files:
-            console.print(f"    {escape(withheld_file.path)}: {escape(withheld_file.reason)}")
     if stored_text_error is not None:
         _print_stored_text_failure(error=stored_text_error, credential_sent=credential_sent)

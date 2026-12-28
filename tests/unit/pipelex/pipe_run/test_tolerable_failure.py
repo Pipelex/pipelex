@@ -51,6 +51,14 @@ def _failure(code: CoreCode | PipelexErrorCode) -> PipelexError:  # kw-only: ign
     return _AnyCodeError("the failure").with_error_code(code)
 
 
+def _located_failure(code: CoreCode | PipelexErrorCode) -> PipelexError:  # kw-only: ignore
+    failure = _failure(code)
+    located = PipeRouterError.make_located(
+        failure=failure, run_mode=PipeRunMode.LIVE, pipe_code="branch", output_name=None, pipe_stack=["main", "branch"]
+    )
+    return _raised_from(failure, error=located)
+
+
 def _raised_from(cause: BaseException, *, error: PipelexError) -> PipelexError:  # kw-only: ignore
     error.__cause__ = cause
     return error
@@ -173,10 +181,7 @@ class TestTolerableFailure:
 
         async def fail(code: CoreCode | PipelexErrorCode) -> None:
             await asyncio.sleep(0)
-            failure = _failure(code)
-            raise PipeRouterError.make_located(
-                failure=failure, run_mode=PipeRunMode.LIVE, pipe_code="branch", output_name=None, pipe_stack=["main", "branch"]
-            ) from failure
+            raise _located_failure(code)
 
         codes = [CoreCode.PROVIDER_FAILED, sibling_code]
         if is_sibling_first:
@@ -184,6 +189,23 @@ class TestTolerableFailure:
         with pytest.raises(PipeRouterError) as exc_info:
             await gather_bounded([partial(fail, code) for code in codes], max_concurrency=None)
         assert is_tolerable_failure(error=exc_info.value) == is_tolerated, topic
+
+    @pytest.mark.parametrize("sibling", [RuntimeError("the observer"), _failure(CoreCode.PIPE_INPUT_UNRESOLVED)])
+    @pytest.mark.parametrize("is_sibling_first", [False, True])
+    @pytest.mark.asyncio
+    async def test_a_branch_that_failed_around_its_pipe_is_not_tolerated(self, sibling: Exception, is_sibling_first: bool):
+        """No router located that failure, and the run ends with it whichever of the two is raised."""
+
+        async def fail(error: Exception) -> None:
+            await asyncio.sleep(0)
+            raise error
+
+        errors: list[Exception] = [_located_failure(CoreCode.PROVIDER_FAILED), sibling]
+        if is_sibling_first:
+            errors.reverse()
+        with pytest.raises(type(errors[0])) as exc_info:
+            await gather_bounded([partial(fail, error) for error in errors], max_concurrency=None)
+        assert not is_tolerable_failure(error=exc_info.value)
 
     @pytest.mark.asyncio
     async def test_the_raw_errors_of_calls_a_pipe_makes_together_do_not_decide(self):

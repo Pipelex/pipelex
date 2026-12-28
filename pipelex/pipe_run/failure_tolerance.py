@@ -10,9 +10,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Self
 
 from pipelex import log
+from pipelex.base_exceptions import iter_cause_chain
 from pipelex.errors.problem import ProblemView
 from pipelex.pipe_run.tolerable_failure import declares_tolerance, hides_untolerable_failure, is_tolerable_failure
-from pipelex.tools.log.error_fields import ERROR_CODE_FIELD, error_fields
+from pipelex.tools.log.error_fields import ERROR_CODE_FIELD, ERROR_TYPE_FIELD, error_fields
 
 if TYPE_CHECKING:
     from pipelex.base_exceptions import PipelexError
@@ -24,7 +25,8 @@ if TYPE_CHECKING:
     from pipelex.system.job_metadata import JobMetadata
 
 FAILURE_TOLERATED_MESSAGE = "A pipe failed and its output tolerates the failure"
-"""The warning logged once for each tolerated failure, with the pipe and the failure's code in its fields. The run it belongs to
+"""The warning logged once for each tolerated failure, with the pipe, the failure's code and the class of the exception it started from
+in its fields. The run it belongs to
 is completed, so this event is what tells an operator that a provider refused a credential or a service was down."""
 
 TOLERATED_PROBLEM_FAULT_MESSAGE = "The problem of a tolerated failure could not be built, so the failure stands"
@@ -99,6 +101,9 @@ class FailureTolerance:
         problem = self._make_problem(error=error)
         if problem is None:
             return None
+        # The absence holds the caller's view of the failure alone, so the line names the class of the exception it all started
+        # from. Never its text, which may quote the run's data.
+        *_, first_error = iter_cause_chain(error if raised is None else raised)
         log.warning(
             FAILURE_TOLERATED_MESSAGE,
             fields={
@@ -106,6 +111,7 @@ class FailureTolerance:
                 "pipe_code": self._pipe.code,
                 "failed_pipe_code": problem.location.pipe if problem.location is not None else None,
                 ERROR_CODE_FIELD: problem.code,
+                ERROR_TYPE_FIELD: type(first_error).__name__,
             },
         )
         self._working_memory.restore_snapshot(self._memory_before_run)

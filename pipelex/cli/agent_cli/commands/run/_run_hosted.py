@@ -68,7 +68,6 @@ COSTS_OPTION_HELP = "Emit usage (cost) tracing events. Default on; refused on a 
 _INTERRUPTED_EXIT_CODE = 130
 #: The `type` of the warning a hosted run's envelope carries for a stored text of its main output that was not loaded.
 STORED_TEXT_NOT_LOADED_WARNING = "stored_text_not_loaded"
-WITHHELD_FILE_WARNING = "secret_file_withheld"
 
 
 def resolve_agent_run_execution(*, runner: RunExecution | None, hosted: bool | None, base_url: str | None, workspace: str | None) -> RunExecution:
@@ -203,32 +202,13 @@ def _stored_text_warning(*, error: StoredTextLoadError, pipeline_run_id: str) ->
     }
 
 
-def withheld_file_warnings(*, outcome: HostedRunOutcome) -> list[dict[str, Any]]:
-    """A warning for each file of the method left out of what was sent, for looking like a secret: its path and why, never what it holds."""
-    return [
-        {
-            "type": WITHHELD_FILE_WARNING,
-            "path": withheld_file.path,
-            "reason": withheld_file.reason,
-            "message": f"The file {withheld_file.path} was left out of the method sent, since it looks like a secret: {withheld_file.reason}.",
-        }
-        for withheld_file in outcome.withheld_files
-    ]
-
-
-def hosted_run_warnings(*, outcome: HostedRunOutcome) -> list[dict[str, Any]]:
-    """What a completed hosted run warns of: a stored text that was not loaded, and the files of the method that stayed home."""
-    return [*stored_text_warnings(outcome=outcome), *withheld_file_warnings(outcome=outcome)]
-
-
 def build_hosted_run_output(*, outcome: HostedRunOutcome, with_memory: bool) -> dict[str, Any]:
     """The run envelope of a hosted run, in the shape a local run's has.
 
     Compact, it is the main output's content. With memory, `main_stuff.json` is that content (the hosted API renders
     no Markdown or HTML, so the Markdown output falls back to it), `working_memory` is the whole working memory,
     `pipeline_run_id` names the run on the hosted API, and `warnings` names a stored text of the main output that could
-    not be loaded (`stored_text_warnings`) and the files of the method that stayed home (`withheld_file_warnings`), present only
-    then. Nothing is written to disk.
+    not be loaded (`stored_text_warnings`), present only then. Nothing is written to disk.
     """
     results = outcome.results
     content: Any = results.main_stuff
@@ -237,7 +217,7 @@ def build_hosted_run_output(*, outcome: HostedRunOutcome, with_memory: bool) -> 
     extra_metadata: dict[str, Any] = {"pipeline_run_id": results.pipeline_run_id}
     if outcome.uploads:
         extra_metadata["uploads"] = [upload.model_dump(mode="json") for upload in outcome.uploads]
-    warnings = hosted_run_warnings(outcome=outcome)
+    warnings = stored_text_warnings(outcome=outcome)
     if warnings:
         extra_metadata["warnings"] = warnings
     return build_run_output(
@@ -286,5 +266,5 @@ def run_hosted_for_agent(*, request: HostedRunRequest, base_url: str | None, wit
         agent_error(str(exc), cause=exc)
     result = build_hosted_run_output(outcome=outcome, with_memory=with_memory)
     # The compact output is the main output's content alone, so the Markdown is handed the warnings rather than reading them from it.
-    markdown_renderer = functools.partial(format_run_markdown, with_memory=with_memory, warnings=hosted_run_warnings(outcome=outcome))
+    markdown_renderer = functools.partial(format_run_markdown, with_memory=with_memory, warnings=stored_text_warnings(outcome=outcome))
     agent_success_formatted(result, markdown_renderer=markdown_renderer, output_format=output_format)

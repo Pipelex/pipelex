@@ -145,6 +145,44 @@ steps = [
 ]
 """.replace("MODULE", _MODULE)
 
+_OLDER_ABSENCE_RECORDED_LAST = """
+[pipe.restate]
+type = "PipeFunc"
+description = "Reads what every item shares, and is skipped without it"
+inputs = { whole = "Text" }
+output = "Text"
+function_name = "MODULE.batched_failures_finish"
+
+[pipe.join]
+type = "PipeFunc"
+description = "Reads the item's own reading, then what every item shares"
+inputs = { reading = "Text", restated = "Text" }
+output = "Text"
+function_name = "MODULE.batched_failures_finish"
+
+[pipe.handle_word_with_whole]
+type = "PipeSequence"
+description = "Fails to read its word, then is skipped for a value absent since before the batch"
+inputs = { word = "Text", whole = "Text?" }
+output = "Text?"
+steps = [
+    { pipe = "read_word", result = "reading" },
+    { pipe = "restate", result = "restated" },
+    { pipe = "join", result = "finished" },
+]
+
+[pipe.main]
+type = "PipeSequence"
+description = "Every item reads a value already absent, and one of them fails before that"
+inputs = { source = "Text" }
+output = "Text[]"
+steps = [
+    { pipe = "list_words", result = "words" },
+    { pipe = "read_whole", result = "whole" },
+    { pipe = "handle_word_with_whole", batch_over = "words", batch_as = "word", result = "results" },
+]
+""".replace("MODULE", _MODULE)
+
 _TOLERANT_ABOVE_THE_BATCH = """
 [pipe.work]
 type = "PipeSequence"
@@ -257,14 +295,21 @@ class TestPipeBatchToleratedItemFailure:
         assert response.state == RunState.COMPLETED
         assert _texts(response) == []
 
-    async def test_an_absence_from_before_the_batch_never_hides_the_failure_of_an_item(self):
-        """The last step of the item is skipped for two absent inputs, and the first it declares was absent before the batch."""
+    @pytest.mark.parametrize(
+        ("topic", "main"),
+        [
+            ("the input declared first was absent before the batch", _TWO_ABSENT_INPUTS),
+            ("a step skipped for what was absent before the batch comes after the item's failure", _OLDER_ABSENCE_RECORDED_LAST),
+        ],
+    )
+    async def test_an_absence_from_before_the_batch_never_hides_the_failure_of_an_item(self, topic: str, main: str):
+        """The last step of the item is skipped for two absent inputs, and names the one whose failure is the item's own."""
         with pytest.raises(PipelineExecutionError) as exc_info:
-            await _execute(_TWO_ABSENT_INPUTS, source="one bad three")
+            await _execute(main, source="one bad three")
 
         location = exc_info.value.to_problem(view=ProblemView.CALLER).location
-        assert location is not None
-        assert location.pipe == "read_word"
+        assert location is not None, topic
+        assert location.pipe == "read_word", topic
 
     async def test_a_pipe_above_the_batch_tolerates_its_failure(self):
         response = await _execute(_TOLERANT_ABOVE_THE_BATCH, source="one bad three")

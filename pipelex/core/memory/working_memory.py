@@ -330,12 +330,16 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         self.absences[name] = record
 
     def latest_failure_among(self, *, names: Iterable[str]) -> AbsenceRecord | None:
-        """Among the absences recorded under these names, the one recorded last whose chain starts with a failure; `None` when none does."""
+        """Among the absences recorded under these names, the one whose chain starts with the latest failure; `None` when none does.
+
+        A failure is as old as the first record whose chain starts with it, not as the record read: a step skipped just now for
+        a value missing since long before gives a new record of an old failure.
+        """
         records = [record for name in names if (record := self.get_optional_absence(name)) is not None and record.origin().problem is not None]
         if not records:
             return None
-        recorded = list(self.absences.values())
-        return max(records, key=lambda record: max(index for index, held in enumerate(recorded) if held is record))
+        origins = [held.origin() for held in self.absences.values()]
+        return max(records, key=lambda record: origins.index(record.origin()))
 
     def record_resolved_absence(self, record: AbsenceRecord) -> None:
         """Record an absence as the slot's RESOLUTION: a stale value (or alias) under the same

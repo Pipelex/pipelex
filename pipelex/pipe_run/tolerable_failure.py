@@ -91,16 +91,18 @@ def hides_untolerable_failure(*, error: BaseException) -> bool:
 
 
 def _has_untolerable_sibling(*, error: BaseException) -> bool:
-    """Whether `error` was raised in place of the failure of another pipe whose code is not tolerable.
+    """Whether `error` was raised in place of the failure of another branch or item whose code is not tolerable.
 
-    A pipe's failure is located by the router that ran it. A sibling with no location is one of the calls a pipe makes together,
-    whose errors the pipe turns into its own code, so only what no wrapper may hide counts there.
+    A pipe's failure is located by the router that ran it, so siblings of which one is located are the branches of a controller.
+    One of them with no location failed around the run of its pipe, and is judged like the others. When none is located, they are
+    the calls one pipe makes together, whose errors that pipe turns into its own code: only what no wrapper may hide counts there.
     """
+    siblings = sibling_failures_of(error=error)
+    if all(find_failure_location(error=failure) is None for failure in (error, *siblings)):
+        return False
     return any(
-        isinstance(sibling, PipelexError)
-        and find_failure_location(error=sibling) is not None
-        and not is_tolerable_code(reported_failure_code(failure=sibling), PIPELEX_ERROR_ENTRIES)
-        for sibling in sibling_failures_of(error=error)
+        not isinstance(sibling, PipelexError) or not is_tolerable_code(reported_failure_code(failure=sibling), PIPELEX_ERROR_ENTRIES)
+        for sibling in siblings
     )
 
 

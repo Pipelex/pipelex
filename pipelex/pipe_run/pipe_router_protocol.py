@@ -70,16 +70,15 @@ class PipeRouterProtocol(Protocol):
         # What tolerating the pipe's failure needs is taken before it runs, since the run writes working memory in place. A
         # job whose memory is still in its raw form is only handed to a transport here: whoever hydrates it runs the pipe.
         failure_tolerance: FailureTolerance | None = None
-        if pipe_job.working_memory is not None:
-            failure_tolerance = FailureTolerance.open(
-                pipe=pipe_job.pipe,
-                job_metadata=pipe_job.job_metadata,
-                working_memory=pipe_job.working_memory,
-                pipe_run_params=pipe_job.pipe_run_params,
-                output_name=pipe_job.output_name,
-            )
-
         try:
+            if pipe_job.working_memory is not None:
+                failure_tolerance = FailureTolerance.open(
+                    pipe=pipe_job.pipe,
+                    job_metadata=pipe_job.job_metadata,
+                    working_memory=pipe_job.working_memory,
+                    pipe_run_params=pipe_job.pipe_run_params,
+                    output_name=pipe_job.output_name,
+                )
             # The run spends the budget of mock items its setup opened for the mock inputs, carried on its job, unless a
             # scope around it already counts, such as a validation's: a run's setup and its pipes build within one budget.
             # The text it loads from URLs counts against one budget the same way: the outermost pipe opens it, and every

@@ -40,8 +40,7 @@ from pipelex_sdk.errors import (
     StoredTextLoadError,
 )
 from pipelex_sdk.execute_result import results_from_execute
-from pipelex_sdk.runs import PipelexRunResultStart, RunResults
-from pipelex_sdk.secret_guard import SecretFinding
+from pipelex_sdk.runs import RunResults
 from pipelex_sdk.upload import UploadRecord
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
@@ -112,8 +111,6 @@ class HostedRunOutcome(NamedTuple):
     pipe_ref: str | None = None
     #: The stored text of the main output that could not be loaded, `None` when every one was, or when there was none.
     stored_text_error: StoredTextLoadError | None = None
-    #: The files of the method's tree that look like secrets, which pipelex-sdk left out of what it sent: their paths, and why.
-    withheld_files: Sequence[SecretFinding] = ()
 
 
 class _LoadedResults(NamedTuple):
@@ -151,9 +148,7 @@ async def _execute_blocking(*, client: PipelexAPIClient, request: HostedRunReque
     return results_from_execute(result)
 
 
-async def _start_or_execute_unmapped(
-    *, client: PipelexAPIClient, request: HostedRunRequest, inputs: dict[str, Any] | None
-) -> PipelexRunResultStart | RunResults:
+async def _start_or_execute_unmapped(*, client: PipelexAPIClient, request: HostedRunRequest, inputs: dict[str, Any] | None) -> str | RunResults:
     if not await _serves_run_lifecycle(client=client):
         return await _execute_blocking(client=client, request=request, inputs=inputs)
     try:
@@ -168,13 +163,11 @@ async def _start_or_execute_unmapped(
         )
     except RunLifecycleUnavailableError:
         return await _execute_blocking(client=client, request=request, inputs=inputs)
-    return started
+    return started.pipeline_run_id
 
 
-async def _start_or_execute(
-    *, client: PipelexAPIClient, request: HostedRunRequest, inputs: dict[str, Any] | None
-) -> PipelexRunResultStart | RunResults:
-    """Start the run and hand back its acknowledgement; on a server that keeps no runs, run it on the blocking route and hand back its results.
+async def _start_or_execute(*, client: PipelexAPIClient, request: HostedRunRequest, inputs: dict[str, Any] | None) -> str | RunResults:
+    """Start the run and hand back its id; on a server that keeps no runs, run it on the blocking route and hand back its results.
 
     A start the server refuses for a missing run store created no run, so running the blocking route next cannot run
     the method twice.
@@ -250,8 +243,7 @@ async def run_hosted(*, client: PipelexAPIClient, request: HostedRunRequest, on_
         The outcome, its `results` read the same way whatever the source: `results.main_stuff` is the main output's
         content, every stored text loaded into its inline form, `results.working_memory` the whole working memory, as
         answered, `results.pipeline_run_id` the run's id. A stored text that could not be loaded is the outcome's
-        `stored_text_error`, `results` then keeping each one as its reference. A file of the method left out for looking
-        like a secret is in `withheld_files`.
+        `stored_text_error`, `results` then keeping each one as its reference.
 
     Raises:
         HostedLocalFileUploadUnavailableError: If the inputs name a local file and the method calls another one by its
@@ -282,19 +274,13 @@ async def run_hosted(*, client: PipelexAPIClient, request: HostedRunRequest, on_
         inputs_base_dir=request.inputs_base_dir,
         workspace_id=request.workspace_id,
     )
-    started_or_results = await _start_or_execute(client=client, request=request, inputs=prepared.inputs)
+    run_id_or_results = await _start_or_execute(client=client, request=request, inputs=prepared.inputs)
 
-    if isinstance(started_or_results, RunResults):
-        results = started_or_results
+    if isinstance(run_id_or_results, RunResults):
+        results = run_id_or_results
     else:
         if on_started is not None:
-            on_started(pipeline_run_id=started_or_results.pipeline_run_id)
-        results = await _follow(client=client, run_id=started_or_results.pipeline_run_id)
+            on_started(pipeline_run_id=run_id_or_results)
+        results = await _follow(client=client, run_id=run_id_or_results)
     loaded = await _load_stored_texts(client=client, results=results)
-    return HostedRunOutcome(
-        results=loaded.results,
-        uploads=prepared.uploads,
-        pipe_ref=prepared.pipe_ref,
-        stored_text_error=loaded.stored_text_error,
-        withheld_files=started_or_results.withheld_files,
-    )
+    return HostedRunOutcome(results=loaded.results, uploads=prepared.uploads, pipe_ref=prepared.pipe_ref, stored_text_error=loaded.stored_text_error)
