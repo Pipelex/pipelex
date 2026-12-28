@@ -1,0 +1,1453 @@
+{
+  "graph_id": "d8b9b27b-3766-4c10-8534-9001c50a73e8",
+  "created_at": "2026-12-28T00:08:58.778344Z",
+  "pipeline_ref": {
+    "domain": "article_briefing",
+    "main_pipe": "article_briefing",
+    "entrypoint": null
+  },
+  "nodes": [
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_0",
+      "path": "article_briefing.article_briefing",
+      "kind": "controller",
+      "pipe_code": "article_briefing",
+      "pipe_type": "PipeSequence",
+      "description": "Search for articles on a topic, fetch and review each one, then synthesize",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.778344Z",
+        "ended_at": "2026-12-28T00:08:58.808966Z",
+        "duration": 0.030622
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "topic",
+            "concept": "Text",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "ZYyA7",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "synthesis",
+            "concept": "Text",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "755Yv",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 0,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [],
+        "subtree_inference_calls": 4,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": [
+          {
+            "inference_model_name": "dry_run",
+            "inference_model_id": "dry_run",
+            "model_type": "llm",
+            "inference_calls": 4,
+            "rated_inference_calls": 0,
+            "cost": null
+          }
+        ]
+      },
+      "execution_data": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_1",
+      "path": "article_briefing.article_briefing/step_1",
+      "kind": "operator",
+      "pipe_code": "search_articles",
+      "pipe_type": "PipeSearch",
+      "description": "Search the web for articles on the given topic",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.780153Z",
+        "ended_at": "2026-12-28T00:08:58.785096Z",
+        "duration": 0.004943
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "topic",
+            "concept": "Text",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "ZYyA7",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "search_result",
+            "concept": "SearchResult",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "BdoWb",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 0,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [],
+        "subtree_inference_calls": 0,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": []
+      },
+      "execution_data": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_2",
+      "path": null,
+      "kind": "binding",
+      "pipe_code": "search_result.sources",
+      "pipe_type": "BindingStep",
+      "description": "Binds 'search_result.sources' to '_bound_search_result_sources'",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.785269Z",
+        "ended_at": "2026-12-28T00:08:58.785500Z",
+        "duration": 0.000231
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "search_result",
+            "concept": "SearchResult",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "BdoWb",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "_bound_search_result_sources",
+            "concept": "Document",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "SyZWX",
+            "data": null,
+            "multiplicity": true,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 0,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [],
+        "subtree_inference_calls": 0,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": []
+      },
+      "execution_data": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "path": "article_briefing.article_briefing/step_2",
+      "kind": "controller",
+      "pipe_code": "fetch_and_review_batch",
+      "pipe_type": "PipeBatch",
+      "description": "Batch processing for article_briefing.fetch_and_review",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.785696Z",
+        "ended_at": "2026-12-28T00:08:58.806594Z",
+        "duration": 0.020898
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "_bound_search_result_sources",
+            "concept": "Document",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "SyZWX",
+            "data": null,
+            "multiplicity": true,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "reviews",
+            "concept": "ArticleReview",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "jR62y",
+            "data": null,
+            "multiplicity": true,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 0,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [],
+        "subtree_inference_calls": 3,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": [
+          {
+            "inference_model_name": "dry_run",
+            "inference_model_id": "dry_run",
+            "model_type": "llm",
+            "inference_calls": 3,
+            "rated_inference_calls": 0,
+            "cost": null
+          }
+        ]
+      },
+      "execution_data": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_4",
+      "path": "article_briefing.article_briefing/step_2/item_1",
+      "kind": "controller",
+      "pipe_code": "fetch_and_review",
+      "pipe_type": "PipeSequence",
+      "description": "Fetch one article, then review its pages together",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.787227Z",
+        "ended_at": "2026-12-28T00:08:58.805655Z",
+        "duration": 0.018428
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "document",
+            "concept": "Document",
+            "content_type": "dnAWEDxiXrhmlQbrcpRA",
+            "preview": null,
+            "size": null,
+            "digest": "SyZWX-branch-0",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "review",
+            "concept": "ArticleReview",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "TbxnU-branch-0",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 0,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [],
+        "subtree_inference_calls": 1,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": [
+          {
+            "inference_model_name": "dry_run",
+            "inference_model_id": "dry_run",
+            "model_type": "llm",
+            "inference_calls": 1,
+            "rated_inference_calls": 0,
+            "cost": null
+          }
+        ]
+      },
+      "execution_data": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_5",
+      "path": "article_briefing.article_briefing/step_2/item_2",
+      "kind": "controller",
+      "pipe_code": "fetch_and_review",
+      "pipe_type": "PipeSequence",
+      "description": "Fetch one article, then review its pages together",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.787631Z",
+        "ended_at": "2026-12-28T00:08:58.805996Z",
+        "duration": 0.018365
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "document",
+            "concept": "Document",
+            "content_type": "KUbRpDbBRdZAbQVksyMU",
+            "preview": null,
+            "size": null,
+            "digest": "SyZWX-branch-1",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "review",
+            "concept": "ArticleReview",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "TbxnU-branch-1",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 0,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [],
+        "subtree_inference_calls": 1,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": [
+          {
+            "inference_model_name": "dry_run",
+            "inference_model_id": "dry_run",
+            "model_type": "llm",
+            "inference_calls": 1,
+            "rated_inference_calls": 0,
+            "cost": null
+          }
+        ]
+      },
+      "execution_data": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_6",
+      "path": "article_briefing.article_briefing/step_2/item_3",
+      "kind": "controller",
+      "pipe_code": "fetch_and_review",
+      "pipe_type": "PipeSequence",
+      "description": "Fetch one article, then review its pages together",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.788175Z",
+        "ended_at": "2026-12-28T00:08:58.806323Z",
+        "duration": 0.018148
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "document",
+            "concept": "Document",
+            "content_type": "GluzZGdosAItwRjKrBla",
+            "preview": null,
+            "size": null,
+            "digest": "SyZWX-branch-2",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "review",
+            "concept": "ArticleReview",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "TbxnU-branch-2",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 0,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [],
+        "subtree_inference_calls": 1,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": [
+          {
+            "inference_model_name": "dry_run",
+            "inference_model_id": "dry_run",
+            "model_type": "llm",
+            "inference_calls": 1,
+            "rated_inference_calls": 0,
+            "cost": null
+          }
+        ]
+      },
+      "execution_data": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_7",
+      "path": "article_briefing.article_briefing/step_2/item_1/step_1",
+      "kind": "operator",
+      "pipe_code": "fetch_article",
+      "pipe_type": "PipeExtract",
+      "description": "Fetch full page content from a source URL",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.788485Z",
+        "ended_at": "2026-12-28T00:08:58.790484Z",
+        "duration": 0.001999
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "document",
+            "concept": "Document",
+            "content_type": "dnAWEDxiXrhmlQbrcpRA",
+            "preview": null,
+            "size": null,
+            "digest": "SyZWX-branch-0",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "pages",
+            "concept": "Page",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "XvixL",
+            "data": null,
+            "multiplicity": true,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 0,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [],
+        "subtree_inference_calls": 0,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": []
+      },
+      "execution_data": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_8",
+      "path": "article_briefing.article_briefing/step_2/item_2/step_1",
+      "kind": "operator",
+      "pipe_code": "fetch_article",
+      "pipe_type": "PipeExtract",
+      "description": "Fetch full page content from a source URL",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.790924Z",
+        "ended_at": "2026-12-28T00:08:58.791447Z",
+        "duration": 0.000523
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "document",
+            "concept": "Document",
+            "content_type": "KUbRpDbBRdZAbQVksyMU",
+            "preview": null,
+            "size": null,
+            "digest": "SyZWX-branch-1",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "pages",
+            "concept": "Page",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "2Dccp",
+            "data": null,
+            "multiplicity": true,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 0,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [],
+        "subtree_inference_calls": 0,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": []
+      },
+      "execution_data": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_9",
+      "path": "article_briefing.article_briefing/step_2/item_3/step_1",
+      "kind": "operator",
+      "pipe_code": "fetch_article",
+      "pipe_type": "PipeExtract",
+      "description": "Fetch full page content from a source URL",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.791732Z",
+        "ended_at": "2026-12-28T00:08:58.792195Z",
+        "duration": 0.000463
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "document",
+            "concept": "Document",
+            "content_type": "GluzZGdosAItwRjKrBla",
+            "preview": null,
+            "size": null,
+            "digest": "SyZWX-branch-2",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "pages",
+            "concept": "Page",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "374yF",
+            "data": null,
+            "multiplicity": true,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 0,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [],
+        "subtree_inference_calls": 0,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": []
+      },
+      "execution_data": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_10",
+      "path": "article_briefing.article_briefing/step_2/item_1/step_2",
+      "kind": "operator",
+      "pipe_code": "review_article",
+      "pipe_type": "PipeLLM",
+      "description": "Write a short comment and rate an article from 1 to 5 in terms of interest",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.792478Z",
+        "ended_at": "2026-12-28T00:08:58.805513Z",
+        "duration": 0.013035
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "pages",
+            "concept": "Page",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "XvixL",
+            "data": null,
+            "multiplicity": true,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "review",
+            "concept": "ArticleReview",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "TbxnU-branch-0",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 1,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [
+          {
+            "inference_model_name": "dry_run",
+            "inference_model_id": "dry_run",
+            "model_type": "llm",
+            "inference_calls": 1,
+            "rated_inference_calls": 0,
+            "cost": null
+          }
+        ],
+        "subtree_inference_calls": 1,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": [
+          {
+            "inference_model_name": "dry_run",
+            "inference_model_id": "dry_run",
+            "model_type": "llm",
+            "inference_calls": 1,
+            "rated_inference_calls": 0,
+            "cost": null
+          }
+        ]
+      },
+      "execution_data": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_11",
+      "path": "article_briefing.article_briefing/step_2/item_2/step_2",
+      "kind": "operator",
+      "pipe_code": "review_article",
+      "pipe_type": "PipeLLM",
+      "description": "Write a short comment and rate an article from 1 to 5 in terms of interest",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.800234Z",
+        "ended_at": "2026-12-28T00:08:58.805912Z",
+        "duration": 0.005678
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "pages",
+            "concept": "Page",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "2Dccp",
+            "data": null,
+            "multiplicity": true,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "review",
+            "concept": "ArticleReview",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "TbxnU-branch-1",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 1,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [
+          {
+            "inference_model_name": "dry_run",
+            "inference_model_id": "dry_run",
+            "model_type": "llm",
+            "inference_calls": 1,
+            "rated_inference_calls": 0,
+            "cost": null
+          }
+        ],
+        "subtree_inference_calls": 1,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": [
+          {
+            "inference_model_name": "dry_run",
+            "inference_model_id": "dry_run",
+            "model_type": "llm",
+            "inference_calls": 1,
+            "rated_inference_calls": 0,
+            "cost": null
+          }
+        ]
+      },
+      "execution_data": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_12",
+      "path": "article_briefing.article_briefing/step_2/item_3/step_2",
+      "kind": "operator",
+      "pipe_code": "review_article",
+      "pipe_type": "PipeLLM",
+      "description": "Write a short comment and rate an article from 1 to 5 in terms of interest",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.803131Z",
+        "ended_at": "2026-12-28T00:08:58.806240Z",
+        "duration": 0.003109
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "pages",
+            "concept": "Page",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "374yF",
+            "data": null,
+            "multiplicity": true,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "review",
+            "concept": "ArticleReview",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "TbxnU-branch-2",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 1,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [
+          {
+            "inference_model_name": "dry_run",
+            "inference_model_id": "dry_run",
+            "model_type": "llm",
+            "inference_calls": 1,
+            "rated_inference_calls": 0,
+            "cost": null
+          }
+        ],
+        "subtree_inference_calls": 1,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": [
+          {
+            "inference_model_name": "dry_run",
+            "inference_model_id": "dry_run",
+            "model_type": "llm",
+            "inference_calls": 1,
+            "rated_inference_calls": 0,
+            "cost": null
+          }
+        ]
+      },
+      "execution_data": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_13",
+      "path": "article_briefing.article_briefing/step_3",
+      "kind": "operator",
+      "pipe_code": "synthesize_reviews",
+      "pipe_type": "PipeLLM",
+      "description": "Write a concise synthesis of all reviewed articles",
+      "activity": null,
+      "domain_code": "article_briefing",
+      "status": "succeeded",
+      "skip_reason": null,
+      "timing": {
+        "started_at": "2026-12-28T00:08:58.806927Z",
+        "ended_at": "2026-12-28T00:08:58.808880Z",
+        "duration": 0.001953
+      },
+      "io": {
+        "inputs": [
+          {
+            "name": "reviews",
+            "concept": "ArticleReview",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "jR62y",
+            "data": null,
+            "multiplicity": true,
+            "extra": {}
+          }
+        ],
+        "outputs": [
+          {
+            "name": "synthesis",
+            "concept": "Text",
+            "content_type": null,
+            "preview": null,
+            "size": null,
+            "digest": "755Yv",
+            "data": null,
+            "multiplicity": null,
+            "extra": {}
+          }
+        ]
+      },
+      "error": null,
+      "error_stack": null,
+      "tags": {},
+      "metrics": {},
+      "usage": {
+        "inference_calls": 1,
+        "rated_inference_calls": 0,
+        "nb_tokens_by_category": {},
+        "total_tokens": 0,
+        "cost": null,
+        "cost_input": null,
+        "cost_output": null,
+        "by_model": [
+          {
+            "inference_model_name": "dry_run",
+            "inference_model_id": "dry_run",
+            "model_type": "llm",
+            "inference_calls": 1,
+            "rated_inference_calls": 0,
+            "cost": null
+          }
+        ],
+        "subtree_inference_calls": 1,
+        "subtree_rated_inference_calls": 0,
+        "subtree_nb_tokens_by_category": {},
+        "subtree_total_tokens": 0,
+        "subtree_cost": null,
+        "subtree_cost_input": null,
+        "subtree_cost_output": null,
+        "subtree_by_model": [
+          {
+            "inference_model_name": "dry_run",
+            "inference_model_id": "dry_run",
+            "model_type": "llm",
+            "inference_calls": 1,
+            "rated_inference_calls": 0,
+            "cost": null
+          }
+        ]
+      },
+      "execution_data": {}
+    }
+  ],
+  "edges": [
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:edge_0",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_0",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_1",
+      "kind": "contains",
+      "optional": false,
+      "label": null,
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:edge_1",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_0",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_2",
+      "kind": "contains",
+      "optional": false,
+      "label": null,
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:edge_2",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_0",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "kind": "contains",
+      "optional": false,
+      "label": null,
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:edge_3",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_4",
+      "kind": "contains",
+      "optional": false,
+      "label": null,
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:edge_4",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_5",
+      "kind": "contains",
+      "optional": false,
+      "label": null,
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:edge_5",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_6",
+      "kind": "contains",
+      "optional": false,
+      "label": null,
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:edge_6",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_4",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_7",
+      "kind": "contains",
+      "optional": false,
+      "label": null,
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:edge_7",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_5",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_8",
+      "kind": "contains",
+      "optional": false,
+      "label": null,
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:edge_8",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_6",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_9",
+      "kind": "contains",
+      "optional": false,
+      "label": null,
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:edge_9",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_4",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_10",
+      "kind": "contains",
+      "optional": false,
+      "label": null,
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:edge_10",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_5",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_11",
+      "kind": "contains",
+      "optional": false,
+      "label": null,
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:edge_11",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_6",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_12",
+      "kind": "contains",
+      "optional": false,
+      "label": null,
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:edge_12",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_0",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_13",
+      "kind": "contains",
+      "optional": false,
+      "label": null,
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_0",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_1",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_2",
+      "kind": "data",
+      "optional": false,
+      "label": "search_result",
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_1",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_2",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "kind": "data",
+      "optional": false,
+      "label": "_bound_search_result_sources",
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_2",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_7",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_10",
+      "kind": "data",
+      "optional": false,
+      "label": "pages",
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_3",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_8",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_11",
+      "kind": "data",
+      "optional": false,
+      "label": "pages",
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_4",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_9",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_12",
+      "kind": "data",
+      "optional": false,
+      "label": "pages",
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_5",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_13",
+      "kind": "data",
+      "optional": false,
+      "label": "reviews",
+      "source_stuff_digest": null,
+      "target_stuff_digest": null,
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_6",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_4",
+      "kind": "batch_item",
+      "optional": false,
+      "label": "[0]",
+      "source_stuff_digest": "SyZWX",
+      "target_stuff_digest": "SyZWX-branch-0",
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_7",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_7",
+      "kind": "batch_item",
+      "optional": false,
+      "label": "[0]",
+      "source_stuff_digest": "SyZWX",
+      "target_stuff_digest": "SyZWX-branch-0",
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_8",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_5",
+      "kind": "batch_item",
+      "optional": false,
+      "label": "[1]",
+      "source_stuff_digest": "SyZWX",
+      "target_stuff_digest": "SyZWX-branch-1",
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_9",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_8",
+      "kind": "batch_item",
+      "optional": false,
+      "label": "[1]",
+      "source_stuff_digest": "SyZWX",
+      "target_stuff_digest": "SyZWX-branch-1",
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_10",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_6",
+      "kind": "batch_item",
+      "optional": false,
+      "label": "[2]",
+      "source_stuff_digest": "SyZWX",
+      "target_stuff_digest": "SyZWX-branch-2",
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_11",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_9",
+      "kind": "batch_item",
+      "optional": false,
+      "label": "[2]",
+      "source_stuff_digest": "SyZWX",
+      "target_stuff_digest": "SyZWX-branch-2",
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_12",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_4",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "kind": "batch_aggregate",
+      "optional": false,
+      "label": "[0]",
+      "source_stuff_digest": "TbxnU-branch-0",
+      "target_stuff_digest": "jR62y",
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_13",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_5",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "kind": "batch_aggregate",
+      "optional": false,
+      "label": "[1]",
+      "source_stuff_digest": "TbxnU-branch-1",
+      "target_stuff_digest": "jR62y",
+      "meta": {}
+    },
+    {
+      "id": "d8b9b27b-3766-4c10-8534-9001c50a73e8:asm_edge_14",
+      "source": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_6",
+      "target": "d8b9b27b-3766-4c10-8534-9001c50a73e8:node_3",
+      "kind": "batch_aggregate",
+      "optional": false,
+      "label": "[2]",
+      "source_stuff_digest": "TbxnU-branch-2",
+      "target_stuff_digest": "jR62y",
+      "meta": {}
+    }
+  ],
+  "usage": {
+    "total": {
+      "inference_calls": 4,
+      "rated_inference_calls": 0,
+      "nb_tokens_by_category": {},
+      "total_tokens": 0,
+      "cost": null,
+      "cost_input": null,
+      "cost_output": null,
+      "by_model": [
+        {
+          "inference_model_name": "dry_run",
+          "inference_model_id": "dry_run",
+          "model_type": "llm",
+          "inference_calls": 4,
+          "rated_inference_calls": 0,
+          "cost": null
+        }
+      ],
+      "subtree_inference_calls": 4,
+      "subtree_rated_inference_calls": 0,
+      "subtree_nb_tokens_by_category": {},
+      "subtree_total_tokens": 0,
+      "subtree_cost": null,
+      "subtree_cost_input": null,
+      "subtree_cost_output": null,
+      "subtree_by_model": [
+        {
+          "inference_model_name": "dry_run",
+          "inference_model_id": "dry_run",
+          "model_type": "llm",
+          "inference_calls": 4,
+          "rated_inference_calls": 0,
+          "cost": null
+        }
+      ]
+    },
+    "unattributed": {
+      "inference_calls": 0,
+      "rated_inference_calls": 0,
+      "nb_tokens_by_category": {},
+      "total_tokens": 0,
+      "cost": null,
+      "cost_input": null,
+      "cost_output": null,
+      "by_model": [],
+      "subtree_inference_calls": 0,
+      "subtree_rated_inference_calls": 0,
+      "subtree_nb_tokens_by_category": {},
+      "subtree_total_tokens": 0,
+      "subtree_cost": null,
+      "subtree_cost_input": null,
+      "subtree_cost_output": null,
+      "subtree_by_model": []
+    }
+  },
+  "meta": {
+    "format": "mthds",
+    "mode": "dry"
+  },
+  "pipe_registry": {},
+  "concept_registry": {},
+  "stuff_data": {}
+}

@@ -4,6 +4,7 @@ from pipelex.graph.graphspec import CHAIN_CUT_MARKER, MAX_STACK_LENGTH, MESSAGE_
 
 TRACEBACK_HEADER = "Traceback (most recent call last):\n"
 CAUSE_SEPARATOR = "\nThe above exception was the direct cause of the following exception:\n\n"
+CONTEXT_SEPARATOR = "\nDuring handling of the above exception, another exception occurred:\n\n"
 
 
 def _frame(*, index: int, function: str) -> str:
@@ -175,3 +176,22 @@ class TestCapErrorStack:
         assert len(capped) <= MAX_STACK_LENGTH
         assert raise_frame + "pipelex.tools.ToolFailedError: the helper script exited with code 1:\n" in capped
         assert capped.endswith(MESSAGE_CUT_MARKER)
+
+    def test_a_very_long_chain_keeps_its_root_cause_and_its_last_exceptions(self) -> None:
+        """A chain of tens of thousands of exceptions, of both kinds of link, keeps as many of the last ones as fit, whole."""
+        root_cause = "KeyError: 'total'\n"
+        links = [
+            (CAUSE_SEPARATOR if index % 3 else CONTEXT_SEPARATOR) + (f"pipelex.StepError: step {index} failed\n" if index % 5 else "")
+            for index in range(50_000)
+        ]
+
+        capped = cap_error_stack(stack=root_cause + "".join(links))
+
+        assert capped is not None
+        assert capped.startswith(root_cause + CHAIN_CUT_MARKER)
+        kept_chain = capped.removeprefix(root_cause + CHAIN_CUT_MARKER)
+        kept_count = kept_chain.count(CAUSE_SEPARATOR) + kept_chain.count(CONTEXT_SEPARATOR)
+        assert kept_count > 1
+        assert kept_chain == "".join(links[-kept_count:])
+        assert len(capped) <= MAX_STACK_LENGTH < len(capped) + len(links[-kept_count - 1])
+        assert cap_error_stack(stack=capped) == capped
