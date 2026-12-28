@@ -12,6 +12,7 @@ from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.interpreter_hub import get_library_manager
 from pipelex.kernel.prompt_references import ImageReferenceKind
 from pipelex.mthds_parsing.parser import MthdsParser
+from pipelex.pipe_operators.shared.template_file_references import analyze_template_file_references
 from pipelex.pipe_operators.shared.template_image_analyzer import TemplateImageAnalyzer
 
 
@@ -83,6 +84,19 @@ class TestTemplateImageAnalyzerNesting:
         nested_reference = references_by_path[near_bottom]
         assert nested_reference.kind == ImageReferenceKind.NESTED
         assert sorted(nested_reference.nested_image_paths or []) == ["left.left.photo", "left.right.photo", "right.left.photo", "right.right.photo"]
+
+    def test_references_reaching_one_structure_share_the_list_of_its_image_fields(self, load_empty_library: Callable[[], str]) -> None:
+        _load_album(library_id=load_empty_library(), depth=2)
+
+        references = analyze_template_file_references(
+            template_source="{{ album.left|with_images }} {{ album.right|with_images }}",
+            input_specs={"album": "Level0"},
+            domain_code="invented_album",
+        )
+
+        by_path = {image_reference.variable_path: image_reference.nested_image_paths for image_reference in references.image_references}
+        assert by_path["album.left"] == ["left.photo", "right.photo"]
+        assert by_path["album.right"] is by_path["album.left"]
 
     @pytest.mark.parametrize("template_source", ["{{ album.left|with_images }}", "{{ album.right.left|with_images }}"])
     def test_a_structure_holding_more_image_fields_than_the_limit_is_refused(

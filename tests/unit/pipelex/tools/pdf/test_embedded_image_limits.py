@@ -1,10 +1,13 @@
 """A PDF extraction decodes its embedded images within pixel limits, and stops once it keeps the images it was asked for."""
 
+import asyncio
 from typing import Any
 
 import pytest
+from PIL import Image
 from pytest_mock import MockerFixture
 
+from pipelex.cogt.extract import extracted_images_tally
 from pipelex.cogt.extract.extract_output import ExtractedImageFromPage
 from pipelex.config import PDF_READING_FALLBACK
 from pipelex.providers.pypdfium2.pypdfium2_worker import Pypdfium2Worker
@@ -16,11 +19,13 @@ from pipelex.tools.pdf.pdf_reading_config import PdfReadingConfig
 from pipelex.tools.pdf.pypdfium2_renderer import pypdfium2_renderer
 from tests.helpers.recording_work_policy import recording_work_policy
 from tests.unit.pipelex.tools.pdf.pdf_builder import (
+    blank_pages_pdf,
     gray_image_xobject,
     jpeg_2000_image_xobject,
     jpeg_image_xobject,
     pages_with_images_pdf,
     pdf_data_url,
+    text_pages_pdf,
     unreadable_jpeg_2000_image_xobject,
 )
 
@@ -137,6 +142,30 @@ class TestEmbeddedImageLimits:
         assert _image_sizes(all_images) == {1: [(20, 30)]}
         assert get_bitmap.call_count == 1
 
+    @pytest.mark.parametrize(
+        ("mode", "nb_components", "counted_pixels"),
+        [
+            pytest.param("RGB", None, 200, id="colours"),
+            pytest.param("RGBA", None, 200, id="colours-and-transparency"),
+            pytest.param("L", 5, 200, id="four-inks-and-transparency"),
+            pytest.param("L", 8, 1_600, id="eight-components"),
+        ],
+    )
+    async def test_the_components_of_a_jpeg_2000_image_are_counted_past_those_of_an_ordinary_one(
+        self, mocker: MockerFixture, mode: str, nb_components: int | None, counted_pixels: int
+    ):
+        decode = mocker.patch.object(renderer_module.PdfImage, "get_bitmap")
+        decode.return_value.to_pil.return_value = Image.new("L", (20, 10))
+        image = jpeg_2000_image_xobject(width=20, height=10, declared_width=20, declared_height=10, mode=mode, nb_components=nb_components)
+        pdf = pages_with_images_pdf(page_images=[[image]])
+
+        for max_pixels in (counted_pixels - 1, counted_pixels):
+            await pypdfium2_renderer.extract_embedded_images_from_pdf(
+                pdf_input=pdf, limits=_limits(max_embedded_image_pixels=max_pixels), max_nb_images=None
+            )
+
+        assert decode.call_count == 1
+
     async def test_a_jpeg_2000_image_declared_past_the_limits_is_left_out_unread(self, mocker: MockerFixture):
         get_data = mocker.spy(renderer_module.PdfImage, "get_data")
         pdf = pages_with_images_pdf(page_images=[[jpeg_2000_image_xobject(width=4, height=4, declared_width=40, declared_height=30)]])
@@ -169,7 +198,7 @@ class TestEmbeddedImageLimits:
         assert held_bytes is not None
         assert _image_sizes(all_images) == {1: [(20, 10)], 2: [(20, 10)], 3: [(20, 10)]}
         items = policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS)
-        assert sorted(set(items)) == [1, 2, 3]
+        assert sorted(set(items)) == [0, 1, 2, 3]
         assert max(policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.BYTES)) == len(held_bytes)
 
     async def test_a_refusal_ends_the_extraction_before_the_next_image_is_decoded(self, mocker: MockerFixture):
@@ -183,3 +212,62 @@ class TestEmbeddedImageLimits:
             await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
 
         assert decode.call_count == 2
+
+    async def test_the_work_policy_is_asked_before_each_page_whether_it_shows_images_or_not(self, mocker: MockerFixture):
+        load_page = mocker.spy(renderer_module.pdfium.PdfDocument, "get_page")
+        pdf = blank_pages_pdf(page_sizes=[(100, 100)] * 3)
+
+        with recording_work_policy() as policy:
+            all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
+
+        assert all_images == {1: [], 2: [], 3: []}
+        assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS) == [0, 0, 0]
+        assert load_page.call_count == 3
+
+    async def test_the_time_a_page_takes_is_stated_before_the_next_one(self, mocker: MockerFixture):
+        clock = iter(range(0, 1_000, 10))
+        mocker.patch.object(extracted_images_tally.time, "monotonic", side_effect=lambda: next(clock))
+        close_document = mocker.spy(renderer_module.pdfium.PdfDocument, "close")
+        read_page = mocker.spy(renderer_module.PyPdfium2Renderer, "_extract_page_images_sync")
+        pdf = blank_pages_pdf(page_sizes=[(100, 100)] * 5)
+
+        with (
+            recording_work_policy(limits={WorkPlace.EXTRACTED_IMAGES: 35}, limited_measure=WorkMeasure.SECONDS) as policy,
+            pytest.raises(WorkRefusedError),
+        ):
+            await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
+
+        # Each page reads the clock as it begins, as it asks and as it ends, and the time between two pages is not counted.
+        assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.SECONDS) == [10, 30, 50]
+        assert read_page.call_count == 3
+        assert close_document.call_count == 1
+
+    async def test_the_work_policy_is_asked_as_the_objects_of_a_page_are_gone_through(self, mocker: MockerFixture):
+        mocker.patch.object(renderer_module, "_PAGE_OBJECTS_BETWEEN_QUESTIONS", 2)
+        pdf = pages_with_images_pdf(page_images=[[gray_image_xobject(width=8, height=8)] * 5])
+
+        with recording_work_policy() as policy:
+            await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
+
+        # Before the page and at every second object of it, beside the one before each image and the one about the bytes they share.
+        assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS) == [0, 0, 1, 1, 2, 2, 3, 4, 4, 5]
+
+    async def test_another_document_is_read_between_the_pages_of_a_long_one(self, mocker: MockerFixture):
+        # The renderer's own lock belongs to the loop two calls first met on, which here is the one of another test class.
+        mocker.patch.object(renderer_module.PyPdfium2Renderer, "_pdfium_lock", asyncio.Lock())
+        ended: list[str] = []
+
+        async def read_images() -> None:
+            pdf = blank_pages_pdf(page_sizes=[(100, 100)] * 200)
+            await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
+            ended.append("images of the long one")
+
+        async def read_text() -> None:
+            await pypdfium2_renderer.extract_text_from_pdf_pages(pdf_input=text_pages_pdf(page_texts=["Note"]))
+            ended.append("text of the short one")
+
+        images_read = asyncio.create_task(read_images())
+        await asyncio.sleep(0)
+        await asyncio.gather(images_read, read_text())
+
+        assert ended == ["text of the short one", "images of the long one"]

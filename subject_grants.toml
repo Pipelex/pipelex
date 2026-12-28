@@ -6456,10 +6456,6 @@ rationale = "Predicate on the host; single operand."
 param = "host"
 rationale = "Parses/reads the host; single operand."
 
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer._extract_embedded_images_from_pdf_sync"]
-param = "pdf_input"
-rationale = "Extracts/derives from the pdf_input; single operand."
-
 ["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer._plan_page_views_sync"]
 param = "pdf_doc"
 rationale = "Sizes the page views of the pdf_doc; single operand."

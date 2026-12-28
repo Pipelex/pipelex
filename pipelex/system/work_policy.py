@@ -61,6 +61,10 @@ class WorkPlace(StrEnum):
     # Parsing a stored JSON text into a value. VALUES: the JSON values, an object's keys left out, of every tree the run parsed so in this process.
     STORED_JSON_PARSE = "stored_json_parse"
 
+    # Keeping in a run's memory what its steps gave and the stored texts it read. VALUES: the values given and parsed in all, a shared
+    # part counted at each step that gives it. CHARACTERS: the texts they hold, and the texts read, in all.
+    RUN_MEMORY = "run_memory"
+
     # Checking the inputs of a run against what its method declares of them. ITEMS: the values checked. CHARACTERS: the texts they hold.
     INPUT_CONTRACT_CHECK = "input_contract_check"
 
@@ -95,13 +99,16 @@ class WorkPlace(StrEnum):
 
     # Keeping the images of one extraction, read from a PDF or named by an extraction model's answer. ITEMS: the images, each place
     # that shows one counted. BYTES: what they hold, the same image counted once. SECONDS: the time taken to read or fetch them so far.
+    # A PDF's extraction also asks before it looks for images in each page, with those it kept: 0 in a document that has none.
     EXTRACTED_IMAGES = "extracted_images"
 
     # Reading the files one printed document names: images, stylesheets, fonts. ITEMS: the files, the next one included. BYTES: what
     # those read hold.
     PRINT_FILES = "print_files"
 
-    # Printing a document. ITEMS: how many prints this caller has working or waiting in the process, this one included.
+    # Printing a document. ITEMS: how many prints this caller has working or waiting in the process, this one included, stated as
+    # the print starts. BYTES: what the files read for those prints hold together, stated then and as each file is read,
+    # its template or one it names, with it.
     DOCUMENT_PRINTS = "document_prints"
 
     # Opening a zip archive, such as an Office file. ITEMS: the entries its directory lists, or a few more.
@@ -157,7 +164,7 @@ class WorkPlace(StrEnum):
     JUDGMENT_QUESTIONS = "judgment_questions"
 
     # Describing the inputs of a document step for its template. ITEMS: the fields and items described, at each place that holds them.
-    # CHARACTERS: their names, titles and descriptions, counted the same way.
+    # CHARACTERS: their names, titles and descriptions, counted the same way; or, asked alone, the text of a refusal naming the step's lists.
     INPUT_SHAPES = "input_shapes"
 
     # Writing one value out as indented JSON or as Markdown. CHARACTERS: the text written, its indentation included, a list's items together.
