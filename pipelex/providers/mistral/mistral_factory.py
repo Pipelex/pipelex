@@ -4,7 +4,6 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import aiofiles
 import httpx2
 from mistralai.client import Mistral
 from mistralai.client.models import (
@@ -48,14 +47,14 @@ from pipelex.cogt.image.prompt_image_utils import prep_prompt_images, prepare_pr
 from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.model_backends.backend import InferenceBackend
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCategory
-from pipelex.config import get_config
+from pipelex.config import fetch_max_bytes, get_config
 from pipelex.providers.mistral.mistral_exceptions import MistralExtractResponseError, MistralWorkerConfigurationError
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.misc.filetype_utils import FILE_HEAD_NB_BYTES, format_key_from_mime_type, identify_mime_type
 from pipelex.tools.uri.data_url import is_data_url, parse_data_url
 from pipelex.tools.uri.prepared_file import PreparedFileBase64, PreparedFileHttpUrl, PreparedFileLocalPath, PreparedFileStorageUri
-from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
+from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS, load_bytes_from_any_uri
 
 
 class MistralExtraField(StrEnum):
@@ -604,9 +603,10 @@ class MistralFactory:
         Returns:
             ID of the uploaded file
 
+        Raises:
+            UriContentTooLargeError: The file is past `[runtime.network] max_fetch_bytes`.
         """
-        async with aiofiles.open(file_path, "rb") as file:  # pyright: ignore[reportUnknownMemberType]
-            file_content = await file.read()
+        file_content = await load_bytes_from_any_uri(str(file_path), max_bytes=fetch_max_bytes())
 
         uploaded_file = await mistral_client.files.upload_async(
             file={"file_name": file_path.name, "content": file_content},

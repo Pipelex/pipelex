@@ -11,6 +11,7 @@ import pytest
 
 from pipelex.providers.mistral.mistral_factory import MistralFactory
 from pipelex.tools.misc.filetype_utils import FileType
+from pipelex.tools.uri.exceptions import UriContentTooLargeError
 from pipelex.tools.uri.prepared_file import PreparedFileBase64, PreparedFileHttpUrl, PreparedFileLocalPath
 
 if TYPE_CHECKING:
@@ -190,3 +191,15 @@ class TestMistralFactoryDocumentPrep:
         )
 
         assert chunk == {"type": "document_url", "document_url": f"data:{expected_mime_type};base64,{late_entry_docx}"}
+
+    async def test_a_local_document_past_the_fetch_cap_is_not_uploaded(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        """A local document is read whole to be uploaded, so it is held to `max_fetch_bytes` first."""
+        local_file = tmp_path / "scan.pdf"
+        local_file.write_bytes(b"%PDF-1.7 fake pdf bytes")
+        mocker.patch("pipelex.providers.mistral.mistral_factory.fetch_max_bytes", return_value=10)
+        mock_client = _make_mistral_client(mocker)
+
+        with pytest.raises(UriContentTooLargeError):
+            await MistralFactory.make_mistral_document_url_chunk_from_uri(mistral_client=cast("Mistral", mock_client), uri=str(local_file))
+
+        mock_client.files.upload_async.assert_not_awaited()

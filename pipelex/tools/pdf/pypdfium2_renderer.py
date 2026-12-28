@@ -14,6 +14,7 @@ from pipelex import log
 from pipelex.cogt.extract.bounding_box import BoundingBox
 from pipelex.cogt.extract.extract_output import ExtractedImageFromPage
 from pipelex.cogt.image.image_size import ImageSize
+from pipelex.config import fetch_max_bytes
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.tools.misc.async_utils import WorkerThreads
 from pipelex.tools.misc.file_fetch_utils import fetch_file_from_url_httpx
@@ -25,6 +26,7 @@ from pipelex.tools.uri.resolved_uri import (
     ResolvedLocalPath,
     ResolvedPipelexStorage,
 )
+from pipelex.tools.uri.uri_bytes import load_bytes_from_any_uri
 from pipelex.tools.uri.uri_resolver import resolve_uri
 
 if TYPE_CHECKING:
@@ -76,8 +78,7 @@ async def _resolve_pdf_uri_to_input(pdf_uri: str) -> PdfInput:
         case ResolvedLocalPath():
             pdf_input = resolved_uri.path
         case ResolvedPipelexStorage():
-            storage = get_storage_provider()
-            pdf_input = await storage.load(uri=resolved_uri.storage_uri)
+            pdf_input = await load_bytes_from_any_uri(pdf_uri, storage_provider=get_storage_provider(), max_bytes=fetch_max_bytes())
         case ResolvedBase64DataUrl():
             pdf_input = base64.b64decode(resolved_uri.base64_data)
     return pdf_input

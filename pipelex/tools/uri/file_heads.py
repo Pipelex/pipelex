@@ -24,10 +24,9 @@ import base64
 from collections.abc import Sequence
 from pathlib import Path
 
-import aiofiles
-
 from pipelex.tools.misc.exceptions import RemoteFileFetchError
 from pipelex.tools.misc.file_fetch_utils import fetch_file_head_from_url_httpx
+from pipelex.tools.misc.file_utils import load_binary_async
 from pipelex.tools.misc.filetype_utils import FILE_HEAD_NB_BYTES, reported_media_type
 from pipelex.tools.storage.exceptions import StorageFileNotFoundError, StorageInvalidUriError
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
@@ -88,8 +87,7 @@ async def _read_file_head(*, uri: str, storage_provider: StorageProviderAbstract
             return FileHead.make(head=stored_head.data, recorded_media_type=reported_media_type(media_type=stored_head.mime_type))
         case ResolvedLocalPath():
             try:
-                async with aiofiles.open(Path(resolved_uri.path), "rb") as file_handle:  # pyright: ignore[reportUnknownMemberType]
-                    head = await file_handle.read(FILE_HEAD_NB_BYTES)
+                head = await load_binary_async(Path(resolved_uri.path), nb_bytes=FILE_HEAD_NB_BYTES)
             except (OSError, ValueError):
                 return FileHead.make_failed(read_failure="the local file cannot be read")
             return FileHead.make(head=head, recorded_media_type=None)
