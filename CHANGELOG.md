@@ -38,6 +38,12 @@
 - **A local path that is not a regular file is refused**: a file input naming a device or a named pipe is reported as a file that cannot be read, as a directory is, where reading it did not end.
 - **A method's Python runs from its source, never from a `__pycache__` it came with**: a method package could ship a `__pycache__` file that ran in place of the module you read, although neither the method's tree digest nor `methods.lock` covers that folder. The modules of a `PipeFunc` and of structure classes, and the ones they import from their own folder, are now compiled from their source. Importing a structure class no longer writes a `__pycache__` beside it either.
 - **An Anthropic-compatible endpoint needs its own key**: a backend using the `anthropic` SDK with an `endpoint` and no `api_key` sent the environment's `ANTHROPIC_API_KEY` to that endpoint. It is now refused, naming the missing `api_key`. For a server that asks for no key, set `api_key` to any placeholder. A backend with no `endpoint` uses `ANTHROPIC_API_KEY` as before.
+- **The graph and the Mermaid diagram of a wide batch are built faster**: the time to build them grew with the square of the number of items of a `PipeBatch`, and now grows with the number of items. The graph and the diagram are the same as before.
+- **A batch over many files starts its branches faster**: each pipe of a run copied the record of every file the caller gave, and now shares it.
+- **The stack trace of a failed pipe is cut faster when its chain of exceptions is long**: the graph keeps the same part of it.
+- **A stored text that several values of a step name is loaded once**: the content generator's `load_stored_texts` and `check_input_contracts` now receive one reference per URL, where they received one per value, and the text is kept on every value naming the URL. A host runtime that records the leaf's answer to replay it, such as a workflow engine, takes this version while no run is in flight.
+- **A trace event with many values too large for its DynamoDB row is written faster**: the event was serialized again for each value left out of it. The values left out are the same.
+- **The Langfuse span of a pipe whose output repeats its shared parts past the limits ends as a failure**: the output is held to `max_repeated_values` and `max_repeated_characters` before the span records it. The span was marked as a success and held the whole output, while the pipe failed with `pipelex.deployment.repeated_values_over_limit`.
 
 ## [v0.148.1] - 2026-12-27
 
