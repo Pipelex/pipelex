@@ -1,7 +1,7 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:34d0d37843c14d54a8694bd6fe1492c11bd831a5448964095458eab3c36a0620"
+digest = "sha256:642ed4563722a07b13dcd1942093c72cca62c547f9f30090161a35bd3228875c"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T00:32:12Z"
+reviewed_at = "2026-12-28T01:16:06Z"
 rationale = "clean-pass: the prompt's leaf enters the memory transport as an async context manager, so a library it loads is loaded off the event loop; the page names neither the transport's form nor where that load runs"
 
 [trigger_files]
@@ -13,7 +13,7 @@ rationale = "clean-pass: the prompt's leaf enters the memory transport as an asy
 "pipelex/kernel/exceptions.py" = "blob:6fab186baac42630e344e7866dfacdd1e374a419"
 "pipelex/kernel/extract_ops.py" = "blob:1182ef47793be696ce0c706dcb9d71bf05cd997c"
 "pipelex/kernel/extract_results.py" = "blob:79405a56760f3d4b483660d76441fff95f58c64d"
-"pipelex/kernel/file_format_judgment.py" = "blob:29c8b63126238039b7d9e5df824c97c8155e814d"
+"pipelex/kernel/file_format_judgment.py" = "blob:23a245c372e02ed91699f5909aac0c145c78a1de"
 "pipelex/kernel/func_ops.py" = "blob:7bac824ea53a9571bf3f21855100dc3277f0ab4f"
 "pipelex/kernel/func_results.py" = "blob:a7425a0ddc21571f23c53b92f5d7559ffdd08b71"
 "pipelex/kernel/img_gen_ops.py" = "blob:42858061ef4a9a162bb79281a5a44799268613d4"
@@ -32,7 +32,7 @@ rationale = "clean-pass: the prompt's leaf enters the memory transport as an asy
 "pipelex/kernel/search_results.py" = "blob:101b70dc96cc5ee1721c9f6b1cb725a5ca78ff70"
 "pipelex/kernel/speech_gen_ops.py" = "blob:52b0399a7212e98d2d412f70abd36f39bc36a4d5"
 "pipelex/kernel/speech_gen_results.py" = "blob:541c702e4c0f77a5a4e48d533463431542781205"
-"pipelex/kernel/stored_value_ops.py" = "blob:d1e99c48bb750a3e0e25ed55a9780ce3f4c54dd1"
+"pipelex/kernel/stored_value_ops.py" = "blob:4f6df35b1f04f8c377b87dfbe5e98c2649c36292"
 "pipelex/kernel/templating_style_ops.py" = "blob:395473806d600dfc4f124c07f2afebb951fc086b"
 "pipelex/kernel/transcription_ops.py" = "blob:27368197ef586a2fe03a5d48f30ef748af0c0956"
 "pipelex/kernel/transcription_results.py" = "blob:ce31ede20c259357331173f381e9435822c5ab96"

@@ -1,0 +1,52 @@
+flowchart TD
+
+    %% Pipe nodes (flat view)
+    n_7db1f8d9da["analyze_job_requirements"]:::pipe
+    n_a9fafab27e["analyze_match"]:::pipe
+    n_7d4ec62e1b["analyze_match"]:::pipe
+    n_e2a8094c83["analyze_one_cv"]:::pipe
+    n_4d17127100["analyze_one_cv"]:::pipe
+    n_67ec3d9da7["extract_one_cv"]:::pipe
+    n_204b2d10e7["extract_one_cv"]:::pipe
+    n_d9728cd2b7["extract_one_job_offer"]:::pipe
+
+    %% Stuff nodes (data items)
+    s_7abce06cf4(["candidate_profile<br/>CandidateProfile"]):::stuff
+    s_02a9a6e07c(["candidate_profile<br/>CandidateProfile"]):::stuff
+    s_b3daebf5d6(["cv_pages<br/>Page"]):::stuff
+    s_679c922e3b(["cv_pages<br/>Page"]):::stuff
+    s_6747b9219c(["cv_pdf<br/>Document"]):::stuff
+    s_3331f33fb7(["cv_pdf<br/>Document"]):::stuff
+    s_4890aa36f9(["job_offer_pages<br/>Page"]):::stuff
+    s_1fae615ef0(["job_offer_pdf<br/>Document"]):::stuff
+    s_01546cdcbb(["job_requirements<br/>JobRequirements"]):::stuff
+    s_16f7163d0b(["match_analysis<br/>MatchAnalysis"]):::stuff
+    s_af7749b364(["match_analysis<br/>MatchAnalysis"]):::stuff
+
+    %% Data flow edges: producer -> stuff -> consumer
+    n_7d4ec62e1b --> s_af7749b364
+    n_a9fafab27e --> s_16f7163d0b
+    n_7db1f8d9da --> s_01546cdcbb
+    n_67ec3d9da7 --> s_b3daebf5d6
+    n_d9728cd2b7 --> s_4890aa36f9
+    n_204b2d10e7 --> s_679c922e3b
+    n_e2a8094c83 --> s_7abce06cf4
+    n_4d17127100 --> s_02a9a6e07c
+    s_6747b9219c --> n_67ec3d9da7
+    s_3331f33fb7 --> n_204b2d10e7
+    s_01546cdcbb --> n_a9fafab27e
+    s_01546cdcbb --> n_7d4ec62e1b
+    s_b3daebf5d6 --> n_e2a8094c83
+    s_4890aa36f9 --> n_7db1f8d9da
+    s_679c922e3b --> n_4d17127100
+    s_7abce06cf4 --> n_7d4ec62e1b
+    s_02a9a6e07c --> n_a9fafab27e
+    s_1fae615ef0 --> n_d9728cd2b7
+
+    %% Batch edges: list-item relationships
+
+    %% Style definitions
+    classDef failed fill:#ffcccc,stroke:#cc0000
+    classDef stuff fill:#fff3e6,stroke:#cc6600,stroke-width:2px
+    classDef pipe fill:#e6f3ff,stroke:#0066cc
+    classDef pipe_failed fill:#ffcccc,stroke:#cc0000
