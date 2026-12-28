@@ -43,6 +43,11 @@ DEFAULT_IMAGE_EXTRACTION_MAX_DEPTH = 15
 # Note: JPEG2000 (JPXDecode) could also be extracted directly, but ImageFormat
 # doesn't support jp2 output, so JPEG2000 images go through bitmap extraction
 FILTER_JPEG = "DCTDecode"
+FILTER_JPEG_2000 = "JPXDecode"
+
+# How a JPEG 2000 file starts, before its boxes, and how the image inside it does: its first marker, then its size's.
+_JP2_SIGNATURE = b"\x00\x00\x00\x0cjP  \r\n\x87\n"
+_CODESTREAM_START = b"\xff\x4f\xff\x51"
 
 
 PdfInput = str | pathlib.Path | bytes
@@ -148,14 +153,38 @@ class _EmbeddedImageBudget:
     def take_decode(self, *, pixels: int) -> bool:
         """Whether an image of `pixels` pixels may be decoded, counting it against the document's pixels when it may."""
         if pixels > self.max_image_pixels or pixels > self.pixels_left:
-            self.skipped_image_count += 1
+            self.leave_out()
             return False
         self.pixels_left -= pixels
         return True
 
+    def leave_out(self) -> None:
+        self.skipped_image_count += 1
+
     def count_kept(self) -> None:
         if self.images_left is not None:
             self.images_left -= 1
+
+
+def _jpeg_2000_pixels(*, data: bytes) -> int | None:
+    """The pixels a JPEG 2000 image decodes into, read from its header, or None when it has no header to read."""
+    start = 0
+    if data.startswith(_JP2_SIGNATURE):
+        # A file is a series of boxes, each its length, its type and its content; the image is in the first `jp2c`.
+        while data[start + 4 : start + 8] != b"jp2c":
+            box_length = int.from_bytes(data[start : start + 4])
+            if box_length == 1:
+                box_length = int.from_bytes(data[start + 8 : start + 16])
+            if box_length < 8:
+                return None
+            start += box_length
+        start += 16 if int.from_bytes(data[start : start + 4]) == 1 else 8
+    # The markers, the length of the size's segment and its capabilities, then the image's area and where it starts.
+    sizes = data[start + 8 : start + 24]
+    if not data.startswith(_CODESTREAM_START, start) or len(sizes) < 16:
+        return None
+    right, bottom, left, top = (int.from_bytes(sizes[index : index + 4]) for index in range(0, 16, 4))
+    return max(right - left, 0) * max(bottom - top, 0)
 
 
 def _extract_image_from_pdf_object(
@@ -169,7 +198,7 @@ def _extract_image_from_pdf_object(
     For a JPEG image embedded in a PDF with no other filter, this extracts the original compressed bytes directly
     without decompressing and re-compressing, which is faster, preserves quality and decodes nothing.
 
-    For other images, it decodes the bitmap and encodes it with PIL, once the image's declared size is within `budget`.
+    For other images, it decodes the bitmap and encodes it with PIL, once the image's size is within `budget`.
 
     Args:
         image_obj: A PdfImage object from pypdfium2
@@ -179,7 +208,7 @@ def _extract_image_from_pdf_object(
 
     Returns:
         ExtractedImageFromPage with the extracted image data and page coordinates, or None when the image would
-        decode into more pixels than `budget` allows, which leaves it out
+        decode into more pixels than `budget` allows, or is a JPEG 2000 one with no size to read, which leaves it out
     """
     # Get image dimensions directly from the PDF object
     width, height = image_obj.get_size()
@@ -224,8 +253,16 @@ def _extract_image_from_pdf_object(
     # This is needed when:
     # - The image is not JPEG (raw, PNG, etc.), or is a JPEG behind another filter
     # - A specific non-JPEG output format is requested (e.g., PNG, WEBP)
-    # The bitmap is allocated at the size the image declares, so that size is checked before anything is decoded.
-    if not budget.take_decode(pixels=width * height):
+    # The bitmap is allocated at the size the image declares, and a JPEG 2000 image is decoded first at the size it holds
+    # itself, so both are checked before anything is decoded.
+    pixels = width * height
+    if FILTER_JPEG_2000 in filters:
+        held_pixels = _jpeg_2000_pixels(data=bytes(image_obj.get_data(decode_simple=True)))  # pyright: ignore[reportUnknownArgumentType]
+        if held_pixels is None:
+            budget.leave_out()
+            return None
+        pixels = max(pixels, held_pixels)
+    if not budget.take_decode(pixels=pixels):
         return None
     effective_format = output_format or ImageFormat.PNG
     bitmap = image_obj.get_bitmap()
@@ -379,12 +416,21 @@ class PyPdfium2Renderer:
     def _extract_text_from_pdf_pages_sync(pdf_input: PdfInput) -> list[str]:
         pdf_doc = pdfium.PdfDocument(pdf_input)
         texts: list[str] = []
-        for index in range(len(pdf_doc)):
-            pdf_page = pdf_doc[index]
-            text = pdf_page.get_textpage().get_text_bounded()  # pyright: ignore[reportUnknownMemberType]
-            texts.append(text)  # pyright: ignore[reportUnknownArgumentType]
-            pdf_page.close()
-        pdf_doc.close()
+        # Closed here even when a page does not load, so that nothing is left to a finalizer outside the PDFium lock.
+        try:
+            for index in range(len(pdf_doc)):
+                pdf_page = pdf_doc[index]
+                try:
+                    text_page = pdf_page.get_textpage()
+                    try:
+                        text = text_page.get_text_bounded()  # pyright: ignore[reportUnknownMemberType]
+                    finally:
+                        text_page.close()
+                finally:
+                    pdf_page.close()
+                texts.append(text)  # pyright: ignore[reportUnknownArgumentType]
+        finally:
+            pdf_doc.close()
         return texts
 
     @staticmethod

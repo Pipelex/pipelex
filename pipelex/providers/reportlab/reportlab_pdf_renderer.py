@@ -42,14 +42,15 @@ import math
 import threading
 from collections.abc import Callable
 from functools import cache
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from markdown_it.tree import SyntaxTreeNode
 from PIL import Image as PilImage
 from reportlab.lib.pagesizes import A4  # type: ignore[import-untyped]
 from reportlab.lib.units import mm  # type: ignore[import-untyped]
+from reportlab.lib.utils import ImageReader  # type: ignore[import-untyped]
 from reportlab.pdfbase import pdfmetrics  # type: ignore[import-untyped]
-from reportlab.platypus import BaseDocTemplate, Flowable, Frame, Image, KeepTogether, PageTemplate, Paragraph, Spacer  # type: ignore[import-untyped]
+from reportlab.platypus import BaseDocTemplate, Flowable, Frame, Image, KeepTogether, PageTemplate, Spacer  # type: ignore[import-untyped]
 from reportlab.platypus.doctemplate import LayoutError  # type: ignore[import-untyped]
 from typing_extensions import override
 
@@ -81,6 +82,7 @@ from pipelex.cogt.doc_gen.render_job import RenderedDocument, RenderJob, RenderR
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.config import doc_gen_limits
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
+from pipelex.providers.reportlab.flowing_text import FlowingParagraph
 from pipelex.providers.reportlab.markdown_flowables import markdown_nodes_to_flowables
 from pipelex.providers.reportlab.pdf_elements import (
     MUTED_COLOR,
@@ -625,6 +627,35 @@ def _fit_line(*, text: str, font_name: str, font_size: float, max_width: float) 
     return line[:kept_length].rstrip() + ellipsis
 
 
+class _PrintedImage(Image):  # type: ignore[misc]
+    """An image of the document, decoded the first time its build pass draws it and drawn again from the document after that.
+
+    ReportLab keeps one copy of an image printed several times, but finds out that it is the same one from its decoded
+    pixels, which it decodes and hashes at every place. `drawn_forms` holds the images the pass has drawn, by URL.
+    """
+
+    def __init__(self, *, url: str, data: bytes, width: float, height: float, drawn_forms: dict[str, str]):
+        self._data = io.BytesIO(data)
+        super().__init__(self._data, width=width, height=height, hAlign="CENTER")  # pyright: ignore[reportUnknownMemberType]
+        self._url = url
+        self._drawn_forms = drawn_forms
+
+    @override
+    def draw(self) -> None:
+        canvas: Any = self.canv
+        form_name = self._drawn_forms.get(self._url)
+        if form_name is None:
+            drawn: dict[str, str] = {"name": ""}
+            canvas.drawImage(ImageReader(self._data), 0, 0, self.drawWidth, self.drawHeight, mask="auto", extraReturn=drawn)
+            self._drawn_forms[self._url] = drawn["name"]
+            return
+        canvas.saveState()
+        canvas.translate(0, 0)
+        canvas.scale(self.drawWidth, self.drawHeight)
+        canvas.doForm(form_name)
+        canvas.restoreState()
+
+
 class _LayoutWriter:
     """Writes one layout tree as the flowables of one build pass."""
 
@@ -634,9 +665,11 @@ class _LayoutWriter:
         self._markdown = markdown
         self._origins = origins
         self._image_count = 0
+        # The images this pass has drawn, by URL: the name each has in the document.
+        self._drawn_forms: dict[str, str] = {}
 
     def document(self, *, layout: LayoutDocument) -> list[Flowable]:
-        story: list[Flowable] = [Paragraph(escape_text(text=layout.title), self._styles.title)]
+        story: list[Flowable] = [FlowingParagraph(escape_text(text=layout.title), self._styles.title)]
         story.extend(self._blocks(blocks=layout.blocks, level=1, section_title=None))
         return story
 
@@ -655,7 +688,7 @@ class _LayoutWriter:
                 case ParagraphsBlock():
                     for paragraph in block.paragraphs:
                         flowables.append(
-                            self._tagged(flowable=Paragraph(escape_text(text=paragraph), self._styles.body), origin=f"the text of {where}")
+                            self._tagged(flowable=FlowingParagraph(escape_text(text=paragraph), self._styles.body), origin=f"the text of {where}")
                         )
                 case MarkdownBlock():
                     tree = self._markdown.tree(markdown_text=block.markdown)
@@ -673,7 +706,7 @@ class _LayoutWriter:
         return flowable
 
     def _heading(self, *, title: str, level: int) -> list[Flowable]:
-        return [heading_break(), Paragraph(escape_text(text=title), self._styles.heading(level=level))]
+        return [heading_break(), FlowingParagraph(escape_text(text=title), self._styles.heading(level=level))]
 
     def _field_grid(self, *, block: FieldGridBlock) -> Flowable:
         label_style = self._styles.grid_label
@@ -684,7 +717,10 @@ class _LayoutWriter:
         )
         label_width = min(widest_label + 12, FRAME_WIDTH * _GRID_LABEL_MAX_SHARE)
         rows: list[list[Flowable]] = [
-            [Paragraph(escape_text(text=field.label), label_style), Paragraph(escape_text(text=display_scalar(value=field.value)), self._styles.body)]
+            [
+                FlowingParagraph(escape_text(text=field.label), label_style),
+                FlowingParagraph(escape_text(text=display_scalar(value=field.value)), self._styles.body),
+            ]
             for field in block.fields
         ]
         return field_grid_table(rows=rows, col_widths=[label_width, FRAME_WIDTH - label_width])
@@ -721,7 +757,7 @@ class _LayoutWriter:
         table = data_table(rows=[header_row, *body_rows], col_widths=col_widths, has_header=True, right_aligned_columns=right_aligned_columns)
         flowables: list[Flowable] = [self._tagged(flowable=table, origin=f"the table '{block.title}'")]
         if not block.rows:
-            flowables.append(Paragraph("No rows.", styles.muted))
+            flowables.append(FlowingParagraph("No rows.", styles.muted))
         return flowables
 
     def _image(self, *, block: ImageBlock) -> Flowable:
@@ -731,8 +767,10 @@ class _LayoutWriter:
         natural_width = loaded.width_px * _IMAGE_POINTS_PER_PIXEL
         natural_height = loaded.height_px * _IMAGE_POINTS_PER_PIXEL
         scale = min(1.0, FRAME_WIDTH / natural_width, _IMAGE_MAX_HEIGHT / natural_height)
-        image = Image(io.BytesIO(loaded.data), width=natural_width * scale, height=natural_height * scale, hAlign="CENTER")
+        image = _PrintedImage(
+            url=block.url, data=loaded.data, width=natural_width * scale, height=natural_height * scale, drawn_forms=self._drawn_forms
+        )
         members: list[Flowable] = [Spacer(1, _IMAGE_SPACE_BEFORE), image]
         if block.caption:
-            members.append(Paragraph(escape_text(text=block.caption), self._styles.caption))
+            members.append(FlowingParagraph(escape_text(text=block.caption), self._styles.caption))
         return self._tagged(flowable=KeepTogether(members), origin=f"image {number} of the document")
