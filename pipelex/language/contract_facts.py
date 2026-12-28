@@ -732,7 +732,7 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_posi
 
     One character or one escape weighs `position_weight`, and one character class `class_position_weight` plus
     `class_character_weight` for each character it is written with, its brackets included; a group weighs its contents,
-    and each further copy of it one position at least;
+    one position at least, since the engine writes out the copies of a group matching nothing, such as `()`, too;
     a count `{n}`, `{n,}` or `{n,m}` repeats the position or group before it `n` times. Read lexically, of a pattern that
     compiles, with a special group's prefix, such as `?:`, skipped, an inline comment `(?#…)` read as no part of it, and
     read as the `regex` engine reads it in verbose mode (the `x` flag), where whitespace and `#` comments are no part of
@@ -766,17 +766,20 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_posi
             is_verbose_inside, is_set_for_the_pattern = _verbose_inside_group(pattern=pattern, start=index, is_verbose=is_verbose)
             if is_set_for_the_pattern:
                 group_verbose_modes = [True] * len(group_verbose_modes)
+            flags_match = _INLINE_FLAGS.match(pattern, index)
+            if flags_match is not None and flags_match.group(3) == ")":
+                # A group of flags alone holds no position: a count after it repeats the atom before it.
+                index = flags_match.end()
+                continue
             group_totals.append(0)
             group_verbose_modes.append(is_verbose_inside)
             last_atom = 0
             index = _group_body_start(pattern=pattern, start=index)
             continue
         elif character == ")" and len(group_totals) > 1:
-            group_total = group_totals.pop()
+            last_atom = max(group_totals.pop(), position_weight)
             group_verbose_modes.pop()
-            group_totals[-1] += group_total
-            # The engine writes out the copies of a group matching nothing, such as `()`, too.
-            last_atom = max(group_total, position_weight)
+            group_totals[-1] += last_atom
             index += 1
         elif is_verbose and character.isspace():
             # Whitespace is no part of a verbose pattern: a count after it repeats the atom before it.
@@ -825,7 +828,7 @@ def pattern_expanded_positions(*, pattern: str) -> int:
     `MAX_PATTERN_EXPANDED_POSITIONS` as soon as it passes it.
 
     A position is one character or one escape, and a character class holds as many positions as the characters it is
-    written with, its brackets included, so `[a-z]` holds five; a group holds the positions of its contents; a count
+    written with, its brackets included, so `[a-z]` holds five; a group holds the positions of its contents, one at least; a count
     `{n}`, `{n,}` or `{n,m}` repeats the position or group before it `n` times. Read lexically, of a pattern that compiles,
     with a special group's prefix, such as `?:`, skipped, and in verbose mode (the `x` flag) as the `regex` engine reads
     it: whitespace and comments hold no position, and whitespace or a comment inside a count's braces is ignored, so

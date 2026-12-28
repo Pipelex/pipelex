@@ -615,6 +615,31 @@ class TestSchemaToModel:
         assert clock.searched_texts == codes[:4]
         assert list(rebuilt_class().model_dump().values()) == codes
 
+    def test_an_object_default_left_unchecked_refuses_the_schema(self, mocker: MockerFixture) -> None:
+        """A default holding an object is built into its class, so one the spent budget leaves unchecked refuses the
+        schema: the class would otherwise give a mapping where a model is expected.
+        """
+        SearchClock.install(mocker=mocker)
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 4 * SEARCH_SECONDS)
+
+        def schema_of(*, nb_tickets: int) -> dict[str, Any]:
+            ticket = {
+                "title": "Ticket",
+                "type": "object",
+                "properties": {"code": {"title": "Code", "type": "string", "pattern": "^.*x$"}},
+                "required": ["code"],
+            }
+            properties = {
+                f"ticket_{index_code}": {"$ref": "#/$defs/Ticket", "default": {"code": code}}
+                for index_code, code in enumerate(codes_ending_in_x(count=nb_tickets))
+            }
+            return {"title": f"Tickets_{uuid.uuid4().hex}", "type": "object", "properties": properties, "$defs": {"Ticket": ticket}}
+
+        rebuilt_class = SchemaToModelFactory.make_from_json_schema(schema_of(nb_tickets=4), class_name="Tickets")
+        assert all(isinstance(getattr(rebuilt_class(), field_name), BaseModel) for field_name in rebuilt_class.model_fields)
+        with pytest.raises(UnsupportedSchemaError, match="could not be checked"):
+            SchemaToModelFactory.make_from_json_schema(schema_of(nb_tickets=5), class_name="Tickets")
+
     def test_cache_bounded_size_evicts_lru(self, mocker: MockerFixture) -> None:
         """The schema cache caps at _SCHEMA_CACHE_MAX_SIZE and evicts the least recently used entry."""
         saved_cache = SchemaToModelFactory._schema_cache.copy()  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]

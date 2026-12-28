@@ -73,6 +73,7 @@ from inspect import cleandoc
 from types import GenericAlias
 from typing import Annotated, Any, ClassVar, ForwardRef, Literal, Union, cast
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 from pydantic import (
     UUID1,
@@ -432,15 +433,28 @@ class _SchemaModelBuilder:
         a schema as the raw value, so the rebuilt class's schema writes the very same default. A validated default that
         is only an equal copy of the raw value changes nothing and is not kept, so a class whose defaults are all plain
         values is not built twice.
+
+        The pattern searches the defaults ask for share one budget, as those of an output do, and a default repeated on
+        several fields is searched once. Once the budget is spent, a text left unchecked stays as written, as a checked one
+        would, while an object or a list refuses the schema: kept as written, it would hold raw values where the class
+        holds models.
+
+        Raises:
+            UnsupportedSchemaError: The budget was spent before a default holding an object or a list was checked.
         """
+        budget = PatternSearchBudget.for_output()
         is_any_validated = False
         for model, field_name in self._defaulted_fields:
             field_info = model.model_fields[field_name]
             raw_default = field_info.default
             adapter: TypeAdapter[Any] = TypeAdapter(_validated_type(field_info=field_info))
             try:
-                validated_default = adapter.validate_python(raw_default)
-            except ValidationError:
+                with charging_pattern_searches_to(budget=budget):
+                    validated_default = adapter.validate_python(raw_default)
+            except ValidationError as exc:
+                if budget.is_spent and isinstance(raw_default, (dict, list)):
+                    msg = f"The default of '{field_name}', in the class '{model.__name__}' rebuilt from the schema, could not be checked: {exc}"
+                    raise UnsupportedSchemaError(msg) from exc
                 continue
             if _is_equal_copy(value=validated_default, raw=raw_default) or _schema_default(default=validated_default) != raw_default:
                 continue
@@ -928,8 +942,8 @@ class SchemaToModelFactory:
 
     _schema_cache: ClassVar[OrderedDict[str, type[BaseModel]]] = OrderedDict()
     _cache_lock: ClassVar[threading.Lock] = threading.Lock()
-    # One lock per schema being rebuilt, held by the thread rebuilding it and gone once it is done.
-    _build_locks: ClassVar[dict[str, threading.Lock]] = {}
+    # One lock per schema being rebuilt, shared by the threads asking for it and gone once none holds it.
+    _build_locks: ClassVar[WeakValueDictionary[str, threading.Lock]] = WeakValueDictionary()
 
     @classmethod
     def make_from_json_schema(cls, schema: dict[str, Any], *, class_name: str) -> type[BaseModel]:
@@ -961,15 +975,11 @@ class SchemaToModelFactory:
                 cached_class = cls._cached_class(cache_key=cache_key)
                 if cached_class is not None:
                     return cached_class
-            try:
-                rebuilt_class = cls._build(schema=schema, class_name=class_name)
-                with cls._cache_lock:
-                    if len(cls._schema_cache) >= cls._SCHEMA_CACHE_MAX_SIZE:
-                        cls._schema_cache.popitem(last=False)
-                    cls._schema_cache[cache_key] = rebuilt_class
-            finally:
-                with cls._cache_lock:
-                    cls._build_locks.pop(cache_key, None)
+            rebuilt_class = cls._build(schema=schema, class_name=class_name)
+            with cls._cache_lock:
+                if len(cls._schema_cache) >= cls._SCHEMA_CACHE_MAX_SIZE:
+                    cls._schema_cache.popitem(last=False)
+                cls._schema_cache[cache_key] = rebuilt_class
 
         return rebuilt_class
 
@@ -993,15 +1003,10 @@ class SchemaToModelFactory:
 
     @classmethod
     def _build(cls, *, schema: dict[str, Any], class_name: str) -> type[BaseModel]:
-        """Build the class of one schema the cache does not hold, once its size is checked.
-
-        The pattern searches its defaults ask for share one budget, as those of an output do, and a default repeated on
-        several fields is searched once. A default left unchecked once the budget is spent stays as the schema writes it.
-        """
+        """Build the class of one schema the cache does not hold, once its size is checked."""
         _SchemaModelBuilder.check_size(schema=schema)
         try:
-            with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
-                return _SchemaModelBuilder(schema=schema).build(class_name=class_name)
+            return _SchemaModelBuilder(schema=schema).build(class_name=class_name)
         except RecursionError as exc:
             # pydantic recurses through chained classes as it builds them and writes their schema, and may exhaust
             # Python's recursion before the definition cap is met: the schema is refused as nesting too deep, naming no
