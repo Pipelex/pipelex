@@ -39,6 +39,7 @@ from pipelex.cli.dev_cli.commands.sync_kit_configs_cmd import sync_kit_configs_c
 from pipelex.cli.dev_cli.commands.sync_main_config_cmd import SyncTarget, sync_main_config_cmd
 from pipelex.cli.dev_cli.commands.trace_input_semantics_cmd import trace_input_semantics_cmd
 from pipelex.cli.dev_cli.commands.update_migration_schemas_cmd import update_migration_schemas_cmd
+from pipelex.cli.project_trust import print_ignored_project_files
 from pipelex.cli.root_group import PipelexRootGroup
 from pipelex.runtime_hub import get_console
 from pipelex.tools.misc.package_utils import get_package_version
@@ -112,6 +113,7 @@ app.add_typer(openrouter_app, name="openrouter")
 
 @app.callback(invoke_without_command=True)
 def app_callback(_ctx: typer.Context) -> None:
+    print_ignored_project_files()
     # Skip banner if --quiet or -q flag is present
     if "--quiet" in sys.argv or "-q" in sys.argv or _ctx.invoked_subcommand == "openrouter":
         return

@@ -15,7 +15,7 @@ pipelex doctor --fix
 
 The doctor checks the configuration a command run in the current directory would use: the project's `.pipelex/` when the project around the working directory has one, else the home configuration directory (`~/.pipelex/`, or the directory `PIPELEX_HOME` names; see [Configuration](../../configuration/index.md#the-home-configuration-directory-pipelex_home)). The report opens with an overall status, then gives one row per check:
 
-- **Configuration Location** - Which configuration directory is used, the project's or the global one.
+- **Configuration Location** - Which configuration directory is used, the project's or the global one, and the project's when it is ignored because its folder is not [trusted](../../configuration/project-trust.md).
 - **Configuration Files** - Whether every configuration file the kit ships is present, and whether `pipelex.toml` is valid.
 - **Configuration Migrations** - What [`pipelex migrate`](migrate.md) would change: the files a migration would bring up to the current schema, the files that need a look from you, and what a former release left for the Pipelex Gateway, which the migration cleans up first. This row covers the home configuration directory and the project's `.pipelex/` together, as `pipelex migrate` does.
 - **Telemetry Configuration** - Whether `telemetry.toml` is present and valid, read as it is written: a secret it names through a `${…}` placeholder, such as `pipe_id_key`, is checked when a process loads the file, not here.

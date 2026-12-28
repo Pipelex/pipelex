@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 from pipelex.system.configuration.config_loader import ConfigLoader
 
-pytestmark = pytest.mark.usefixtures("no_pipelex_home")
+pytestmark = pytest.mark.usefixtures("no_pipelex_home", "every_folder_trusted")
 
 
 class TestConfigResolution:

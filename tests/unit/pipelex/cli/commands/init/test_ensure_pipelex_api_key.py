@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 
     from tests.helpers.recorded_console import RecordedConsole
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 
 class TestEnsurePipelexApiKey:
     def test_a_key_in_the_environment_skips_the_login(

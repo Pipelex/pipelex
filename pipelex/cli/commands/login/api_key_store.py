@@ -22,6 +22,8 @@ from dotenv import dotenv_values
 
 from pipelex.cli.commands.init.credentials import get_global_env_path, is_unquoted_env_value, read_env_file_value, set_env_file_entries
 from pipelex.hosted.client_factory import HOSTED_API_DEFAULT_BASE_URL, PIPELEX_API_KEY_ENV_KEY, PIPELEX_BASE_URL_ENV_KEY
+from pipelex.system.configuration.config_loader import config_manager
+from pipelex.system.folder_trust import is_folder_trusted
 
 #: The working directory's `.env`, which the runtime loads after the home one (see `pipelex.system.environment`).
 WORKING_DIRECTORY_ENV_FILE_NAME = ".env"
@@ -118,15 +120,21 @@ def save_pipelex_api_key(*, api_key: str, checked_base_url: str | None) -> Saved
     return SavedApiKey(env_path=env_path, saved_base_url=saved_base_url, unsaved_base_url=unsaved_base_url)
 
 
+def _is_working_env_file_ignored(*, working_env_path: Path) -> bool:
+    """Whether the runtime leaves the working directory's `.env` unread, its folder not being trusted."""
+    return not is_folder_trusted(folder=Path.cwd(), home_dir=config_manager.global_config_dir) and working_env_path != get_global_env_path().resolve()
+
+
 def find_base_url_env_file() -> Path | None:
     """The `.env` file that gives this process its `PIPELEX_BASE_URL`, or `None` when no file Pipelex loads sets it.
 
-    The working directory's `.env` is loaded last and wins, so it is named when it sets the variable, else the home one
+    The working directory's `.env` is loaded last, when its folder is trusted, and wins, so it is named when it sets the variable, else the home one
     when it does. `None` means the variable, if any, came from the environment the process was started with.
     """
     working_env_path = Path(WORKING_DIRECTORY_ENV_FILE_NAME).resolve()
     home_env_path = get_global_env_path()
-    for env_path in (working_env_path, home_env_path):
+    loaded_env_paths = [home_env_path] if _is_working_env_file_ignored(working_env_path=working_env_path) else [working_env_path, home_env_path]
+    for env_path in loaded_env_paths:
         if env_path.is_file() and dotenv_values(env_path).get(PIPELEX_BASE_URL_ENV_KEY) is not None:
             return env_path
     return None
@@ -166,6 +174,8 @@ def find_shadowing_env_file() -> ShadowingEnvFile | None:
     """
     working_env_path = Path(WORKING_DIRECTORY_ENV_FILE_NAME).resolve()
     if not working_env_path.is_file() or working_env_path == get_global_env_path().resolve():
+        return None
+    if _is_working_env_file_ignored(working_env_path=working_env_path):
         return None
     values = dotenv_values(working_env_path)
     if PIPELEX_API_KEY_ENV_KEY not in values:

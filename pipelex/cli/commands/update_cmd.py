@@ -15,11 +15,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 
+import typer
 from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Confirm
 from rich.table import Table
 
+from pipelex.cli.project_trust import holds_untrusted_config, trust_command
 from pipelex.cogt.models.deck_manifest import (
     DeckFileStatus,
     DeckSyncReport,
@@ -59,6 +61,11 @@ def update_cmd(
         no_backup: Do not create ``.bak`` files for locally-modified managed files.
     """
     console = get_console()
+    if local:
+        project_folder = config_manager.project_root or Path.cwd()
+        if holds_untrusted_config(project_folder=project_folder):
+            typer.echo(f"{project_folder} is not trusted. Read its .pipelex, then run: {trust_command(folder=project_folder)}", err=True)
+            sys.exit(1)
     deck_dir = _resolve_deck_dir(local=local)
     if not deck_dir.exists():
         console.print()

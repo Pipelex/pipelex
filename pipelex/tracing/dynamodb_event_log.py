@@ -226,11 +226,8 @@ class DynamoDBEventLog(EventLogProtocol):
 
     def _make_fitting_item(self, *, event: TraceEvent, ttl: int, original_bytes: int) -> dict[str, Any]:
         """The item of an event too large for its row, written with its bulky values left out until it fits."""
-
-        def fits(*, event: TraceEvent) -> bool:
-            return dynamodb_item_size(item=self._make_item(event=event, ttl=ttl)) <= EVENTS_TABLE_ITEM_BUDGET_BYTES
-
-        reduction = event.reduced_to_fit(fits=fits)
+        # The item's other attributes keep their size, the event's keys never changing, so the payload loses the excess.
+        reduction = event.reduced_to_fit(excess_bytes=original_bytes - EVENTS_TABLE_ITEM_BUDGET_BYTES)
         item = self._make_item(event=reduction.event, ttl=ttl)
         written_bytes = dynamodb_item_size(item=item)
         # The event's kind and node name it without quoting any traced value.
