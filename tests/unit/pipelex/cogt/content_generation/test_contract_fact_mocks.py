@@ -23,6 +23,7 @@ from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.language.contract_facts import constraint_break_message, pattern_compile_error
+from tests.helpers.pattern_search_clock import SearchClock, codes_ending_in_x
 
 _BUILDS = 40
 
@@ -233,9 +234,16 @@ class TestContractFactMocks:
             assert mock_text(facts={"pattern": pattern, "examples": ["word"]}) == "word"
             assert mock_text(facts={"pattern": pattern}) != "word", "a field without an example never takes another field's"
 
+    def test_each_example_is_searched_once_per_mock(self, mocker: MockerFixture) -> None:
+        clock = SearchClock.install(mocker=mocker)
+        facts = {"pattern": "^.*x$", "examples": codes_ending_in_x(count=3)}
+        with scoped_dry_run_mock_budget():
+            assert mock_text(facts=facts) == facts["examples"][0]
+        assert clock.searched_texts == facts["examples"]
+
     def test_a_text_that_misses_its_pattern_is_not_reused_at_once(self) -> None:
         """Draws are random, so a site whose first texts miss is drawn from again, a few times and no more."""
-        facts = {"pattern": "^(?:(?:(){50}){20}){20}[a-z]{4}(?<!.)$"}
+        facts = {"pattern": "^(?:(?:(){50}){20}){3}[a-z]{4}(?<!.)$"}
         steps: list[int] = []
         with scoped_dry_run_mock_budget() as tally:
             for _ in range(20):

@@ -499,12 +499,11 @@ def _site_text(*, facts: Mapping[str, Any]) -> str:
     honours the site, or, when `_SITE_MISSED_TEXTS` texts gave none, one that does not. A site with an honouring example
     is never drawn for, and its example is not kept, as the other fields stating the same constraints would take it.
     """
+    example = next((example for example in _honouring_examples(facts=facts) if isinstance(example, str)), None)
+    if example is not None:
+        return example
     tally = get_scoped_dry_run_mock_tally()
-    if (
-        tally is None
-        or not isinstance(facts.get(ContractFactKey.PATTERN), str)
-        or any(isinstance(example, str) for example in _honouring_examples(facts=facts))
-    ):
+    if tally is None or not isinstance(facts.get(ContractFactKey.PATTERN), str):
         return _chosen_text(facts=facts).text
     site = _draw_site(facts=facts)
     kept = tally.kept_text(site=site)
