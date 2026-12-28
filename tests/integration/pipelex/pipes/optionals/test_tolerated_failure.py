@@ -1,11 +1,15 @@
 """An output declared `??`: the pipe's own failure becomes an absence that carries the failure's problem, and the run goes on."""
 
+import contextlib
 import json
 from typing import cast
 
 import pytest
 from mthds.protocol.absence import AbsenceDocument
 from mthds.protocol.problem.registry import CORE_CODE_SPECS, CoreCode
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pytest_mock import MockerFixture
 
 from pipelex.config import get_config
@@ -24,6 +28,8 @@ from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.pipeline.validate_bundle import validate_bundle
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.registries.func_registry import pipe_func
+from pipelex.system.telemetry.otel_constants import LangfuseSpanAttr, SpanOutcome
+from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
 from pipelex.tools.network.exceptions import SsrfBlockedError
 
 _MODULE = "tests.integration.pipelex.pipes.optionals.test_tolerated_failure"
@@ -100,6 +106,25 @@ output = "Text?"
 steps = [
     { pipe = "fragile", result = "first" },
     { pipe = "follow", result = "report" },
+]
+"""
+
+_TWO_ABSENT_INPUTS = f"""
+[pipe.follow_both]
+type = "PipeFunc"
+description = "Reads what the caller may leave out, then the first result"
+inputs = {{ hint = "Text", first = "Text" }}
+output = "Text"
+function_name = "{_MODULE}.tolerated_follow"
+
+[pipe.main]
+type = "PipeSequence"
+description = "The last step is skipped for an input left out and for a failure"
+inputs = {{ source = "Text", hint = "Text?" }}
+output = "Text?"
+steps = [
+    {{ pipe = "fragile", result = "first" }},
+    {{ pipe = "follow_both", result = "report" }},
 ]
 """
 
@@ -407,6 +432,24 @@ class TestToleratedFailure:
         assert [call.args[1].pipe.code for call in successful.call_args_list] == ["guard", "main"]
         assert [call.kwargs["is_tolerated"] for call in span_error.call_args_list] == [True]
 
+    @pytest.mark.parametrize(("source", "trace_outcome"), [("bad", SpanOutcome.SUCCESS), ("forbidden", SpanOutcome.FAILURE)])
+    async def test_the_trace_ends_as_the_run_does(self, mocker: MockerFixture, source: str, trace_outcome: SpanOutcome):
+        """The main pipe itself fails: its span is in error either way, and the trace succeeds when the failure is tolerated."""
+        exporter = InMemorySpanExporter()
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        mocker.patch.object(TelemetryManagerAbstract, "get_instance_tracer", return_value=provider.get_tracer("test"))
+        mocker.patch("pipelex.pipeline.pipeline_run_setup.get_otel_tracer", return_value=provider.get_tracer("test"))
+        mocker.patch.object(TelemetryManagerAbstract, "get_langfuse_enabled", return_value=True)
+
+        with contextlib.suppress(PipelineExecutionError):
+            await _execute(_TOLERANT_SEQUENCE, source=source)
+
+        (root_attributes,) = [span.attributes for span in exporter.get_finished_spans() if LangfuseSpanAttr.TRACE_OUTCOME in (span.attributes or {})]
+        assert root_attributes is not None
+        assert root_attributes[LangfuseSpanAttr.OBSERVATION_OUTCOME] == SpanOutcome.FAILURE
+        assert root_attributes[LangfuseSpanAttr.TRACE_OUTCOME] == trace_outcome
+
     async def test_a_value_leaves_nothing_absent(self):
         response = await _execute(_GUARDED, source="good")
 
@@ -426,6 +469,18 @@ class TestToleratedFailure:
         # The run's result carries the absence in the same form wherever it is written.
         dumped = json.loads(json.dumps(response.pipe_output.working_memory.smart_dump()))
         assert dumped["absences"]["report"] == report.as_document()
+
+    async def test_a_skipped_pipe_names_the_failure_among_its_absent_inputs(self):
+        response = await _execute(_TWO_ABSENT_INPUTS)
+
+        report = response.pipe_output.working_memory.resolve_main_stuff()
+        assert isinstance(report, AbsenceRecord)
+        assert report.upstream is not None
+        assert report.upstream.variable_name == "first"
+        assert "'first'" in report.reason
+        graph_spec = response.pipe_output.graph_spec
+        assert graph_spec is not None
+        assert [node.skip_reason for node in graph_spec.nodes if node.pipe_code == "follow_both"] == [report.reason]
 
     async def test_a_forced_reader_fails_the_run(self):
         with pytest.raises(PipelineExecutionError) as exc_info:

@@ -183,6 +183,62 @@ steps = [
 ]
 """.replace("MODULE", _MODULE)
 
+_NAME_OF_AN_OLDER_ABSENCE_REBOUND = """
+[pipe.restate]
+type = "PipeFunc"
+description = "Reads what every item shares, and is skipped without it"
+inputs = { whole = "Text" }
+output = "Text"
+function_name = "MODULE.batched_failures_finish"
+
+[pipe.remake]
+type = "PipeFunc"
+description = "Gives a value where every item shared an absent one"
+inputs = { word = "Text" }
+output = "Text"
+function_name = "MODULE.batched_failures_remake"
+
+[pipe.restate_and_remake]
+type = "PipeParallel"
+description = "Stores a value under the shared name, then the absence of what was read from it"
+inputs = { word = "Text", whole = "Text?" }
+output = "Composite"
+add_each_output = true
+branches = [
+    { pipe = "remake", result = "whole" },
+    { pipe = "restate", result = "restated" },
+]
+
+[pipe.join]
+type = "PipeFunc"
+description = "Reads what every item shares, then the item's own reading"
+inputs = { restated = "Text", reading = "Text" }
+output = "Text"
+function_name = "MODULE.batched_failures_finish"
+
+[pipe.handle_word_with_whole]
+type = "PipeSequence"
+description = "Fails to read its word, then stores a value under the name of the older absence"
+inputs = { word = "Text", whole = "Text?" }
+output = "Text?"
+steps = [
+    { pipe = "read_word", result = "reading" },
+    MIDDLE,
+    { pipe = "join", result = "finished" },
+]
+
+[pipe.main]
+type = "PipeSequence"
+description = "Every item reads a value already absent, and one of them fails before that"
+inputs = { source = "Text" }
+output = "Text[]"
+steps = [
+    { pipe = "list_words", result = "words" },
+    { pipe = "read_whole", result = "whole" },
+    { pipe = "handle_word_with_whole", batch_over = "words", batch_as = "word", result = "results" },
+]
+""".replace("MODULE", _MODULE)
+
 _TOLERANT_ABOVE_THE_BATCH = """
 [pipe.work]
 type = "PipeSequence"
@@ -244,6 +300,11 @@ def batched_failures_finish(working_memory: WorkingMemory) -> TextContent:
 
 
 @pipe_func()
+def batched_failures_remake(working_memory: WorkingMemory) -> TextContent:
+    return TextContent(text=f"remade {_text(working_memory, name='word')}")
+
+
+@pipe_func()
 def batched_failures_finish_as_list(working_memory: WorkingMemory) -> ListContent[TextContent]:
     return ListContent[TextContent](items=[TextContent(text=f"done {_text(working_memory, name='reading')}")])
 
@@ -300,6 +361,16 @@ class TestPipeBatchToleratedItemFailure:
         [
             ("the input declared first was absent before the batch", _TWO_ABSENT_INPUTS),
             ("a step skipped for what was absent before the batch comes after the item's failure", _OLDER_ABSENCE_RECORDED_LAST),
+            (
+                "a step stores a value where that older absence was",
+                _NAME_OF_AN_OLDER_ABSENCE_REBOUND.replace(
+                    "MIDDLE", '{ pipe = "restate", result = "restated" },\n    { pipe = "remake", result = "whole" }'
+                ),
+            ),
+            (
+                "a branch stores that value before another branch is skipped",
+                _NAME_OF_AN_OLDER_ABSENCE_REBOUND.replace("MIDDLE", '{ pipe = "restate_and_remake", result = "both" }'),
+            ),
         ],
     )
     async def test_an_absence_from_before_the_batch_never_hides_the_failure_of_an_item(self, topic: str, main: str):

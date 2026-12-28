@@ -1098,6 +1098,7 @@ class PipeAbstract(ABC, BaseModel):
                         otel_context=job_metadata.otel_context,
                         trace_context=child_trace_context,
                     )
+        skip_cause: AbsentInput | None = None
         try:
             presence_scan = await self.validate_before_run(
                 job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
@@ -1105,10 +1106,12 @@ class PipeAbstract(ABC, BaseModel):
             if presence_scan.liftable:
                 # Implicit lifting (D3): a plain input fed a recorded absence skips the pipe;
                 # its output is recorded absent with provenance chaining to the input's record.
+                skip_cause = self._find_skip_cause(working_memory=working_memory, liftable=presence_scan.liftable)
                 pipe_output = self._make_lifted_output(
                     job_metadata=job_metadata,
                     working_memory=working_memory,
                     liftable=presence_scan.liftable,
+                    skip_cause=skip_cause,
                     pipe_run_params=pipe_run_params,
                     output_name=output_name,
                 )
@@ -1198,12 +1201,12 @@ class PipeAbstract(ABC, BaseModel):
                 if parent_trace_context.emit_graph_events and parent_trace_context.data_inclusion.pipe_and_concept_registry:
                     output_concept_data = self._make_single_concept_data_for_registry(main_stuff.concept, library_crate=library_crate)
 
-            if presence_scan.liftable:
+            if skip_cause is not None:
                 tracer_manager.on_pipe_end_skipped(
                     lookup_key=parent_trace_context.lookup_key,
                     node_id=graph_node_id,
                     ended_at=datetime.now(UTC),
-                    skip_reason=self._make_skip_reason(liftable=presence_scan.liftable),
+                    skip_reason=self._make_skip_reason(skip_cause=skip_cause),
                     output_spec=output_spec,
                     output_concept_data=output_concept_data,
                 )
@@ -1262,9 +1265,19 @@ class PipeAbstract(ABC, BaseModel):
         return companion_slots
 
     @classmethod
-    def _make_skip_reason(cls, *, liftable: list[AbsentInput]) -> str:
+    def _find_skip_cause(cls, *, working_memory: WorkingMemory, liftable: list[AbsentInput]) -> AbsentInput:
+        """The absent input a skipped pipe names as its cause, a record holding one alone.
+
+        A failure comes before any other absence, since it is what a reader has to be told, and the latest one before an earlier
+        one: a batch reads there whether the item that gives nothing had a failure of its own.
+        """
+        latest_failure = working_memory.latest_failure_among(names=[absent.named_stuff_spec.variable_name for absent in liftable])
+        return next((absent for absent in liftable if absent.absence_record is latest_failure), liftable[0])
+
+    @classmethod
+    def _make_skip_reason(cls, *, skip_cause: AbsentInput) -> str:
         """The one skip-reason wording, shared by the absence record and the graph node."""
-        return f"skipped because input '{liftable[0].named_stuff_spec.variable_name}' is absent"
+        return f"skipped because input '{skip_cause.named_stuff_spec.variable_name}' is absent"
 
     def _make_lifted_output(
         self,
@@ -1272,6 +1285,7 @@ class PipeAbstract(ABC, BaseModel):
         job_metadata: JobMetadata,
         working_memory: WorkingMemory,
         liftable: list[AbsentInput],
+        skip_cause: AbsentInput,
         pipe_run_params: PipeRunParams,
         output_name: str | None = None,
     ) -> PipeOutput:
@@ -1284,9 +1298,6 @@ class PipeAbstract(ABC, BaseModel):
         Companion slots the pipe would also have written (`lifted_companion_slots`) are resolved
         the same way, so no downstream consumer meets a neither-value-nor-record hard miss.
         """
-        # A record holds one cause. A failure comes before any other absence, since it is what a reader has to be told, and the
-        # latest one before an earlier one: a batch reads there whether the item that gives nothing had a failure of its own.
-        latest_failure = working_memory.latest_failure_among(names=[absent.named_stuff_spec.variable_name for absent in liftable])
         absent_names = [absent.named_stuff_spec.variable_name for absent in liftable]
         log.info("Pipe run skipped for absent inputs", fields={"pipe_type": self.pipe_type, "pipe_code": self.code, "variable_names": absent_names})
 
@@ -1301,9 +1312,9 @@ class PipeAbstract(ABC, BaseModel):
             absence=AbsenceRecord(
                 variable_name=output_name or MAIN_STUFF_NAME,
                 kind=AbsenceKind.SKIPPED,
-                reason=self._make_skip_reason(liftable=liftable),
+                reason=self._make_skip_reason(skip_cause=skip_cause),
                 producing_pipe=self.code,
-                upstream=latest_failure or liftable[0].absence_record,
+                upstream=skip_cause.absence_record,
             ),
         )
         return PipeOutput(working_memory=working_memory, pipeline_run_id=job_metadata.run_metadata.pipeline_run_id)

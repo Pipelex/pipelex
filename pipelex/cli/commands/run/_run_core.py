@@ -355,7 +355,7 @@ async def _execute_run(
     if is_pretty_printed:
         if isinstance(main_resolved, AbsenceRecord):
             get_console().print(
-                f"Final output of pipe [red]{pipe_code}[/red] resolved absent: {main_resolved.origin().reason}",
+                f"Final output of pipe [red]{pipe_code}[/red] resolved absent: {escape(main_resolved.origin().reason)}",
             )
         else:
             title = f"Final output of pipe [red]{pipe_code}[/red]"

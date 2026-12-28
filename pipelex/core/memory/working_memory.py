@@ -94,6 +94,9 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     # The directory where the function this memory is given to writes the files it returns (`new_file_path`). It belongs
     # to one call, as the paths above do, and is None on every other memory.
     _returned_files_directory: Path | None = PrivateAttr(default=None)
+    # The failures the absences recorded here started with, in the order this memory met them. The ledger alone cannot tell
+    # that order once a value took the name of the first record of a failure. Every copy carries it and no dump does.
+    _failures_met: list[AbsenceRecord] = PrivateAttr(default_factory=list[AbsenceRecord])
 
     @field_serializer("absences", mode="plain")
     def write_absences(self, absences: dict[str, AbsenceRecord]) -> dict[str, AbsenceDocument]:
@@ -325,21 +328,32 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         self._write_absence(name=record.variable_name, record=record)
 
     def _write_absence(self, *, name: str, record: AbsenceRecord) -> None:
-        """Every record is written last, over an earlier one of the same name too, so the ledger reads in the order things happened."""
-        self.absences.pop(name, None)
+        self._remove_absence(name=name)
         self.absences[name] = record
+        self._remember_failures()
+
+    def _remove_absence(self, *, name: str) -> None:
+        self._remember_failures()
+        self.absences.pop(name, None)
+
+    def _remember_failures(self) -> None:
+        """Note the failures the ledger holds that were not met yet, before a record that would tell of them goes."""
+        for record in self.absences.values():
+            origin = record.origin()
+            if origin.problem is not None and origin not in self._failures_met:
+                self._failures_met.append(origin)
 
     def latest_failure_among(self, *, names: Iterable[str]) -> AbsenceRecord | None:
         """Among the absences recorded under these names, the one whose chain starts with the latest failure; `None` when none does.
 
-        A failure is as old as the first record whose chain starts with it, not as the record read: a step skipped just now for
-        a value missing since long before gives a new record of an old failure.
+        The failure decides, not the record: a step skipped just now for a value missing since long before gives a new record of
+        an old failure.
         """
         records = [record for name in names if (record := self.get_optional_absence(name)) is not None and record.origin().problem is not None]
         if not records:
             return None
-        origins = [held.origin() for held in self.absences.values()]
-        return max(records, key=lambda record: origins.index(record.origin()))
+        self._remember_failures()
+        return max(records, key=lambda record: self._failures_met.index(record.origin()))
 
     def record_resolved_absence(self, record: AbsenceRecord) -> None:
         """Record an absence as the slot's RESOLUTION: a stale value (or alias) under the same
@@ -427,7 +441,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     def set_stuff(self, *, name: str, stuff: Stuff):
         self.root[name] = stuff
         # A value written under a name supersedes its absence record.
-        self.absences.pop(name, None)
+        self._remove_absence(name=name)
 
     def is_stuff_exists(self, name: str) -> bool:
         return name in self.root or name in self.aliases
@@ -455,7 +469,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         # TODO: Add unit tests for this method
         # A real main output supersedes any positional main-stuff absence record; named-slot
         # records for other variables stay (they remain genuinely absent).
-        self.absences.pop(MAIN_STUFF_NAME, None)
+        self._remove_absence(name=MAIN_STUFF_NAME)
         # A result named `main_stuff` is the main stuff itself: written under its own name, never as an alias to itself.
         if name and name != MAIN_STUFF_NAME:
             self.remove_main_stuff()

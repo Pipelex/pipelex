@@ -130,7 +130,7 @@ class TestRunCoreExecution:
                 kind=AbsenceKind.SKIPPED,
                 reason="skipped because input 'analysis' is absent",
                 producing_pipe="summarize",
-                upstream=AbsenceRecord(variable_name="analysis", kind=AbsenceKind.NOT_PROVIDED, reason="the caller left out 'analysis'"),
+                upstream=AbsenceRecord(variable_name="analysis", kind=AbsenceKind.NOT_PROVIDED, reason="the caller left out 'analysis' [/tmp/draft]"),
             )
         )
         return SimpleNamespace(graph_spec=None, pipe_io_artifacts=None, method_sources=None, working_memory=memory, result_line=None)
@@ -154,7 +154,7 @@ class TestRunCoreExecution:
         output = console.export_text()
         assert "Pipeline execution completed successfully" in output
         assert "resolved absent" in output
-        assert "the caller left out 'analysis'" in " ".join(output.split()), "a person reads why the value is really missing"
+        assert "the caller left out 'analysis' [/tmp/draft]" in " ".join(output.split()), "a person reads why the value is really missing"
 
         output_dirs = list(tmp_path.glob("test_pipe_output*"))
         assert len(output_dirs) == 1
