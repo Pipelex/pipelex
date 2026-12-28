@@ -14,7 +14,7 @@ raw provider leaf — so a dry run performs **no storage IO** (eng review D10).
 Every helper here that mints an output adds what it mints to the dry run's budget of mock items before it builds it
 (:func:`~pipelex.core.pipes.declared_item_count.spend_dry_run_mock_items`), one item per mock: a text, a rendered
 text, a document, an image, a page, an answer or an object, a mock object adding one more for every object nested in it
-(``DryRunFactory``). The object leaves build their mocks off the event loop, in the dry-run mock pool
+and more for an object with many fields (``DryRunFactory``). The object leaves build their mocks off the event loop, in the dry-run mock pool
 (``pipelex.core.pipes.dry_run_mock_threads``), since a caller's concept structure decides how long that takes.
 
 Usage reporting is keyed on the internal ``CogtRunParams.is_mock_usage``

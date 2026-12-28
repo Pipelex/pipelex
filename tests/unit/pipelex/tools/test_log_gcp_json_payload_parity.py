@@ -31,6 +31,7 @@ class CapturingTransport(Transport):  # pyright: ignore[reportUntypedBaseClass]
 
     def __init__(self) -> None:
         self.payloads: list[dict[str, Any]] = []
+        self.labels: list[dict[str, str]] = []
 
     @override
     def send(  # kw-only: ignore — the sink calls the library's signature
@@ -40,6 +41,7 @@ class CapturingTransport(Transport):  # pyright: ignore[reportUntypedBaseClass]
         **kwargs: Any,
     ) -> None:
         self.payloads.append(message)
+        self.labels.append(kwargs["labels"])
 
     @override
     def flush(self) -> None:
@@ -121,6 +123,43 @@ class TestTheGcpAndJsonPayloadsAgree:
             assert payload["payload"] == repr({(1, 2): "tuple-key"})
             assert payload["count"] == 7
             assert payload["ok"] is True
+
+    def test_a_character_utf_8_cannot_encode_is_written_as_its_escape_under_both_sinks(self) -> None:
+        """Half of an emoji's UTF-16 pair, as a text cut in the middle of one holds, in every place a record carries text."""
+        half = "\ud83d"
+        try:
+            message = f"kaput {half}"
+            raise ValueError(message)
+        except ValueError:
+            exc_info = sys.exc_info()
+        fields = {"note": f"cut {half}", f"key {half}": 1, "nested": {f"inner {half}": [f"item {half}"]}, "whole": "é 😀"}
+        record = self._record(fields=fields, exc_info=exc_info)
+        record.msg = f"hello {half}"
+
+        JsonLogFormatter().format(record).encode("utf-8")
+        json_payload, gcp_payload = self._both_payloads(record)
+
+        for payload in (json_payload, gcp_payload):
+            json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            assert payload["message"] == r"hello \ud83d"
+            assert r"ValueError: kaput \ud83d" in payload[EXCEPTION_KEY]
+            assert payload["note"] == r"cut \ud83d"
+            assert payload[r"key \ud83d"] == 1
+            assert payload["nested"] == {r"inner \ud83d": [r"item \ud83d"]}
+            assert payload["whole"] == "é 😀"
+
+    def test_a_value_json_refuses_beside_one_utf_8_cannot_encode_costs_neither(self) -> None:
+        json_payload, gcp_payload = self._both_payloads(self._record(fields={"payload": {(1, 2): "tuple-key"}, "note": "cut \ud83d"}))
+
+        for payload in (json_payload, gcp_payload):
+            assert payload["payload"] == repr({(1, 2): "tuple-key"})
+            assert payload["note"] == r"cut \ud83d"
+
+    def test_a_label_holding_a_character_utf_8_cannot_encode_is_written_as_its_escape(self) -> None:
+        transport = CapturingTransport()
+        GcpLogHandler(transport=transport, project=PROJECT).handle(self._record(fields={"request_id": "r \ud83d"}))
+
+        assert transport.labels == [{"request_id": r"r \ud83d"}]
 
     def test_a_field_named_like_a_pipelex_key_is_prefixed_under_both(self) -> None:
         json_payload, gcp_payload = self._both_payloads(self._record(fields={PIPELEX_TRACE_ID_KEY: "mine", PIPELEX_SPAN_ID_KEY: "mine"}))
