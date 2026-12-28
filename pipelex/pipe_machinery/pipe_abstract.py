@@ -72,6 +72,7 @@ from pipelex.tools.log.summary_event import SummaryEvent
 from pipelex.tools.misc.package_utils import get_package_version
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path, is_snake_case
 from pipelex.tools.typing.json_schema_cache import json_schema_of
+from pipelex.tools.uri.url_text_budget import scoped_run_url_text_budget
 from pipelex.validation_error_types import PipeValidationErrorType
 
 if TYPE_CHECKING:
@@ -1008,6 +1009,9 @@ class PipeAbstract(ABC, BaseModel):
                 scoped_pipe_run_budget() as pipe_run_tally,
                 # One count of what the run's spans record, which the work policy is asked about.
                 scoped_span_content_tally(),
+                # One tally of the texts the run reads from URLs and of what it keeps in memory, for a host that runs the
+                # outermost pipe itself; a run's own router opened it before.
+                scoped_run_url_text_budget(),
             ):
                 spend_pipe_run(tally=pipe_run_tally, pipe_code=self.code, budget=pipe_run_params.max_pipe_runs)
                 return await self._run_pipe_traced(

@@ -1,10 +1,12 @@
 """What a run states to the work policy of all it keeps in memory: what its steps give, and the stored texts it reads."""
 
 import asyncio
+from collections.abc import Callable
 from contextvars import Context
 from typing import Any
 
 import pytest
+from mthds.protocol.pipeline_inputs import PipelineInputs
 from pytest_mock import MockerFixture
 
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
@@ -13,7 +15,10 @@ from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.run_memory import ask_to_hold_result
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.core.stuffs.text_content import TextContent
+from pipelex.interpreter_hub import get_library_manager
 from pipelex.kernel.stored_value_ops import load_stored_values_through_leaf
+from pipelex.mthds_parsing.parser import MthdsParser
+from pipelex.pipeline.execution_seams import prepare_pipe_job
 from pipelex.pipeline.exceptions import PipelineExecutionError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.system.exceptions import WorkRefusedError
@@ -103,6 +108,33 @@ class TestRunMemoryWorkPolicy:
         values = policy.amounts_at(place=_PLACE, measure=WorkMeasure.VALUES)
         assert values == [values[0], 2 * values[0], 3 * values[0]]
 
+    async def test_the_steps_add_up_when_a_host_runs_the_outermost_pipe_itself(self, load_empty_library: Callable[[], str]) -> None:
+        """A distributed worker calls the pipe with no router around it, so the pipe opens the run's tally."""
+        library_id = load_empty_library()
+        blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=_LETTER)
+        pipes = get_library_manager().load_from_blueprints(library_id=library_id, blueprints=[blueprint])
+        pipe = next(pipe for pipe in pipes if pipe.code == "write_letter")
+        pipe_job = await prepare_pipe_job(
+            storage_scope="test/scope",
+            read_scope=None,
+            pipe=pipe,
+            library_id=library_id,
+            execution_config=get_config().interpreter.pipeline_execution.with_execution_overrides(generate_graph=False),
+            pipe_run_mode=PipeRunMode.LIVE,
+            pipeline_run_id="test-run-memory",
+            user_id="pytest",
+            inputs=PipelineInputs({"note": _NOTE}),
+        )
+        assert pipe_job.working_memory is not None
+
+        with recording_work_policy() as policy:
+            await pipe.run_pipe(
+                job_metadata=pipe_job.job_metadata, working_memory=pipe_job.working_memory, pipe_run_params=pipe_job.pipe_run_params
+            )
+
+        first, second, third = policy.amounts_at(place=_PLACE, measure=WorkMeasure.VALUES)
+        assert (second, third) == (2 * first, 3 * first)
+
     async def test_a_run_whose_steps_give_too_much_together_is_refused(self) -> None:
         """Each step alone stays under the limit, which the three pass together."""
         limits = {_PLACE: 2 * len(_NOTE)}
@@ -125,7 +157,7 @@ class TestRunMemoryWorkPolicy:
         mocker.patch("pipelex.system.work_policy.get_workflow_execution", return_value=mocker.MagicMock())
         for _execution in range(2):
             run_policy = RecordingWorkPolicy(limits={})
-            with recording_work_policy(limits={_PLACE: 0}), scoped_run_work_policy(policy=run_policy):
+            with scoped_run_work_policy(policy=run_policy):
                 await _run()
             assert [dict(request.amounts) for request in run_policy.requests if request.place == _PLACE] == expected
 
@@ -183,10 +215,12 @@ class TestRunMemoryWorkPolicy:
         assert policy.amounts_at(place=_PLACE, measure=WorkMeasure.CHARACTERS) == [len(_STORED_JSON)]
 
     async def test_a_result_received_from_elsewhere_adds_to_what_the_run_holds(self) -> None:
-        with recording_work_policy() as policy, scoped_run_url_text_budget():
-            ask_to_hold_result(result=["ab"])
-            ask_to_hold_result(result=["cd"])
-        ask_to_hold_result(result=["ef"])
+        with recording_work_policy() as policy:
+            with scoped_run_url_text_budget():
+                ask_to_hold_result(result=["abc"])
+                ask_to_hold_result(result=["def"])
+            # Outside any run, a result is judged alone.
+            ask_to_hold_result(result=["ghi"])
 
-        assert policy.amounts_at(place=_PLACE, measure=WorkMeasure.VALUES) == [2, 4]
-        assert policy.amounts_at(place=_PLACE, measure=WorkMeasure.CHARACTERS) == [2, 4]
+        assert policy.amounts_at(place=_PLACE, measure=WorkMeasure.VALUES) == [2, 4, 2]
+        assert policy.amounts_at(place=_PLACE, measure=WorkMeasure.CHARACTERS) == [3, 6, 3]
