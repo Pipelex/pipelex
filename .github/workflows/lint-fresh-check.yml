@@ -21,6 +21,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Every job only reads the repository.
+permissions:
+  contents: read
+
 # No pipelex process a job starts reports anonymous usage statistics (docs/setup/usage-statistics.md).
 env:
   DO_NOT_TRACK: "1"
@@ -41,6 +45,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7

@@ -14,6 +14,7 @@ from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.errors.problem import ProblemView
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.tools.misc.exceptions import RemoteFileFetchError
+from pipelex.tools.uri.exceptions import UriContentTooLargeError
 
 SCANNED_PDF_URL = "https://example.com/scans/report.pdf"
 
@@ -27,7 +28,16 @@ class _UnreachableFileExtractWorker(ExtractWorkerAbstract):
         raise RemoteFileFetchError(msg, host="example.com").with_error_code(CoreCode.INPUT_URL_UNREACHABLE)
 
 
-def _make_worker() -> _UnreachableFileExtractWorker:
+class _LargeFileExtractWorker(ExtractWorkerAbstract):
+    """An extract worker whose stored file to extract is past the cap its reader takes."""
+
+    @override
+    async def _extract_pages(self, extract_job: ExtractJob) -> ExtractOutput:
+        msg = "The file is 23 bytes, past the 10 bytes its reader takes."
+        raise UriContentTooLargeError(msg, limit=10, size=23)
+
+
+def _make_worker(*, worker_class: type[ExtractWorkerAbstract] = _UnreachableFileExtractWorker) -> ExtractWorkerAbstract:
     inference_model = InferenceModelSpec(
         backend_name="test",
         name="test-extractor",
@@ -41,7 +51,7 @@ def _make_worker() -> _UnreachableFileExtractWorker:
         max_tokens=None,
         max_prompt_images=None,
     )
-    return _UnreachableFileExtractWorker(extra_config={}, inference_model=inference_model)
+    return worker_class(extra_config={}, inference_model=inference_model)
 
 
 def _make_job(*, input_name: str | None) -> ExtractJob:
@@ -90,3 +100,13 @@ class TestExtractFetchFailure:
         assert caller.params.as_wire() == expected_params
         assert caller.detail == expected_detail
         assert SCANNED_PDF_URL not in str(caller.to_wire())
+
+    async def test_the_input_whose_file_is_too_large_is_named(self) -> None:
+        with pytest.raises(UriContentTooLargeError) as exc_info:
+            await _make_worker(worker_class=_LargeFileExtractWorker).extract_pages(extract_job=_make_job(input_name="scans[2]"))
+
+        caller = exc_info.value.to_problem(view=ProblemView.CALLER)
+
+        assert caller.code == CoreCode.INPUT_TOO_LARGE
+        assert caller.params is not None
+        assert caller.params.as_wire() == {"input": "scans[2]", "limit": 10, "size": 23, "unit": "bytes"}
