@@ -55,6 +55,14 @@ class ConceptLibraryAbstract(ConceptProviderAbstract):
         pass
 
     @abstractmethod
+    def list_concept_keys_for_structure_class(self, *, class_name: str) -> list[str]:
+        """The key of each concept whose structure is the class named `class_name`, sorted.
+
+        Each concept is listed once, under the key `list_concept_keys_for_ref` gives first for it: its own ref for a host or
+        native concept, `<alias>-><domain>.<Code>` for a dependency's.
+        """
+
+    @abstractmethod
     def list_own_concepts(self) -> list[Concept]:
         """The concepts the loaded method declares itself: neither a native nor one a dependency package contributed."""
 

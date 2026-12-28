@@ -2,7 +2,7 @@ import datetime
 from typing import Any, cast
 
 import pytest
-from pydantic import Field
+from pydantic import Field, create_model
 from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.concept import Concept
@@ -16,7 +16,14 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.libraries.concept.concept_library_abstract import ConceptLibraryAbstract
 from pipelex.libraries.concept.exceptions import ConceptLibraryError
 from pipelex.pipe_controllers.binding.binding_concept_resolvers import BlueprintConceptWalkResolver, LibraryConceptWalkResolver, library_concept_key
-from pipelex.pipe_controllers.binding.binding_derivation import BindingRoot, BindingValueKind, ConceptShape, WalkableConcept, derive_binding
+from pipelex.pipe_controllers.binding.binding_derivation import (
+    BindingRoot,
+    BindingValueKind,
+    ClassBackedConcepts,
+    ConceptShape,
+    WalkableConcept,
+    derive_binding,
+)
 from pipelex.pipe_controllers.binding.exceptions import BindingPathUnresolvedError
 
 
@@ -100,6 +107,15 @@ def _make_concept_library(
         direct_keys = [concept_ref] if concept_ref in concepts_by_key else []
         return direct_keys + sorted(key for key in concepts_by_key if key.endswith(f"->{concept_ref}"))
 
+    def list_concept_keys_for_structure_class(*, class_name: str) -> list[str]:
+        return sorted(
+            {
+                next(key for key in list_concept_keys_for_ref(concept_ref=concept.concept_ref) if concepts_by_key[key] is concept)
+                for concept in concepts_by_key.values()
+                if concept.structure_class_name == class_name
+            }
+        )
+
     def get_structure_class(*, concept: Concept) -> type[StuffContent]:
         if concept.structure_class_name not in known_classes:
             msg = f"No class '{concept.structure_class_name}'"
@@ -109,7 +125,7 @@ def _make_concept_library(
     concept_library.get_required_concept.side_effect = get_required_concept
     concept_library.list_concept_keys_for_ref.side_effect = list_concept_keys_for_ref
     concept_library.get_structure_class.side_effect = get_structure_class
-    concept_library.list_concepts.return_value = list(concepts_by_key.values())
+    concept_library.list_concept_keys_for_structure_class.side_effect = list_concept_keys_for_structure_class
     return cast("ConceptLibraryAbstract", concept_library)
 
 
@@ -378,3 +394,56 @@ class TestLibraryConceptWalkResolver:
         captain_field = logbook.get_field(name="captain")
         assert captain_field is not None
         assert captain_field.concept_ref == "harbour.Captain"
+
+    def test_a_class_backed_concept_is_read_once_until_its_class_is_another_one(self, mocker: MockerFixture) -> None:
+        """The walks of one state of the library share what they read, and a class registered anew is read anew."""
+
+        class _RefittedVessel(StructuredContent):
+            name: str
+
+        classes: dict[str, type[StuffContent]] = dict(_CLASSES)
+        concept_library = _make_concept_library(mocker, concepts_by_key=_CONCEPTS, classes=classes)
+        class_backed_concepts = ClassBackedConcepts()
+
+        def walk_vessel() -> WalkableConcept:
+            shared_resolver = LibraryConceptWalkResolver(concept_library=concept_library, class_backed_concepts=class_backed_concepts)
+            return shared_resolver.resolve_walkable_concept(concept_ref="harbour.Vessel")
+
+        first_walk = walk_vessel()
+        assert first_walk == LibraryConceptWalkResolver(concept_library=concept_library).resolve_walkable_concept(concept_ref="harbour.Vessel")
+        assert walk_vessel() is first_walk
+
+        classes["_VesselRecord"] = _RefittedVessel
+        assert walk_vessel().field_names == ["name"]
+
+    def test_a_class_naming_a_type_defined_later_is_read_again_once_it_is_complete(self, mocker: MockerFixture) -> None:
+        unfinished_vessel = create_model("_UnfinishedVessel", __base__=StructuredContent, name=("LaterDefinedName", ...))
+        classes: dict[str, type[StuffContent]] = {**_CLASSES, "_VesselRecord": unfinished_vessel}
+        class_backed_concepts = ClassBackedConcepts()
+        concept_library = _make_concept_library(mocker, concepts_by_key=_CONCEPTS, classes=classes)
+        resolver = LibraryConceptWalkResolver(concept_library=concept_library, class_backed_concepts=class_backed_concepts)
+
+        unfinished_name = resolver.resolve_walkable_concept(concept_ref="harbour.Vessel").get_field(name="name")
+        unfinished_vessel.model_rebuild(_types_namespace={"LaterDefinedName": str})
+        finished_name = resolver.resolve_walkable_concept(concept_ref="harbour.Vessel").get_field(name="name")
+
+        assert unfinished_name is not None
+        assert unfinished_name.value_kind is BindingValueKind.UNDERIVABLE
+        assert finished_name is not None
+        assert finished_name.value_kind is BindingValueKind.TEXT
+
+    def test_a_field_whose_class_several_concepts_share_names_them_all(self, mocker: MockerFixture) -> None:
+        concepts_by_key = {
+            **_CONCEPTS,
+            "harbour.Marina": _concept(code="Marina", structure_class_name="_HarbourRecord"),
+            "harbour.Anchorage": _concept(code="Anchorage", structure_class_name="_HarbourRecord"),
+        }
+        shared_class_resolver = LibraryConceptWalkResolver(concept_library=_make_concept_library(mocker, concepts_by_key=concepts_by_key))
+
+        home_port = shared_class_resolver.resolve_walkable_concept(concept_ref="harbour.Vessel").get_field(name="home_port")
+
+        assert home_port is not None
+        assert home_port.value_kind is BindingValueKind.UNDERIVABLE
+        assert home_port.underivable_reason == (
+            "its class '_HarbourRecord' is the structure of several concepts (harbour.Anchorage, harbour.Harbour, harbour.Marina)"
+        )

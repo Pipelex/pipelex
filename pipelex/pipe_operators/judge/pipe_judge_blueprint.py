@@ -1,3 +1,4 @@
+from collections import Counter
 from typing import Any, Literal, Self, cast
 
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -375,7 +376,7 @@ def _validate_levels(*, levels: list[str | JudgeRatingLevel], subject: str) -> N
     if labels and len(labels) != len(levels):
         msg = f"On a rating scale every level carries a `label` or none does, and {subject} labels some of its levels only."
         raise ValueError(msg)
-    duplicated_labels = sorted({label for label in labels if labels.count(label) > 1})
+    duplicated_labels = sorted(label for label, nb_occurrences in Counter(labels).items() if nb_occurrences > 1)
     if duplicated_labels:
         repeated = ", ".join(f"'{label}'" for label in duplicated_labels)
         msg = f"A rating verdict reports the label of its level, so the labels of one scale are distinct, and {subject} repeats {repeated}."

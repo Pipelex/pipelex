@@ -32,13 +32,13 @@ import importlib.abc
 import importlib.machinery
 import sys
 import threading
-from collections.abc import Collection, Generator, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Hashable, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import NamedTuple, cast
+from typing import Any, NamedTuple, TypeVar, cast
 
 from mthds.method_tree.models import MethodTree
 from mthds.method_tree.tree_path import nfc
@@ -56,8 +56,12 @@ _PYTHON_SUFFIX = ".py"
 _PACKAGE_INIT = "__init__"
 _MAIN_MODULE = "__main__"
 
-#: The module-name checks passed inside `sharing_module_name_checks`, or None outside it.
+_T = TypeVar("_T")
+
+#: The module-name checks passed inside `sharing_tree_python_checks`, or None outside it.
 _passed_module_name_checks: ContextVar[set[Hashable] | None] = ContextVar("passed_module_name_checks", default=None)
+#: What was read of trees' modules inside `sharing_tree_python_checks`, by tree and tree path, or None outside it.
+_read_tree_modules: ContextVar[dict[Hashable, Any] | None] = ContextVar("read_tree_modules", default=None)
 
 
 def tree_label_holding(*, tree_path: str) -> str:
@@ -124,6 +128,52 @@ def top_level_module_names(*, tree_paths: Iterable[str]) -> dict[str, str]:
     return modules
 
 
+def check_tree_modules(*, tree: MethodTree, tree_label: str, root: Path | None, checks_this_process: bool) -> None:
+    """Refuse a tree whose top-level modules `check_tree_module_names` refuses, listing its files once per library load.
+
+    Args:
+        tree: The tree, whose digest changes with any of its files.
+        tree_label: How the message names the tree.
+        root: The tree's root on this host, or None for files with no directory here.
+        checks_this_process: Whether the tree's Python is imported in this process.
+
+    Raises:
+        TreeModuleShadowingError: A module would shadow another, named with the tree file and what it shadows.
+    """
+    passed_checks = _passed_module_name_checks.get()
+    check_key = (tree.digest, root, checks_this_process, tuple(TREE_PYTHON_HOLD.loaded_roots()))
+    if passed_checks is not None and check_key in passed_checks:
+        return
+    check_tree_module_names(
+        top_level_modules=top_level_module_names(tree_paths=tree.members),
+        tree_label=tree_label,
+        root=root,
+        checks_this_process=checks_this_process,
+    )
+    if passed_checks is not None:
+        passed_checks.add(check_key)
+
+
+def read_tree_module(*, tree: MethodTree, tree_path: str, read: Callable[[], _T]) -> _T:
+    """What `read` makes of a tree's module, read once for every step of a library load that calls a function of it.
+
+    A load has one reading of a module, so every `read` of one module makes the same thing of it. Outside
+    `sharing_tree_python_checks`, and when `read` raises, nothing is kept.
+
+    Args:
+        tree: The tree, whose digest changes with any of its files.
+        tree_path: The module's tree path.
+        read: Reads the module.
+    """
+    read_modules = _read_tree_modules.get()
+    if read_modules is None:
+        return read()
+    module_key = (tree.digest, tree.directory, tree_path)
+    if module_key not in read_modules:
+        read_modules[module_key] = read()
+    return cast("_T", read_modules[module_key])
+
+
 def check_tree_module_names(*, top_level_modules: Mapping[str, str], tree_label: str, root: Path | None, checks_this_process: bool) -> None:
     """Refuse a tree whose top-level module shares its name with a standard-library module or one importable outside the tree.
 
@@ -166,8 +216,8 @@ def check_tree_module_names(*, top_level_modules: Mapping[str, str], tree_label:
 
 
 @contextmanager
-def sharing_module_name_checks() -> Generator[None, None, None]:
-    """Judge each tree's module names once for every step validated inside, such as the steps one library load builds.
+def sharing_tree_python_checks() -> Generator[None, None, None]:
+    """Judge each tree's module names, and read each module, once for every step validated inside, such as the steps one library load builds.
 
     The judgement reads this process's import path and loaded modules, which a load does not change, so the check one
     step of a tree passed holds for the tree's other steps. Outside, every check is made again. A scope opened inside
@@ -176,11 +226,13 @@ def sharing_module_name_checks() -> Generator[None, None, None]:
     if _passed_module_name_checks.get() is not None:
         yield
         return
-    token = _passed_module_name_checks.set(set())
+    checks_token = _passed_module_name_checks.set(set())
+    modules_token = _read_tree_modules.set({})
     try:
         yield
     finally:
-        _passed_module_name_checks.reset(token)
+        _read_tree_modules.reset(modules_token)
+        _passed_module_name_checks.reset(checks_token)
 
 
 def _standard_library_module(*, module_name: str) -> str | None:

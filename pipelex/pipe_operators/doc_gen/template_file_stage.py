@@ -61,7 +61,7 @@ class DocGenTemplateFileStage(TemplateFileStageProtocol):
         if render_context is None:
             msg = f"PipeDocGen '{pipe_code}' names the template file '{template_file.name}' with nothing to render it with."
             raise PipeDocGenRunError(msg).with_error_code(CoreCode.RUNTIME_UNEXPECTED)
-        with typed_by_run_concepts(crate_fingerprint=render_context.crate_fingerprint, concepts_crate=render_context.concepts_crate):
+        async with typed_by_run_concepts(crate_fingerprint=render_context.crate_fingerprint, concepts_crate=render_context.concepts_crate):
             working_memory = hydrate_working_memory(render_context.working_memory_raw)
             # The step's data crossed with its large texts as references, which the render reads synchronously.
             await load_stored_values(
