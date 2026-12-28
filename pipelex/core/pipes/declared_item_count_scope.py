@@ -21,6 +21,7 @@ import threading
 from collections.abc import Generator, Hashable
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import NamedTuple
 
 from pipelex.core.pipes.declared_count_bounds import DECLARED_ITEM_COUNT_CEILING
 from pipelex.system.exceptions import RunParameterError
@@ -66,6 +67,14 @@ def get_scoped_max_declared_item_count() -> int | None:
     return _scoped_max_declared_item_count.get()
 
 
+class KeptMockText(NamedTuple):
+    """The mock text a dry run kept for a site: whether it honours the site, and how many texts missed before any did."""
+
+    text: str
+    is_honouring: bool
+    nb_misses: int
+
+
 class DryRunMockTally:
     """The mock items, and the characters of mock text, one dry run has built so far, against the budgets the configuration sets.
 
@@ -86,7 +95,7 @@ class DryRunMockTally:
         self._text_characters = 0
         self._draw_steps = 0
         self._site_draw_steps: dict[Hashable, int] = {}
-        self._kept_texts: dict[Hashable, str] = {}
+        self._kept_texts: dict[Hashable, KeptMockText] = {}
         self._lock = threading.Lock()
 
     @property
@@ -143,12 +152,17 @@ class DryRunMockTally:
         with self._lock:
             return self._site_draw_steps.get(site, 0)
 
-    def keep_text(self, *, site: Hashable, text: str) -> None:
-        """Keep `text` as the mock text of `site`, in place of the one kept before."""
+    def keep_text(self, *, site: Hashable, text: str, is_honouring: bool) -> None:
+        """Keep `text` as the mock text of `site`, in place of the one kept before, unless only that one honours the site."""
         with self._lock:
-            self._kept_texts[site] = text
+            kept = self._kept_texts.get(site)
+            nb_misses = kept.nb_misses if kept is not None else 0
+            if is_honouring:
+                self._kept_texts[site] = KeptMockText(text=text, is_honouring=True, nb_misses=nb_misses)
+            elif kept is None or not kept.is_honouring:
+                self._kept_texts[site] = KeptMockText(text=text, is_honouring=False, nb_misses=nb_misses + 1)
 
-    def kept_text(self, *, site: Hashable) -> str | None:
+    def kept_text(self, *, site: Hashable) -> KeptMockText | None:
         """The mock text kept for `site`, or `None` when none is."""
         with self._lock:
             return self._kept_texts.get(site)

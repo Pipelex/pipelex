@@ -231,6 +231,18 @@ class TestContractFactMocks:
             for _ in range(5):
                 mock_text(facts={"pattern": pattern})
             assert mock_text(facts={"pattern": pattern, "examples": ["word"]}) == "word"
+            assert mock_text(facts={"pattern": pattern}) != "word", "a field without an example never takes another field's"
+
+    def test_a_text_that_misses_its_pattern_is_not_reused_at_once(self) -> None:
+        """Draws are random, so a site whose first texts miss is drawn from again, a few times and no more."""
+        facts = {"pattern": "^(?:(?:(){50}){20}){20}[a-z]{4}(?<!.)$"}
+        steps: list[int] = []
+        with scoped_dry_run_mock_budget() as tally:
+            for _ in range(20):
+                assert constraint_break_message(value=mock_text(facts=facts), facts=facts) is not None
+                steps.append(tally.draw_steps)
+        assert 0 < steps[0] < steps[1] < steps[2]
+        assert steps[2] == steps[-1]
 
     def test_draws_past_the_budget_are_refused(self, mocker: MockerFixture) -> None:
         """The steps of a dry run's draws, over all its patterns, are held to `max_dry_run_mock_text_characters`."""

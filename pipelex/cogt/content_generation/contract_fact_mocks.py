@@ -86,6 +86,10 @@ _SITE_DRAW_STEPS = 50_000
 """The steps a site's draws take in one dry run before its later texts reuse one it already has: a thousand or so texts of
 an ordinary pattern, such as a reference code's."""
 
+_SITE_MISSED_TEXTS = 3
+"""How many texts of a site must miss before one that misses is reused: draws are random, and the next text may satisfy
+the site where one did not."""
+
 _PATTERN_DRAW_CHARACTERS = 50_000
 """The most characters a site's draws may hold together, so a pattern whose texts are long is drawn from fewer times."""
 
@@ -491,20 +495,24 @@ def _site_text(*, facts: Mapping[str, Any]) -> str:
     """The text chosen for a site, the one the dry run kept for it once the site's draws took `_SITE_DRAW_STEPS`.
 
     A list of a thousand objects asks a thousand times for a text of the same site, and a pattern whose draws take many
-    steps, or are all refused, would take them for each. So past that many steps the site's last text is reused, one that
-    honours the site when its draws gave any. A site with an honouring example is never drawn for.
+    steps, or are all refused, would take them for each. So past that many steps the site's last text is reused: one that
+    honours the site, or, when `_SITE_MISSED_TEXTS` texts gave none, one that does not. A site with an honouring example
+    is never drawn for, and its example is not kept, as the other fields stating the same constraints would take it.
     """
     tally = get_scoped_dry_run_mock_tally()
-    if tally is None or not isinstance(facts.get(ContractFactKey.PATTERN), str):
+    if (
+        tally is None
+        or not isinstance(facts.get(ContractFactKey.PATTERN), str)
+        or any(isinstance(example, str) for example in _honouring_examples(facts=facts))
+    ):
         return _chosen_text(facts=facts).text
     site = _draw_site(facts=facts)
     kept = tally.kept_text(site=site)
-    is_drawn_enough = kept is not None and tally.draw_steps_of(site=site) >= _SITE_DRAW_STEPS
-    if kept is not None and is_drawn_enough and not any(isinstance(example, str) for example in _honouring_examples(facts=facts)):
-        return kept
+    is_reusable = kept is not None and (kept.is_honouring or kept.nb_misses >= _SITE_MISSED_TEXTS)
+    if kept is not None and is_reusable and tally.draw_steps_of(site=site) >= _SITE_DRAW_STEPS:
+        return kept.text
     chosen = _chosen_text(facts=facts)
-    if chosen.is_honouring or kept is None:
-        tally.keep_text(site=site, text=chosen.text)
+    tally.keep_text(site=site, text=chosen.text, is_honouring=chosen.is_honouring)
     return chosen.text
 
 
