@@ -787,6 +787,15 @@ _COMPILE_VERDICT_CACHE_CHARACTERS = 1024 * 1024
 _STANDARD_LIBRARY_COMPILER: Any = importlib.import_module("re._compiler")
 """The compiler `re.compile` calls, called directly so a pattern judged here never enters the `re` module's cache."""
 
+_STANDARD_LIBRARY_PARSER: Any = importlib.import_module("re._parser")
+"""The parser `re.compile` calls, whose syntax tree the compiler takes in place of a pattern."""
+
+_STANDARD_LIBRARY_CLASS: Any = importlib.import_module("re._constants").IN
+"""What marks a character class in the syntax tree."""
+
+_STANDARD_LIBRARY_ANY_CHARACTER: Any = (importlib.import_module("re._constants").ANY, None)
+"""The syntax tree's node for `.`, which matches one character as a character class does."""
+
 
 class _CacheMiss:
     """What a `_SizedCache` lookup returns for a key it does not hold, which a cached `None` cannot be confused with."""
@@ -867,10 +876,32 @@ def _estimated_compiled_bytes(*, pattern: str) -> int:
     )
 
 
+def _standard_library_compile(*, pattern: str) -> None:
+    """Compile a pattern with Python's `re` to judge it alone, its character classes parsed but not compiled.
+
+    Compiling a class that ignores case walks every character of its ranges, so a pattern of many wide ranges takes seconds
+    where parsing it takes under a millisecond. The parser alone judges what a class holds, and the compiler refuses only
+    what surrounds one, such as a look-behind of no fixed width, so each parsed class gives way to a `.`, of the same width.
+
+    Raises:
+        re.error: The pattern does not compile.
+    """
+    syntax_tree = _STANDARD_LIBRARY_PARSER.parse(pattern, 0)
+    pending: list[Any] = [syntax_tree]
+    while pending:
+        parsed: Any = pending.pop()
+        if isinstance(parsed, _STANDARD_LIBRARY_PARSER.SubPattern):
+            parsed.data = [_STANDARD_LIBRARY_ANY_CHARACTER if node[0] is _STANDARD_LIBRARY_CLASS else node for node in parsed.data]
+            pending.extend(node[1] for node in parsed.data)
+        elif isinstance(parsed, (list, tuple)):
+            pending.extend(cast("Sequence[Any]", parsed))
+    _STANDARD_LIBRARY_COMPILER.compile(syntax_tree, 0)
+
+
 def _compile_error(*, pattern: str) -> str | None:
     """Why a pattern does not compile, judged without the caches (`pattern_compile_error`)."""
     try:
-        _STANDARD_LIBRARY_COMPILER.compile(pattern, 0)
+        _standard_library_compile(pattern=pattern)
     except re.error as exc:
         return str(exc)
     if pattern_expanded_positions(pattern=pattern) > MAX_PATTERN_EXPANDED_POSITIONS:

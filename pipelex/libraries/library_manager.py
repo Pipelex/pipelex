@@ -40,7 +40,7 @@ from pipelex.core.exceptions import PipelexBundleBlueprintValidationErrorData, P
 from pipelex.core.method_trees.building_bundle import BuildingBundle, building_pipe_of
 from pipelex.core.method_trees.method_file_store import LOCAL_METHOD_FILES, HeldFile
 from pipelex.core.method_trees.tree_bundle import TreeBundle, TreeBundleRef
-from pipelex.core.method_trees.tree_python import TREE_PYTHON_HOLD, sharing_module_name_checks
+from pipelex.core.method_trees.tree_python import TREE_PYTHON_HOLD, sharing_tree_python_checks
 from pipelex.core.pipes.declared_item_count import get_max_declared_item_count
 from pipelex.core.pipes.exceptions import PipeLoadRefusalError, PipeOperatorModelChoiceError, PipeValidationError
 from pipelex.core.pipes.pattern_search_budgets import method_load_pattern_searches
@@ -1127,7 +1127,7 @@ class LibraryManager(LibraryManagerAbstract):
         # load reads, for a check or for the state a pipe holds, is parsed once for the whole load. A
         # prevalidated crate's templates were judged where its library was validated, so the checks that
         # only judge them are skipped: the parse check and the template lints.
-        with scoped_current_library(library_id=library_id), sharing_module_name_checks(), sharing_template_parses(), ExitStack() as trust_stack:
+        with scoped_current_library(library_id=library_id), sharing_tree_python_checks(), sharing_template_parses(), ExitStack() as trust_stack:
             if is_crate_prevalidated:
                 trust_stack.enter_context(trusting_authored_templates())
             # Cache the crate for a DIRECT crate-load (the transported-crate path used by the Temporal
@@ -1367,7 +1367,7 @@ class LibraryManager(LibraryManagerAbstract):
         # (concept resolution, class-registry access) resolve through the ambient current
         # library, so a load into a non-current library must not read the caller's binding.
         listing = tree_listing if tree_listing is not None else MethodTreeListing()
-        with scoped_current_library(library_id=library_id), sharing_module_name_checks(), listing.loading(), method_load_pattern_searches():
+        with scoped_current_library(library_id=library_id), sharing_tree_python_checks(), listing.loading(), method_load_pattern_searches():
             # A bundle read from a file on this host that no loader placed in a method tree, such as a bundle file a CLI
             # names alone, is read as a member of its own file's tree, taken from the run's listing: the steps of every
             # bundle read from this host's disk read only the files of their tree. A tree a caller placed a bundle in

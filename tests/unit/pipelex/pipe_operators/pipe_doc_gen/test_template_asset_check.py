@@ -135,3 +135,20 @@ class TestTemplateAssetCheck:
         assert refusal is not None
         assert refusal.reference == "../logo.png"
         assert "climbs above the root" in refusal.reason
+
+    @pytest.mark.parametrize(
+        ("stylesheet", "expected"),
+        [
+            pytest.param("a { b: url( band.png ) }", ["band.png"], id="spaces-around-the-url"),
+            pytest.param("a { b: URL('band one.png') url(\"seal.png\") }", ["band one.png", "seal.png"], id="quoted-urls"),
+            pytest.param("a { b: url(band one.png) url(seal.png) }", ["seal.png"], id="an-unquoted-space-breaks-the-first-url"),
+            pytest.param("a { b: url(band url(seal.png) }", ["seal.png"], id="a-url-after-an-unclosed-one"),
+            pytest.param("a { b: url(url( seal.png) }", ["seal.png"], id="a-url-an-unclosed-one-ends-with"),
+            pytest.param("a { b: url(x'url('seal.png') }", ["seal.png"], id="a-quoted-url-after-an-unclosed-quote"),
+            pytest.param("a { b: url(url(seal.png) }", ["url(seal.png"], id="a-url-holding-another"),
+            pytest.param("/* url(old.png) */ url(seal.png) /* url(late.png)", ["seal.png", "late.png"], id="an-unclosed-comment-comments-nothing"),
+            pytest.param("/*/ url(old.png) */ url(seal.png)", ["seal.png"], id="a-comment-opened-with-a-slash"),
+        ],
+    )
+    def test_the_urls_of_a_stylesheet_are_read_as_written(self, stylesheet: str, expected: list[str]) -> None:
+        assert stylesheet_urls(stylesheet=stylesheet) == expected

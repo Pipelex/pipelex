@@ -55,6 +55,7 @@ class PipeSequenceFactory(PipeFactoryProtocol[PipeSequenceBlueprint, PipeSequenc
         """
         sequential_sub_pipes: list[SequenceStep] = []
         taken_names = _names_in_sequence(inputs=inputs, blueprint=blueprint)
+        next_suffixes: dict[str, int] = {}
 
         for step in blueprint.steps:
             if isinstance(step, BindingStepBlueprint):
@@ -64,7 +65,7 @@ class PipeSequenceFactory(PipeFactoryProtocol[PipeSequenceBlueprint, PipeSequenc
             batch_over_path: str | None = None
             if step.batch_over is not None and is_dotted_batch_over(batch_over=step.batch_over):
                 batch_over_path = step.batch_over
-                private_name = make_private_binding_name(path=batch_over_path, taken_names=taken_names)
+                private_name = make_private_binding_name(path=batch_over_path, taken_names=taken_names, next_suffixes=next_suffixes)
                 taken_names.add(private_name)
                 sequential_sub_pipes.append(BindingStep(from_path=batch_over_path, output_name=private_name, is_dotted_batch_over=True))
                 # A copy, never validated again: the private name is the runtime's own, outside the names an author writes. The batch

@@ -8,6 +8,7 @@ from pytest_mock import MockerFixture
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.method_trees.method_file_store import LOCAL_METHOD_FILES, HeldFile
 from pipelex.core.method_trees.tree_bundle import TreeBundle, TreeBundleRef
+from pipelex.core.method_trees.tree_python import sharing_tree_python_checks
 from pipelex.core.pipes.exceptions import PipeValidationError
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
@@ -75,7 +76,7 @@ class TestPipeFuncHostedMode:
         """Its tree is named by digest only: the process that assembled the crate proved the function, and this one reads nothing."""
         load_empty_library()
         mocker.patch("pipelex.pipe_operators.func.pipe_func.is_pipe_func_sandbox_hosted", return_value=True)
-        locate_spy = mocker.spy(pipe_func_module, "locate_in_files")
+        locate_spy = mocker.spy(pipe_func_module, "locate_in_tree")
         pipe_func = _make_pipe_func()
         pipe_func.place_in_tree(tree_bundle=TreeBundleRef(tree_digest="sha256:" + "d" * 64, tree_path="main.mthds"))
 
@@ -89,13 +90,27 @@ class TestPipeFuncHostedMode:
         """A dependency package's step is validated as it is built and again with its consumer's library: it reads its module once."""
         load_empty_library()
         mocker.patch("pipelex.pipe_operators.func.pipe_func.is_pipe_func_sandbox_hosted", return_value=True)
-        locate_spy = mocker.spy(pipe_func_module, "locate_in_files")
+        locate_spy = mocker.spy(pipe_func_module, "locate_in_tree")
         pipe_func = submit_files({"sandbox_funcs/totals.py": _SANDBOX_MODULE})
 
         pipe_func.validate_once_built()
         pipe_func.validate_with_libraries()
 
         assert locate_spy.call_count == 1
+
+    def test_the_steps_of_one_load_read_their_module_once(
+        self, load_empty_library: Callable[[], str], submit_files: Callable[[dict[str, str] | None], PipeFunc], mocker: MockerFixture
+    ):
+        load_empty_library()
+        mocker.patch("pipelex.pipe_operators.func.pipe_func.is_pipe_func_sandbox_hosted", return_value=True)
+        steps = [submit_files({"sandbox_funcs/totals.py": _SANDBOX_MODULE}) for _ in range(3)]
+        read_spy = mocker.spy(pipe_func_module, "_read_held_python_file")
+
+        with sharing_tree_python_checks():
+            for step in steps:
+                step.validate_once_built()
+
+        assert read_spy.call_count == 1
 
     @pytest.mark.parametrize(
         ("files", "expected_message"),

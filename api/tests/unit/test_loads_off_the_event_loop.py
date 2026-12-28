@@ -7,14 +7,17 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mthds.method_tree.models import MethodTree, TreeLimits
+from mthds.protocol.problem.models import ProblemItem
 from mthds.protocol.problem.registry import CoreCode
 from pipelex.config import get_config
+from pipelex.libraries.method_derivation_threads import METHOD_DERIVATION_THREADS
 from pipelex.libraries.method_load_threads import METHOD_LOAD_THREADS
 from pipelex.libraries.method_trees import list_library_dir_tree, list_local_method_tree
 from pipelex.libraries.written_trees import WRITTEN_METHOD_TREES, write_method_tree
 from pipelex.methods.exceptions import MethodFetchError
 from pipelex.methods.fetching import FetchedMethodPackage
 from pipelex.methods.method_ref import MethodRef
+from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.method_entry import MethodEntry, select_entry
 from pipelex.plugins.pipe_func_package_offer_registry import (
     PipeFuncPackageOffer,
@@ -236,3 +239,33 @@ class TestLoadsOffTheEventLoop:
         assert len(fetching_threads) == 1
         assert fetching_threads[0].startswith("pipelex-fetch-on-miss"), fetching_threads
         assert not _in_the_method_load_pool(fetching_threads[0]), fetching_threads
+
+    @pytest.mark.parametrize(
+        ("route", "body"),
+        [
+            pytest.param("/v1/validate", {}, id="validate"),
+            pytest.param("/v1/resolve", {}, id="resolve"),
+            pytest.param("/v1/codegen", {"kind": "types", "target": "ts-zod"}, id="codegen"),
+            pytest.param("/v1/pipe-io", {}, id="pipe-io"),
+            pytest.param("/v1/execute", {"inputs": {"data": "hello"}}, id="execute"),
+        ],
+    )
+    def test_the_problem_of_an_invalid_method_is_built_off_the_event_loop(
+        self, mocker: MockerFixture, tmp_path: Path, route: str, body: dict[str, Any]
+    ):
+        """Its items each offer the names nearest the one they miss, which takes long to search for a method of many faults."""
+        client = _build_client(mocker, tmp_path=tmp_path)
+        building_threads: list[str] = []
+        problem_items = ValidateBundleError.problem_items
+
+        def problem_items_after_noting_the_thread(error: ValidateBundleError) -> list[ProblemItem] | None:
+            building_threads.append(threading.current_thread().name)
+            return problem_items(error)
+
+        mocker.patch.object(ValidateBundleError, "problem_items", problem_items_after_noting_the_thread)
+
+        response = client.post(route, json={"files": {"main.mthds": _ECHO_MTHDS.replace('output = "Text"', 'output = "Txet"')}, **body})
+
+        assert "Txet" in response.text
+        assert building_threads
+        assert all(thread_name.startswith(METHOD_DERIVATION_THREADS.name) for thread_name in building_threads), building_threads

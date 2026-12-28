@@ -10,6 +10,7 @@ library that writes no words keeps the fingerprint it had whichever form it uses
 reaches the blueprint always carries at least one word.
 """
 
+from collections import Counter
 from collections.abc import Sequence
 from enum import StrEnum
 from typing import Any, cast
@@ -175,9 +176,9 @@ def parse_choices(*, raw: Any) -> Any:
         option = ChoiceOptionTable.model_validate(table)
         table_values.append(option.value)
         options.append(option if option.has_words else option.value)
-    all_values = choice_values(options=options)
+    nb_options_by_value = Counter(choice_values(options=options))
     for table_value in table_values:
-        if all_values.count(table_value) > 1:
+        if nb_options_by_value[table_value] > 1:
             msg = f"an option table shares the value {table_value!r} with another option of its list"
             raise ContractFactInvalidError(msg, fact=CHOICES_KEY, reason=ContractFactReason.DUPLICATE_OPTION)
     duplicate_label = duplicate_option_message(

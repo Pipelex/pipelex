@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from pipelex.errors.bundle_validation_failure import BundleValidationFailure
 from pipelex.errors.problem import ProblemView
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.validate_in_process import validate_bundles_in_process
 
@@ -25,6 +26,13 @@ if TYPE_CHECKING:
 
     from pipelex.pipeline.validation_report import PipelexValidationReport
     from pipelex.system.caller_identity import CallerIdentity
+
+
+def _failure_of(*, invalid_bundle: ValidateBundleError) -> BundleValidationFailure:
+    """The invalid arm of a verdict: its problem in the operator's view, and its items."""
+    return BundleValidationFailure(
+        problem=invalid_bundle.to_problem(view=ProblemView.OPERATOR), validation_errors=invalid_bundle.validation_error_items()
+    )
 
 
 class DirectBundleValidator:
@@ -73,5 +81,6 @@ class DirectBundleValidator:
             )
         except ValidateBundleError as exc:
             # An invalid bundle is a produced verdict, not a fault: surface its problem and its items
-            # as the invalid arm. Any other exception (a fault with no verdict) propagates.
-            return BundleValidationFailure(problem=exc.to_problem(view=ProblemView.OPERATOR), validation_errors=exc.validation_error_items())
+            # as the invalid arm. Any other exception (a fault with no verdict) propagates. A verdict of many items takes
+            # long to build, the close matches of each missing name among them, so it is built off the event loop.
+            return await run_method_derivation(_failure_of, invalid_bundle=exc)

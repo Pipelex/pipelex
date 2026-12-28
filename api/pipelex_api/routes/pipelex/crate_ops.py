@@ -41,6 +41,7 @@ from pipelex.interpreter_hub import (
     get_required_entry_pipe,
 )
 from pipelex.libraries.library_crate import LibraryCrate
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.methods.method_ref import looks_like_method_ref
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -92,13 +93,19 @@ class CrateInvalidReport(BaseModel):
     message: str = Field(default="MTHDS library could not be resolved", description="Human-readable summary of the verdict.")
 
 
-def invalid_crate_report_response(validate_error: ValidateBundleError, *, view: ProblemView) -> JSONResponse:
-    """Render a produced "could not resolve" verdict as a 200 `CrateInvalidReport`.
+async def invalid_crate_report_response(validate_error: ValidateBundleError, *, view: ProblemView) -> JSONResponse:
+    """Render a produced "could not resolve" verdict as a 200 `CrateInvalidReport`, in a thread of the method-derivation pool.
 
     The items are those of the error's problem in the view of the request's reader (`ValidateBundleError.problem_items`,
     one per item of pipelex's one shared builder), and the message is its `detail`, the sentence its code renders, which
     reads the same in every view. `exclude_none` drops each item's unset members, as the standard writes a problem item.
+    A verdict of many items takes long to build, the close matches of each missing name among them, so the event loop
+    never does, and no slow load holds it up.
     """
+    return await run_method_derivation(_invalid_crate_report_response, validate_error=validate_error, view=view)
+
+
+def _invalid_crate_report_response(*, validate_error: ValidateBundleError, view: ProblemView) -> JSONResponse:
     problem = validate_error.to_problem(view=view)
     invalid_report = CrateInvalidReport(errors=list(problem.errors or []), message=problem.detail)
     return JSONResponse(content=invalid_report.model_dump(mode="json", serialize_as_any=True, by_alias=True, exclude_none=True))
