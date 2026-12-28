@@ -19,7 +19,7 @@ from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.pipe_operators.func.exceptions import PipeFuncRaisedError
 from pipelex.pipe_run.exceptions import PipeRouterError
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
-from pipelex.pipe_run.tolerable_failure import declares_tolerance, is_tolerable_failure, mark_request_refusal
+from pipelex.pipe_run.tolerable_failure import declares_tolerance, forbid_tolerance, is_tolerable_failure
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.network.exceptions import SsrfBlockedError
@@ -153,14 +153,14 @@ class TestTolerableFailure:
     def test_a_refusal_of_the_request_is_never_tolerated(self):
         refusal = _failure(CoreCode.INPUT_REFERENCE_NOT_FOUND)
         assert is_tolerable_failure(error=refusal)
-        mark_request_refusal(error=refusal)
+        forbid_tolerance(error=refusal)
         assert not is_tolerable_failure(error=refusal)
         assert not is_tolerable_failure(error=_raised_from(refusal, error=PipeFuncRaisedError("raised")))
 
     @pytest.mark.parametrize("error", [FileNotFoundError("gone"), ValueError("bad"), KeyError("name")])
     def test_a_builtin_exception_can_refuse_the_request(self, error: Exception):
         """The entry gate marks whatever it raises, and the mark must not raise in its place."""
-        mark_request_refusal(error=error)
+        forbid_tolerance(error=error)
         assert not is_tolerable_failure(error=_raised_from(error, error=PipeFuncRaisedError("raised")))
 
     @pytest.mark.parametrize(

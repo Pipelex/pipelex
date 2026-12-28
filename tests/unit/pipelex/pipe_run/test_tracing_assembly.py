@@ -1,7 +1,6 @@
 import json
 import logging
 from datetime import UTC, datetime
-from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -12,7 +11,7 @@ from pipelex.cogt.llm.llm_report import LLMTokensUsage
 from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.cogt.usage.token_category import TokenCategory
 from pipelex.core.pipes.pipe_output import PipeOutput
-from pipelex.graph.graphspec import GraphSpecMode
+from pipelex.graph.graphspec import GraphSpec, GraphSpecMode
 from pipelex.pipe_run.tracing_assembly import TracingAssembly, assemble_tracing, assemble_tracing_on_output
 from pipelex.system.exceptions import MissingDependencyError, WorkRefusedError
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
@@ -25,7 +24,7 @@ from pipelex.tracing.trace_events import UsageReportEvent
 _MODULE = "pipelex.pipe_run.tracing_assembly"
 
 
-def _assembled(graph_spec: Any) -> AssembledGraph:
+def _assembled(graph_spec: GraphSpec) -> AssembledGraph:
     """What the assembler returns for a complete live graph, standing in for ``graph_spec``."""
     return AssembledGraph(graph_spec=graph_spec, mode=GraphSpecMode.LIVE, usages_by_never_started_node={})
 
@@ -118,7 +117,7 @@ class TestTracingAssembly:
         event_log = mocker.MagicMock()
         event_log.read_events = mocker.MagicMock(return_value=[usage_event])
         mocker.patch(f"{_MODULE}.make_event_log", return_value=event_log)
-        sentinel_graph = mocker.MagicMock()
+        sentinel_graph = GraphSpec(graph_id="sentinel", created_at=datetime.now(UTC))
         assemble = mocker.patch(f"{_MODULE}.GraphSpecAssembler.assemble_with_never_started_usage", return_value=_assembled(sentinel_graph))
 
         result = assemble_tracing(
@@ -129,7 +128,7 @@ class TestTracingAssembly:
             main_pipe_code="main",
         )
 
-        assert result.graph_spec is sentinel_graph
+        assert result.graph_spec == sentinel_graph
         assert result.tokens_usages is None
         assemble.assert_called_once()
 
@@ -169,12 +168,12 @@ class TestTracingAssembly:
         event_log = mocker.MagicMock()
         event_log.read_events = mocker.MagicMock(return_value=[usage_event])
         mocker.patch(f"{_MODULE}.make_event_log", return_value=event_log)
-        sentinel_graph = mocker.MagicMock()
+        sentinel_graph = GraphSpec(graph_id="sentinel", created_at=datetime.now(UTC))
         mocker.patch(f"{_MODULE}.GraphSpecAssembler.assemble_with_never_started_usage", return_value=_assembled(sentinel_graph))
 
         result = assemble_tracing(pipeline_run_id="plr-both", assemble_graph=True, assemble_usage=True)
 
-        assert result.graph_spec is sentinel_graph
+        assert result.graph_spec == sentinel_graph
         assert result.tokens_usages == [usage_event.tokens_usage]
 
     # The DynamoDB backend converts its botocore ClientError / BotoCoreError into EventLogReadError at the store
@@ -317,7 +316,7 @@ class TestTracingAssembly:
         event_log = mocker.MagicMock()
         event_log.read_events = mocker.MagicMock(return_value=[usage_event])
         mocker.patch(f"{_MODULE}.make_event_log", return_value=event_log)
-        sentinel_graph = mocker.MagicMock()
+        sentinel_graph = GraphSpec(graph_id="sentinel", created_at=datetime.now(UTC))
         mocker.patch(f"{_MODULE}.GraphSpecAssembler.assemble_with_never_started_usage", return_value=_assembled(sentinel_graph))
 
         pipe_output = PipeOutput(pipeline_run_id="plr-out")
@@ -328,7 +327,7 @@ class TestTracingAssembly:
             assemble_usage=True,
         )
 
-        assert pipe_output.graph_spec is sentinel_graph
+        assert pipe_output.graph_spec == sentinel_graph
         assert pipe_output.tokens_usages == [usage_event.tokens_usage]
 
     def test_on_output_leaves_fields_when_nothing_assembled(self, mocker: MockerFixture) -> None:

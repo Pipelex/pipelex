@@ -26,11 +26,14 @@ from pipelex.pipeline.exceptions import PipelineExecutionError
 from pipelex.pipeline.pipeline_response import PipelexRunResultExecute, RunState
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.pipeline.validate_bundle import validate_bundle
+from pipelex.runtime_hub import scoped_event_log
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.registries.func_registry import pipe_func
 from pipelex.system.telemetry.otel_constants import LangfuseSpanAttr, SpanOutcome
 from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
 from pipelex.tools.network.exceptions import SsrfBlockedError
+from pipelex.tracing.graphspec_assembler import GraphSpecAssembler
+from pipelex.tracing.in_memory_event_log import InMemoryEventLog
 
 _MODULE = "tests.integration.pipelex.pipes.optionals.test_tolerated_failure"
 
@@ -194,6 +197,32 @@ steps = [
     { pipe = "attempt", result = "attempted" },
     { pipe = "guard", result = "report" },
 ]
+"""
+
+_TOLERANT_OVER_BRANCHES = """
+[pipe.last_step]
+type = "PipeSequence"
+description = "Fails in its only step"
+inputs = { source = "Text" }
+output = "Text"
+steps = [{ pipe = "fragile_plain", result = "text" }]
+
+[pipe.both]
+type = "PipeParallel"
+description = "Fails in both of its branches, one of them nested"
+inputs = { source = "Text" }
+output = "Composite"
+branches = [
+    { pipe = "last_step", result = "nested" },
+    { pipe = "fragile_plain", result = "direct" },
+]
+
+[pipe.main]
+type = "PipeSequence"
+description = "Tolerates what fails in the branches of its step"
+inputs = { source = "Text" }
+output = "Composite??"
+steps = [{ pipe = "both", result = "composite" }]
 """
 
 _INTOLERANT = """
@@ -541,6 +570,41 @@ class TestToleratedFailure:
         assert first is not None
         assert first.kind == AbsenceKind.FAILED
         assert memory.get_stuff_as_str(name="source") == "bad"
+
+    @pytest.mark.parametrize(
+        ("bundle", "failed_pipes"),
+        [
+            (_GUARDED, {"fragile"}),
+            (_TOLERANT_SEQUENCE, {"main", "fragile_plain"}),
+            (_NESTED_TOLERANT_SEQUENCE, {"attempt", "fragile_plain"}),
+            (_TOLERANT_OVER_BRANCHES, {"main", "both", "last_step", "fragile_plain"}),
+        ],
+        ids=["a step", "a leaf of a sequence", "a leaf of a nested sequence", "nested controllers and branches"],
+    )
+    async def test_the_graph_of_a_completed_run_holds_no_stack_trace(self, bundle: str, failed_pipes: set[str]):
+        """A leaf fails before the pipe above it tolerates its failure, so every failed node below that one is concerned."""
+        response = await _execute(bundle)
+
+        assert response.state == RunState.COMPLETED
+        graph_spec = response.pipe_output.graph_spec
+        assert graph_spec is not None
+        failed_nodes = [node for node in graph_spec.nodes if node.status == NodeStatus.FAILED]
+        assert {node.pipe_code for node in failed_nodes} == failed_pipes
+        assert all(node.error is not None and node.error_stack is None for node in failed_nodes)
+        assert _SECRET not in graph_spec.to_json()
+
+    async def test_a_run_that_fails_after_tolerating_a_failure_keeps_its_stack_traces(self, mocker: MockerFixture):
+        event_log = InMemoryEventLog()
+        emit = mocker.spy(event_log, "emit")
+        with scoped_event_log(event_log), pytest.raises(PipelineExecutionError):
+            await _execute(_FORCED)
+
+        run_id = emit.call_args.args[0].pipeline_run_id
+        graph_spec = GraphSpecAssembler.assemble(events=event_log.read_events(run_id), graph_id=run_id)
+        stacks = {node.pipe_code: node.error_stack for node in graph_spec.nodes if node.status == NodeStatus.FAILED}
+        assert stacks.keys() == {"main", "insist", "fragile"}
+        assert all(stacks.values())
+        assert _SECRET in str(stacks["fragile"])
 
     async def test_no_marker_means_the_run_fails(self):
         with pytest.raises(PipelineExecutionError) as exc_info:
