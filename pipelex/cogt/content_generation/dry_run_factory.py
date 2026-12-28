@@ -23,6 +23,7 @@ from polyfactory.utils.helpers import get_collection_type, unwrap_annotation  # 
 from polyfactory.utils.predicates import is_union
 from pydantic import BaseModel, ValidationError, create_model
 from pydantic.fields import FieldInfo
+from pydantic_core import to_json
 
 from pipelex.cogt.content_generation.contract_fact_mocks import holds_whole_number_inside, mock_number, mock_provider, mock_text
 from pipelex.cogt.content_generation.exceptions import DryRunMockBuildError
@@ -176,6 +177,14 @@ class _SeededUsableValues:
     def get_field_value(  # kw-only: ignore -- polyfactory's own method, overridden as it is declared
         cls, field_meta: FieldMeta, field_build_parameters: Any | None = None, build_context: Any | None = None
     ) -> Any:
+        constraints = cast("dict[str, Any]", field_meta.constraints or {})
+        if constraints.get("json"):
+            # Polyfactory takes this constraint off the field it keeps, and the next build then misses it.
+            field_meta = copy.copy(field_meta)
+            field_meta.constraints = cast("Any", {name: constraint for name, constraint in constraints.items() if name != "json"})
+            value = cls.get_field_value(field_meta, field_build_parameters=field_build_parameters, build_context=build_context)
+            # Validation reads the JSON text, so a mock built without it holds what the text reads as.
+            return value if build_context and build_context.get("factory_use_construct") else to_json(value)
         return super().get_field_value(  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
             _with_one_number_type(field_meta=field_meta), field_build_parameters=field_build_parameters, build_context=build_context
         )
