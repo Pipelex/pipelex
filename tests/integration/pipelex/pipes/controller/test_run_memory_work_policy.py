@@ -18,8 +18,8 @@ from pipelex.core.stuffs.text_content import TextContent
 from pipelex.interpreter_hub import get_library_manager
 from pipelex.kernel.stored_value_ops import load_stored_values_through_leaf
 from pipelex.mthds_parsing.parser import MthdsParser
-from pipelex.pipeline.execution_seams import prepare_pipe_job
 from pipelex.pipeline.exceptions import PipelineExecutionError
+from pipelex.pipeline.execution_seams import prepare_pipe_job
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.job_metadata import JobMetadata
@@ -128,9 +128,7 @@ class TestRunMemoryWorkPolicy:
         assert pipe_job.working_memory is not None
 
         with recording_work_policy() as policy:
-            await pipe.run_pipe(
-                job_metadata=pipe_job.job_metadata, working_memory=pipe_job.working_memory, pipe_run_params=pipe_job.pipe_run_params
-            )
+            await pipe.run_pipe(job_metadata=pipe_job.job_metadata, working_memory=pipe_job.working_memory, pipe_run_params=pipe_job.pipe_run_params)
 
         first, second, third = policy.amounts_at(place=_PLACE, measure=WorkMeasure.VALUES)
         assert (second, third) == (2 * first, 3 * first)
