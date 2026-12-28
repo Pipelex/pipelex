@@ -3496,6 +3496,7 @@ source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
     { name = "annotated-types" },
+    { name = "faker" },
     { name = "filetype" },
     { name = "httpx" },
     { name = "idna" },
@@ -3649,6 +3650,7 @@ requires-dist = [
     { name = "cryptography", marker = "extra == 'google-genai'", specifier = ">=46.0.7" },
     { name = "defusedxml", marker = "extra == 'tabular'", specifier = ">=0.7.1" },
     { name = "docling", marker = "extra == 'docling'", specifier = ">=2.142.0" },
+    { name = "faker", specifier = ">=40.15.0" },
     { name = "fal-client", marker = "extra == 'fal'", specifier = ">=0.4.1" },
     { name = "filetype", specifier = ">=1.2.0" },
     { name = "google-auth-oauthlib", marker = "extra == 'google'", specifier = ">=1.2.1" },
