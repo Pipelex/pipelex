@@ -23,6 +23,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from pipelex.pipe_run.copied_values import CopiedValuesTally
 from pipelex.pipeline.exceptions import PipeRunBudgetError
 
 
@@ -36,6 +37,8 @@ class PipeRunTally:
     """
 
     def __init__(self) -> None:
+        # What the run copies as it binds values and starts branches, which the work policy is asked about.
+        self.copied_values = CopiedValuesTally()
         self._started = 0
         self._lock = threading.Lock()
 
@@ -69,6 +72,12 @@ def scoped_pipe_run_budget() -> Generator[PipeRunTally, None, None]:
         yield tally
     finally:
         _scoped_pipe_run_tally.reset(token)
+
+
+def get_copied_values_tally() -> CopiedValuesTally:
+    """The tally of what the current run copies, or a new one outside any run, such as for a controller called on its own."""
+    open_tally = _scoped_pipe_run_tally.get()
+    return open_tally.copied_values if open_tally is not None else CopiedValuesTally()
 
 
 def spend_pipe_run(*, tally: PipeRunTally, pipe_code: str, budget: int) -> None:

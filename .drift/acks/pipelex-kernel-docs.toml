@@ -1,8 +1,8 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:642ed4563722a07b13dcd1942093c72cca62c547f9f30090161a35bd3228875c"
+digest = "sha256:03378167cb001dccb92fb6feb5aa37e40e8b2f7ccfb6656dc176cbeb6c40041d"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T01:16:06Z"
-rationale = "clean-pass: the prompt's leaf enters the memory transport as an async context manager, so a library it loads is loaded off the event loop; the page names neither the transport's form nor where that load runs"
+reviewed_at = "2026-12-28T02:15:14Z"
+rationale = "clean-pass: the leaf operations keep their signatures and what they hand back; the count of JSON values each reference carries is documented with the leaf, in distributed-content-generation"
 
 [trigger_files]
 "pipelex/kernel/__init__.py" = "blob:c4f1b0fe2ccc17db9110733f71b612f4ac1ba4ce"
@@ -32,7 +32,7 @@ rationale = "clean-pass: the prompt's leaf enters the memory transport as an asy
 "pipelex/kernel/search_results.py" = "blob:101b70dc96cc5ee1721c9f6b1cb725a5ca78ff70"
 "pipelex/kernel/speech_gen_ops.py" = "blob:52b0399a7212e98d2d412f70abd36f39bc36a4d5"
 "pipelex/kernel/speech_gen_results.py" = "blob:541c702e4c0f77a5a4e48d533463431542781205"
-"pipelex/kernel/stored_value_ops.py" = "blob:4f6df35b1f04f8c377b87dfbe5e98c2649c36292"
+"pipelex/kernel/stored_value_ops.py" = "blob:e355cace6c3a771cf1426a9b323742ca803c9b1d"
 "pipelex/kernel/templating_style_ops.py" = "blob:395473806d600dfc4f124c07f2afebb951fc086b"
 "pipelex/kernel/transcription_ops.py" = "blob:27368197ef586a2fe03a5d48f30ef748af0c0956"
 "pipelex/kernel/transcription_results.py" = "blob:ce31ede20c259357331173f381e9435822c5ab96"

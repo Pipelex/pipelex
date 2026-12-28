@@ -13,6 +13,8 @@ loaded, the texts enter the workflow's history on a host runtime, where the payl
 or more to storage. The design accepts that cost for these readers, whose rendered output enters the history anyway.
 """
 
+import asyncio
+from collections import Counter
 from collections.abc import Collection, Mapping
 from typing import Any, cast
 
@@ -25,6 +27,7 @@ from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.stored_value_walker import StoredValueAtPath, find_unloaded_stored_values
 from pipelex.runtime_hub import get_content_generator
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.system.telemetry.workflow_execution import get_workflow_execution
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 from pipelex.tools.uri.uri_read_scope import UriReference
 from pipelex.tools.uri.uri_text import count_parsed_url_text
@@ -117,7 +120,11 @@ def _uri_references_of(*, stored_values: list[StoredValueAtPath]) -> list[UriRef
     first_values: dict[str, StoredValueAtPath] = {}
     for stored_value in stored_values:
         first_values.setdefault(cast("str", stored_value.content.url), stored_value)
-    return [UriReference(uri=url, position=stored_value.position, input_name=stored_value.input_name) for url, stored_value in first_values.items()]
+    json_tree_counts = Counter(stored_value.content.url for stored_value in stored_values if isinstance(stored_value.content, JSONContent))
+    return [
+        UriReference(uri=url, position=stored_value.position, input_name=stored_value.input_name, json_tree_count=json_tree_counts[url])
+        for url, stored_value in first_values.items()
+    ]
 
 
 async def _keep_loaded_texts(*, stored_values: list[StoredValueAtPath], uri_references: list[UriReference], loaded_texts: list[str]) -> None:
@@ -135,7 +142,11 @@ async def _keep_loaded_texts(*, stored_values: list[StoredValueAtPath], uri_refe
             # The leaf counted each URL's text once; each JSON value parsing it keeps a tree of its own, counted again.
             await count_parsed_url_text(text=loaded_text, position=stored_value.position, input_name=stored_value.input_name)
         try:
-            stored_value.content.accept_loaded_text(text=loaded_text)
+            if isinstance(stored_value.content, JSONContent) and get_workflow_execution() is None:
+                await asyncio.to_thread(stored_value.content.accept_loaded_text, text=loaded_text)
+            else:
+                # A text is kept as it is, and workflow code, which starts no thread, parses in place.
+                stored_value.content.accept_loaded_text(text=loaded_text)
         except StoredValueUnreadableError as exc:
             # The refusal names the input, as a load in this process names it (`load_stored_value`).
             exc.with_input(input_name=stored_value.input_name)

@@ -154,10 +154,10 @@ async def run_pipeline_core(
         main_stuff = main_resolved
         # The output's stored values are loaded before it renders, under the run's own read scope; one that cannot be
         # loaded, such as a local file that is gone, renders as its description, and its JSON keeps the reference.
-        is_main_output_loaded = await load_stored_values_of_output(
+        output_load = await load_stored_values_of_output(
             content=main_stuff.content, read_scope=runner.read_scope, storage_provider=get_storage_provider()
         )
-        if is_main_output_loaded:
+        if output_load.is_loaded:
             main_stuff_json = {
                 "json": await main_stuff.content.rendered_json_async(),
                 "markdown": await main_stuff.content.rendered_markdown_async(),
@@ -166,8 +166,8 @@ async def run_pipeline_core(
         else:
             main_stuff_json = {
                 "json": render_reference_form_json(content=main_stuff.content),
-                "markdown": render_unloaded_output_markdown(content=main_stuff.content),
-                "html": render_unloaded_output_html(content=main_stuff.content),
+                "markdown": render_unloaded_output_markdown(content=main_stuff.content, refusal=output_load.refusal),
+                "html": render_unloaded_output_html(content=main_stuff.content, refusal=output_load.refusal),
             }
         compact_result = json.loads(main_stuff_json["json"])
 
