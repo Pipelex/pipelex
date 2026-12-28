@@ -1,7 +1,9 @@
 import random
+import time
 
 import pytest
 from markdown_it import MarkdownIt
+from markdown_it.rules_inline.linkify import linkify
 from markdown_it.tree import SyntaxTreeNode
 
 from pipelex.tools.markdown.markdown_parser import (
@@ -165,3 +167,28 @@ class TestMarkdownParser:
     def test_padded_cells_are_counted(self) -> None:
         document = "|" + "a|" * 200 + "\r|" + "-|" * 200 + "\r" + "|a\r" * 300
         assert table_cells_bound(markdown_text=document) >= 200 * 301
+
+    def test_a_bare_url_is_linked_as_markdown_it_links_it(self) -> None:
+        parser = get_markdown_parser()
+        expected_parser = MarkdownIt("commonmark", {"html": False, "linkify": True}).enable(["table", "strikethrough", "linkify"])
+        assert expected_parser.linkify is not None
+        expected_parser.linkify.set({"fuzzy_link": False, "fuzzy_email": False})  # pyright: ignore[reportUnknownMemberType]
+        assert expected_parser.inline.ruler.getRules("")[1] is linkify
+        pieces = ["http", "https", "FTP", "x", "a.", "+", "://", "//", ":", "a.com", "/x?q=1", "*", "**", "_", "(", ")", '"', " ", "\n", "&amp;", "`"]
+        generator = random.Random(20_261_228)
+        nb_linked = 0
+        for _ in range(3_000):
+            text = "".join(generator.choice(pieces) for _ in range(generator.randint(1, 12))) + generator.choice(["", "https://a.com/b*"])
+            html = parser.render(text)
+            assert html == expected_parser.render(text), text
+            nb_linked += "<a " in html
+        assert nb_linked > 1_000
+
+    @pytest.mark.parametrize("piece", ["://", "x://", "http:// ", 'http://"'])
+    def test_a_line_of_url_separators_parses_in_time_proportional_to_its_length(self, piece: str) -> None:
+        started = time.perf_counter()
+        get_markdown_parser().parse(piece * (200_000 // len(piece)))
+        assert time.perf_counter() - started < 5
+
+    def test_a_url_separator_after_a_link_in_brackets_is_text(self) -> None:
+        assert render_markdown_as_html("ahttps[<http://a.b>://") == '<p>ahttps[<a href="http://a.b">http://a.b</a>://</p>\n'
