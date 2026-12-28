@@ -64,6 +64,7 @@ class TestPipeComposeUnresolvablePath:
             pytest.param("", "Anything", "customer.name", "name", [], id="anything"),
             pytest.param("", "Dynamic", "customer.name", "name", [], id="dynamic"),
             pytest.param("", "JSON", "customer.json_obj.city", "city", [], id="key_of_a_json"),
+            pytest.param("", "JSON", "customer.city", "city", [], id="field_of_a_json"),
         ],
     )
     async def test_validation_refuses_the_path_and_names_it(

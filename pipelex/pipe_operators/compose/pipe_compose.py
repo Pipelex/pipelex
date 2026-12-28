@@ -394,8 +394,8 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
         output_name: str | None = None,
     ) -> PipeComposeOutput:
         # A dry run's compose builds its output from mock inputs, a rendered text or a constructed object: one item of the
-        # dry run's budget of mock items, spent before it is built. A construct path the mocks cannot follow is refused as
-        # in a live run: the declared concepts do not vouch for it.
+        # dry run's budget of mock items, spent before it is built. A construct path the mocks cannot follow is refused,
+        # since the declared concepts do not vouch for it, even where a live run's data could hold it, as a JSON's key.
         spend_dry_run_mock_items(count=1, slot=f"the output of the pipe '{self.code}'")
         return await self._live_run_operator_pipe(
             job_metadata=job_metadata,
