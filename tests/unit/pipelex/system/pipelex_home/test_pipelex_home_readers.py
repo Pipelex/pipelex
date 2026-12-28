@@ -14,6 +14,8 @@ from pipelex.cli.commands.init.ui.general_ui import build_initialization_panel
 from pipelex.system.configuration.config_loader import ConfigLoader
 from pipelex.system.environment import PIPELEX_HOME_ENV_KEY
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 
 def _relocated_home(tmp_path: Path) -> Path:
     """A relocated home directory with its own configuration, named unlike `.pipelex` on purpose."""

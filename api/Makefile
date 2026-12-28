@@ -32,6 +32,10 @@ ifneq (,$(wildcard .env))
     export $(shell sed 's/=.*//' .env)
 endif
 
+# Running this Makefile already runs this checkout's code, so the member's own `.pipelex/` and `.env` apply to the server
+# and the scripts the targets run (docs/configuration/project-trust.md).
+export PIPELEX_TRUSTED_FOLDERS := $(CURDIR)$(if $(PIPELEX_TRUSTED_FOLDERS),:$(PIPELEX_TRUSTED_FOLDERS))
+
 # The server takes the library's version, from the root `pyproject.toml` (see this member's `[tool.hatch.version]`).
 # Its form is checked where the release is cut, by the root's `version-check.yml` and `prerelease-version-check.yml`.
 $(eval VERSION=$(shell grep -m1 '^version' ../pyproject.toml | sed -E 's/version = "(.*)"/\1/'))

@@ -33,7 +33,9 @@ named in messages by its sheet row, as Excel shows it.
 **The limits.** The file chooses its own size, so two bounds (`TableReadingConfig`) are checked before any cell is read:
 the bytes the workbook's parts hold once decompressed, summed from its archive's directory before anything is
 decompressed, and the cells the region spans: its header row and every declared data row, times the columns within the
-sheet's extent, at least one. Cells are read only within the sheet's own extent, whatever range a Table or a name
+sheet's extent, at least one. The same two bounds hold what the workbook expands to as it loads
+(`pipelex.tools.tabular.xlsx_loader`): the cells its merged and linked ranges cover, and the text of the formulas it writes
+once for several cells. Cells are read only within the sheet's own extent, whatever range a Table or a name
 declares, and a region with no column inside it, which has no header cell, is refused.
 """
 
@@ -60,11 +62,13 @@ from pipelex.tools.tabular.table_records import RawTable, RawTableRow, TableBind
 from pipelex.tools.tabular.table_selector import TableSelector
 
 try:
-    import openpyxl
     from openpyxl.utils.exceptions import InvalidFileException
 except ImportError:
-    openpyxl = None  # type: ignore[assignment]
     InvalidFileException = None  # type: ignore[assignment, misc]
+    load_bounded_workbook = None
+else:
+    # Out of the `try`, so an import the loader fails is not reported as a missing openpyxl.
+    from pipelex.tools.tabular.xlsx_loader import load_bounded_workbook  # type: ignore[assignment]
 
 if TYPE_CHECKING:
     from openpyxl.workbook.workbook import Workbook
@@ -82,7 +86,7 @@ _MAX_CONTENT_TYPES_BYTES = 1_000_000
 
 def is_xlsx_reader_available() -> bool:
     """Whether openpyxl, which the `tabular` extra installs, can be imported, so `.xlsx` workbooks can be read."""
-    return openpyxl is not None
+    return load_bounded_workbook is not None
 
 
 def is_xlsx_archive(*, raw_bytes: bytes) -> bool:
@@ -134,16 +138,17 @@ def read_xlsx_raw_table(
         CsvReadError: The bytes are not a workbook openpyxl can open, or the region has no header cell.
         TableSelectionError: The region cannot be chosen, as the module says.
         TableRangeUnclearError: The sheet range's rules, or the named range's, refuse the region.
-        TableTooLargeError: The workbook's parts, decompressed, or the region's cells, pass the limits.
+        TableTooLargeError: The workbook's parts, decompressed, what it expands to as it loads, or the region's cells, pass
+            the limits.
     """
     _refuse_oversized_archive(raw_bytes=raw_bytes, max_uncompressed_bytes=limits.max_workbook_uncompressed_bytes, subject=subject)
-    value_workbook = _load_workbook(raw_bytes=raw_bytes, data_only=True, subject=subject)
+    value_workbook = _load_workbook(raw_bytes=raw_bytes, data_only=True, limits=limits, subject=subject)
     formula_workbook: Workbook | None = None
     region: SheetRegion
     if table_selector.sheet_range is not None:
         # The finder tells a cell holding a value, and a totals line, by its formula, which the cached values hide: a
         # formula with no cached value reads as empty there.
-        formula_workbook = _load_workbook(raw_bytes=raw_bytes, data_only=False, subject=subject)
+        formula_workbook = _load_workbook(raw_bytes=raw_bytes, data_only=False, limits=limits, subject=subject)
         region = resolve_sheet_range(
             workbook=formula_workbook, value_workbook=value_workbook, sheet_range=table_selector.sheet_range, subject=subject
         )
@@ -204,6 +209,7 @@ def read_xlsx_raw_table(
         sheet_title=worksheet.title,
         columns=columns,
         empty_cells=uncached_candidates,
+        limits=limits,
         subject=subject,
     )
     return RawTable(
@@ -259,12 +265,14 @@ def _refuse_oversized_archive(*, raw_bytes: bytes, max_uncompressed_bytes: int, 
         raise TableTooLargeError(msg, limit=max_uncompressed_bytes, size=uncompressed_bytes, unit=InputTooLargeUnit.BYTES)
 
 
-def _load_workbook(*, raw_bytes: bytes, data_only: bool, subject: str) -> "Workbook":
+def _load_workbook(*, raw_bytes: bytes, data_only: bool, limits: TableReadingConfig, subject: str, writes_shared_formulas: bool = True) -> "Workbook":
     """Open a workbook's bytes, wrapping what openpyxl raises on a file it cannot open as `CsvReadError`."""
-    if openpyxl is None or InvalidFileException is None:
+    if load_bounded_workbook is None or InvalidFileException is None:
         raise missing_openpyxl_error()
     try:
-        return openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=data_only)
+        return load_bounded_workbook(
+            raw_bytes=raw_bytes, data_only=data_only, writes_shared_formulas=writes_shared_formulas, limits=limits, subject=subject
+        )
     # openpyxl raises these on a file that is not a workbook: a zip it cannot open, a zip missing a part it needs, or a part
     # it cannot parse, an XML part that is not well formed raising a `SyntaxError` (the standard library's `ParseError`
     # and lxml's `XMLSyntaxError` both subclass it). None of their texts is quoted, since they can carry the file's own
@@ -321,6 +329,7 @@ def _uncached_formula_columns(
     sheet_title: str,
     columns: list[int],
     empty_cells: list[tuple[int, int]],
+    limits: TableReadingConfig,
     subject: str,
 ) -> frozenset[int]:
     """The columns, by 0-based index among `columns`, of the empty cells that hold a formula: formulas with no cached value.
@@ -332,7 +341,8 @@ def _uncached_formula_columns(
     if not empty_cells:
         return frozenset()
     if formula_workbook is None:
-        formula_workbook = _load_workbook(raw_bytes=raw_bytes, data_only=False, subject=subject)
+        # Only whether a cell holds a formula is asked, so the text a cell shares with others is not written in it.
+        formula_workbook = _load_workbook(raw_bytes=raw_bytes, data_only=False, limits=limits, subject=subject, writes_shared_formulas=False)
     formula_worksheet = formula_workbook[sheet_title]
     found_columns: set[int] = set()
     for sheet_row, column_index in empty_cells:

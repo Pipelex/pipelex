@@ -27,6 +27,8 @@ from pipelex.tools.log.log_config import LogConfig
 from pipelex.tools.log.log_levels import LogLevel
 from pipelex.tools.misc.toml_utils import load_toml_from_content, load_toml_from_path
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 ENTRY_ID = "pipelex-config@6"
 
 FILE_NAMING_DEV = """\

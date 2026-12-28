@@ -100,6 +100,7 @@ from pipelex.system.configuration.config_loader import CONFIG_REFUSED, config_ma
 from pipelex.system.configuration.config_root import ConfigRoot
 from pipelex.system.configuration.config_surface import INFERENCE_BACKEND_CONFIG_SURFACE_ID, PIPELEX_CONFIG_SURFACE_ID
 from pipelex.system.configuration.configs import PipelexConfig
+from pipelex.system.configuration.ignored_project_files import log_ignored_project_files
 from pipelex.system.error_tracking.error_tracking import install_error_trackers, reset_error_trackers
 from pipelex.system.registries.class_registry_access import class_registry_scoping
 from pipelex.system.registries.singleton import MetaSingleton
@@ -272,6 +273,7 @@ class RuntimeBoot(metaclass=MetaSingleton):
         self.runtime_hub.set_pretty_print_mode(mode=log_config.pretty_print_mode)
         if (stale_warning := config_manager.take_stale_configuration_warning()) is not None:
             stale_warning.emit()
+        log_ignored_project_files()
 
         # tools
         self.class_registry: ClassRegistryAbstract | None = None
