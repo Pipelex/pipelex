@@ -34,6 +34,7 @@ def target_dir(tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.Monkey
     config_manager.global_config_dir = tmp_path / "home"
     config_manager.project_config_dir = None
     mocker.patch("pipelex.cli.agent_cli.commands.init_cmd.config_manager", config_manager)
+    mocker.patch("pipelex.cli.project_trust.config_manager", config_manager)
     mocker.patch("pipelex.cli.commands.init.credentials.config_manager", config_manager)
     isolate_pipelex_api_key(monkeypatch)
     return project_root / ".pipelex"

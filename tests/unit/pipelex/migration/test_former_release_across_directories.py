@@ -34,6 +34,8 @@ from pipelex.system.configuration.config_loader import (
 from pipelex.system.environment import PIPELEX_HOME_ENV_KEY
 from pipelex.tools.misc.toml_utils import load_toml_from_path
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 V0_72_CONFIG_DIR = Path("tests/data/migration/former_release/v0_72")
 ENABLED_BACKENDS = ["openai", "anthropic"]
 BACKENDS_TEXT = '[openai]\nenabled = true\napi_key = "${OPENAI_API_KEY}"\n\n[anthropic]\nenabled = true\napi_key = "${ANTHROPIC_API_KEY}"\n'

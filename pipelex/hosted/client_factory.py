@@ -2,7 +2,7 @@
 
 The client is pipelex-sdk's `PipelexAPIClient`, which resolves its own key and base URL: the key from
 `PIPELEX_API_KEY`, the base URL from the argument, then `PIPELEX_BASE_URL`, then `https://api.pipelex.com`. The
-runtime loads `~/.pipelex/.env` and then `./.env` into the environment when `pipelex.system.environment` is first
+runtime loads `~/.pipelex/.env` and then, in a trusted folder, `./.env` into the environment when `pipelex.system.environment` is first
 imported, which this module does, so a key saved there reaches the client with nothing exported.
 """
 
