@@ -179,7 +179,7 @@ async def pipe_io(request: Request, request_data: PipeIORequest) -> JSONResponse
         project=lambda resolution: _pipe_io_response(resolution=resolution, request_data=request_data),
     )
     if isinstance(outcome, ValidateBundleError):
-        return invalid_crate_report_response(outcome, view=problem_view_of(request))
+        return await invalid_crate_report_response(outcome, view=problem_view_of(request))
     return outcome
 
 

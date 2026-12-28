@@ -354,7 +354,29 @@ _CLOSE_CONCEPT_CUTOFF = 0.6
 _CLOSE_CONCEPT_MAX_MATCHES = 5
 
 
-def _concept_suggestions(*, item: ValidationErrorItem) -> list[str] | None:
+class ConceptSuggestions:
+    """The declared concepts nearest each concept a verdict's items miss, each searched for once however many items miss it.
+
+    One is made for the items of a verdict, which share the list of the concepts each domain declares.
+    """
+
+    def __init__(self) -> None:
+        # By the missing concept's code and the identity of the list searched, that list, kept so its identity stays its
+        # own, and the concepts found.
+        self._found: dict[tuple[str, int], tuple[list[str], list[str]]] = {}
+
+    def nearest(self, *, local_code: str, declared_concepts: list[str]) -> list[str]:
+        """The declared concepts nearest a missing one's code, nearest first; an empty list when none is near."""
+        key = (local_code, id(declared_concepts))
+        if key not in self._found:
+            nearest_concepts = close_matches(
+                name=local_code, candidates=declared_concepts, cutoff=_CLOSE_CONCEPT_CUTOFF, max_matches=_CLOSE_CONCEPT_MAX_MATCHES
+            )
+            self._found[key] = (declared_concepts, nearest_concepts)
+        return list(self._found[key][1])
+
+
+def _concept_suggestions(*, item: ValidationErrorItem, concept_suggestions: ConceptSuggestions) -> list[str] | None:
     """The concepts the bundle declares nearest the one an unresolved-concept item names, nearest first; ``None`` for another item."""
     is_unresolved_concept = item.error_type in {PipeValidationErrorType.UNRESOLVED_CONCEPT, PipeFactoryErrorType.UNKNOWN_CONCEPT}
     # A concept-owned reference locates the concept that holds it and names the one it misses in its own parameters.
@@ -362,9 +384,9 @@ def _concept_suggestions(*, item: ValidationErrorItem) -> list[str] | None:
     if not is_unresolved_concept or concept is None:
         return None
     local_code = concept.rsplit(".", 1)[-1]
-    return close_matches(
-        name=local_code, candidates=item.declared_concepts or [], cutoff=_CLOSE_CONCEPT_CUTOFF, max_matches=_CLOSE_CONCEPT_MAX_MATCHES
-    )
+    if not item.declared_concepts:
+        return []
+    return concept_suggestions.nearest(local_code=local_code, declared_concepts=item.declared_concepts)
 
 
 # What the name of a `method.name_conflict` item collides with, by the type of the item; a name declared twice across a
@@ -396,7 +418,7 @@ def _name_conflict_facts(*, item: ValidationErrorItem) -> dict[str, Any]:
     return {"name": name, "conflict": conflict}
 
 
-def _item_facts(*, item: ValidationErrorItem) -> dict[str, Any]:
+def _item_facts(*, item: ValidationErrorItem, concept_suggestions: ConceptSuggestions) -> dict[str, Any]:
     """The facts a validation item holds, by the names the registry gives the parameters that carry them."""
     facts: dict[str, Any] = {
         **_identifier_facts(item=item),
@@ -411,7 +433,7 @@ def _item_facts(*, item: ValidationErrorItem) -> dict[str, Any]:
         "input": item.variable_names[0] if item.variable_names and len(item.variable_names) == 1 else None,
         "model": item.model_reference,
         "model_type": item.model_type,
-        "suggestions": item.suggestions if item.suggestions is not None else _concept_suggestions(item=item),
+        "suggestions": item.suggestions if item.suggestions is not None else _concept_suggestions(item=item, concept_suggestions=concept_suggestions),
         "field_path": item.field_path or _declaration_path(item=item) or item.source,
         "missing": item.missing_pipe_code,
         "finding": item.message,
@@ -432,7 +454,9 @@ def _declaration_path(*, item: ValidationErrorItem) -> str | None:
     return None
 
 
-def problem_item_of(*, item: ValidationErrorItem, code: ErrorCode, params: dict[str, Any] | None = None) -> ProblemItem:
+def problem_item_of(
+    *, item: ValidationErrorItem, code: ErrorCode, params: dict[str, Any] | None = None, concept_suggestions: ConceptSuggestions | None = None
+) -> ProblemItem:
     """The problem item of a validation item: its code, the parameters its locators give that code, and its location.
 
     Args:
@@ -441,12 +465,15 @@ def problem_item_of(*, item: ValidationErrorItem, code: ErrorCode, params: dict[
         params: Parameters known beside the item, such as those a dry-run failure was rendered from or those of the
             refusal an unclassified item takes its code from, which take precedence over the facts its locators give;
             the parameters the item itself holds (``item.params``) take precedence over both.
+        concept_suggestions: The close matches found so far for the items of the same verdict, for a caller building
+            them all.
 
     Returns:
         The problem item, its sentence rendered from the code's template.
     """
     spec = error_code_spec(code)
-    facts = {**_item_facts(item=item), **(params or {}), **(item.params or {})}
+    item_facts = _item_facts(item=item, concept_suggestions=concept_suggestions or ConceptSuggestions())
+    facts = {**item_facts, **(params or {}), **(item.params or {})}
     item_params = {name: value for name, value in facts.items() if name in spec.param_names}
     if "suggestions" in spec.required_params:
         # A stage that offers close matches leaves the list out when it found none, which the code reads as an empty one.

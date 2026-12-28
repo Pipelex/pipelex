@@ -63,11 +63,13 @@ from jinja2.runtime import BlockReference, Context, LoopContext, Macro, Undefine
 from jinja2.sandbox import ImmutableSandboxedEnvironment, safe_range
 from jinja2.utils import Cycler, Joiner, Namespace, generate_lorem_ipsum
 from markupsafe import Markup
+from pydantic import BaseModel
 from typing_extensions import override
 
 from pipelex.tools.jinja2.exceptions import SandboxRefusalError
 from pipelex.tools.jinja2.jinja2_render_budget import (
     DEFAULT_RENDER_BUDGET_UNITS,
+    ELEMENT_UNITS,
     READ_UNITS,
     BudgetKind,
     DescribedOperation,
@@ -89,7 +91,7 @@ from pipelex.tools.jinja2.jinja2_render_rewrite import rewrite_for_render_budget
 from pipelex.tools.jinja2.template_surface import get_template_surface
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
 
     from jinja2 import nodes
 
@@ -318,6 +320,19 @@ def _charge_read() -> None:
         budget.remaining -= READ_UNITS
 
 
+def _charge_computed_read(*, obj: object, name: str) -> None:
+    """Charge what computing the property `name` of a model reads: the elements its fields hold, which a description of a
+    list goes through at every read.
+    """
+    if not isinstance(obj, BaseModel) or name in vars(obj) or not isinstance(getattr(type(obj), name, None), property):
+        return
+    budget = active_render_budget()
+    if budget is not None:
+        held = (*vars(obj).values(), obj.model_extra)
+        elements = sum(len(cast("Collection[object]", part)) for part in held if isinstance(part, (list, tuple, dict, set, frozenset)))
+        budget.charge(units=ELEMENT_UNITS * elements, operation=_READING, kind=BudgetKind.LOOP)
+
+
 class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
     """The Jinja2 environment every Pipelex template renders under. The module docstring states its policy.
 
@@ -379,6 +394,7 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
         # A value held in storage reads as its value, or refuses unloaded, wherever the template reaches it: its field holds None.
         if _reads_value_field(obj=obj, name=attribute):
             return cast("ValueFieldReadable", obj).require_value()
+        _charge_computed_read(obj=obj, name=attribute)
         return super().getattr(obj, attribute)
 
     @override
@@ -398,6 +414,8 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
             self.unsafe_undefined(obj, argument)
         if isinstance(argument, str) and _reads_value_field(obj=cast("object", obj), name=argument):
             return cast("ValueFieldReadable", obj).require_value()
+        if isinstance(argument, str):
+            _charge_computed_read(obj=cast("object", obj), name=argument)
         key: object = argument
         if isinstance(key, tuple):
             # Reading with a tuple key hashes every element of it again, nested ones included.
