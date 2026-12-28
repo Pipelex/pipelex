@@ -6,12 +6,12 @@ These constructs compile to plain Python, with no hook the sandbox could use to 
   either (a test on a name, `and`, `or`, `not`, a conditional), which each turn of the loop runs again: every element
   drawn is charged for the number of nodes in the loop's body, and a recursive loop's `loop(children)` charges its
   turns the same;
-- running a macro's or a call block's body, whose nodes the call that runs it does not see: the body starts by
+- running a macro's, a call block's or a block's body, whose nodes the call that runs it does not see: the body starts by
   charging its own nodes;
 - joining with `~`;
 - comparing (`==`, `<`, `in` and the rest);
 - slicing (`value[a:b]`), which bypasses the sandbox's `getitem`;
-- writing out a list, a tuple or a dict (`[a, b]`, `(a, b)`, `{k: v}`), which a loop rebuilds;
+- writing out a list, a tuple or a dict (`[a, b]`, `(a, b)`, `{k: v}`), which a loop rebuilds, and hashing the dict's keys;
 - emitting the template's own static text, which a loop repeats;
 - printing a `{% filter %}` block's result, which Jinja writes out without the environment's `finalize`.
 
@@ -39,6 +39,7 @@ from pipelex.tools.jinja2.jinja2_render_charging import (
     COMPARED_FILTER,
     CONCAT_FILTER,
     ITERATE_FILTER,
+    KEY_FILTER,
     LITERAL_FILTER,
     PRINTED_BLOCK_FILTER,
     SLICED_FILTER,
@@ -64,7 +65,7 @@ class _RenderBudgetRewriter(NodeTransformer):
         match node:
             case nodes.For():
                 return self._rewrite_loop
-            case nodes.Macro() | nodes.CallBlock():
+            case nodes.Macro() | nodes.CallBlock() | nodes.Block():
                 return self._rewrite_callable_body
             case nodes.Concat():
                 return self._rewrite_concat
@@ -80,6 +81,8 @@ class _RenderBudgetRewriter(NodeTransformer):
                 return self._rewrite_filter_block
             case nodes.List() | nodes.Dict():
                 return self._rewrite_literal
+            case nodes.Pair():
+                return self._rewrite_pair
             case nodes.Tuple():
                 # A tuple is also what a `for` loop or a `set` unpacks into, which builds nothing.
                 return self._rewrite_literal if node.ctx == "load" else None
@@ -93,12 +96,13 @@ class _RenderBudgetRewriter(NodeTransformer):
             node.iter = _charging_filter(node=node.iter, name=ITERATE_FILTER, args=[nodes.Const(body_nodes, lineno=node.lineno)])
         return node
 
-    def _rewrite_callable_body(self, node: nodes.Macro | nodes.CallBlock) -> nodes.Node:
+    def _rewrite_callable_body(self, node: nodes.Macro | nodes.CallBlock | nodes.Block) -> nodes.Node:
         self.generic_visit(node)
         if not (node.body and _is_body_charge(node=node.body[0])):
             body_nodes = _run_node_count(roots=list(node.body))
             charge = _charging_filter(node=nodes.Const(body_nodes, lineno=node.lineno), name=BODY_FILTER)
-            node.body = [nodes.Output([charge], lineno=node.lineno), *node.body]
+            # A statement of its own, since what an output prints goes through the caller's `finalize`.
+            node.body = [nodes.ExprStmt(charge, lineno=node.lineno), *node.body]
         return node
 
     def _rewrite_concat(self, node: nodes.Concat) -> nodes.Node:
@@ -112,17 +116,28 @@ class _RenderBudgetRewriter(NodeTransformer):
             return _charging_filter(node=node.expr, name=COMPARE_FILTER, args=[nodes.Const(operand.op, lineno=node.lineno), operand.expr])
         # A chained comparison evaluates each operand once and stops at the first false link, so its
         # operands are charged one by one rather than the comparison as a whole.
+        sought = _repeated_operand(node=node.expr)
         if not _is_charging_filter(node=node.expr, name=COMPARED_FILTER):
             node.expr = _charging_filter(node=node.expr, name=COMPARED_FILTER)
         for operand in node.ops:
+            args: list[nodes.Expr] = []
+            if operand.op in {"in", "notin"}:
+                args = [nodes.Const(True, lineno=node.lineno), *sought]
+            sought = _repeated_operand(node=operand.expr)
             if not _is_charging_filter(node=operand.expr, name=COMPARED_FILTER):
-                operand.expr = _charging_filter(node=operand.expr, name=COMPARED_FILTER)
+                operand.expr = _charging_filter(node=operand.expr, name=COMPARED_FILTER, args=args)
         return node
 
     def _rewrite_item(self, node: nodes.Getitem) -> nodes.Node:
         self.generic_visit(node)
         if isinstance(node.arg, nodes.Slice):
             return _charging_filter(node=node, name=SLICED_FILTER)
+        return node
+
+    def _rewrite_pair(self, node: nodes.Pair) -> nodes.Node:
+        self.generic_visit(node)
+        if not isinstance(node.key, nodes.Const) and not _is_charging_filter(node=node.key, name=KEY_FILTER):
+            node.key = _charging_filter(node=node.key, name=KEY_FILTER)
         return node
 
     def _rewrite_literal(self, node: nodes.List | nodes.Tuple | nodes.Dict) -> nodes.Node:
@@ -160,8 +175,21 @@ class _RenderBudgetRewriter(NodeTransformer):
         return node
 
 
+def _repeated_operand(*, node: nodes.Expr) -> list[nodes.Expr]:
+    """The operand of a chained comparison again, when evaluating it twice changes nothing and costs nothing: a name or
+    a constant.
+    """
+    match node:
+        case nodes.Name():
+            return [nodes.Name(node.name, "load", lineno=node.lineno)]
+        case nodes.Const():
+            return [nodes.Const(node.value, lineno=node.lineno)]
+        case _:
+            return []
+
+
 def _is_body_charge(*, node: nodes.Node) -> bool:
-    return isinstance(node, nodes.Output) and len(node.nodes) == 1 and _is_charging_filter(node=node.nodes[0], name=BODY_FILTER)
+    return isinstance(node, nodes.ExprStmt) and _is_charging_filter(node=node.node, name=BODY_FILTER)
 
 
 def _turn_node_count(*, loop: nodes.For) -> int:
@@ -174,7 +202,7 @@ def _turn_node_count(*, loop: nodes.For) -> int:
 
 def _run_node_count(*, roots: list[nodes.Node]) -> int:
     """The nodes running `roots` runs, each body that runs on its own charge left out: a nested loop's body and
-    filter, charged at its own draws, and a macro's or a call block's body, charged when it is called.
+    filter, charged at its own draws, and a macro's, a call block's or a block's body, charged when it runs.
     """
     count = 0
     stack: list[nodes.Node] = list(roots)
@@ -185,7 +213,7 @@ def _run_node_count(*, roots: list[nodes.Node]) -> int:
             case nodes.For():
                 # Its iterable and target run once per turn, and so does its `else`, when it draws nothing.
                 stack.extend((current.target, current.iter, *current.else_))
-            case nodes.Macro():
+            case nodes.Macro() | nodes.Block():
                 pass
             case nodes.CallBlock():
                 stack.append(current.call)

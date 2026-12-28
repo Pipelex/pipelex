@@ -10,8 +10,8 @@ below the validation service in the import graph (``validate_bundle`` → ``bund
 """
 
 import tomllib
-from collections.abc import Collection, Generator, Iterable, Sequence
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Collection, Generator, Iterable, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import NamedTuple, cast
 
@@ -38,6 +38,7 @@ from pipelex.errors.security_event import security_target_kind
 from pipelex.interpreter_hub import get_library_manager
 from pipelex.libraries.exceptions import LibraryError, MethodTreeLoadError
 from pipelex.libraries.library_utils import get_pipelex_mthds_files_from_dirs
+from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.libraries.method_trees import bundle_files_under, reporting_host_library_tree_faults
 from pipelex.libraries.pipe.exceptions import PipeNotFoundError
 from pipelex.mthds_parsing.exceptions import MthdsParserError
@@ -362,15 +363,51 @@ def withholding_host_library_files(
     try:
         yield
     except ValidateBundleError as verdict:
-        host_files = _host_library_files(library_dirs=library_dirs)
-        host_library_names = host_files.names - set(caller_sources)
-        host_library_names |= host_files.template_files - _template_files_named_in(mthds_texts=caller_contents)
-        if not host_library_names:
+        withheld_verdict = _withhold_host_library_files(
+            verdict=verdict, library_dirs=library_dirs, caller_sources=caller_sources, caller_contents=caller_contents
+        )
+        if withheld_verdict is None:
             raise
-        withheld_verdict = verdict.withholding_files(withheld_files=host_library_names, placeholder=HOST_LIBRARY_FILE_PLACEHOLDER)
         # The withheld verdict takes this one's place over the same cause, so its report inherits the same
         # classification and the unwithheld verdict is not left on the chain beside it.
         raise withheld_verdict from verdict.__cause__
+
+
+@asynccontextmanager
+async def withholding_host_library_files_off_the_loop(
+    *, library_dirs: Sequence[Path], caller_sources: Collection[str] = (), caller_contents: Collection[str] = ()
+) -> AsyncGenerator[None, None]:
+    """`withholding_host_library_files` around asynchronous code: the host's files are listed and read, and the caller's
+    bundles read again, in the method-load pool, never on the event loop.
+    """
+    try:
+        yield
+    except ValidateBundleError as verdict:
+        withheld_verdict = await run_method_load(
+            _withhold_host_library_files,
+            verdict=verdict,
+            library_dirs=library_dirs,
+            caller_sources=caller_sources,
+            caller_contents=caller_contents,
+        )
+        if withheld_verdict is None:
+            raise
+        # Over the same cause, as the synchronous form raises it.
+        raise withheld_verdict from verdict.__cause__
+
+
+def _withhold_host_library_files(
+    *, verdict: ValidateBundleError, library_dirs: Sequence[Path], caller_sources: Collection[str], caller_contents: Collection[str]
+) -> ValidateBundleError | None:
+    """The verdict with every name of the host's own library files taken out, `None` when the directories hold none to take out."""
+    host_files = _host_library_files(library_dirs=library_dirs)
+    host_library_names = host_files.names - set(caller_sources)
+    if host_files.template_files:
+        # The caller's bundles are read again only for the names its own steps share with the host's.
+        host_library_names |= host_files.template_files - _template_files_named_in(mthds_texts=caller_contents)
+    if not host_library_names:
+        return None
+    return verdict.withholding_files(withheld_files=host_library_names, placeholder=HOST_LIBRARY_FILE_PLACEHOLDER)
 
 
 def _template_files_named_in(*, mthds_texts: Iterable[str]) -> set[str]:

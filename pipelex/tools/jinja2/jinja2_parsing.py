@@ -24,7 +24,9 @@ _are_authored_templates_trusted: ContextVar[bool] = ContextVar("_are_authored_te
 
 
 class _TreeShape(NamedTuple):
-    """How deep a parsed tree nests and the line where it peaks, and how many nodes it holds."""
+    """How deep a parsed tree nests and the line where it peaks, and how many nodes it holds, each name a
+    `{% from … import … %}` lists counted as one, since Jinja2 keeps those as plain text and compiles code for each.
+    """
 
     depth: int
     depth_line: int
@@ -39,7 +41,7 @@ def _tree_shape(*, parsed_template: nodes.Template, max_depth: int, max_nodes: i
     stack: list[tuple[nodes.Node, int]] = [(parsed_template, 1)]
     while stack:
         node, depth = stack.pop()
-        node_count += 1
+        node_count += 1 + (len(node.names) if isinstance(node, nodes.FromImport) else 0)
         if node_count > max_nodes:
             break
         if depth > deepest:
