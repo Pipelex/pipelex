@@ -3,7 +3,7 @@ from typing import Any
 
 from mthds.protocol.problem.models import ProblemLocation
 from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
-from typing_extensions import override
+from typing_extensions import Self, override
 
 from pipelex.base_exceptions import SecurityError
 from pipelex.cogt.inference.error_classification import UserAction, UserActionKind
@@ -221,6 +221,15 @@ class UriContentTooLargeError(ToolError):
         self.limit = limit
         self.size = size
         self.input_name = input_name
+
+    def with_input(self, *, input_name: str) -> Self:
+        """Name, where it is caught, the input whose file it is, for a reader that knows the URL alone.
+
+        Returns:
+            This error, so that the catch site can re-raise it.
+        """
+        self.input_name = input_name
+        return self
 
     @override
     def problem_params(self) -> dict[str, Any]:

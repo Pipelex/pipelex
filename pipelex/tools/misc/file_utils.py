@@ -1,8 +1,10 @@
+import errno
 import filecmp
 import fnmatch
 import importlib.resources
 import os
 import shutil
+import stat
 from pathlib import Path
 
 import aiofiles
@@ -127,9 +129,25 @@ def load_binary(path: Path) -> bytes:
     return path.read_bytes()
 
 
-async def load_binary_async(path: Path) -> bytes:
-    async with aiofiles.open(path, "rb") as fp:  # pyright: ignore[reportUnknownMemberType]
-        return await fp.read()
+def _open_without_waiting(path: str, flags: int) -> int:  # kw-only: ignore
+    """Open a file without waiting for its other end, as opening a named pipe nobody writes to would."""
+    return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+
+
+async def load_binary_async(path: Path, *, nb_bytes: int | None = None) -> bytes:
+    """Read a regular file: all of it, or at most its `nb_bytes` leading bytes.
+
+    Only a regular file is read, a link to one included: a device or a named pipe has no end to read to, and reports a
+    size of zero.
+
+    Raises:
+        OSError: The path names nothing, a directory or anything else that is not a regular file, or cannot be read.
+        ValueError: The path holds a NUL byte.
+    """
+    async with aiofiles.open(path, "rb", opener=_open_without_waiting) as fp:  # pyright: ignore[reportUnknownMemberType]
+        if not stat.S_ISREG(os.fstat(fp.fileno()).st_mode):
+            raise OSError(errno.EINVAL, "Not a regular file", str(path))
+        return await fp.read() if nb_bytes is None else await fp.read(nb_bytes)
 
 
 ########################################################
