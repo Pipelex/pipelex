@@ -4728,6 +4728,10 @@ rationale = "Registers the factory callable as the sole operand."
 param = "factory"
 rationale = "Registers the factory callable as the sole operand."
 
+["pipelex/plugins/registrar.py::PluginRegistrar.claim_work_policy"]
+param = "factory"
+rationale = "Registers the factory callable as the sole operand."
+
 ["pipelex/plugins/registrar.py::PluginRegistrar.claim_workflow_execution_probe"]
 param = "factory"
 rationale = "Registers the factory callable as the sole operand."
