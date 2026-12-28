@@ -1,27 +1,22 @@
 # Changelog
 
-## [Unreleased]
+## [v0.151.0] - 2026-12-28
+
+### Added
+
+- **The work policy place `run_memory`**: it states the values and the characters that a run's steps gave and that the run read from stored texts, added up from step to step, in workflow code as well. A host that runs a batch's branch as a workflow of its own calls `ask_to_hold_result` on the output it receives. See `docs/under-the-hood/work-policy-plugins.md`.
+- **`document_prints` states `bytes`**: the work policy receives what the files of a caller's prints hold together, for all the prints the caller has working or waiting in the process, as a print starts and as its template and each of its files is read.
 
 ### Fixed
 
-- **The render budget follows more closely what template operations compute**: the estimates of comparisons, `groupby`, `pprint`, `urlize`, `str.format` conversions and printed composites now match the work they do. The budget itself is unchanged, and a template of ordinary size renders as before. One that compares very large lists of objects again and again can now be refused with `pipe.template_budget_exceeded`, and looking a small record up in a list of records is faster.
-- **The render budget counts what a filter, a test or a method goes through in its arguments**: a list, a dict or an object given as an argument is charged for its content, and `pprint` for each of its levels, in proportion to the work. The budget itself is unchanged, and a render that passes texts and numbers costs what it did. `round` with `'ceil'` or `'floor'` refuses a text or a list as an argument error, where it failed with a type error.
-- **The built-in PDF extraction reads the embedded images one page at a time**: the other PDF work of the process goes on between two pages, as it already did while the text is read. The work policy is asked about `extracted_images` before each page as well as before each image.
-- **The work policy knows what the files of a caller's prints hold together**: `document_prints` now also states `bytes`, as a print starts and as its template and each of its files is read, for all the prints the caller has working or waiting in the process. See `docs/under-the-hood/work-policy-plugins.md`.
-- **The document prints of one caller leave room for those of the others**: they hold part of the print threads at most, and the caller's further prints wait for one of them to end. The time a print waits to start is no longer taken from the time its files may take to be read.
-- **An image printed several times in a PDF is opened once**: the built-in PDF engine reads its file again neither to lay it out nor to draw it at each place.
-- **JPEG 2000 images in a PDF**: the number of components an embedded image holds is taken into account when it is counted toward the pixel limits of `[runtime.pdf_reading]`.
-- **Bare URLs in Markdown**: finding where each one ends reads the text once, and the HTML is the same as before.
-- **Linked ranges and filled formulas of a workbook**: a linked range is counted toward `[runtime.table_reading] max_table_cells` as openpyxl reads it, and a formula filled across cells is read once for its sheet.
-- **The work policy hears of all that a run keeps in memory**: the new place `run_memory` states the values and the characters that the run's steps gave and that it read from stored texts, added up from step to step, in workflow code as well. A host that runs a batch's branch as a workflow of its own calls `ask_to_hold_result` on the output it receives. With no plugin answering, nothing is measured and nothing changes.
+- **The render budget of a template follows the work of its operations**: the estimates of filters, tests, comparisons and conversions to text now match what they compute. The budget itself is unchanged and a template of ordinary size renders as before, while a very heavy one that rendered can now be refused with `pipe.template_budget_exceeded`. Looking a small record up in a list of records is faster, and `round` with `'ceil'` or `'floor'` refuses a text or a list as an argument error, where it failed with a type error.
+- **The built-in PDF extraction reads the embedded images one page at a time**: the other PDF work of the process goes on between two pages, as it already did while the text is read. The work policy is asked about `extracted_images` before each page as well as before each image, and the components of an image are taken into account toward the pixel limits of `[runtime.pdf_reading]`.
+- **The document prints of one caller leave room for those of the others**: they hold part of the print threads at most, and the caller's further prints wait for one of them to end. The time a print waits to start is no longer taken from the time its files may take to be read, and the built-in PDF engine reads the file of each image once for a document.
 - **The graph files ask the work policy about their indentation**: `graphspec.json` and the graph embedded in `reactflow.html` state the length of their indented text at `structured_text`, like the run's other JSON files. When the policy refuses, the same JSON is written without indentation.
-- **A template with `| with_images` references loads with less memory**: references to the same structure share the list of its image fields.
-- **Dry runs draw the mock texts of some patterns faster**: a repeated part of a `pattern` that adds no character to the text is no longer drawn turn by turn.
-- **A `PipeDocGen` step that updates a Table or fills a sheet range loads with less memory**: the check of `match_on`, `match_row` and `sheet_range` writes out the paths of the step's lists only in a refusal, whose text it states to the work policy at `input_shapes`.
-- **A refusal finds the nearest names faster**: comparing a name that matched nothing with each declared one takes a fraction of the time it took when the names are long and alike, and the names offered, and their order, are the same.
-- **Each concept a bundle's inputs refer to is read once**: when several pipes declare an input whose concept refines others, the parser reads each of these concepts once for all the pipes, whether or not they have a structure. A refusal that names what a concept refines names the first and the last of a long line of concepts, with the number in between, and up to ten one by one as before.
-- **The file formats of nested lists are checked in one reading**: when a method batches over a list held by the items of another, one reading of these lists says which steps run with each file.
-- **A module of `PipeFunc` functions takes less memory once validated**: a process keeps the names of the module's functions and what is wrong with each, writes the message about a function when a step names it, and keeps none of its source and releases the modules read longest ago once what it keeps fills 16 MiB.
+- **The cells of a workbook's links**: they are counted toward `[runtime.table_reading] max_table_cells` as openpyxl reads them, and a formula filled across cells is read once for its sheet.
+- **Loading, validating and dry-running a method take less time and memory**: the answers are the same, the names a refusal offers and their order included. A refusal that names what a concept refines names up to ten concepts one by one, and the first and the last of a longer line with the number in between. When a `PipeDocGen` step is refused because none of its lists fits, the length of the text naming them is stated to the work policy at `input_shapes`.
+- **What a process keeps of a module of `PipeFunc` functions**: the names of its functions and what is wrong with each, without its source. The modules read longest ago are released once what is kept fills 16 MiB.
+- **Rendering Markdown to HTML takes less time**: the HTML is the same.
 - **The publish checks name the exact branches a release ships from**: `publish-pypi.yml` and `publish-docker-hub.yml` accept `main` and a `pre-release/v*` branch whose name holds no further slash, such as `pre-release/v1.2.3rc1`.
 
 ## [v0.150.0] - 2026-12-28
