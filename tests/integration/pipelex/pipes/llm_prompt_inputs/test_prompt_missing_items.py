@@ -131,6 +131,7 @@ class TestPromptMissingItems:
                 "{{ items }} {{ {'files': items | string} | tojson }}",
                 '[Image 1], [Image 2] {"files": "[Image 1], [Image 2]"}',
             ),
+            ("held in another value", "{{ [items] }}", "['[Image 1], [Image 2]']"),
             ("searched", "{{ '[Image 2]' in items }} {{ 'url' in items }} {{ items[0] in items }}", "True False True"),
             ("read with the methods of a text", "{{ items }} {{ items.replace('Image', 'Photo') }}", "[Image 1], [Image 2] [Photo 1], [Photo 2]"),
             ("formatted to a width", "{{ '{:>24}'.format(items) }}", "    [Image 1], [Image 2]"),

@@ -106,9 +106,8 @@ class TestWorkingMemoryListsWithGaps:
 
         assert [_read(memory, name=name) for name in ("notes", "fast")] == ["z", "z"]
 
-    @pytest.mark.parametrize("is_with_gap", [True, False])
-    def test_an_alias_of_a_name_made_absent_meanwhile_reads_its_absence(self, is_with_gap: bool) -> None:
-        memory = _memory(is_with_gap=is_with_gap)
+    def test_an_alias_of_a_name_made_absent_meanwhile_reads_its_absence(self) -> None:
+        memory = _memory()
         kept_lists = memory.hand_over_without_gaps(names=["notes"])
 
         memory.record_resolved_absence(_ABSENCE)

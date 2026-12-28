@@ -239,7 +239,7 @@ def _memory_read_by_prompt(*, prompt_content: LlmPromptContent, memory: WorkingM
     read_root = {name: stuff for name, stuff in memory.root.items() if name in read_names}
     read_aliases: dict[str, str] = {}
     for alias, target in memory.aliases.items():
-        if alias in read_names and target in memory.root:
+        if alias in read_names and alias not in read_root and target in memory.root:
             read_aliases[alias] = target
             read_root[target] = memory.root[target]
     return WorkingMemory(root=read_root, aliases=read_aliases)

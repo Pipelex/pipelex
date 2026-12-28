@@ -29,9 +29,18 @@ class FileListArtefact(StuffArtefact, TextualList):
         return cls(stuff=artefact._stuff, token=token)  # ruff: ignore[private-member-access] - another artefact of the same stuff
 
     @override
+    def _rendered_data(self) -> object:
+        return str(self)
+
+    @override
     def __str__(self) -> str:
         token: str = object.__getattribute__(self, "_token")
         return token
+
+    @override
+    def __repr__(self) -> str:
+        """The text as a list or a dict of the template that holds the file list prints it."""
+        return repr(str(self))
 
     def __getattr__(self, name: str) -> Any:
         """A method of the text, such as `replace`, for a name that neither the list nor its artefact has."""

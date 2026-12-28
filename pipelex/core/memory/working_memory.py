@@ -214,14 +214,11 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             if (target_record := self.absences.get(target)) is not None:
                 absences[target] = target_record
         for name in absent_names or {}:
-            # Nothing stays under a name that holds an absence, whose readers would find it first. An alias keeps reading what it
-            # did: the value the name held before.
+            # Nothing stays under a name that holds an absence, whose readers would find it first. An alias of the name reads the
+            # absence, as it reads the item in the run of an item that exists, and then whatever the run writes under the name.
             aliases.pop(name, None)
-            if (replaced_stuff := root.pop(name, None)) is None:
-                continue
-            for alias in [alias for alias, target in aliases.items() if target == name]:
-                del aliases[alias]
-                root.setdefault(alias, replaced_stuff)
+            for replaced_name in [name, *(alias for alias, target in aliases.items() if target == name)]:
+                root.pop(replaced_name, None)
         # A shallow copy holding only the parent's own objects for those names, built without validation, then deep-copied as
         # one: the copy is the caller's alone, and a stuff reached under two names stays one object in it, as it was here.
         partial_copy = self.model_copy(update={"root": root, "aliases": aliases, "absences": {}})

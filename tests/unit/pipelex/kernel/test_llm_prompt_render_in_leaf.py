@@ -245,6 +245,7 @@ class TestLlmPromptRenderInLeaf:
         unrendered_prompt = prepare_llm_prompt(
             prompt_content=LlmPromptContent(user_template=_template("Read: {{ fast.text }}")), memory=memory, templating_style=_STYLE
         )
+        assert set(unrendered_prompt.context.working_memory_raw["root"]) == {"fast"}
         rendered = await render_llm_prompt(unrendered_prompt=unrendered_prompt, read_scope=_READ_SCOPE, storage_provider=storage)
 
         assert rendered.user_text == "Read: B-TEXT"

@@ -469,9 +469,72 @@ steps = [
 ]
 """
 
+# `fast` is an alias of `word` before the batch gives that name to each of its items.
+_AN_ALIAS_OF_THE_ITEM = """
+[pipe.main]
+type = "PipeSequence"
+description = "Says what `fast` reads in the run of each reading"
+inputs = { words = "Text[]", word = "Text", fast = "Text?" }
+output = "Text[]"
+steps = [
+    { pipe = "read_word", batch_over = "words", batch_as = "word", result = "readings" },
+    { pipe = "name_word", result = "named" },
+    { pipe = "read_fast_twice", batch_over = "readings", batch_as = "word", result = "said" },
+]
+
+[pipe.name_word]
+type = "PipeCondition"
+description = "Names the word `fast`"
+inputs = { word = "Text" }
+output = "Text"
+expression = "'fast' if word else 'fail'"
+add_alias_from_expression_to = "word"
+default_outcome = "fail"
+outcomes = { fast = "shout" }
+
+[pipe.read_fast_twice]
+type = "PipeSequence"
+description = "Reads `fast` before and after a step writes under the name of the item"
+inputs = { word = "Text?", fast = "Text?" }
+output = "Text"
+steps = [
+    { pipe = "say_fast", result = "before" },
+    { pipe = "write_word", result = "word" },
+    { pipe = "say_fast", result = "after" },
+    { pipe = "say_both", result = "both" },
+]
+
+[pipe.say_fast]
+type = "PipeCompose"
+description = "Says what `fast` reads"
+inputs = { fast = "Text?" }
+output = "Text"
+template = "{% if fast %}{{ fast.text }}{% else %}nothing{% endif %}"
+
+[pipe.write_word]
+type = "PipeCompose"
+description = "Writes over the word"
+inputs = { word = "Text?" }
+output = "Text"
+template = "written over {% if word %}{{ word.text }}{% else %}nothing{% endif %}"
+
+[pipe.say_both]
+type = "PipeCompose"
+description = "Says both readings"
+inputs = { before = "Text", after = "Text" }
+output = "Text"
+template = "{{ before.text }}, then {{ after.text }}"
+"""
+
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestListsWithGapsBetweenPipes:
+    async def test_an_alias_of_the_item_follows_a_missing_one_as_one_that_exists(self):
+        inputs: dict[str, Any] = {"words": ["one", "bad"], "word": "from before the batch"}
+        response = await PipelexMTHDSProtocol().execute(mthds_contents=[_BUNDLE + _AN_ALIAS_OF_THE_ITEM], inputs=inputs)
+
+        assert _describe(_slots(response)) == ["read one, then written over read one", "nothing, then written over nothing"]
+
     @pytest.mark.parametrize("sequence_input", ["Text?[]", "Text[]"])
     async def test_conditions_reading_a_plain_list_share_an_alias_over_it(self, sequence_input: str):
         main = _TWO_CONDITIONS_SHARING_AN_ALIAS.replace("Text?[]", sequence_input)
