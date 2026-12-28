@@ -22,7 +22,12 @@ class ComponentRecord(StructuredContent):
 Standard mock generators (like Polyfactory) produce random strings like `"uygNjiAuDMOtZEyibgHw"` which fail validation. The dry run system addresses this at two levels:
 
 1. **Field-level**: Generate values matching expected formats (snake_case, PascalCase, concept refs, etc.)
-2. **Model-level**: Bypass validators using `factoVry_use_construct=True`
+2. **Model-level**: Bypass validators using `factory_use_construct=True` for the mocks of inputs, and build the mock again with other values when a class refuses it for a generated object (see [When a Class Refuses Its Mock](#when-a-class-refuses-its-mock))
+
+A mock also decides what a dry run reaches: a template loops up to a number, divides by it or iterates between two dates. So its values are ones a template can use, and the same on every dry run. A method then gets one verdict, whatever the process, the machine or the day:
+
+- [**Usable values**](#numbers-and-dates-a-template-can-use): numbers are small, whole and positive, and numbers and dates increase in the order a structure declares them.
+- [**One draw per place**](#one-seed-per-mock): each mock draws from a random generator seeded from where it stands in the method.
 
 ---
 
@@ -79,18 +84,21 @@ The factory dynamically creates a Polyfactory `ModelFactory` subclass with field
 class DryRunFactory:
     @classmethod
     def generate_snake_case_code(cls) -> str:
-        suffix = "".join(random.choices(string.ascii_lowercase, k=4))
+        suffix = "".join(MOCK_RANDOM.choices(string.ascii_lowercase, k=4))
         return f"mock_{suffix}"  # e.g., "mock_abcd"
 
     @classmethod
     def generate_pascal_case_code(cls) -> str:
-        suffix = "".join(random.choices(string.ascii_lowercase, k=4))
+        suffix = "".join(MOCK_RANDOM.choices(string.ascii_lowercase, k=4))
         return f"Mock{suffix.capitalize()}"  # e.g., "MockAbcd"
 
     @classmethod
     def generate_concept_ref(cls) -> str:
         return f"{cls.generate_snake_case_code()}.{cls.generate_pascal_case_code()}"
         # e.g., "mock_abcd.MockCdef"
+
+    @classmethod
+    def build_mock(cls, *, factory: type[ModelFactory[BaseModelTypeVar]], **build_values: Any) -> BaseModelTypeVar: ...
 
     @classmethod
     def make_dry_run_factory(
@@ -102,9 +110,65 @@ class DryRunFactory:
     ) -> type[ModelFactory[BaseModelTypeVar]]: ...
 ```
 
-The factory of a class is made once and kept on the class itself, keyed by the two sets of field names, so every later mock of that class reuses it and it is released with the class, a library's classes with their library. Polyfactory would otherwise build its provider map again for every field it fills and make a new factory class for every nested object it builds: both are kept on the factory class as well, and made again only when what the provider map is made of changes (the factory's Faker and random instances, or the providers registered on every factory). A kept factory holds no state of a build, so each mock still draws fresh values and each nested object still counts against the dry run's budget of mock items, an object with more than `MOCK_FIELDS_PER_ITEM` fields as several items.
+`make_dry_run_factory` makes the factory of a class, and `build_mock` is the one place that builds a mock from it.
 
-A text field with a `pattern` takes texts drawn from it. How to draw from a pattern is planned once, and after a site's draws have taken `_SITE_DRAW_STEPS` steps in one dry run, its later mocks reuse the last text that satisfied it, or, once `_SITE_MISSED_TEXTS` texts missed and none did, the last one, so a long list of objects costs no more draws than a short one (`contract_fact_mocks`).
+The factory of a class is made once and kept on the class itself, keyed by the two sets of field names, so every later mock of that class reuses it and it is released with the class, a library's classes with their library. Polyfactory would otherwise build its provider map again for every field it fills and make a new factory class for every nested object it builds: both are kept on the factory class as well, and made again only when what the provider map is made of changes (the factory's Faker and random instances, or the providers registered on every factory). A kept factory holds no state of a build, so each mock draws values of its own and each nested object still counts against the dry run's budget of mock items, an object with more than `MOCK_FIELDS_PER_ITEM` fields as several items.
+
+---
+
+## Numbers and Dates a Template Can Use
+
+A template may loop up to a number, index with it, or divide by it or by its difference from another. `mock_number` (`contract_fact_mocks.py`) and `temporal_mocks.py` give values that such a template can take:
+
+- **A number is whole, positive and small.** With no bound it lies in `MOCK_NUMBER_WINDOW`, which starts at 2 so that a loop up to it iterates more than once. The first numbers of a mock are among the lowest, so a few nested loops stay far below a template's render budget. A field that takes both whole and fractional numbers is given a whole one.
+- **Bounds move the window to the nearest numbers they allow.** Where they hold few whole numbers, a mock takes those strictly inside them, as a template may divide by the distance to a bound: 0 to 10 gives 1 to 9. When fewer than five are inside, too few to tell a mock from its neighbours, the bounds join them, then the other negative numbers: 1 to 5 gives 1 to 5. A range with no whole number inside but zero gives a fraction where the field takes one, so a score from 0 to 1 is never 0 nor 1. Zero comes last: a mock is zero only when the bounds allow nothing else. An infinite bound bounds nothing.
+- **A date is counted from a fixed day**, never from today, and so are a datetime and pydantic's past and future dates.
+- **Values increase in the order the structure declares them.** A mock ranks its numbers, dates, datetimes, times and durations, each kind apart, and turns each rank into a value. A `first_day` declared before `last_day` comes before it, so a loop over the days between them iterates. The values of a nested structure are ranked where it stands, and a later item of a list holds greater values than the one before it. A kind starts over from its lowest values once it has used all those it takes, so in a narrow range a later number may be lower than an earlier one.
+- **The mock inputs of a run are ranked together**, in the order the pipe declares them, so no two of them share an unbounded number.
+
+A field's `examples` and its mock format come before all of these: a field with examples takes one of them.
+
+### Texts Drawn from a Pattern
+
+A text field with a `pattern` takes texts drawn from it. The texts of a site, which is a pattern with the lengths and the format stated beside it, are numbered: they are drawn in one order seeded from the site, no two are the same, and a mock takes the text of the number its rank gives it. So the items of a list hold different references, and a text depends on the site and the number alone, never on which mock asked first.
+
+How to draw from a pattern is planned once. A site draws no other text once its draws have taken `_SITE_DRAW_STEPS` steps in one dry run, or give no new text, and its later mocks then start over from its first text, so a long list of objects costs no more draws than a short one. When a `min_length` asks for more than the few repeats a draw makes of an open repeat (`+`, `*`, `{n,}`), the repeat is drawn about as many times as that length takes.
+
+### Collections of Distinct Values
+
+A set, and the keys of a dictionary, take as many distinct values as their `min_length` asks for. Such a collection reaches every value its items may take, the bounds and zero included, those a mock avoids coming last. Its values are drawn until it is filled or draws nothing new for long enough, and one that its type cannot fill, such as five distinct integers from 0 to 2, raises `DryRunMockBuildError`.
+
+---
+
+## One Seed per Mock
+
+Each mock draws from a random generator of its own (`mock_draws.py`), seeded from the place where the mock stands:
+
+- the code of the pipe it is an output of, for any mock but a run's input;
+- where that pipe runs in the dry run, `JobMetadata.dry_run_place`: the segments its controllers gave it, such as `step_3` and `item_2` (see [Invocation Paths](./execution-graph-tracing.md#invocation-paths));
+- its slot, such as the name of an input;
+- its concept or its class.
+
+One generator for a whole dry run would not do. Branches run concurrently, mocks are built on several threads and, in a distributed run, in several processes, so the order in which mocks draw varies. The seed is a constant of the code and does not change with a release.
+
+The place is carried by the job's metadata, not read from the trace, so a traced dry run and an untraced one build the same mocks. A live run carries no place.
+
+### How Siblings Differ
+
+Two mocks that held the same number would make a template dividing by their difference fail on every dry run. The steps of a sequence, the branches of a parallel and the items of a batch therefore start their ranks from one shared number, to which each adds its own place among them. Siblings fewer than five apart hold different values wherever the field allows five or more besides zero, and siblings hold different numbers where the field has no bounds. Mocks further apart, or under different controllers, may hold the same value of a narrow range.
+
+### Rules for a Provider of Mock Values
+
+- **Never call the `random` module.** A provider draws from `MOCK_RANDOM`, or from `MOCK_FAKER` for Faker's values, which read the generator of the mock being built. A test refuses a module of the mock path that imports `random`.
+- **Never depend on the order of a set**, which follows Python's string hashes and changes with each process, **nor on the clock**.
+- **Take numbers and dates by rank**, through `mock_number` or `temporal_mocks`.
+- **Open a scope around a mock built at a new place**: `scoped_mock_draws(...)`, with the pipe's code and its `dry_run_place`. Scopes opened inside another keep their own seed and share its ranks.
+
+---
+
+## When a Class Refuses Its Mock
+
+The class of a generated object runs its validators, and one may want the opposite of what a mock gives, such as a `discount` at most the `price` declared before it. `DryRunFactory.build_mock` then builds a few others: first one whose values of each kind decrease in declaration order, then some whose values come in other orders. The orders are seeded as well, so a class gets the same mock, or the same refusal, on every dry run. A class that refuses them all raises `DryRunMockBuildError`, which names the remedy: declare `examples` or `mock_format` on the constrained fields.
 
 ---
 
@@ -120,6 +184,9 @@ A text field with a `pattern` takes texts drawn from it. How to draw from a patt
 | `DICT_SINGLE_EXTRACT_INPUT` | `generate_dict_single_extract_input()` | `{mock_abcd: "Image"}` | a single-entry dict of an input name to an image or document concept |
 | Image URL | `generate_mock_image_url()` | one of `inference.dry_run.image_urls` | `url` of an `ImageContent`, at any depth |
 | Document URL | `generate_mock_document_url()` | `data:application/pdf;base64,…` (a blank one-page PDF) | `url` of a `DocumentContent`, at any depth |
+| Number | `mock_number()` | `18` | numbers with no examples |
+| Date, datetime, time, duration | `temporal_mocks.py` | `2025-01-24` | fields of these types with no examples |
+| Text of a pattern | `mock_text()` | `INV-482913` for `^INV-[0-9]{6}$` | text fields stating a `pattern`, a `format` or a length |
 | No value | `_no_value()` | `None` | `url`, `size`, `mime_type` and `preview` of a `TextContent`, `MarkdownContent`, `HtmlContent` or `JSONContent`, or of a concept refining one, at any depth |
 | Random string | Polyfactory default | `uygNjiAuDMOtZEyibgHw` | All other string fields |
 
@@ -157,7 +224,7 @@ class FieldDefinition(StructuredContent):
 
 ## Using Field Examples for Enum-like Values
 
-For fields that should pick from a set of valid values (like enum members or known strings), use the `examples` parameter. The factory's `__use_examples__: True` configuration makes Polyfactory randomly select from provided examples:
+For fields that should pick from a set of valid values (like enum members or known strings), use the `examples` parameter. The mock takes one of them, drawn from its own seed, so the same one on every dry run:
 
 ```python
 class Ticket(StructuredContent):
@@ -171,7 +238,7 @@ class Ticket(StructuredContent):
     status: TicketStatus | str | None = Field(
         default=None,
         description="Where the ticket stands",
-        examples=list(TicketStatus),  # Polyfactory picks randomly from these
+        examples=list(TicketStatus),  # The mock takes one of these
     )
 ```
 
@@ -195,9 +262,9 @@ def _main_pipe_from_pipe_dict(_field_name: str, values: dict[str, Any]) -> str:
     pipe_dict: dict[str, Any] | None = values.get("pipe")
     if pipe_dict and len(pipe_dict) > 0:
         pipe_keys: list[str] = list(pipe_dict.keys())
-        return random.choice(pipe_keys)
+        return MOCK_RANDOM.choice(pipe_keys)
     # Fallback to a mock value if pipe dict is empty/not available
-    return "mock_" + "".join(random.choices(string.ascii_lowercase, k=4))
+    return "mock_" + "".join(MOCK_RANDOM.choices(string.ascii_lowercase, k=4))
 ```
 
 ---
@@ -216,10 +283,10 @@ def make_mock_content(cls, typed_named_stuff_spec: TypedNamedStuffSpec) -> Stuff
         snake_case_field_names=SNAKE_CASE_FIELD_NAMES,
         pascal_case_field_names=PASCAL_CASE_FIELD_NAMES,
     )
-    return mock_factory.build(factory_use_construct=True)
+    return DryRunFactory.build_mock(factory=mock_factory, factory_use_construct=True)
 ```
 
-The `factory_use_construct=True` flag bypasses `field_validator` and `model_validator` during object creation, preventing validation errors from random nested values.
+The `factory_use_construct=True` flag bypasses `field_validator` and `model_validator` during object creation, preventing validation errors from generated nested values.
 
 ### LLM Output Generation
 
@@ -227,12 +294,13 @@ When the dry LLM leaf (`dry_llm_gen_object` in `dry_mock.py`) generates mock out
 
 ```python
 item_class = resolve_object_class(object_assignment=..., object_class=...)
-return build_mock_object(item_class)
+with scoped_mock_draws(pipe_code=..., dry_run_place=..., slot="a generated object", type_name=...):
+    return build_mock_object(item_class)
 ```
 
 `object_class` is the caller's live class when there is one (the in-process case), and `None` when only the serialized assignment is in hand (the distributed-worker case), in which case the class is rebuilt from the assignment's JSON schema. Keeping the two run modes on one resolution matters: if only the live leaf used the real class, the mock would be built against a *weaker* class than the one the provider is constrained by — the mock would be less faithful than the thing it mocks.
 
-No explicit field constraints are passed — the factory auto-detects `MockFormat` from field definitions. On the rebuilt-class path, `json_schema_extra` hints and custom validators are dropped by the schema round-trip: classes with exotic format constraints should declare `examples` / `mock_format`, otherwise re-validation against the original class raises a typed `DryRunObjectFidelityError`. On the live-class path those invariants are present at build time instead, so an unsatisfiable one surfaces as a typed `DryRunMockBuildError` naming the same remedy.
+No explicit field constraints are passed — the factory auto-detects `MockFormat` from field definitions. On the rebuilt-class path, `json_schema_extra` hints and custom validators are dropped by the schema round-trip: classes with exotic format constraints should declare `examples` / `mock_format`, otherwise re-validation against the original class raises a typed `DryRunObjectFidelityError`. On the live-class path those invariants are present at build time instead, so a class that refuses its mock is given a few others, and an unsatisfiable one surfaces as a typed `DryRunMockBuildError` naming the same remedy. On a rebuilt class no validator is there to refuse the mock, so no other is tried.
 
 ### PipeCompose Resolution
 
@@ -260,7 +328,7 @@ There is one fallback: when composition fails with a `StructuredContentComposerV
 | Scenario | Format Constraints | Validators Bypassed |
 |----------|-------------------|---------------------|
 | `WorkingMemoryFactory.make_mock_content()` | Yes (from `json_schema_extra` + explicit params) | Yes (`factory_use_construct`) |
-| `dry_llm_gen_object()` (cogt leaf) | Yes (from `json_schema_extra` surviving the schema round-trip) | No (validators run; failures raise typed `DryRunMockBuildError`) |
+| `dry_llm_gen_object()` (cogt leaf) | Yes (from `json_schema_extra` surviving the schema round-trip) | No (validators run; a refused mock is built again a few times, then raises a typed `DryRunMockBuildError`) |
 | `StructuredContentComposer.compose()` | N/A (uses resolved values) | No (validates) |
 
 ---
@@ -282,7 +350,7 @@ There is one fallback: when composition fails with a `StructuredContentComposerV
     ```python
     @classmethod
     def generate_kebab_case_code(cls) -> str:
-        suffix = "".join(random.choices(string.ascii_lowercase, k=4))
+        suffix = "".join(MOCK_RANDOM.choices(string.ascii_lowercase, k=4))
         return f"mock-{suffix}"
     ```
 
@@ -311,6 +379,9 @@ class MyStructure(StructuredContent):
 | File | Purpose |
 |------|---------|
 | `pipelex/cogt/content_generation/dry_run_factory.py` | `DryRunFactory` class with `MockFormat` enum and generators |
+| `pipelex/cogt/content_generation/mock_draws.py` | The seed of each mock, its generators `MOCK_RANDOM` and `MOCK_FAKER`, and the ranks of its values |
+| `pipelex/cogt/content_generation/contract_fact_mocks.py` | Numbers and texts honouring bounds, patterns, formats and lengths |
+| `pipelex/cogt/content_generation/temporal_mocks.py` | Dates, datetimes, times and durations |
 | `pipelex/cogt/content_generation/dry_mock.py` | Leaf-level dry/mock helpers (`dry_llm_gen_*`, `build_mock_object`) |
 | `pipelex/core/memory/working_memory_factory.py` | `WorkingMemoryFactory.make_mock_content()` with field constraints |
 | `pipelex/pipe_operators/compose/structured_content_composer.py` | Composes `StructuredContent` from working memory (no mocks) |

@@ -30,11 +30,46 @@ A pipe that references a sub-pipe from a package that isn't loaded is reported a
 
 Execute pipelines with mocked LLM responses to test pipeline logic, data flow, and orchestration without making API calls.
 
-- **Mock generation** — Format-compliant mock values for constrained fields, including structured outputs
+- **Mock generation** — Format-compliant mock values for constrained fields, including structured outputs, and the same ones on every dry run
 - **Judgments rendered, not answered** — A dry `PipeJudge` renders its evidence prompt and its questions as a live run does, then answers each with a mock verdict of the right kind carrying no probability; on a scale whose levels carry labels, the mock level carries its declared label
 - **Configurable mock behavior** — Control the length of mock text, the number of items in mock lists, the number of pages a mock extraction returns, and the image URLs mock images use
 - **Full pipeline execution** — Working memory, controllers, and data flow all work as in production
 - **No credentials needed** — A dry run boots without inference credentials, on both `pipelex run --dry-run` and `pipelex-agent run --dry-run`, and so does `pipelex validate`. Such a boot loads every enabled backend with all its models but resolves none of their keys, so validation and dry runs give the same verdict on a machine that holds no key at all as on one that holds them all: presets, the default models and a bare handle such as `model = "gpt-4o-mini"` resolve alike
+
+### One Method, One Verdict
+
+A dry run gives the same method the same mock values every time: on every validation, every machine and every day. So a method that is valid stays valid until you change it, and one that is refused is refused each time, with the same error.
+
+The values are chosen so that an ordinary template works with them:
+
+- Numbers are small, whole and positive, so a loop up to a number iterates and a division by it succeeds. A bounded field gets a value its bounds allow.
+- Numbers and dates increase in the order the structure declares them, so a loop from `first_day` to `last_day` iterates when `first_day` is declared first.
+- The steps of a sequence, the branches of a parallel and the items of a batch get different values, even when they run the same pipe.
+
+### What a Dry Run Does Not Reach
+
+A dry run executes your method once, with one set of values, and a fault they do not reach is not reported. In particular:
+
+- **A template branch the mock does not take.** An `{% if %}` that tests a number, a choice or a text runs one of its branches. A `PipeCondition` is different: a dry run runs the pipe of each of its outcomes.
+- **Unusual numbers.** Fractional, zero, negative and very large numbers are used only when the field's bounds or examples ask for them. A template dividing by a count that can be zero passes the dry run and fails the live run that meets a zero.
+- **A loop between two dates or two numbers whose end is declared before its start.** The end is then the lower of the two, and the loop runs zero times. Declare the start first.
+
+To make a dry run try another value, state it on the field:
+
+```toml
+[concept.Stay.structure]
+first_day = { type = "date", description = "The first day of the stay", required = true }
+last_day = { type = "date", description = "The last day of the stay", required = true }
+nb_guests = { type = "integer", description = "How many guests", minimum = 1, maximum = 12 }
+discount = { type = "number", description = "The discount", unit = "percent", examples = [12.5] }
+```
+
+A field with `examples` takes one of them, so a single example is the value the dry run uses. `minimum` and `maximum` keep the value between them. Both also describe the field to the model in a live run, and a bound is enforced on its answers, so state only what is true of the field. See [Contract Facts](../building-methods/concepts/inline-structures.md#contract-facts).
+
+!!! warning "Dividing by the difference of two values"
+    A template that divides by the difference of two values from a narrow range, such as two ratings from 1 to 5, can be refused: the two mocks may be equal, and so may the values of a real run. Test for it: `{% if first.rating != second.rating %}…{% endif %}`.
+
+How the values are chosen is described in [Dry Run Mock Generation](../under-the-hood/dry-run-mock-generation.md).
 
 ## Allowed-to-Fail Pipes
 
