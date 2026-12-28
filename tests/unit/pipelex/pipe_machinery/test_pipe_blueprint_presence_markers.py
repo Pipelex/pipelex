@@ -61,7 +61,7 @@ class TestPipeBlueprintPresenceMarkers:
     # ---- rejected forms: typed OPTIONAL_MARKER_INVALID ----
 
     @pytest.mark.parametrize(
-        "input_spec", ["Text[]?", "Text[3]?", "Text[]!", "Text[3]!", "Text?[]", "Text![3]", "Text?!", "Text!!", "Text??[]", "Text[]??"]
+        "input_spec", ["Text[]?", "Text[3]?", "Text[]!", "Text[3]!", "Text?[3]", "Text![3]", "Text?!", "Text!!", "Text??[]", "Text[]??"]
     )
     def test_marker_on_plural_input_rejected(self, input_spec: str):
         with pytest.raises(ValidationError) as exc_info:
