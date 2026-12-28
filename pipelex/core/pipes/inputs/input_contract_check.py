@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from pipelex.core.concepts.contract_fact_projection import carried_field_name, contract_break
+from pipelex.core.concepts.contract_fact_projection import carried_field_name, carried_value, contract_break
 from pipelex.core.pipes.run_input_threads import run_input_work
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.stuffs.list_content import ListContent
@@ -31,6 +31,7 @@ from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIELDS
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
 from pipelex.tools.uri.uri_read_scope import UriReference
 
 if TYPE_CHECKING:
@@ -151,10 +152,18 @@ def find_input_contract_break(*, check: InputContractCheck, texts: list[str]) ->
     The values of one slot share one search budget, so a long list of values that each fall just under the per-value
     limit cannot spend it once per item; the first value checked past it is refused. A value whose text the check does
     not hold is refused rather than let through unchecked.
+
+    Raises:
+        WorkRefusedError: The work policy refuses to check as much.
     """
     texts_by_url = {uri_reference.uri: text for uri_reference, text in zip(check.uri_references, texts, strict=True)}
+    nb_values = 0
+    nb_characters = 0
     for input_name, slot in check.slots.items():
         pattern_budget = PatternSearchBudget.for_input()
+        options = frozenset(slot.choice_values or ())
+        # A text the slot holds again meets the same verdict, so it is checked once.
+        honoured_texts: set[str] = set()
         for content in slot.values:
             checked_value: Any = content
             message: str | None = None
@@ -165,9 +174,17 @@ def find_input_contract_break(*, check: InputContractCheck, texts: list[str]) ->
                 else:
                     checked_value = stored_text
             if message is None:
-                message = contract_break(
-                    value=checked_value, facts=slot.contract_facts, choice_values=slot.choice_values, pattern_budget=pattern_budget
-                )
+                plain_value = carried_value(value=checked_value)
+                if isinstance(plain_value, str):
+                    if plain_value in honoured_texts:
+                        continue
+                    honoured_texts.add(plain_value)
+                    nb_characters += len(plain_value)
+                nb_values += 1
+                check_work(place=WorkPlace.INPUT_CONTRACT_CHECK, amounts={WorkMeasure.ITEMS: nb_values, WorkMeasure.CHARACTERS: nb_characters})
+                # A text found among the options needs no search of their list, which a refusal alone shows.
+                choice_values = None if plain_value in options else slot.choice_values
+                message = contract_break(value=checked_value, facts=slot.contract_facts, choice_values=choice_values, pattern_budget=pattern_budget)
             if message is not None:
                 return InputContractBreak(input_name=input_name, message=message, field=carried_field_name(value=content))
     return None

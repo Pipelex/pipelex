@@ -21,6 +21,7 @@ from typing_extensions import override
 from pipelex import log
 from pipelex.system.execution_chain import execution_chain_digest
 from pipelex.system.telemetry.otel_constants import OTelLogAttr
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, has_work_policy
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.typing.pydantic_utils import format_validation_error_without_input
 from pipelex.tracing.event_log_protocol import EventLogProtocol, deduplicate_and_order_events
@@ -182,6 +183,10 @@ class NdjsonEventLog(EventLogProtocol):
         ndjson_files = sorted(run_dir.glob("*.ndjson"))
         if writer_id is not None:
             ndjson_files = [ndjson_path for ndjson_path in ndjson_files if self._file_names_writer(file_name=ndjson_path.name, writer_id=writer_id)]
+
+        if has_work_policy():
+            nb_bytes = sum(ndjson_path.stat().st_size for ndjson_path in ndjson_files)
+            check_work(place=WorkPlace.TRACE_EVENTS_READ, amounts={WorkMeasure.BYTES: nb_bytes})
 
         events: list[TraceEvent] = []
         refused_count = 0

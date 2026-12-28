@@ -23,6 +23,7 @@ from pipelex.pipe_run.tracing_assembly import RunTraceEvents, assemble_tracing_o
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
 from pipelex.pipeline.method_sources import set_method_sources_on_output
 from pipelex.pipeline.usage_stats_reporting import RunInputKinds, RunUsageFacts, input_kinds_of, report_run_usage
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.error_tracking.error_report import ErrorReportKind, operator_problem_of
 from pipelex.system.error_tracking.error_tracking import has_error_trackers, reaches_error_trackers, report_exception
 from pipelex.system.usage_stats.usage_stats_client import usage_stats_are_enabled
@@ -312,6 +313,8 @@ class PipeRun(PipeRunProtocol):
             usage_tally: The run's inference calls, when its statistics are reported.
         """
         pipeline_run_id = pipe_job.job_metadata.run_metadata.pipeline_run_id
+        # The pipe's own scope closed with it, while the trace's read and the delivery still work for the run's caller.
+        run_caller = CallerIdentity.make_from_run_metadata(run_metadata=pipe_job.job_metadata.run_metadata)
         trace_context = pipe_job.job_metadata.trace_context
         closed_graph: GraphSpec | None = None
         tracer_manager = GraphTracerManager.get_instance()
@@ -347,10 +350,11 @@ class PipeRun(PipeRunProtocol):
             # A run whose setup built the configured store wrote its events there as a writer of its own
             # (`TraceContext.store_writer_id`): reading that writer's events alone keeps out those an earlier execution of
             # the same run id left in the store.
-            trace_events = read_run_trace_events(
-                pipeline_run_id=pipeline_run_id,
-                writer_id=trace_context.store_writer_id if trace_context is not None else None,
-            )
+            with scoped_caller_identity(caller_identity=run_caller):
+                trace_events = read_run_trace_events(
+                    pipeline_run_id=pipeline_run_id,
+                    writer_id=trace_context.store_writer_id if trace_context is not None else None,
+                )
         if pipe_output is not None and trace_context is not None and assembles_output:
             assemble_tracing_on_output(
                 pipe_output=pipe_output,
@@ -405,18 +409,19 @@ class PipeRun(PipeRunProtocol):
             status = DeliveryStatus.COMPLETED
         log.debug("Executing the delivery", fields={"delivery_status": status})
         try:
-            await self._delivery_executor.execute(
-                pipe_output=pipe_output,
-                storage_scope=pipe_job.job_metadata.run_metadata.storage_scope,
-                read_scope=pipe_job.job_metadata.run_metadata.read_scope,
-                pipeline_run_id=pipeline_run_id,
-                delivery_assignment=delivery_assignment,
-                status=status,
-                problem=delivered_problem,
-                request_id=pipe_job.job_metadata.run_metadata.request_id,
-                finished_at=finished_at,
-                extras=pipe_job.job_metadata.run_metadata.extras,
-            )
+            with scoped_caller_identity(caller_identity=run_caller):
+                await self._delivery_executor.execute(
+                    pipe_output=pipe_output,
+                    storage_scope=pipe_job.job_metadata.run_metadata.storage_scope,
+                    read_scope=pipe_job.job_metadata.run_metadata.read_scope,
+                    pipeline_run_id=pipeline_run_id,
+                    delivery_assignment=delivery_assignment,
+                    status=status,
+                    problem=delivered_problem,
+                    request_id=pipe_job.job_metadata.run_metadata.request_id,
+                    finished_at=finished_at,
+                    extras=pipe_job.job_metadata.run_metadata.extras,
+                )
         except (DeliveryError, SsrfBlockedError) as delivery_error:
             # A caller's webhook never raises here: its failures are the delivery's own records. What can is
             # the storage, or one of the host's own webhooks, which the SSRF guard may refuse at fire time.

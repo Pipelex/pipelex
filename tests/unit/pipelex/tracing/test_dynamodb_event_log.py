@@ -15,9 +15,11 @@ from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.cogt.usage.token_category import TokenCategory
 from pipelex.graph.graphspec import GraphSpec, IOSpec, NodeKind, NodeSpec
 from pipelex.system.configuration.configs import DynamoDBTracingConfig, TracingConfig
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.execution_chain import ExecutionAttempt
 from pipelex.system.job_metadata import JobCategory, JobMetadata, RunMetadata, UnitJobId
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tracing.buffering_event_log import BufferingEventLog
 from pipelex.tracing.dynamodb_event_log import EVENTS_TABLE_ITEM_BUDGET_BYTES, DynamoDBEventLog, dynamodb_item_size
 from pipelex.tracing.event_log_factory import make_event_log
@@ -34,6 +36,7 @@ from pipelex.tracing.trace_events import (
     TraceEvent,
     UsageReportEvent,
 )
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.unit.pipelex.tracing.conftest import make_trace_event
 
 # DynamoDB refuses a sort key longer than this many bytes.
@@ -485,6 +488,33 @@ class TestDynamoDBEventLog:
         assert event_log.read_events(_RUN_ID, writer_id="exec_second") == [own_event]
         with pytest.raises(EventLogSchemaMismatchError):
             event_log.read_events(_RUN_ID)
+
+    def test_each_page_is_asked_about_before_the_next_one_is_read(self, mocker: MockerFixture) -> None:
+        """The policy hears the running total of the events read, and a refused page is not followed by another."""
+        event_log, fake_table = self._make_event_log_with_fake_table(mocker)
+        for sequence in range(3):
+            event_log.emit(make_trace_event(sequence=sequence))
+        rows = list(fake_table.items.values())
+        sizes = [len(row["payload"].encode("utf-8")) for row in rows]
+        event_log, mock_table = self._make_event_log_with_table(mocker)
+        pages = [{"Items": [row], "LastEvaluatedKey": {"PK": row["PK"], "SK": row["SK"]}} for row in rows]
+        del pages[-1]["LastEvaluatedKey"]
+
+        mock_table.query.side_effect = pages
+        with recording_work_policy() as policy:
+            assert len(event_log.read_events("run_001")) == 3
+
+        page_starts = [call.kwargs.get("ExclusiveStartKey") for call in mock_table.query.call_args_list]
+        assert page_starts == [None, *[{"PK": row["PK"], "SK": row["SK"]} for row in rows[:-1]]]
+        assert policy.amounts_at(place=WorkPlace.TRACE_EVENTS_READ, measure=WorkMeasure.ITEMS) == [1, 2, 3]
+        assert policy.amounts_at(place=WorkPlace.TRACE_EVENTS_READ, measure=WorkMeasure.BYTES) == [sizes[0], sum(sizes[:2]), sum(sizes)]
+
+        mock_table.query.reset_mock()
+        mock_table.query.side_effect = pages
+        with recording_work_policy(limits={WorkPlace.TRACE_EVENTS_READ: sizes[0]}), pytest.raises(WorkRefusedError):
+            event_log.read_events("run_001")
+
+        assert mock_table.query.call_count == 2
 
     def test_init_translates_construction_error(self, mocker: MockerFixture) -> None:
         # A botocore failure while building the boto3 client (e.g. a misconfigured region) must surface as

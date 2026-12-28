@@ -7,6 +7,7 @@ import io
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pytest_mock import MockerFixture
@@ -14,7 +15,10 @@ from pytest_mock import MockerFixture
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.core.concepts.file_format_sites import FileFormatSites
 from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
 from pipelex.core.stuffs.image_content import ImageContent
+from pipelex.core.stuffs.list_content import ListContent
+from pipelex.pipe_operators import produced_file_formats
 from pipelex.pipe_operators.exceptions import PipeOutputFileFormatError
 from pipelex.pipe_operators.produced_file_formats import ensure_produced_files_in_formats
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
@@ -50,7 +54,7 @@ def _data_url(*, mime_type: str, raw_bytes: bytes) -> str:
     return f"data:{mime_type};base64,{base64.b64encode(raw_bytes).decode('ascii')}"
 
 
-async def _check(*, formats: list[str] | None, content: DocumentContent | ImageContent) -> None:
+async def _check(*, formats: list[str] | None, content: DocumentContent | ImageContent | ListContent[Any]) -> None:
     await ensure_produced_files_in_formats(
         pipe_code="print_letter",
         output_concept_ref="native.Document",
@@ -211,3 +215,23 @@ class TestProducedFileFormats:
         assert leaf_call is not None
         assert [uri_reference.uri for uri_reference in leaf_call.kwargs["uri_references"]] == ["pipelex-storage://org_a/run_1/letter.bin"]
         assert leaf_call.kwargs["job_metadata"] is JOB_METADATA
+
+    async def test_a_file_held_many_times_in_one_site_is_judged_once(self, mocker: MockerFixture):
+        judge_spy = mocker.spy(produced_file_formats, "find_files_outside_their_formats")
+        shared = DocumentContent(url=_data_url(mime_type="application/pdf", raw_bytes=PDF_BYTES), mime_type="application/pdf")
+
+        await _check(formats=["pdf"], content=ListContent[DocumentContent](items=[shared] * 20))
+
+        assert len(judge_spy.call_args.kwargs["judged_files"]) == 1
+
+    async def test_an_output_repeating_its_parts_past_the_limits_is_refused_before_its_files_are_walked(self, mocker: MockerFixture):
+        walk_spy = mocker.spy(produced_file_formats, "iter_file_contents")
+        shared = DocumentContent(url="https://example.com/letter.pdf", mime_type="application/pdf")
+        content: ListContent[Any] = ListContent(items=[shared] * 10)
+        for _ in range(8):
+            content = ListContent(items=[content] * 10)
+
+        with pytest.raises(RepeatedValuesOverLimitError):
+            await _check(formats=["pdf"], content=content)
+
+        walk_spy.assert_not_called()
