@@ -261,7 +261,8 @@ class GraphTracerProtocol(Protocol):
         Args:
             list_stuff_code: The stuff_code of the input list.
             item_stuff_code: The stuff_code of the extracted item.
-            item_index: The index of the item in the list.
+            item_index: The place, counted from 0, of the item among those the batch reads, which leave out the gaps of a list
+                read as `X[]`.
             batch_controller_node_id: The node_id of the PipeBatch controller performing the fan-out.
                 If provided, this will be used as the source node for BATCH_ITEM edges in controller-centric mode.
         """

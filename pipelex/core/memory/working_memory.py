@@ -1073,12 +1073,13 @@ def _encode_content_with_class_markers(content: StuffContent) -> dict[str, Any]:
     """
     if isinstance(content, GapContent):
         return content.model_dump()
-    if isinstance(content, ListContent):
+    if _is_of_the_generic_list_class(content=content):
         # A list held in a list: it says nothing of its items' class, so each carries its own markers, and it is marked by
-        # the class it is rebuilt as, never by one parametrized with its items', which no registry holds.
-        nested_items = cast("list[StuffContent]", content.items)  # pyright: ignore[reportUnknownMemberType]
+        # the class it is rebuilt as, never by one parametrized with its items', which no registry holds. A structure class
+        # that is itself a list is written as any other class: it says what its items are, and may have fields of its own.
+        nested_list = cast("ListContent[StuffContent]", content)
         return {
-            "items": [_encode_content_with_class_markers(item) for item in nested_items],
+            "items": [_encode_content_with_class_markers(item) for item in nested_list.items],
             "__pipelex_class__": ListContent.__name__,
             "__pipelex_module__": ListContent.__module__,
         }
@@ -1089,6 +1090,12 @@ def _encode_content_with_class_markers(content: StuffContent) -> dict[str, Any]:
     content_dict["__pipelex_class__"] = type(content).__name__
     content_dict["__pipelex_module__"] = type(content).__module__
     return content_dict
+
+
+def _is_of_the_generic_list_class(*, content: StuffContent) -> bool:
+    """Whether a content is a `ListContent`, parametrized or not, rather than an instance of a class made from it."""
+    content_class = type(content)
+    return (content_class.__pydantic_generic_metadata__["origin"] or content_class) is ListContent
 
 
 def _encode_composite_for_transport(composite: CompositeContent) -> dict[str, Any]:

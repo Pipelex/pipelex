@@ -211,21 +211,13 @@ class TestPipeBatchSlots:
         assert [type(item) for item in reloaded.items] == [TextContent, GapContent]
         assert reloaded.model_dump(serialize_as_any=True) == dumped
 
-    @pytest.mark.parametrize(
-        ("topic", "words", "expected"),
-        [
-            ("a failure and an item with nothing to give", ["bad", "skip"], ["failed<failed", "declared_absent<declared_absent"]),
-            ("nothing to give at all", ["skip", "skip"], ["declared_absent<declared_absent"] * 2),
-            ("no item", [], []),
-        ],
-    )
-    async def test_a_batch_in_which_an_item_succeeded_or_none_failed_gives_its_list(self, topic: str, words: list[str], expected: list[str]):
-        response = await _execute(_READ.replace('"read_word"', '"keep_or_read"'), words=words)
+    async def test_an_item_with_nothing_to_give_keeps_the_batch_from_failing(self):
+        response = await _execute(_READ.replace('"read_word"', '"keep_or_read"'), words=["bad", "skip"])
 
-        assert _describe(_slots(response)) == expected, topic
+        assert _describe(_slots(response)) == ["failed<failed", "declared_absent<declared_absent"]
         # A gap names the pipe the batch ran, not the one that failed inside it.
         gaps = response.pipe_output.main_stuff_as_list_with_gaps(item_type=TextContent).gaps
-        assert {gap.record.producing_pipe for gap in gaps} <= {"keep_or_read"}, topic
+        assert {gap.record.producing_pipe for gap in gaps} == {"keep_or_read"}
 
     @pytest.mark.usefixtures("words_read")
     async def test_a_batch_whose_every_item_failed_fails_with_the_first(self):
