@@ -435,10 +435,10 @@ class _SchemaModelBuilder:
         values is not built twice.
 
         The pattern searches the defaults ask for share one budget, as those of an output do, and a default repeated on
-        several fields is searched once. The objects and lists come first, then each default by its class and field, so that
-        the order in which a schema writes its fields decides nothing. Once the budget is spent, a text left unchecked stays as written, as a checked one
-        would, while an object or a list refuses the schema: kept as written, it would hold raw values where the class
-        holds models.
+        several fields is searched once. The objects and lists come first, then each default by its class and field, so
+        that the order in which a schema writes its fields decides nothing. Once the budget is spent, a text left unchecked
+        stays as written, as a checked one would, while an object or a list refuses the schema: kept as written, it would
+        hold raw values where the class holds models.
 
         Raises:
             UnsupportedSchemaError: The spent budget stopped a search in a default holding an object or a list.
@@ -446,11 +446,16 @@ class _SchemaModelBuilder:
         budget = PatternSearchBudget.for_output()
         is_any_validated = False
 
-        def checking_order(defaulted_field: tuple[type[BaseModel], str]) -> tuple[bool, str, str]:
-            model, field_name = defaulted_field
-            return not isinstance(model.model_fields[field_name].default, (dict, list)), model.__name__, field_name
-
-        for model, field_name in sorted(self._defaulted_fields, key=checking_order):
+        # The objects and lists first, then by class and field.
+        checked_fields = sorted(
+            self._defaulted_fields,
+            key=lambda defaulted: (
+                not isinstance(defaulted[0].model_fields[defaulted[1]].default, (dict, list)),
+                defaulted[0].__name__,
+                defaulted[1],
+            ),
+        )
+        for model, field_name in checked_fields:
             field_info = model.model_fields[field_name]
             raw_default = field_info.default
             adapter: TypeAdapter[Any] = TypeAdapter(_validated_type(field_info=field_info))
