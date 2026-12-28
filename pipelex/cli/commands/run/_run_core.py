@@ -523,7 +523,8 @@ async def _execute_run(
             raise typer.Exit(1)
         # A row cannot say that an item is missing, so the rows are those of the items that exist, and a failed one is refused.
         try:
-            csv_list_content = cast("ListContent[StuffContent]", values_for_a_field(content=csv_main_stuff.as_list_content(), list_label="the main output"))
+            listed_rows = values_for_a_field(content=cast("ListContent[StuffContent]", csv_content), list_label="the main output")
+            csv_list_content = cast("ListContent[StuffContent]", listed_rows)
         except MissingItemFailureError as exc:
             typer.secho(
                 f"Failed to --save-csv: {exc} The JSON output holds every item, and the reason each missing one is missing.",
