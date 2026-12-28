@@ -1370,6 +1370,7 @@ class PipeAbstract(ABC, BaseModel):
             is_plural: Whether the run asks the pipe for a list, which resolves to an empty one.
             absence: The absence of the pipe's output, which each companion slot takes under its own name.
         """
+        working_memory.note_new_failure(record=absence)
         if is_plural:
             empty_list_stuff = Stuff(
                 concept=self.output.concept,
@@ -1390,6 +1391,7 @@ class PipeAbstract(ABC, BaseModel):
             companion_record = absence.model_copy(
                 update={"variable_name": companion_slot.slot_name, "producing_pipe": companion_slot.producing_pipe_code}
             )
+            working_memory.note_new_failure(record=companion_record)
             if companion_slot.is_plural and companion_slot.concept is not None:
                 empty_companion_stuff = Stuff(
                     concept=companion_slot.concept,

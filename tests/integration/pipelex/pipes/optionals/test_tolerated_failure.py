@@ -128,6 +128,27 @@ steps = [
 ]
 """
 
+_SAME_FAILURE_AGAIN = f"""
+[pipe.follow_either]
+type = "PipeFunc"
+description = "Reads both results"
+inputs = {{ other = "Text", first = "Text" }}
+output = "Text"
+function_name = "{_MODULE}.tolerated_follow"
+
+[pipe.main]
+type = "PipeSequence"
+description = "A step fails, another does, then the first fails again in the same way"
+inputs = {{ source = "Text" }}
+output = "Text?"
+steps = [
+    {{ pipe = "fragile", result = "first" }},
+    {{ pipe = "fragile", result = "other" }},
+    {{ pipe = "fragile", result = "first" }},
+    {{ pipe = "follow_either", result = "report" }},
+]
+"""
+
 _FORCED = """
 [pipe.main]
 type = "PipeSequence"
@@ -470,8 +491,15 @@ class TestToleratedFailure:
         dumped = json.loads(json.dumps(response.pipe_output.working_memory.smart_dump()))
         assert dumped["absences"]["report"] == report.as_document()
 
-    async def test_a_skipped_pipe_names_the_failure_among_its_absent_inputs(self):
-        response = await _execute(_TWO_ABSENT_INPUTS)
+    @pytest.mark.parametrize(
+        ("bundle", "skipped_pipe"),
+        [
+            pytest.param(_TWO_ABSENT_INPUTS, "follow_both", id="the other one was left out"),
+            pytest.param(_SAME_FAILURE_AGAIN, "follow_either", id="the other one failed in between"),
+        ],
+    )
+    async def test_a_skipped_pipe_names_the_latest_failure_among_its_absent_inputs(self, bundle: str, skipped_pipe: str):
+        response = await _execute(bundle)
 
         report = response.pipe_output.working_memory.resolve_main_stuff()
         assert isinstance(report, AbsenceRecord)
@@ -480,7 +508,7 @@ class TestToleratedFailure:
         assert "'first'" in report.reason
         graph_spec = response.pipe_output.graph_spec
         assert graph_spec is not None
-        assert [node.skip_reason for node in graph_spec.nodes if node.pipe_code == "follow_both"] == [report.reason]
+        assert [node.skip_reason for node in graph_spec.nodes if node.pipe_code == skipped_pipe] == [report.reason]
 
     async def test_a_forced_reader_fails_the_run(self):
         with pytest.raises(PipelineExecutionError) as exc_info:

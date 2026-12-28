@@ -71,6 +71,11 @@ def _is_reserved_for_params(*, name: str) -> bool:
     return name.startswith("_") and name != BATCH_ITEM_STUFF_NAME and not name.startswith(PRIVATE_BINDING_NAME_PREFIX)
 
 
+def _failure_key(*, origin: AbsenceRecord) -> str:
+    """What tells one failure from another: the text of the record it was written as, which a dump and a copy keep."""
+    return origin.model_dump_json()
+
+
 class WorkingMemorySnapshot(NamedTuple):
     """What a working memory held at one moment: its names and a copy of the value of each, which a later change in place never reaches."""
 
@@ -94,9 +99,15 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     # The directory where the function this memory is given to writes the files it returns (`new_file_path`). It belongs
     # to one call, as the paths above do, and is None on every other memory.
     _returned_files_directory: Path | None = PrivateAttr(default=None)
-    # The failures the absences recorded here started with, in the order this memory met them. The ledger alone cannot tell
-    # that order once a value took the name of the first record of a failure. Every copy carries it and no dump does.
-    _failures_met: list[AbsenceRecord] = PrivateAttr(default_factory=list[AbsenceRecord])
+    # The place of each failure an absence recorded here started with, in the order this memory met them, by the failure's key
+    # (`_failure_key`). The ledger alone cannot tell that order once a value took the name of the first record of a failure.
+    # Every copy carries it and no dump does: a memory read back takes the order of its ledger.
+    _failure_places: dict[str, int] = PrivateAttr(default_factory=dict[str, int])
+
+    @override
+    def model_post_init(self, _context: Any) -> None:
+        for record in self.absences.values():
+            self._note_failure(record=record)
 
     @field_serializer("absences", mode="plain")
     def write_absences(self, absences: dict[str, AbsenceRecord]) -> dict[str, AbsenceDocument]:
@@ -325,23 +336,35 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         the D4 plural empty-list note); an absence that RESOLVES a slot goes through
         `record_resolved_absence` instead.
         """
-        self._write_absence(name=record.variable_name, record=record)
+        self.write_absence(name=record.variable_name, record=record)
 
-    def _write_absence(self, *, name: str, record: AbsenceRecord) -> None:
-        self._remove_absence(name=name)
-        self.absences[name] = record
-        self._remember_failures()
+    def write_absence(self, *, name: str, record: AbsenceRecord) -> None:
+        """Write a record in the ledger under this name, and note the failure it starts with when this memory had not met it.
 
-    def _remove_absence(self, *, name: str) -> None:
-        self._remember_failures()
+        Every write of a record goes through here. The other methods say what becomes of a value under the same name.
+        """
+        # Taken out first, so that the ledger ends with the last record written: a memory read back has its order alone.
         self.absences.pop(name, None)
+        self.absences[name] = record
+        self._note_failure(record=record)
 
-    def _remember_failures(self) -> None:
-        """Note the failures the ledger holds that were not met yet, before a record that would tell of them goes."""
-        for record in self.absences.values():
-            origin = record.origin()
-            if origin.problem is not None and origin not in self._failures_met:
-                self._failures_met.append(origin)
+    def note_new_failure(self, *, record: AbsenceRecord) -> None:
+        """Note that the failure this record holds happened just now, so that it is the latest even when an equal one was met before.
+
+        Only what makes the record of a failure calls it. A record written again, under another name or on the way back from a
+        branch, tells of a failure this memory may have met long before. A record that holds no failure changes nothing.
+        """
+        if record.problem is not None:
+            self._failure_places.pop(_failure_key(origin=record), None)
+            self._note_failure(record=record)
+
+    def _note_failure(self, *, record: AbsenceRecord) -> None:
+        origin = record.origin()
+        if origin.problem is None:
+            return
+        # The last place written is the highest, since a failure noted anew is taken out first.
+        next_place = next(reversed(self._failure_places.values()), 0) + 1
+        self._failure_places.setdefault(_failure_key(origin=origin), next_place)
 
     def latest_failure_among(self, *, names: Iterable[str]) -> AbsenceRecord | None:
         """Among the absences recorded under these names, the one whose chain starts with the latest failure; `None` when none does.
@@ -352,8 +375,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         records = [record for name in names if (record := self.get_optional_absence(name)) is not None and record.origin().problem is not None]
         if not records:
             return None
-        self._remember_failures()
-        return max(records, key=lambda record: self._failures_met.index(record.origin()))
+        return max(records, key=lambda record: self._failure_places[_failure_key(origin=record.origin())])
 
     def record_resolved_absence(self, record: AbsenceRecord) -> None:
         """Record an absence as the slot's RESOLUTION: a stale value (or alias) under the same
@@ -384,7 +406,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         self.remove_main_stuff()
         self.remove_alias_to_main_stuff()
         self.record_resolved_absence(record)
-        self._write_absence(name=MAIN_STUFF_NAME, record=record)
+        self.write_absence(name=MAIN_STUFF_NAME, record=record)
 
     def resolve_stuff(self, name: str) -> Stuff | AbsenceRecord:
         """Tri-state resolved accessor for post-run reads: a value or a recorded absence.
@@ -441,7 +463,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     def set_stuff(self, *, name: str, stuff: Stuff):
         self.root[name] = stuff
         # A value written under a name supersedes its absence record.
-        self._remove_absence(name=name)
+        self.absences.pop(name, None)
 
     def is_stuff_exists(self, name: str) -> bool:
         return name in self.root or name in self.aliases
@@ -469,7 +491,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         # TODO: Add unit tests for this method
         # A real main output supersedes any positional main-stuff absence record; named-slot
         # records for other variables stay (they remain genuinely absent).
-        self._remove_absence(name=MAIN_STUFF_NAME)
+        self.absences.pop(MAIN_STUFF_NAME, None)
         # A result named `main_stuff` is the main stuff itself: written under its own name, never as an alias to itself.
         if name and name != MAIN_STUFF_NAME:
             self.remove_main_stuff()

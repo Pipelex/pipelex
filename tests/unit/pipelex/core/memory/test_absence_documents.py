@@ -1,15 +1,20 @@
 """An absence is written as the standard's absence document wherever a memory or a result is written, and reads back from it."""
 
+from collections.abc import Callable
+from typing import Any
+
 import pytest
 from mthds.protocol.absence import AbsenceDocument
 from mthds.protocol.problem.registry import CoreCode
 from pydantic import ValidationError
+from pytest_mock import MockerFixture
 
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.errors.problem import PipelexProblem, ProblemView, make_problem
 from pipelex.pipe_operators.func.exceptions import PipeFuncRaisedError
+from pipelex.runtime_bridge.primitives.hydration import hydrate_working_memory
 
 
 @pytest.mark.builds_problems_without_required_params(reason="builds an operator's problem from an error made by hand")
@@ -89,3 +94,52 @@ class TestAbsenceDocuments:
         assert working_memory.root == {"topic": before}
         assert working_memory.get_main_stuff() == before
         assert working_memory.absences == {}
+
+    def _failure_at(self, slot: str) -> AbsenceRecord:
+        return self._failed().model_copy(update={"variable_name": slot})
+
+    @pytest.mark.parametrize("is_read_back", [False, True])
+    def test_the_same_failure_met_again_is_the_latest(self, is_read_back: bool):
+        """A step that runs twice may fail twice in the same way: the second failure is as late as any other."""
+        working_memory = WorkingMemory()
+        for slot in ("first", "second", "first"):
+            failed = self._failure_at(slot)
+            working_memory.note_new_failure(record=failed)
+            working_memory.record_resolved_absence(failed)
+        if is_read_back:
+            working_memory = WorkingMemory.model_validate(working_memory.model_dump(mode="json"))
+
+        latest = working_memory.latest_failure_among(names=["second", "first"])
+
+        assert latest is not None
+        assert latest.variable_name == "first"
+
+    @pytest.mark.parametrize("read_back", [WorkingMemory.model_validate, hydrate_working_memory])
+    def test_a_memory_read_back_knows_the_order_of_its_failures(self, read_back: Callable[[dict[str, Any]], WorkingMemory]):
+        """A record written after a failure may still tell of an older one, whose own record a value then replaces."""
+        written = WorkingMemory()
+        older = self._failure_at("older")
+        written.record_absence(older)
+        written.record_absence(self._failure_at("later"))
+        written.record_absence(
+            AbsenceRecord(variable_name="sheet", kind=AbsenceKind.SKIPPED, reason="skipped", producing_pipe="write", upstream=older)
+        )
+
+        working_memory = read_back(written.model_dump(mode="json"))
+        working_memory.set_stuff(name="older", stuff=StuffFactory.make_from_str(str_value="made since", name="older"))
+
+        latest = working_memory.latest_failure_among(names=["sheet", "later"])
+        assert latest is not None
+        assert latest.variable_name == "later"
+
+    def test_recording_a_failure_reads_that_record_alone(self, mocker: MockerFixture):
+        """The cost of a write does not grow with the failures already recorded."""
+        working_memory = WorkingMemory()
+        for index in range(20):
+            working_memory.record_absence(self._failure_at(f"slot_{index}"))
+
+        origin = mocker.spy(AbsenceRecord, "origin")
+        working_memory.record_absence(self._failure_at("one_more"))
+        working_memory.set_stuff(name="slot_0", stuff=StuffFactory.make_from_str(str_value="made since", name="slot_0"))
+
+        assert origin.call_count == 1
