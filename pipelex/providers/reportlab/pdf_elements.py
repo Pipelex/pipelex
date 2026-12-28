@@ -32,8 +32,10 @@ from reportlab.lib.enums import TA_CENTER, TA_RIGHT  # type: ignore[import-untyp
 from reportlab.lib.styles import ParagraphStyle  # type: ignore[import-untyped]
 from reportlab.pdfbase import pdfmetrics  # type: ignore[import-untyped]
 from reportlab.pdfbase.ttfonts import TTFont  # type: ignore[import-untyped]
-from reportlab.platypus import CondPageBreak, Flowable, Paragraph, Table, TableStyle  # type: ignore[import-untyped]
+from reportlab.platypus import CondPageBreak, Flowable, Table, TableStyle  # type: ignore[import-untyped]
 from typing_extensions import override
+
+from pipelex.providers.reportlab.flowing_text import FlowingParagraph
 
 FONTS_DIR = Path(__file__).parent / "fonts"
 
@@ -357,7 +359,7 @@ def text_cell(*, text: str, width: float, style: ParagraphStyle) -> TableCell:
     if "\n" not in cleaned and "\r" not in cleaned:
         if pdfmetrics.stringWidth(cleaned, style.fontName, style.fontSize) <= width - 2 * CELL_HORIZONTAL_PADDING:
             return cleaned
-    return Paragraph(escape_text(text=cleaned), style)
+    return FlowingParagraph(escape_text(text=cleaned), style)
 
 
 class DataTable(Table):  # type: ignore[misc]

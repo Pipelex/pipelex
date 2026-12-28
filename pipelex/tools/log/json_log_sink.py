@@ -39,7 +39,7 @@ from pipelex.system.telemetry.current_span import (
     pipelex_trace_fields_for_logs,
 )
 from pipelex.tools.log.log_fields import COLLIDING_FIELD_PREFIX, carried_attributes
-from pipelex.tools.log.log_sink import LogSink, json_fallback, render_json, spell_non_finite
+from pipelex.tools.log.log_sink import LogSink, json_fallback, render_json, spell_non_finite, spell_unencodable_in_json
 
 if TYPE_CHECKING:
     from typing import TextIO
@@ -78,13 +78,15 @@ def _json_line(*, payload: dict[str, Any]) -> str:
     ``json`` refuses is written as its ``repr`` and every other value on the line keeps its JSON type: a
     number stays a number and a boolean a boolean beside it. The line keeps its shape: a sink must render
     every record it is handed, and a serialization failure is a fact about the value, never a reason to
-    lose the line, to break the one-object-per-line contract or to cost another field its type.
+    lose the line, to break the one-object-per-line contract or to cost another field its type. A character
+    UTF-8 cannot encode is written as its escape, since the stream the line goes to refuses it.
     """
     try:
-        return json.dumps(payload, ensure_ascii=False, allow_nan=False, default=json_fallback)
+        line = json.dumps(payload, ensure_ascii=False, allow_nan=False, default=json_fallback)
     except (TypeError, ValueError):
         safe_payload = {key: json.loads(render_json(value=value)) for key, value in payload.items()}
-        return json.dumps(safe_payload, ensure_ascii=False, allow_nan=False)
+        line = json.dumps(safe_payload, ensure_ascii=False, allow_nan=False)
+    return spell_unencodable_in_json(json_text=line)
 
 
 def _trace_context() -> dict[str, str]:

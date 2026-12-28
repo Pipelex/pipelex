@@ -18,6 +18,7 @@ from pipelex.pipe_machinery.rendering.input_renderer import InputsTemplateFormat
 from pipelex.pipe_operators.exceptions import PipeOperatorModelAvailabilityError
 from pipelex.pipelex import Pipelex
 from pipelex.pipeline.exceptions import ValidateBundleError
+from pipelex.system.exceptions import WorkRefusedError
 
 
 def inputs_method_cmd(
@@ -67,7 +68,7 @@ def inputs_method_cmd(
             library_dirs=library_dir,
             raise_ref_errors=True,
         )
-    except MethodRefError as exc:
+    except (MethodRefError, WorkRefusedError) as exc:
         # Method-reference failure (parse, fetch, location, bounds, refusal): report it as its problem
         # instead of the human CLI's plain red text.
         agent_error(str(exc), cause=exc)
