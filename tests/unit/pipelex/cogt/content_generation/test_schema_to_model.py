@@ -14,7 +14,9 @@ from pytest_mock import MockerFixture
 
 from pipelex.cogt.content_generation.exceptions import UnsupportedSchemaError
 from pipelex.cogt.content_generation.schema_to_model_factory import SchemaToModelFactory, _SchemaModelBuilder  # pyright: ignore[reportPrivateUsage]
+from pipelex.language import contract_facts
 from pipelex.system.registries.class_registry_access import get_class_registry
+from tests.helpers.pattern_search_clock import SEARCH_SECONDS, SearchClock, codes_ending_in_x
 from tests.unit.pipelex.cogt.content_generation.cases import (
     MODEL_CHAIN_LENGTH,
     MODEL_CHAIN_VALUES,
@@ -553,6 +555,109 @@ class TestSchemaToModel:
         assert len(results) == thread_count
         assert all(result_class is results[0] for result_class in results)
         assert spy.call_count == 1
+
+    def test_a_rebuild_makes_no_other_schema_wait(self, mocker: MockerFixture) -> None:
+        """While one schema is being rebuilt, another thread is served its own, kept or not."""
+        kept_schema, kept_title = _unique_schema(SimpleModel)
+        kept_class = SchemaToModelFactory.make_from_json_schema(kept_schema, class_name=kept_title)
+        slow_schema, slow_title = _unique_schema(SimpleModel)
+        other_schema, other_title = _unique_schema(SimpleModel)
+        real_build = SchemaToModelFactory._build  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        is_building = threading.Event()
+        may_finish = threading.Event()
+
+        def build(*, schema: dict[str, Any], class_name: str) -> type[BaseModel]:
+            if schema is slow_schema:
+                is_building.set()
+                assert may_finish.wait(timeout=30)
+            return real_build(schema=schema, class_name=class_name)
+
+        mocker.patch.object(SchemaToModelFactory, "_build", side_effect=build)
+        served: list[type[BaseModel]] = []
+
+        def serve_the_others() -> None:
+            served.append(SchemaToModelFactory.make_from_json_schema(kept_schema, class_name=kept_title))
+            served.append(SchemaToModelFactory.make_from_json_schema(other_schema, class_name=other_title))
+
+        slow_thread = threading.Thread(target=lambda: SchemaToModelFactory.make_from_json_schema(slow_schema, class_name=slow_title))
+        other_thread = threading.Thread(target=serve_the_others)
+        slow_thread.start()
+        try:
+            assert is_building.wait(timeout=30)
+            other_thread.start()
+            other_thread.join(timeout=30)
+            assert len(served) == 2
+            assert served[0] is kept_class
+        finally:
+            may_finish.set()
+            slow_thread.join()
+        assert not SchemaToModelFactory._build_locks  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+    def test_the_defaults_of_one_schema_share_one_pattern_search_budget(self, mocker: MockerFixture) -> None:
+        """A default repeated on many fields is searched once, and a schema's defaults are searched until its budget is
+        spent, the others kept as the schema writes them.
+        """
+        clock = SearchClock.install(mocker=mocker)
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 4 * SEARCH_SECONDS)
+        codes = codes_ending_in_x(count=60)
+
+        def schema_of(*, defaults: list[str]) -> dict[str, Any]:
+            properties = {
+                f"code_{index_code:02}": {"title": "Code", "type": "string", "pattern": "^.*x$", "default": code}
+                for index_code, code in enumerate(defaults)
+            }
+            return {"title": f"Codes_{uuid.uuid4().hex}", "type": "object", "properties": properties}
+
+        SchemaToModelFactory.make_from_json_schema(schema_of(defaults=["same_x"] * 60), class_name="Codes")
+        assert clock.searched_texts == ["same_x"]
+        clock.searched_texts.clear()
+        rebuilt_class = SchemaToModelFactory.make_from_json_schema(schema_of(defaults=codes), class_name="Codes")
+        assert clock.searched_texts == codes[:4]
+        assert list(rebuilt_class().model_dump().values()) == codes
+
+    def test_an_object_default_left_unchecked_refuses_the_schema(self, mocker: MockerFixture) -> None:
+        """A default holding an object is built into its class, so one the spent budget leaves unchecked refuses the
+        schema: the class would otherwise give a mapping where a model is expected.
+        """
+        SearchClock.install(mocker=mocker)
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 4 * SEARCH_SECONDS)
+
+        def schema_of(*, nb_tickets: int) -> dict[str, Any]:
+            ticket = {
+                "title": "Ticket",
+                "type": "object",
+                "properties": {"code": {"title": "Code", "type": "string", "pattern": "^.*x$"}},
+                "required": ["code"],
+            }
+            properties = {
+                f"ticket_{index_code}": {"$ref": "#/$defs/Ticket", "default": {"code": code}}
+                for index_code, code in enumerate(codes_ending_in_x(count=nb_tickets))
+            }
+            return {"title": f"Tickets_{uuid.uuid4().hex}", "type": "object", "properties": properties, "$defs": {"Ticket": ticket}}
+
+        rebuilt_class = SchemaToModelFactory.make_from_json_schema(schema_of(nb_tickets=4), class_name="Tickets")
+        assert all(isinstance(getattr(rebuilt_class(), field_name), BaseModel) for field_name in rebuilt_class.model_fields)
+        with pytest.raises(UnsupportedSchemaError, match="could not be checked"):
+            SchemaToModelFactory.make_from_json_schema(schema_of(nb_tickets=5), class_name="Tickets")
+
+    def test_texts_spending_the_budget_leave_the_other_defaults_as_they_are(self, mocker: MockerFixture) -> None:
+        """An object default is checked before the texts whatever the schema's order, and a list its field refuses for
+        another reason than a stopped search stays as written.
+        """
+        SearchClock.install(mocker=mocker)
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 4 * SEARCH_SECONDS)
+        code_schema = {"title": "Code", "type": "string", "pattern": "^.*x$"}
+        codes = codes_ending_in_x(count=5)
+        properties: dict[str, Any] = {f"code_{index_code}": {**code_schema, "default": code} for index_code, code in enumerate(codes)}
+        properties["gaps"] = {"title": "Gaps", "type": "array", "items": {"type": "integer", "minimum": 0}, "default": [-1]}
+        properties["ticket"] = {"$ref": "#/$defs/Ticket", "default": {"code": "ticket_x"}}
+        ticket = {"title": "Ticket", "type": "object", "properties": {"code": code_schema}, "required": ["code"]}
+        schema = {"title": f"Batch_{uuid.uuid4().hex}", "type": "object", "properties": properties, "$defs": {"Ticket": ticket}}
+
+        batch: Any = SchemaToModelFactory.make_from_json_schema(schema, class_name="Batch")()
+        assert isinstance(batch.ticket, BaseModel)
+        assert batch.gaps == [-1]
+        assert batch.code_4 == codes[4]
 
     def test_cache_bounded_size_evicts_lru(self, mocker: MockerFixture) -> None:
         """The schema cache caps at _SCHEMA_CACHE_MAX_SIZE and evicts the least recently used entry."""

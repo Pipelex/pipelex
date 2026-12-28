@@ -60,6 +60,9 @@ class _GuardWalker:
     block, a `with`, an `autoescape` and a block keep what they set to their own body; a macro sees
     what its whole body binds; and a block without `scoped` reads only the template context, so
     none of the names, nor the guards on them, that the frames around it bind reach it.
+
+    Only the optional variables' own names are tracked, whether guarded or declared, since no other name changes what
+    is found.
     """
 
     def __init__(self, *, optional_variable_names: set[str]) -> None:
@@ -74,6 +77,11 @@ class _GuardWalker:
         self._seen_paths.add(full_path)
         self.findings.append(UnguardedOptionalReference(variable_name=root_name, path=full_path))
 
+    def _with_declared(self, *, declared: frozenset[str], names: set[str]) -> frozenset[str]:
+        """What is declared once a frame or a statement binds `names`."""
+        added = names & self.optional_variable_names
+        return declared | added if added - declared else declared
+
     def _is_unguarded_optional(self, full_path: str, *, guarded: frozenset[str], declared: frozenset[str]) -> bool:
         """Whether the dotted path references an optional variable that is neither guarded
         nor shadowed by a local declaration.
@@ -84,9 +92,9 @@ class _GuardWalker:
     def _guard_vars(self, test_node: nodes.Node) -> frozenset[str]:
         """Variables positively guaranteed present inside the body guarded by `test_node`."""
         if isinstance(test_node, nodes.Name):
-            return frozenset({test_node.name})
+            return self._with_declared(declared=frozenset(), names={test_node.name})
         if isinstance(test_node, nodes.Test) and test_node.name == "defined" and isinstance(test_node.node, nodes.Name):
-            return frozenset({test_node.node.name})
+            return self._with_declared(declared=frozenset(), names={test_node.node.name})
         if isinstance(test_node, nodes.And):
             return self._guard_vars(test_node.left) | self._guard_vars(test_node.right)
         return frozenset()
@@ -142,7 +150,8 @@ class _GuardWalker:
         level, whose names the context takes on as they are set.
         """
         if look_ahead is None:
-            look_ahead = frozenset(names_assigned_by_statements(body_nodes) - names_read_before_bound(body_nodes))
+            assigned_names = names_assigned_by_statements(body_nodes) - names_read_before_bound(body_nodes)
+            look_ahead = self._with_declared(declared=frozenset(), names=assigned_names)
         for body_node in body_nodes:
             if isinstance(body_node, nodes.If):
                 self._walk_if(body_node, guarded=guarded, declared=declared, context_declared=context_declared, look_ahead=look_ahead)
@@ -162,7 +171,7 @@ class _GuardWalker:
                 self.walk(body_node, guarded=guarded, declared=declared | look_ahead, context_declared=context_declared)
             else:
                 self.walk(body_node, guarded=guarded, declared=declared, context_declared=context_declared)
-            declared |= definitely_assigned_names(body_node)
+            declared = self._with_declared(declared=declared, names=definitely_assigned_names(body_node))
         return declared
 
     def _walk_if(
@@ -199,7 +208,7 @@ class _GuardWalker:
         if isinstance(node, nodes.For):
             # The iterable is evaluated before the loop targets bind.
             self.walk(node.iter, guarded=guarded, declared=declared, context_declared=context_declared)
-            loop_declared = declared | frame_bound_names(node)
+            loop_declared = self._with_declared(declared=declared, names=frame_bound_names(node))
             if node.test is not None:
                 # The loop filter evaluates after the target binds per item, so a shadowing
                 # target stays a local while an optional read in the filter gets classified.
@@ -216,7 +225,7 @@ class _GuardWalker:
             # miscount the store-context Names as reads.
             for value in node.values:
                 self.walk(value, guarded=guarded, declared=declared, context_declared=context_declared)
-            with_declared = declared | frame_bound_names(node)
+            with_declared = self._with_declared(declared=declared, names=frame_bound_names(node))
             self._walk_body(node.body, guarded=guarded, declared=with_declared, context_declared=frame_context)
             return
 
@@ -225,7 +234,7 @@ class _GuardWalker:
                 # The call is made from the enclosing scope; the block's body is the macro it passes as `caller`.
                 self.walk(node.call, guarded=guarded, declared=declared, context_declared=context_declared)
             # The arguments are locals of the macro, and a default is evaluated where they are bound.
-            macro_declared = declared | frame_bound_names(node)
+            macro_declared = self._with_declared(declared=declared, names=frame_bound_names(node))
             for default in node.defaults:
                 self.walk(default, guarded=guarded, declared=macro_declared, context_declared=frame_context)
             self._walk_body(node.body, guarded=guarded, declared=macro_declared, context_declared=frame_context)

@@ -11,13 +11,17 @@ end-to-end in ``tests/integration/pipelex/cogt/content_generation/``; what this 
 mode-independence of the short-circuit and the two error surfaces of the data arm.
 """
 
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
-from pydantic import BaseModel, ValidationError, field_serializer
+from pydantic import BaseModel, ValidationError, create_model, field_serializer
+from pytest_mock import MockerFixture
 
 from pipelex.cogt.content_generation.exceptions import DryRunObjectFidelityError
 from pipelex.cogt.content_generation.object_revalidation import revalidate_leaf_data, revalidate_leaf_object
+from pipelex.core.concepts.contract_fact_projection import constrained_annotation
+from pipelex.language import contract_facts
+from tests.helpers.pattern_search_clock import SEARCH_SECONDS, SearchClock, codes_ending_in_x
 
 
 class Marker(BaseModel):
@@ -92,3 +96,17 @@ class TestObjectRevalidation:
 
         assert Marker.__name__ in str(exc_info.value)
         assert "mock_format" in str(exc_info.value)
+
+    def test_the_values_of_one_leafs_data_share_one_pattern_search_budget(self, mocker: MockerFixture) -> None:
+        """Data whose many texts are each slow to search is refused once the output's shared budget is spent."""
+        clock = SearchClock.install(mocker=mocker)
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 4 * SEARCH_SECONDS)
+        code_annotation: Any = constrained_annotation(annotation=str, facts={"pattern": "^.*x$"})
+        tickets_class = create_model("Tickets", codes=(list[code_annotation], ...))
+        codes = codes_ending_in_x(count=60)
+
+        assert revalidate_leaf_data({"codes": codes[:4]}, object_class=tickets_class, is_mock_built=False).model_dump() == {"codes": codes[:4]}
+        clock.searched_texts.clear()
+        with pytest.raises(ValidationError, match="the values of one output share were spent"):
+            revalidate_leaf_data({"codes": codes}, object_class=tickets_class, is_mock_built=False)
+        assert clock.searched_texts == codes[:4]

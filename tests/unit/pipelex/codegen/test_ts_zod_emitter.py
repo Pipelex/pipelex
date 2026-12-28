@@ -1,3 +1,5 @@
+import random
+
 import pytest
 
 from pipelex.codegen.emitters.ts_zod import emit_ts_zod
@@ -5,6 +7,39 @@ from pipelex.codegen.resolved_concepts import ResolvedConcept, ResolvedLibrary, 
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
 from pipelex.libraries.library_crate import LibraryCrate
+
+
+def _crate_of_references(*, references: dict[str, list[str]]) -> LibraryCrate:
+    """Concepts of a domain, each with one field for each concept it refers to."""
+    return LibraryCrate(
+        concepts={
+            f"graph.{code}": ConceptBlueprint(
+                description=code,
+                structure={
+                    f"to_{target.lower()}": ConceptStructureBlueprint(
+                        description=target,
+                        type=ConceptStructureBlueprintFieldType.CONCEPT,
+                        concept_ref=f"graph.{target}",
+                        required=True,
+                    )
+                    for target in targets
+                }
+                or {"label": ConceptStructureBlueprint(description="Label", type=ConceptStructureBlueprintFieldType.TEXT, required=True)},
+            )
+            for code, targets in references.items()
+        }
+    )
+
+
+def _reaches_itself(*, code: str, references: dict[str, list[str]]) -> bool:
+    reached: set[str] = set()
+    pending = list(references[code])
+    while pending:
+        current = pending.pop()
+        if current not in reached:
+            reached.add(current)
+            pending.extend(references[current])
+    return code in reached
 
 
 class TestTsZodEmitter:
@@ -179,6 +214,26 @@ class TestTsZodEmitter:
         assert "export const LeftSchema: z.ZodType<Left> = z.object({" in content
         assert "export type Right = {\n  left: Left;\n};" in content
         assert "export const RightSchema: z.ZodType<Right> = z.object({" in content
+
+    def test_the_concepts_given_explicit_types_are_those_that_reach_themselves(self) -> None:
+        """Whatever the concepts refer to: a loop, a loop behind another one, or a chain that never comes back."""
+        generator = random.Random(9)
+        for _ in range(60):
+            codes = [f"Note{letter}" for letter in "ABCDEFG"[: generator.randrange(1, 8)]]
+            references = {code: generator.sample(codes, generator.randrange(min(len(codes), 3) + 1)) for code in codes}
+
+            content = emit_ts_zod(resolve_concepts_from_crate(_crate_of_references(references=references)))[0].content
+
+            explicitly_typed = {code for code in codes if f"export const {code}Schema: z.ZodType<{code}> =" in content}
+            assert explicitly_typed == {code for code in codes if _reaches_itself(code=code, references=references)}, references
+
+    def test_a_very_long_chain_of_concepts_is_emitted(self) -> None:
+        codes = [f"Note{index}" for index in range(1200)]
+        references = {code: [codes[index + 1]] if index + 1 < len(codes) else [] for index, code in enumerate(codes)}
+
+        content = emit_ts_zod(resolve_concepts_from_crate(_crate_of_references(references=references)))[0].content
+
+        assert "z.ZodType<" not in content
 
     def test_field_keys_are_wire_native_snake_case(self, edge_crate: LibraryCrate):
         # Keys are the crate's snake_case field names verbatim (D10) — the schema validates the wire
