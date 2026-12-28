@@ -4,7 +4,8 @@ This module defines the canonical, versioned data model for Pipelex run graphs.
 GraphSpec is renderer-agnostic and designed for JSON serialization.
 """
 
-from collections.abc import Sequence
+import re
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Any, Self
@@ -25,9 +26,9 @@ MESSAGE_CUT_MARKER = "... [message cut]\n"
 CHAIN_CUT_MARKER = "\n[chained exceptions cut]\n"
 # The lines Python's traceback module writes between two exceptions of a chain, the one above being the cause or the
 # context of the one below.
-_TRACEBACK_CHAIN_SEPARATORS = (
-    "\nThe above exception was the direct cause of the following exception:\n\n",
-    "\nDuring handling of the above exception, another exception occurred:\n\n",
+_TRACEBACK_CHAIN_SEPARATOR = re.compile(
+    r"\nThe above exception was the direct cause of the following exception:\n\n"
+    r"|\nDuring handling of the above exception, another exception occurred:\n\n"
 )
 _TRACEBACK_HEADER = "Traceback (most recent call last):\n"
 _TRACEBACK_FRAME_PREFIX = '  File "'
@@ -237,17 +238,13 @@ def _split_traceback_chain(*, stack: str) -> list[tuple[str, str]]:
     """The exceptions of a formatted traceback's chain, root cause first, each with the separator line printed above it."""
     sections: list[tuple[str, str]] = []
     separator = ""
-    rest = stack
-    while True:
-        positions = [(rest.find(candidate), candidate) for candidate in _TRACEBACK_CHAIN_SEPARATORS]
-        found = [(position, candidate) for position, candidate in positions if position >= 0]
-        if not found:
-            sections.append((separator, rest))
-            return sections
-        position, next_separator = min(found)
-        sections.append((separator, rest[:position]))
-        separator = next_separator
-        rest = rest[position + len(next_separator) :]
+    section_start = 0
+    for link in _TRACEBACK_CHAIN_SEPARATOR.finditer(stack):
+        sections.append((separator, stack[section_start : link.start()]))
+        separator = link.group()
+        section_start = link.end()
+    sections.append((separator, stack[section_start:]))
+    return sections
 
 
 def _cap_traceback_section(*, section: str, budget: int) -> str:
@@ -400,6 +397,24 @@ def output_digest_is_optional(*, output_specs: Sequence[IOSpec], digest: str) ->
         if output_spec.digest == digest:
             return bool(output_spec.extra.get("optional"))
     return False
+
+
+def index_reader_node_ids(*, input_specs_by_node: Iterable[tuple[str, Sequence[IOSpec]]]) -> dict[str, list[str]]:
+    """The nodes reading each stuff, by the stuff's digest: each node once, in the order the nodes are given.
+
+    Made once per graph, so finding who reads each item of a batch costs one lookup rather than a pass over every node.
+    One helper for both graph builders (the in-process GraphTracer and the event-replay assembler), so the batch edges
+    they draw cannot drift apart.
+
+    Args:
+        input_specs_by_node: Each node of the graph, by its ID, with the io items it reads.
+    """
+    reader_node_ids: dict[str, list[str]] = {}
+    for node_id, input_specs in input_specs_by_node:
+        read_digests = dict.fromkeys(input_spec.digest for input_spec in input_specs if input_spec.digest is not None)
+        for digest in read_digests:
+            reader_node_ids.setdefault(digest, []).append(node_id)
+    return reader_node_ids
 
 
 def lift_io_data(*, io_spec: IOSpec, stuff_data: dict[str, IOData]) -> IOSpec:
