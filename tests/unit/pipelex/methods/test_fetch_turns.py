@@ -26,6 +26,21 @@ class TestFetchTurns:
         assert busy[2].is_given
         assert not busy[3].is_given
 
+    @pytest.mark.parametrize("busy_callers", [["busy"], ["busy", "busier"]])
+    def test_callers_with_a_backlog_do_not_serve_it_before_a_newcomer(self, busy_callers: list[str]) -> None:
+        """One turn per busy caller: at each turn that frees, its caller has as few fetches running as the newcomer."""
+        turns = FetchTurns(max_running=len(busy_callers))
+        running = [turns.ask(caller_id=caller_id) for caller_id in busy_callers]
+        backlog = [turns.ask(caller_id=caller_id) for _ in range(5) for caller_id in busy_callers]
+        newcomer = turns.ask(caller_id="newcomer")
+
+        turns.end(turn=running[0])
+
+        assert newcomer.is_given
+        assert not any(turn.is_given for turn in backlog)
+        turns.end(turn=newcomer)
+        assert [turn.is_given for turn in backlog].count(True) == 1
+
     def test_equal_callers_are_served_in_the_order_they_asked(self) -> None:
         turns = FetchTurns(max_running=1)
         running = turns.ask(caller_id=None)

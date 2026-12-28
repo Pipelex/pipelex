@@ -32,8 +32,8 @@ def clone_dir_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     bin_dir.mkdir()
     git = bin_dir / "git"
     git.write_text(
-        f"#!/bin/sh\nmkdir -p '{objects_dir}'\nsleep {_ENDLESS_SECONDS} &\necho $! > '{tmp_path}/helper.pid'\n"
-        f"head -c 5000 /dev/zero > '{objects_dir}/pack.partial'\nwait\n",
+        f"#!/bin/sh\nmkdir -p '{objects_dir}/pack'\nsleep {_ENDLESS_SECONDS} &\necho $! > '{tmp_path}/helper.pid'\n"
+        f"head -c 5000 /dev/zero > '{objects_dir}/pack/tmp_pack_partial'\nwait\n",
         encoding="utf-8",
     )
     git.chmod(0o755)
@@ -101,12 +101,29 @@ class TestRepositoryClone:
 
         assert not (tmp_path / "helper.pid").exists()
 
-    def test_a_download_past_what_was_asked_for_is_stopped(self, clone_dir: Path, tmp_path: Path) -> None:
-        repository = RepositoryClone(clone_url="https://example.com/r.git", clone_dir=clone_dir, timeout_seconds=_ENDLESS_SECONDS)
+    def test_a_download_past_what_was_asked_for_is_stopped_and_still_counted(self, clone_dir: Path, tmp_path: Path) -> None:
+        asked: list[int] = []
 
-        assert repository.run_transfer(args=["fetch"], task="fetch it", max_received_bytes=4999) is False
+        def policy(request: WorkRequest, /) -> WorkRefusal | None:
+            asked.append(request.amounts[WorkMeasure.BYTES])
+            return None
 
-        _ensure_helper_ended(tmp_path)
+        held: list[int] = []
+        repository = RepositoryClone(
+            clone_url="https://example.com/r.git", clone_dir=clone_dir, timeout_seconds=_ENDLESS_SECONDS, ensure_clone_size=held.append
+        )
+        work_policy_slot.install(policy=policy)
+        try:
+            for _attempt in range(2):
+                assert repository.run_transfer(args=["fetch"], task="fetch it", max_received_bytes=4999) is False
+                _ensure_helper_ended(tmp_path)
+        finally:
+            work_policy_slot.reset()
+
+        # What a stopped download brought is removed from the clone, and stays spent for the policy.
+        assert asked[-1] == 10000
+        assert held[-1] == 5000
+        assert repository.is_unanswered is False
 
     def test_a_clone_out_of_time_is_stopped(self, clone_dir: Path, tmp_path: Path) -> None:
         repository = RepositoryClone(clone_url="https://example.com/r.git", clone_dir=clone_dir, timeout_seconds=0.5)
@@ -115,6 +132,13 @@ class TestRepositoryClone:
             repository.run_transfer(args=["clone"], task="clone it")
 
         _ensure_helper_ended(tmp_path)
+        # It sent something, so another commit of it may come in time.
+        assert repository.is_unanswered is False
+
+    def test_a_repository_that_sent_nothing_in_time_is_unanswered(self, tmp_path: Path) -> None:
+        repository = RepositoryClone(clone_url="https://example.com/r.git", clone_dir=tmp_path / "clone", timeout_seconds=0)
+
+        assert repository.is_unanswered
 
     def test_listing_a_commit_out_of_time_is_stopped(self, clone_dir: Path) -> None:
         repository = RepositoryClone(clone_url="https://example.com/r.git", clone_dir=clone_dir, timeout_seconds=0.5)

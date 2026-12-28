@@ -120,7 +120,7 @@ def resolve_method_from_ref(ref_str: str) -> InstalledMethod:
 
     Uses a temporary directory that persists for the duration of the CLI process, so the
     fetched files remain available for subsequent steps. Failures raise the typed
-    ``MethodRefError`` family — presentation is the caller's concern: the human CLI
+    ``MethodRefError`` family, and ``WorkRefusedError`` when a work policy refuses the fetch — presentation is the caller's concern: the human CLI
     renders them through ``resolve_method_target``, the agent CLI shapes them into its
     structured error envelope.
 
@@ -133,6 +133,7 @@ def resolve_method_from_ref(ref_str: str) -> InstalledMethod:
     Raises:
         MethodRefError: On a parse, fetch, location, bounds, or refusal failure
             (the concrete subclass names which).
+        WorkRefusedError: The work policy refuses the clone or the package's files.
     """
     method_ref = parse_method_ref(ref_str)
 

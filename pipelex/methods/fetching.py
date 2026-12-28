@@ -298,7 +298,8 @@ def _bring_manifests(*, repository: RepositoryClone, object_shas: Iterable[str])
     """Download these manifests, leaving out those over the size ceiling, and return the ones the clone holds.
 
     They are asked for together, and the download is stopped once it weighs more than manifests within the ceiling can. One of
-    them is then over it, and is found by asking for each half apart, so it costs about the ceiling rather than its own size.
+    them is then over it, and is found by asking for each half apart, each stopped the same way: what is downloaded grows with
+    the count of manifests, never with the size of a large one.
     """
     held_shas: list[str] = []
     to_bring = [sorted(set(object_shas))]
@@ -401,11 +402,11 @@ def _check_out_package(*, repository: RepositoryClone, located: PackageCandidate
 def _repository_failure(*, ref: MethodRef, repository: RepositoryClone, vcs_error: VCSFetchError) -> MethodFetchError:
     """The failure of a fetch before it reached the package `ref` names, so of every package of its repository at that tag.
 
-    A repository too slow for the clone's time is so at any tag.
+    A repository that sent nothing in the clone's time does not answer at another tag either.
     """
     reason = _without_host_directory(text=vcs_error.message, directory=repository.clone_dir)
     msg = f"Failed to fetch method '{ref.ref_str}': {reason}"
-    return MethodFetchError(msg).for_method_ref(method_ref=ref.ref_str).for_whole_repository(reason=reason, at_every_tag=repository.is_out_of_time)
+    return MethodFetchError(msg).for_method_ref(method_ref=ref.ref_str).for_whole_repository(reason=reason, at_every_tag=repository.is_unanswered)
 
 
 def fetch_method_package(

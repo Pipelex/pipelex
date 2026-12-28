@@ -1,8 +1,8 @@
 """The turns the fetches on a miss of one process take, a few running at once, shared out between their callers.
 
 A fetch asks for a turn, waits until it is given one, and ends it. When a turn frees, it goes to the waiting caller with the
-fewest fetches running, the one that asked first among equals: a caller with many fetches waiting takes its turns
-between those of the others, never all of them first. Nothing is refused here: how many a caller has running or waiting is
+fewest fetches running, among equals to the one given a turn the longest ago, and then to the one that asked first: a caller
+with many fetches waiting takes its turns between those of the others, never all of them first. Nothing is refused here: how many a caller has running or waiting is
 stated on each turn, for the work policy to be asked about.
 """
 
@@ -53,6 +53,9 @@ class FetchTurns:
         self._running: list[FetchTurn] = []
         # In the order they were asked for.
         self._waiting: list[FetchTurn] = []
+        self._given_count = 0
+        # For each caller with a fetch running or waiting, which turn of the process, counted from 1, it was last given.
+        self._last_given: dict[str | None, int] = {}
 
     def ask(self, *, caller_id: str | None) -> FetchTurn:
         """Ask for a turn, given at once when one is free. Whoever asks ends it, whether or not it was given."""
@@ -71,12 +74,16 @@ class FetchTurns:
             elif turn in self._waiting:
                 self._waiting.remove(turn)
             self._give_free_turns()
+            present_callers = {turn.caller_id for turn in (*self._running, *self._waiting)}
+            self._last_given = {caller_id: given for caller_id, given in self._last_given.items() if caller_id in present_callers}
 
     def _give_free_turns(self) -> None:
         while self._waiting and len(self._running) < self.max_running:
             running_counts = Counter(turn.caller_id for turn in self._running)
             # `min` keeps the first of equals, which asked first.
-            next_turn = min(self._waiting, key=lambda turn: running_counts[turn.caller_id])
+            next_turn = min(self._waiting, key=lambda turn: (running_counts[turn.caller_id], self._last_given.get(turn.caller_id, 0)))
+            self._given_count += 1
+            self._last_given[next_turn.caller_id] = self._given_count
             self._waiting.remove(next_turn)
             self._running.append(next_turn)
             next_turn.give()

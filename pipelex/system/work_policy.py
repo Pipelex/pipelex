@@ -45,7 +45,7 @@ class WorkPlace(StrEnum):
     # BYTES: their size as written, stated once they are downloaded, before they are written.
     METHOD_PACKAGE_FETCH = "method_package_fetch"
 
-    # Cloning the repository a method package is fetched from. BYTES: what git has stored of it so far, packed as it was
+    # Cloning the repository a method package is fetched from. BYTES: what git has downloaded of it so far, packed as it was
     # sent: the commit, its directory listings, then the files brought in. Asked before git starts, 0 at first, and several
     # times a second while it runs.
     METHOD_REPOSITORY_CLONE = "method_repository_clone"

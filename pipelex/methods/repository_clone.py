@@ -8,8 +8,8 @@ only then writes files out. A repository that ignores the filter, such as one on
 with the clone; the rest is the same, and what is asked for later is already there.
 
 While a git command brings something over the network, the bytes git has stored are counted several times a second. The
-work policy is asked with that running total (`WorkPlace.METHOD_REPOSITORY_CLONE`), and so is whoever else bounds the
-clone, and the command is stopped, with the processes it started, as soon as one of them refuses. A download can also be
+work policy is asked with all that was downloaded so far (`WorkPlace.METHOD_REPOSITORY_CLONE`), and whoever else bounds the
+clone with what it holds, and the command is stopped, with the processes it started, as soon as one of them refuses. A download can also be
 stopped once it weighs more than what is asked for can. All of them end within one time limit, counted from the start of the clone.
 """
 
@@ -116,11 +116,12 @@ class RepositoryClone:
         self._caller_identity = caller_identity
         self._ensure_clone_size = ensure_clone_size
         self._fetched_shas: set[str] = set()
+        self._discarded_bytes = 0
 
     @property
-    def is_out_of_time(self) -> bool:
-        """Whether the clone's time ran out, which every git command it runs then fails for."""
-        return monotonic() >= self._deadline
+    def is_unanswered(self) -> bool:
+        """Whether the clone's time ran out before the repository sent anything, so it would have for any commit of it."""
+        return monotonic() >= self._deadline and self._stored_bytes() + self._discarded_bytes == 0
 
     def _stored_bytes(self) -> int:
         """The bytes git has stored in the clone, the part of a download still under way included."""
@@ -137,7 +138,8 @@ class RepositoryClone:
     def _ensure_may_go_on(self, *, stored_bytes: int) -> None:
         check_work(
             place=WorkPlace.METHOD_REPOSITORY_CLONE,
-            amounts={WorkMeasure.BYTES: stored_bytes},
+            # The policy is told all that was downloaded, what was removed since included.
+            amounts={WorkMeasure.BYTES: stored_bytes + self._discarded_bytes},
             caller_identity=self._caller_identity,
         )
         if self._ensure_clone_size is not None:
@@ -199,7 +201,9 @@ class RepositoryClone:
             finally:
                 _end_process(process=process)
             if is_stopped:
+                stored_bytes = self._stored_bytes()
                 self._remove_partial_downloads()
+                self._discarded_bytes += stored_bytes - self._stored_bytes()
                 return False
             if return_code != 0:
                 stderr_file.seek(0)
