@@ -54,7 +54,7 @@ class BindingOutcome(BaseModel):
         return self.absence is not None and self.absence.kind.is_skipped
 
 
-def make_private_binding_name(*, path: str, taken_names: set[str]) -> str:
+def make_private_binding_name(*, path: str, taken_names: set[str], next_suffixes: dict[str, int]) -> str:
     """The private name a sequence binds a dotted `batch_over`'s list under: underscore-led, so no template or input reads it.
 
     It spells the path, `_bound_catalog_pages` for `catalog.pages`, and takes a numbered suffix when a name of the sequence
@@ -62,14 +62,24 @@ def make_private_binding_name(*, path: str, taken_names: set[str]) -> str:
     validated, and never checked against the plain-name grammar of a binding step's `result`, which governs the steps an author
     writes. No name an author writes takes the prefix, which validation refuses, so a private name never takes the name of a
     value the sequence's caller holds in the working memory they share.
+
+    Args:
+        path: The dotted path the step batches over.
+        taken_names: The names of the sequence so far, which only ever grows and to which the caller adds the name returned.
+        next_suffixes: By spelling, the first suffix not tried yet, kept here for the steps of one sequence so that many of
+            them batching over one path never try the same suffix twice. The caller starts it empty.
+
+    Returns:
+        The first spelling of the path no name of the sequence takes.
     """
     base_name = f"{PRIVATE_BINDING_NAME_PREFIX}{path.replace('.', '_')}"
-    private_name = base_name
-    suffix = 2
-    while private_name in taken_names:
-        private_name = f"{base_name}_{suffix}"
+    if base_name not in taken_names:
+        return base_name
+    suffix = next_suffixes.get(base_name, 2)
+    while f"{base_name}_{suffix}" in taken_names:
         suffix += 1
-    return private_name
+    next_suffixes[base_name] = suffix + 1
+    return f"{base_name}_{suffix}"
 
 
 class BindingStep(BaseModel):

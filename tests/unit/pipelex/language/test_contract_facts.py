@@ -178,6 +178,23 @@ class TestContractFacts:
             ("(x)(?(1)a{3})", 4),
             ("(?P<n>x)(?(n)ab|c){2}", 9),
             ("(?x)" + ("a{" + " " * 20) * 170 + "}", 341),
+            ("(?:ab){e<=0}{3}", 6),
+            ("(?:ab){e<1}{3}", 6),
+            ("(?:ab){0<=e<=0}{3}", 6),
+            ("(?:ab){i<=0,d<=0,s<=0}{3}", 6),
+            ("(?:ab){e<=0,2i+1d<=3}{3}", 6),
+            ("(?:ab){e<=0:[a-z}]}{3}", 6),
+            (r"(?:ab){e<=0:\N{DIGIT ONE}}{3}", 6),
+            ("(?:ab){e<=0}{e<=0}{3}", 6),
+            ("(?x)(?:ab){ e <= 0 #none\n}{3}", 6),
+            ("(?:ab){x<=0}{3}", 10),
+            ("(?:ab){i<=0}{3}", 10),
+            ("(?:ab){e<=0,e<=0}{3}", 15),
+            ("a{\u0663}{3}", 6),
+            ("(?:(?:()){4}){3}", 12),
+            ("(){3}", 3),
+            ("(?:()(?:)(?=)){3}", 9),
+            ("(?i)a(?i){3}", 3),
         ],
     )
     def test_expanded_positions(self, pattern: str, positions: int) -> None:
@@ -206,6 +223,13 @@ class TestContractFacts:
             "[[:alpha:](?#](a{20000})",
             "(?x)[[:alpha:]#](a{20000})",
             "(x)(?(1)(?:a{1000})){5000}",
+            "(?:(?:ab){e<=0}{200}){e<=0}{200}",
+            "(?x)(?:(?:ab){ e < 1 }{200}){200}",
+            "(?:(?:ab){i<=0,d<=0,s<=0:[a-z]}{200}){200}",
+            "a{\u0663}{20000}",
+            "(?:(){200}){200}",
+            "(?:" + "()" * 100 + "){200}",
+            "(?!){20000}",
         ],
     )
     def test_a_pattern_writing_out_past_the_bound_is_malformed(self, pattern: str) -> None:
@@ -250,6 +274,32 @@ class TestContractFacts:
             create_model("Probe", code=(Annotated[str, ContractFacts({"pattern": pattern})], ...))
         assert exc_info.value.fact == ContractFactKey.PATTERN
         assert exc_info.value.reason == ContractFactReason.MALFORMED
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            "(?<=[a-z])x",
+            "(?<=[a-z]+)x",
+            "(?<![A-Z]|[0-9]{2})x",
+            "(?i)(?<=[a-z]{2})[^a-z]",
+            "(?P<year>[0-9]{4})(?P<year>[0-9]{2})",
+            "[z-a]",
+            "[a-z",
+            "([0-9])(?(1)[a-z]|[A-Z])",
+            "(?>[a-z]+)[0-9]++",
+            "(?s:[a-z].)(?x: [a-z] # letters\n)",
+        ],
+    )
+    def test_a_pattern_is_judged_as_the_standard_library_compiles_it(self, pattern: str) -> None:
+        """The refusal Python's `re` words, about a character class or what surrounds one, is the one given."""
+        expected: str | None = None
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            expected = str(exc)
+        message = pattern_compile_error(pattern=pattern)
+        assert (message is None) == (expected is None)
+        assert expected is None or expected in str(message)
 
     def test_a_kept_pattern_counts_its_source_text_against_the_cache_bound(self) -> None:
         """A pattern kept for the next search counts its own text, a long comment included, not only its compiled form."""

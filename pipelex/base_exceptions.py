@@ -5,7 +5,7 @@ from typing import Any, ClassVar, NamedTuple, Self
 from mthds.protocol.problem.models import ProblemItem, ProblemLocation
 from mthds.protocol.problem.registry import CoreCode, ProblemDomain
 from opentelemetry import trace
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 from typing_extensions import override
 
 from pipelex.cogt.inference.error_classification import UserAction, UserActionKind
@@ -230,7 +230,8 @@ class ValidationErrorItem(BaseModel):
     variable_names: list[str] | None = None
     missing_concept_code: str | None = None
     missing_pipe_code: str | None = None
-    declared_concepts: list[str] | None = None
+    # Every item about one domain holds the same list, which `SkipValidation` keeps shared rather than copied for each.
+    declared_concepts: SkipValidation[list[str] | None] = None
     # The 1-based position a TOML syntax error was found at, carried by the parse-level residual so an
     # editor can anchor the diagnostic. Optional and additive, like ``declared_concepts``.
     line: int | None = None

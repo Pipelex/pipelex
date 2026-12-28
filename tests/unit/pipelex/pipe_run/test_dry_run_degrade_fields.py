@@ -34,9 +34,10 @@ class TestDryRunDegradeFields:
         pipe.pipe_ref = "company.describe_company"
         pipe_library = mocker.patch(f"{DRY_RUN_MODULE}.get_library_manager").return_value.get_library.return_value.pipe_library
         if is_resolved:
-            pipe_library.get_required_entry_pipe.return_value = pipe
+            pipe_library.get_optional_entry_pipe.return_value = pipe
             mocker.patch(f"{DRY_RUN_MODULE}.dry_run_pipe_in_process", new=mocker.AsyncMock(side_effect=PipelexError("the dry run failed")))
         else:
+            pipe_library.get_optional_entry_pipe.return_value = None
             pipe_library.get_required_entry_pipe.side_effect = PipelexError("no such pipe")
         log_spy = mocker.patch(f"{DRY_RUN_MODULE}.log")
 

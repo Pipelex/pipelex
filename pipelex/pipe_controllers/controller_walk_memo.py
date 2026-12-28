@@ -45,7 +45,7 @@ without end. A controller holds a memo from its creation, an empty one that is v
 comparison weighs a memo against none. A copy of a memo, by `copy`, `deepcopy` or pickling, is empty.
 """
 
-from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
+from typing import Any, Self, TypeVar, cast
 from weakref import WeakValueDictionary
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -56,12 +56,10 @@ from pipelex.config import get_config
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.interpreter_hub import get_concept_library, get_optional_pipe, get_pipe_library
 from pipelex.libraries.pipe_loops import PipeLoop, find_loop_of_each_pipe
+from pipelex.pipe_controllers.binding.binding_derivation import ClassBackedConcepts, WalkableConcept
 from pipelex.pipe_controllers.exceptions import NeededInputsWalkBudgetError
 from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
-
-if TYPE_CHECKING:
-    from pipelex.pipe_controllers.binding.binding_derivation import WalkableConcept
 
 # How many lookups count as one step. A lookup only reads a name or a call already at hand, where a step reads a pipe's answer
 # and carries it on, which takes tens of times as long.
@@ -83,6 +81,8 @@ class LibraryWalks:
         # By library key, the concepts read so far whose fields are declared (`LibraryConceptWalkResolver`), so that a concept
         # many bindings read has its fields read once. Any change to the concepts makes another state, with walks of its own.
         self.declared_structures: dict[str, WalkableConcept] = {}
+        # The same for the concepts whose structure is a Python class.
+        self.class_backed_concepts = ClassBackedConcepts()
 
     def count_steps(self, *, nb_steps: int) -> None:
         """Count steps taken by a walk, refusing the method once the walks take more than their budget.

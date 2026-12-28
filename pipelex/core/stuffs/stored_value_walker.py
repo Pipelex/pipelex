@@ -9,12 +9,46 @@ with this helper and hands what it found to `load_stored_values` (`pipelex.core.
 This module performs no IO, so workflow code may use it to decide whether a load is needed at all.
 """
 
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from typing import Any, NamedTuple, cast
 
 from pydantic import BaseModel
 
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
+
+
+class ReadPathTree:
+    """The dotted paths a reader reads through, as a tree of their segments, so a value is looked for along its own path alone."""
+
+    def __init__(self, *, read_paths: Collection[str]) -> None:
+        self._root = _ReadPathNode()
+        for read_path in read_paths:
+            node = self._root
+            for segment in read_path.split("."):
+                node = node.children.setdefault(segment, _ReadPathNode())
+            node.is_read_path = True
+
+    def reads(self, *, segments: Sequence[str]) -> bool:
+        """Whether a read path is where the segments lead, on the way to it, or beyond it."""
+        node = self._root
+        for segment in segments:
+            next_node = node.children.get(segment)
+            if next_node is None:
+                return False
+            if next_node.is_read_path:
+                return True
+            node = next_node
+        return True
+
+
+class _ReadPathNode:
+    """One segment of the read paths: the segments that follow it, and whether a read path ends on it."""
+
+    __slots__ = ("children", "is_read_path")
+
+    def __init__(self) -> None:
+        self.children: dict[str, _ReadPathNode] = {}
+        self.is_read_path = False
 
 
 class StoredValueAtPath(NamedTuple):
@@ -42,19 +76,14 @@ class StoredValueAtPath(NamedTuple):
         """Where the value sits, in the words a refusal to read it names."""
         return f"the stored value '{self.path}'"
 
-    def is_read_through(self, *, read_paths: Collection[str]) -> bool:
+    def is_read_through(self, *, read_paths: ReadPathTree) -> bool:
         """Whether a reader reading through these dotted paths reads this value.
 
         It does when the value's path equals a read path, is a prefix of one, or is prefixed by one, compared segment by
         segment: `doc.a` reads `doc.a.b`, and `doc.a.b.text` reads the stored `doc.a.b`, but `doc.a.b` reads nothing of
         `doc.a.c`, nor `doc.ab` anything of `doc.a`.
         """
-        for read_path in read_paths:
-            read_segments = tuple(read_path.split("."))
-            shared_length = min(len(read_segments), len(self.segments))
-            if read_segments[:shared_length] == self.segments[:shared_length]:
-                return True
-        return False
+        return read_paths.reads(segments=self.segments)
 
 
 def find_unloaded_stored_values(*, roots: Mapping[str, Any], read_paths: Collection[str] | None = None) -> list[StoredValueAtPath]:
@@ -74,11 +103,12 @@ def find_unloaded_stored_values(*, roots: Mapping[str, Any], read_paths: Collect
     """
     found: list[StoredValueAtPath] = []
     seen_ids: set[int] = set()
+    read_path_tree = ReadPathTree(read_paths=read_paths) if read_paths is not None else None
     for root_name, root_value in roots.items():
         for stored_value in _walk(value=root_value, path=root_name, segments=(root_name,)):
             if stored_value.content.is_loaded or id(stored_value.content) in seen_ids:
                 continue
-            if read_paths is not None and not stored_value.is_read_through(read_paths=read_paths):
+            if read_path_tree is not None and not stored_value.is_read_through(read_paths=read_path_tree):
                 continue
             seen_ids.add(id(stored_value.content))
             found.append(stored_value)
