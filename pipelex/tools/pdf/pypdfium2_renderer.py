@@ -150,9 +150,12 @@ class _EmbeddedImageBudget:
     def is_full(self) -> bool:
         return self.images_left is not None and self.images_left <= 0
 
+    def allows(self, *, pixels: int) -> bool:
+        return pixels <= self.max_image_pixels and pixels <= self.pixels_left
+
     def take_decode(self, *, pixels: int) -> bool:
         """Whether an image of `pixels` pixels may be decoded, counting it against the document's pixels when it may."""
-        if pixels > self.max_image_pixels or pixels > self.pixels_left:
+        if not self.allows(pixels=pixels):
             self.leave_out()
             return False
         self.pixels_left -= pixels
@@ -256,7 +259,8 @@ def _extract_image_from_pdf_object(
     # The bitmap is allocated at the size the image declares, and a JPEG 2000 image is decoded first at the size it holds
     # itself, so both are checked before anything is decoded.
     pixels = width * height
-    if FILTER_JPEG_2000 in filters:
+    # The data is read for the size it holds only once the declared one is within the budget, as it may sit behind another filter.
+    if FILTER_JPEG_2000 in filters and budget.allows(pixels=pixels):
         held_pixels = _jpeg_2000_pixels(data=bytes(image_obj.get_data(decode_simple=True)))  # pyright: ignore[reportUnknownArgumentType]
         if held_pixels is None:
             budget.leave_out()

@@ -55,8 +55,9 @@ class TestFlowingText:
 
     def test_a_code_block_prints_the_lines_reportlab_prints(self) -> None:
         generator = random.Random(20_261_228)
-        for _ in range(150):
-            code = "\n".join(generator.choice(["code", "", "  ", "    indented", "z" * 50]) for _ in range(generator.randint(1, 40)))
+        lines = ["code", "", "  ", "    indented", "z" * 50, "call(first, second.third) " * 4, "code" + " " * 90]
+        for _ in range(300):
+            code = "\n".join(generator.choice(lines) for _ in range(generator.randint(1, 40)))
             heights = [generator.choice([5.0, 12.0, 30.0, 60.0, 100.0]) for _ in range(6)]
             expected = Preformatted(code, STYLE, maxLineLength=20, newLineChars="")
             assert _pages(FlowingPreformatted(code, STYLE, max_line_length=20), heights=heights) == _pages(expected, heights=heights), code

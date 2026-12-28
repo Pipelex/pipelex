@@ -23,6 +23,7 @@ from typing import Any, overload
 
 from reportlab.lib.styles import ParagraphStyle  # type: ignore[import-untyped]
 from reportlab.platypus import Flowable, Paragraph, Preformatted  # type: ignore[import-untyped]
+from reportlab.platypus.flowables import SPLIT_CHARS  # type: ignore[import-untyped]
 from reportlab.platypus.paragraph import _getFragWords  # type: ignore[import-untyped] # ruff: ignore[import-private-name]
 from reportlab.platypus.paragraph import split as split_words  # type: ignore[import-untyped]
 from typing_extensions import override
@@ -243,9 +244,13 @@ class FlowingPreformatted(Preformatted):  # type: ignore[misc]
     """A ReportLab preformatted text whose lines are cut once, whatever number of pages it prints on."""
 
     def __init__(self, text: str, style: ParagraphStyle, *, max_line_length: int | None = None):
-        lines = text.split("\n")
+        lines: Sequence[str] = text.split("\n")
         first, last = _trimmed(lines=lines, start=0, end=len(lines))
-        super().__init__("\n".join(lines[first:last]), style, maxLineLength=max_line_length, newLineChars="")
+        lines = lines[first:last]
+        if max_line_length:
+            lines = [piece for line in lines for piece in _line_pieces(line=line, max_length=max_line_length)]
+        super().__init__("", style)
+        self.lines = lines
 
     @override
     def split(self, availWidth: float, availHeight: float) -> list[Flowable]:
@@ -256,12 +261,31 @@ class FlowingPreformatted(Preformatted):  # type: ignore[misc]
         nb_fitting = min(int(availHeight / leading), len(lines))
         # As ReportLab does, neither part starts nor ends with a blank line.
         page_start, page_end = _trimmed(lines=lines, start=0, end=nb_fitting)
-        rest_start, _ = _trimmed(lines=lines, start=nb_fitting, end=len(lines))
+        rest_start, rest_end = _trimmed(lines=lines, start=nb_fitting, end=len(lines))
+        if rest_end < len(lines):
+            # Only the first split finds blank lines at the end, so the lines are copied once at most.
+            lines = lines[:rest_end]
         page = FlowingPreformatted("", self.style)
         page.lines = lines[page_start:page_end]
         rest = FlowingPreformatted("", self.style)
         rest.lines = _LinesLeft(lines=lines, start=rest_start)
         return [page, rest]
+
+
+def _line_pieces(*, line: str, max_length: int) -> list[str]:
+    """A line cut where ReportLab cuts one longer than `max_length`: after the last character it may be cut at, or at the length."""
+    pieces: list[str] = []
+    start = 0
+    while len(line) - start > max_length:
+        piece = line[start : start + max_length]
+        cut = max(piece.rfind(character) for character in SPLIT_CHARS) + 1
+        if cut > 0:
+            piece = piece[:cut]
+        pieces.append(piece)
+        start += len(piece)
+    if start < len(line) or not pieces:
+        pieces.append(line[start:])
+    return pieces
 
 
 def _trimmed(*, lines: Sequence[str], start: int, end: int) -> tuple[int, int]:

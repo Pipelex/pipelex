@@ -134,6 +134,17 @@ class TestEmbeddedImageLimits:
         assert _image_sizes(all_images) == {1: [(20, 30)]}
         assert get_bitmap.call_count == 1
 
+    async def test_a_jpeg_2000_image_declared_past_the_limits_is_left_out_unread(self, mocker: MockerFixture):
+        get_data = mocker.spy(renderer_module.PdfImage, "get_data")
+        pdf = pages_with_images_pdf(page_images=[[jpeg_2000_image_xobject(width=4, height=4, declared_width=40, declared_height=30)]])
+
+        all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(
+            pdf_input=pdf, limits=_limits(max_embedded_image_pixels=1_199), max_nb_images=None
+        )
+
+        assert _image_sizes(all_images) == {1: []}
+        assert get_data.call_count == 0
+
     async def test_a_jpeg_2000_image_whose_size_cannot_be_read_is_left_out(self, mocker: MockerFixture):
         get_bitmap = mocker.spy(renderer_module.PdfImage, "get_bitmap")
         pdf = pages_with_images_pdf(page_images=[[unreadable_jpeg_2000_image_xobject(declared_width=4, declared_height=4)]])
