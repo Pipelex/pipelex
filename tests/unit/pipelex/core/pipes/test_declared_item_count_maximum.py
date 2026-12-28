@@ -235,3 +235,21 @@ class TestDeclaredItemCountMaximum:
         )
         with pytest.raises(RunParameterError, match="max_declared_item_count_ceiling"):
             PipelexKernel.make(user_id="test-user", storage_scope="test/scope", read_scope=None, max_declared_item_count=1001)
+
+    def test_a_negative_count_is_refused_and_leaves_the_tally_as_it_was(self) -> None:
+        """No path hands a builder or the tally a negative number of items, which would make room for others."""
+        with scoped_dry_run_mock_budget() as tally:
+            spend_dry_run_mock_items(count=3, slot="a list")
+            with pytest.raises(RunParameterError, match="never negative"):
+                WorkingMemoryFactory.make_mock_stuff(_text_list_spec(multiplicity=-2))
+            with pytest.raises(RunParameterError, match="only ever grows"):
+                tally.add_within(count=-2, budget=100)
+            with pytest.raises(RunParameterError, match="only ever grows"):
+                tally.add_text_characters_within(count=-2, budget=100)
+        assert tally.built == 3
+        assert tally.text_characters == 0
+
+    @pytest.mark.parametrize("count", [0, -1])
+    def test_a_run_asks_for_at_least_one_item(self, count: int) -> None:
+        with pytest.raises(RunParameterError, match="at least 1"):
+            ensure_run_item_count_allowed(count=count, slot="the run's output")
