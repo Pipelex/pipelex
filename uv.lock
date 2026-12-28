@@ -3625,6 +3625,7 @@ s3 = [
     { name = "boto3" },
 ]
 tabular = [
+    { name = "defusedxml" },
     { name = "openpyxl" },
 ]
 typesafe = [
@@ -3646,6 +3647,7 @@ requires-dist = [
     { name = "cryptography", marker = "extra == 'gcp-storage'", specifier = ">=46.0.7" },
     { name = "cryptography", marker = "extra == 'google'", specifier = ">=46.0.7" },
     { name = "cryptography", marker = "extra == 'google-genai'", specifier = ">=46.0.7" },
+    { name = "defusedxml", marker = "extra == 'tabular'", specifier = ">=0.7.1" },
     { name = "docling", marker = "extra == 'docling'", specifier = ">=2.142.0" },
     { name = "fal-client", marker = "extra == 'fal'", specifier = ">=0.4.1" },
     { name = "filetype", specifier = ">=1.2.0" },

@@ -97,6 +97,7 @@ Needs `openpyxl`, which the optional `tabular` extra installs; it is imported on
 """
 
 import re
+from collections.abc import Iterator
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, Self, cast
 
@@ -104,13 +105,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from pipelex.system.exceptions import MissingDependencyError
 from pipelex.tools.tabular.exceptions import CsvError, TableRangeUnclearError, TableSelectionError
+from pipelex.tools.tabular.formula_operands import UnreadableFormulaError, operand_spans
 
 try:
-    from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
     from openpyxl.utils.cell import get_column_letter, range_boundaries
 except ImportError:
-    Tokenizer = None  # type: ignore[assignment, misc]
-    TokenizerError = None  # type: ignore[assignment, misc]
     get_column_letter = None  # type: ignore[assignment]
     range_boundaries = None  # type: ignore[assignment]
 
@@ -924,23 +923,19 @@ def _formula_text(*, value: Any) -> str | None:
     return text if isinstance(text, str) else None
 
 
-def _same_sheet_references(*, formula: str, sheet_title: str) -> list[tuple[str, tuple[int, int, int, int]]]:
-    """The references a formula holds to cells of its own sheet, each as written and as (min_col, min_row, max_col, max_row).
+def _same_sheet_references(*, formula: str, sheet_title: str) -> Iterator[tuple[int, int, int, int]]:
+    """The references a formula holds to cells of its own sheet, each as (min_col, min_row, max_col, max_row).
 
     A reference qualified by its own sheet's title counts, compared ignoring case; one to another sheet, a whole column or
-    row, a name, or text the tokenizer cannot read does not.
+    row, or a name does not.
+
+    Raises:
+        UnreadableFormulaError: while iterating, where the formula stops being one.
     """
-    if Tokenizer is None or TokenizerError is None or range_boundaries is None:
+    if range_boundaries is None:
         raise missing_openpyxl_error()
-    try:
-        tokens = Tokenizer(formula if formula.startswith("=") else f"={formula}").items
-    except TokenizerError:
-        return []
-    references: list[tuple[str, tuple[int, int, int, int]]] = []
-    for token in tokens:
-        if token.type != "OPERAND" or token.subtype != "RANGE":
-            continue
-        reference = str(token.value)
+    for start, end in operand_spans(formula=formula):
+        reference = formula[start:end]
         qualified = _SHEET_QUALIFIED_REFERENCE.fullmatch(reference)
         if qualified is not None:
             referenced_sheet = qualified["bare"] or qualified["quoted"].replace("''", "'")
@@ -953,8 +948,7 @@ def _same_sheet_references(*, formula: str, sheet_title: str) -> list[tuple[str,
             continue
         if min_col is None or min_row is None or max_col is None or max_row is None:
             continue
-        references.append((reference, (min_col, min_row, max_col, max_row)))
-    return references
+        yield min_col, min_row, max_col, max_row
 
 
 def _aggregates_column(*, formula: str, sheet_title: str, column: int, first_row: int, last_row: int) -> bool:
@@ -987,11 +981,18 @@ def _aggregates_column(*, formula: str, sheet_title: str, column: int, first_row
 
 
 def _references_cells_within(*, formula: str, sheet_title: str, first_row: int, last_row: int, first_column: int, last_column: int) -> bool:
-    """Whether a formula holds a reference, to a cell or a range of its own sheet, lying wholly within the rows and columns given."""
-    return any(
-        first_column <= min_col and max_col <= last_column and first_row <= min_row and max_row <= last_row
-        for _, (min_col, min_row, max_col, max_row) in _same_sheet_references(formula=formula, sheet_title=sheet_title)
-    )
+    """Whether a formula holds a reference, to a cell or a range of its own sheet, lying wholly within the rows and columns given.
+
+    A formula that cannot be read to its end holds none.
+    """
+    is_found = False
+    try:
+        for min_col, min_row, max_col, max_row in _same_sheet_references(formula=formula, sheet_title=sheet_title):
+            if first_column <= min_col and max_col <= last_column and first_row <= min_row and max_row <= last_row:
+                is_found = True
+    except UnreadableFormulaError:
+        return False
+    return is_found
 
 
 def _is_user_name(*, name: str) -> bool:
