@@ -255,6 +255,10 @@
           "minimum": 400,
           "maximum": 599
         },
+        "tolerable": {
+          "description": "Whether the output marker ?? tolerates a failure with this code, turning it into an absence that carries the problem. False when the entry does not state it. Only a code raised as a problem may state it, since no pipe fails with any other.",
+          "type": "boolean"
+        },
         "detail": {
           "description": "The template of the problem's detail: this occurrence, in one or two sentences.",
           "$ref": "#/$defs/template"
@@ -292,7 +296,7 @@
       },
       "if": { "properties": { "raised_as": { "const": "problem" } } },
       "then": { "required": ["status"] },
-      "else": { "properties": { "status": false } }
+      "else": { "properties": { "status": false, "tolerable": false } }
     }
   }
 }

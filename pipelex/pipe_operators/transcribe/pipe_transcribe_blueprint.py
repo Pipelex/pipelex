@@ -2,7 +2,6 @@ import re
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal, Self, cast
 
-from mthds.protocol.pipe_io_contracts import PresenceMarker
 from pydantic import Field, field_validator, model_validator
 from typing_extensions import override
 
@@ -148,12 +147,9 @@ class PipeTranscribeBlueprint(PipeBlueprint):
                 "To transcribe each recording of a list, map the PipeTranscribe over it with a PipeBatch."
             )
             raise ValueError(msg)
-        match input_parse_result.presence:
-            case PresenceMarker.OPTIONAL:
-                msg = f"A PipeTranscribe has nothing to transcribe without its recording, so its input '{input_name}' cannot be optional."
-                raise ValueError(msg)
-            case PresenceMarker.PLAIN | PresenceMarker.FORCE:
-                pass
+        if input_parse_result.presence.is_optional:
+            msg = f"A PipeTranscribe has nothing to transcribe without its recording, so its input '{input_name}' cannot be optional."
+            raise ValueError(msg)
 
     @override
     def validate_output(self):

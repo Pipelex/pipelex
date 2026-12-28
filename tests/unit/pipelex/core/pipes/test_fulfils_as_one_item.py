@@ -3,11 +3,11 @@ import pytest
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker
+from pipelex.core.pipes.variable_multiplicity import AuthoredPresence
 
 
 def _spec(
-    *, multiplicity: bool | int | None, concept_code: NativeConceptCode = NativeConceptCode.TEXT, presence: PresenceMarker = PresenceMarker.PLAIN
+    *, multiplicity: bool | int | None, concept_code: NativeConceptCode = NativeConceptCode.TEXT, presence: AuthoredPresence = AuthoredPresence.PLAIN
 ) -> StuffSpec:
     return StuffSpec(concept=ConceptFactory.make_native_concept(native_concept_code=concept_code), multiplicity=multiplicity, presence=presence)
 
@@ -40,6 +40,6 @@ class TestFulfilsAsOneItem:
         assert _spec(multiplicity=None).fulfils_as_one_item(list_spec=list_spec)
 
     def test_a_value_that_may_be_absent_does_not_fulfil_a_list(self) -> None:
-        given_spec = _spec(multiplicity=None, presence=PresenceMarker.OPTIONAL)
+        given_spec = _spec(multiplicity=None, presence=AuthoredPresence.OPTIONAL)
 
         assert not given_spec.fulfils_as_one_item(list_spec=_spec(multiplicity=True))

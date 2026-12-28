@@ -16,12 +16,11 @@ from pipelex.core.pipes.variable_multiplicity import (
     MULTIPLICITY_PATTERN,
     PipeVariableMultiplicityError,
     fixed_count_from_digits,
-    is_force_presence,
+    has_misplaced_markers,
     is_multiple_multiplicity,
     multiplicity_from_bracket_content,
     parse_concept_with_multiplicity,
     presence_from_symbol,
-    presence_symbol,
 )
 from pipelex.language.contract_facts import (
     CONTRACT_FACT_KEY_NAMES,
@@ -58,6 +57,23 @@ SIGNATURE_ONLY_KEYS: frozenset[str] = frozenset({"description", "inputs", "outpu
 # Deliberately NOT derived from `SIGNATURE_ONLY_KEYS`: it admits `source`, an internal key never written
 # by an author, which must not leak into a user-facing message. Kept here so the message can never drift from the advertisable set.
 _ADVERTISABLE_SIGNATURE_KEYS: tuple[str, ...] = ("description", "inputs", "output", "signature_for")
+
+# Why `??` never stands beside brackets, and the remedy the standard asks a refusal of it to name.
+_TOLERANT_BESIDE_BRACKETS = (
+    "The marker '??' cannot be combined with multiplicity: it lets the failure of a pipe that gives one value become an absence, "
+    "and a list is never absent. Write '??' on the output of a pipe that gives one value."
+)
+
+
+def _misplaced_markers_message(*, slot: str, concept_spec: str) -> str:
+    """The refusal of a concept reference carrying two presence markers, or one written before its brackets."""
+    message = (
+        f"Invalid {slot}: '{concept_spec}'. A concept reference carries at most one presence marker ('?', '??' or '!'), written after it, "
+        "and none beside brackets."
+    )
+    if "??" in concept_spec and "[" in concept_spec:
+        return f"{message} {_TOLERANT_BESIDE_BRACKETS}"
+    return message
 
 
 def explicit_signature_tag_migration_message(pipe_code: Any) -> str:
@@ -558,6 +574,12 @@ class PipeBlueprint(ABC, BaseModel):
                 # ConceptName[N], ConceptName?, ConceptName!
                 match = re.match(MULTIPLICITY_PATTERN, concept_spec)
                 if not match:
+                    if has_misplaced_markers(concept_spec=concept_spec):
+                        raise PipeValidationError(
+                            message=_misplaced_markers_message(slot=f"input '{input_name}'", concept_spec=concept_spec),
+                            error_type=PipeValidationErrorType.OPTIONAL_MARKER_INVALID,
+                            variable_names=[input_name],
+                        )
                     msg = (
                         f"Invalid input syntax for '{input_name}': '{concept_spec}'. "
                         f"Expected format: 'ConceptName', 'ConceptName[]', 'ConceptName[N]' where N is an integer, "
@@ -579,10 +601,22 @@ class PipeBlueprint(ABC, BaseModel):
                 # what keeps this in step with the output half, which parses before it decides.
                 presence = presence_from_symbol(symbol=match.group(3))
                 multiplicity = multiplicity_from_bracket_content(bracket_content=bracket_content)
+                if presence.is_tolerant:
+                    # `??` tolerates the failure of the pipe that gives the value, so an input has nothing to say with it.
+                    msg = (
+                        f"Invalid input '{input_name}': '{concept_spec}'. The marker '??' is not allowed on an input: it lets a pipe's own "
+                        "failure become an absence, so it belongs to the pipe that gives the value. Write '?' on this input, and '??' on the "
+                        "output of the pipe that gives the value."
+                    )
+                    raise PipeValidationError(
+                        message=msg,
+                        error_type=PipeValidationErrorType.OPTIONAL_MARKER_INVALID,
+                        variable_names=[input_name],
+                    )
                 if not presence.is_plain and is_multiple_multiplicity(multiplicity=multiplicity):
                     msg = (
                         f"Invalid input '{input_name}': '{concept_spec}'. "
-                        f"The presence marker '{presence_symbol(presence=presence)}' cannot be combined with multiplicity: "
+                        f"The presence marker '{presence.symbol}' cannot be combined with multiplicity: "
                         f"a plural slot is never absent — when nothing is found, it is the empty list."
                     )
                     raise PipeValidationError(
@@ -613,15 +647,28 @@ class PipeBlueprint(ABC, BaseModel):
         try:
             output_parse_result = parse_concept_with_multiplicity(self.output)
         except PipeVariableMultiplicityError as exc:
+            if has_misplaced_markers(concept_spec=self.output):
+                raise PipeValidationError(
+                    message=_misplaced_markers_message(slot="output", concept_spec=self.output),
+                    error_type=PipeValidationErrorType.OPTIONAL_MARKER_INVALID,
+                ) from exc
             msg = f"Invalid concept specification syntax: '{self.output}'. {exc}"
             raise ValueError(msg) from exc
 
         # D1: `!` is a use-site assertion — it is meaningless on outputs (a producer doesn't unwrap).
-        if is_force_presence(presence=output_parse_result.presence):
+        if output_parse_result.presence.is_force:
             msg = (
                 f"Invalid output: '{self.output}'. The force marker '!' is not allowed on outputs — "
-                f"it is a use-site assertion for inputs. To declare that this pipe may produce no value, use '?'."
+                f"it is a use-site assertion for inputs. To declare that this pipe may produce no value, use '?', or '??' "
+                "when a failure of the pipe may also leave it without one."
             )
+            raise PipeValidationError(
+                message=msg,
+                error_type=PipeValidationErrorType.OPTIONAL_MARKER_INVALID,
+            )
+        # A list gives no way to say that it failed, and the pipe that gives one value is where the marker belongs.
+        if output_parse_result.presence.is_tolerant and output_parse_result.multiplicity is not None:
+            msg = f"Invalid output: '{self.output}'. {_TOLERANT_BESIDE_BRACKETS}"
             raise PipeValidationError(
                 message=msg,
                 error_type=PipeValidationErrorType.OPTIONAL_MARKER_INVALID,

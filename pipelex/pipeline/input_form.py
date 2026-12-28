@@ -524,7 +524,7 @@ class InputFormDeriver:
         presence = stuff_spec.presence
         required = not presence.is_optional
         gating = required and not (isinstance(node, ListField) and node.item_count is None)
-        return node.model_copy(update={"presence": presence, "required": required, "gating": gating})
+        return node.model_copy(update={"presence": presence.as_input_presence(), "required": required, "gating": gating})
 
     # ---- Concept nodes ----------------------------------------------------------------------------
 

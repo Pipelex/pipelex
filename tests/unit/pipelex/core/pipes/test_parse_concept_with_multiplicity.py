@@ -1,12 +1,12 @@
 import pytest
 
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker, parse_concept_with_multiplicity
+from pipelex.core.pipes.variable_multiplicity import AuthoredPresence, parse_concept_with_multiplicity
 
-PLAIN = PresenceMarker.PLAIN
-OPTIONAL = PresenceMarker.OPTIONAL
-FORCE = PresenceMarker.FORCE
+PLAIN = AuthoredPresence.PLAIN
+OPTIONAL = AuthoredPresence.OPTIONAL
+FORCE = AuthoredPresence.FORCE
 
-VALID_SPEC_CASES: list[tuple[str, str, int | bool | None, PresenceMarker]] = [
+VALID_SPEC_CASES: list[tuple[str, str, int | bool | None, AuthoredPresence]] = [
     ("Text", "Text", None, PLAIN),
     ("Text[]", "Text", True, PLAIN),
     ("Text[5]", "Text", 5, PLAIN),
@@ -56,7 +56,7 @@ class TestParseConceptWithMultiplicity:
         """The count collapses; the marker beside it does not."""
         result = parse_concept_with_multiplicity("Text[1]?")
         assert result.multiplicity is None
-        assert result.presence == PresenceMarker.OPTIONAL
+        assert result.presence == AuthoredPresence.OPTIONAL
 
     def test_invalid_zero_multiplicity(self):
         """Test that zero multiplicity is rejected since a pipe must produce at least one output."""
@@ -76,7 +76,7 @@ class TestParseConceptWithMultiplicity:
         spec: str,
         expected_concept: str,
         expected_multiplicity: int | bool | None,
-        expected_presence: PresenceMarker,
+        expected_presence: AuthoredPresence,
     ):
         """Concept, multiplicity and presence marker parse together; `[]` is `True`, never `1`."""
         result = parse_concept_with_multiplicity(spec)
@@ -95,7 +95,10 @@ class TestParseConceptWithMultiplicity:
             pytest.param("[]", id="only-brackets"),
             pytest.param("Text[-1]", id="negative-count"),
             pytest.param("domain.Concept[-5]", id="qualified-negative-count"),
-            "Text??",
+            "Text???",
+            "Text??!",
+            "??Text",
+            "Text??[]",
             "Text?!",
             "Text!?",
             "Text!!",

@@ -1,12 +1,12 @@
 ---
-description: "Optionality lets a Pipelex method declare that a value may legitimately be absent — with `?` and `!` presence markers, recorded absences, and static validation that proves every absence is handled."
+description: "Optionality lets a Pipelex method declare that a value may legitimately be absent — with `?`, `??` and `!` presence markers, recorded absences, and static validation that proves every absence is handled."
 ---
 
 # Understanding Optionality
 
 Real methods meet values that may legitimately not exist: a nickname that was never provided, a document section that wasn't found, a branch of a condition that decided to produce nothing. Optionality makes that a first-class, declared part of your method's contract — instead of a crash, a fabricated placeholder, or a silent `null`.
 
-This guide explains the presence markers (`?` and `!`), what happens at run time when a value is absent, and the static validation that proves your method handles every possible absence before it ever runs.
+This guide explains the presence markers (`?`, `??` and `!`), what happens at run time when a value is absent or a pipe fails, and the static validation that proves your method handles every possible absence before it ever runs.
 
 ## The Presence Markers
 
@@ -17,11 +17,12 @@ A concept reference in a pipe's `inputs` or `output` can carry a presence marker
 | `notes = "Note"` | **Plain** (default): the pipe needs the value. If it is absent, the pipe is skipped (see [lifting](#the-runtime-trichotomy-skip-run-or-fail)). |
 | `notes = "Note?"` | **Optional** (`?`): the pipe runs even when the value is absent and handles absence itself. On an output, the pipe may resolve it as a *recorded absence* instead of a value. |
 | `notes = "Note!"` | **Force** (`!`, inputs only): the pipe asserts the value must be present — an absent value fails the run loudly with `OptionalValueAbsentError`, carrying the full provenance of where absence came from. |
+| `output = "Note??"` | **Tolerant** (`??`, outputs only): everything `?` says, and the pipe's own failure becomes a recorded absence too, so the run goes on. See [Tolerating a failure](#tolerating-a-failure). |
 
 Two grammar rules keep the model coherent:
 
 - **Markers never combine with multiplicity.** `Note[]?` is invalid (`optional_marker_invalid`): a plural slot is never absent — when nothing is found, it is the **empty list**. Absence is a singular-value notion.
-- **Outputs take only `?`.** A force marker on an output has no meaning (a pipe cannot assert its own output into existence).
+- **Each side has its own markers.** `!` is written on inputs only, since a pipe cannot assert its own output into existence, and `??` on outputs only, since it speaks of the pipe that gives the value: an input reading such a value is declared `?`. Both misplacements are refused as `optional_marker_invalid`, and the message names the marker to write instead.
 
 Concept definitions, `refines`, and structure-field references never carry markers — presence is a property of a pipe's contract, not of a concept.
 
@@ -39,9 +40,63 @@ A skipped pipe with a **plural** output resolves it as a real empty list (per th
 
 ### Absence records and provenance
 
-Absence is carried as data: an `AbsenceRecord` with the variable name, a `kind` (`declared_absent` — a `?` output resolved absent; `skipped` — the producer was lifted; `not_provided` — the caller omitted an optional method input), a human-readable reason, the producing pipe, and the upstream record it chains to. Provenance is captured when absence is produced, not reconstructed at failure time — so a `!` failure or a run report can always tell you *why* a value is missing.
+Absence is carried as data: an `AbsenceRecord` with the variable name, a `kind` (`declared_absent` — a `?` output resolved absent; `skipped` — the producer was lifted; `not_provided` — the caller omitted an optional method input; `failed` — the producer failed and its `??` output tolerated it), a human-readable reason, the producing pipe, the upstream record it chains to when it was skipped, and the failure's problem when it failed. Provenance is captured when absence is produced, not reconstructed at failure time — so a `!` failure or a run report can always tell you *why* a value is missing.
 
-The invariant everywhere: **a pipe run always resolves its declared output — a value, or a recorded absence.** An absent main output is a successful run; the CLI and the API deliver an explicit absence document (`{"absent": true, ...}`), never an empty result.
+The invariant everywhere: **a pipe run always resolves its declared output — a value, or a recorded absence.** An absent main output is a successful run; the CLI and the API deliver an explicit absence document, never an empty result. The [MTHDS standard](https://mthds.ai/latest/spec/cli-io-contract/) defines that document: `_absent` is `true`, a key no concept can declare as a field, and a member with no value is left out.
+
+```json
+{
+  "_absent": true,
+  "variable_name": "report",
+  "kind": "skipped",
+  "reason": "skipped because input 'illustration' is absent",
+  "producing_pipe": "lay_out",
+  "upstream": {
+    "variable_name": "illustration",
+    "kind": "failed",
+    "reason": "The model refused to produce this content.",
+    "producing_pipe": "draw",
+    "problem": { "code": "model.content_refused", "…": "…" }
+  }
+}
+```
+
+To tell a person why a value is missing, follow `upstream` to the end and show that record's `reason`.
+
+## Tolerating a Failure
+
+By default, a pipe that fails ends the run. Declare its output `??` when the method is still worth finishing without that value:
+
+```toml
+[pipe.draw]
+type        = "PipeImgGen"
+description = "Draw an illustration of the topic"
+inputs      = { topic = "Topic" }
+output      = "Image??"
+prompt      = "An illustration of $topic"
+
+[pipe.lay_out]
+type        = "PipeCompose"
+description = "Lay out the page, with its illustration when there is one"
+inputs      = { article = "Article", illustration = "Image?" }
+output      = "Html"
+template    = "<h1>$article.title</h1>{% if illustration %}@illustration{% endif %}"
+```
+
+When the provider refuses the image, or is down, `illustration` is absent and `lay_out` runs without it. For validation, `??` says the same as `?`: the value may be absent, so every reader must handle it.
+
+**What is tolerated** is decided on the failure's [error code](../../errors/index.md), whose page says whether `??` tolerates it: a failure about what this run was given or produced, such as a prompt too large for the model, and a provider or another service that did not serve, a refused credential included. These always end the run:
+
+- a mistake in the method, such as an unresolved reference;
+- a refusal made for security, a cancellation and the run's time limit, whatever error wraps them;
+- a configuration fault or a defect of the runtime;
+- a refusal of the request itself, before any pipe starts, such as a missing input of the main pipe.
+
+**When it applies.** The failure is judged once the retries of the call are spent. The nearest `??` pipe tolerates it: a PipeSequence declared `Text??` tolerates the failure of any of its steps, and working memory is put back as it was before the pipe ran, so no half-finished work reaches the rest of the run. When several branches of a parallel or items of a batch fail, `??` tolerates them only if it tolerates each of their failures. Every other name the controller always stores is then absent, or an empty list for a list. A step that asks the pipe for several items, with `nb_output = 3` or `multiple_output = true`, gets no tolerance, since a list cannot be absent.
+
+**What remains visible.** The run is completed, the graph shows the pipe that failed as failed, with its problem, and the runtime logs the warning `A pipe failed and its output tolerates the failure` with the pipe, the error code and the class of the exception the failure started from. A dry run tolerates nothing: a failure there is a fault of the method.
+
+**In a batch,** `??` is refused on the batched pipe, because the list of results cannot show which items failed: see [PipeBatch](pipe-controllers/PipeBatch.md#compaction-under-absence).
 
 ## Optional Method Inputs
 
@@ -89,9 +144,9 @@ A PipeCompose in construct mode handles absence field by field. A field copying 
 Each controller has a defined behavior when a value inside its flow resolves absent:
 
 - **PipeSequence** — steps consuming an absent value plainly are lifted (skipped), and the absence propagates step to step. The sequence's own declared output must account for it: if the last producing step can be lifted, the sequence output must be declared `?` (otherwise `optional_not_handled`). A list output cannot carry `?`, and one value that may be absent does not become [a list of one item](understanding-multiplicity.md#one-value-where-a-list-is-declared), so a sequence declaring a list over such a step is refused with `inadequate_output_multiplicity`. A step asking one value, with `nb_output = 1` or `multiple_output = false`, of a condition or a sequence that declares a list, or of a condition that declares one `Anything` over an outcome giving a list, may be absent too, without being lifted itself: the pipe giving the value inside it gives nothing when it is skipped, where it would have given an empty list without the request. Validation follows the sequence's maybe-absent values into the called pipe to find it, and an input the called pipe declares optional but the sequence always gives counts as present for what that pipe's own steps and outcomes read. It does not count as present for a name that a nested controller stores besides its result, such as the result of a nested sequence's own step: that name is maybe-absent whenever an optional (`?`) input of the nested controller can leave it so, whatever its caller gives. Asking one value of a pipe that reads such a name plainly is therefore refused even when the value would always be there, whether the name is stored inside the called pipe or by an earlier step of the sequence itself. Declare the input required in the nested controller that stores the name, and in every controller nested between it and the one reading the name. Dropping the request also works for a sequence declaring a list, but not for one declaring a single value, since the step then gives a list. A name a nested sequence, a condition's outcome or an `add_each_output` parallel stores in the sequence's memory carries its absence the same way, and a nested controller that is lifted records an absence for every name it always stores (an empty list for a list), so a later step reading one is lifted in turn. When its result is stored under one of those names, the name holds the result. A step that may be lifted may also run, so a name it stores on some runs only may hold either what it held before or the absence a run leaves there.
-- **PipeCondition** — the `continue` outcome resolves the declared output as a **declared-absent** record (memory otherwise unchanged). A condition that can reach `continue` must declare its output `?` (`optional_output_required`). An outcome that takes plainly an input the condition declares `?` is lifted when it is chosen with that input absent: the condition's output then resolves absent, so the condition must declare it `?` (`optional_not_handled`), and every name the outcome always stores in the caller's memory may hold an absence too. A condition declaring a list refuses such an outcome with `inadequate_output_multiplicity` when the outcome gives one value, since an absence is not an empty list. An outcome giving a list is accepted, its lift giving an empty list, but a step asking the condition for one value then finds it absent, so the calling sequence is checked for it. An outcome the expression chooses only when the input is present declares it forced (`!`) instead, since validation does not read the expression. See [PipeCondition](pipe-controllers/PipeCondition.md).
+- **PipeCondition** — the `continue` outcome resolves the declared output as a **declared-absent** record (memory otherwise unchanged). A condition that can reach `continue` must declare its output `?` or `??` (`optional_output_required`). An outcome that takes plainly an input the condition declares `?` is lifted when it is chosen with that input absent: the condition's output then resolves absent, so the condition must declare it `?` (`optional_not_handled`), and every name the outcome always stores in the caller's memory may hold an absence too. A condition declaring a list refuses such an outcome with `inadequate_output_multiplicity` when the outcome gives one value, since an absence is not an empty list. An outcome giving a list is accepted, its lift giving an empty list, but a step asking the condition for one value then finds it absent, so the calling sequence is checked for it. An outcome the expression chooses only when the input is present declares it forced (`!`) instead, since validation does not read the expression. See [PipeCondition](pipe-controllers/PipeCondition.md).
 - **PipeParallel** — combining under absence: a `Composite` output omits the absent component (with a ledger note); a structured output absorbs an absent branch into a non-required field as that field's declared default; a **required** field fed by a maybe-absent branch is rejected statically (`optional_branch_required_field`). A branch asking one value, with `nb_output = 1` or `multiple_output = false`, of a controller that can give a list is maybe-absent in the same cases as a step of a sequence asking for it, both for the combined output and for the name `add_each_output` stores. See [PipeParallel](pipe-controllers/PipeParallel.md).
-- **PipeBatch** — absent branch results are **compacted** out of the aggregated list (a list cannot hold a hole). See [PipeBatch](pipe-controllers/PipeBatch.md).
+- **PipeBatch** — absent branch results are **compacted** out of the aggregated list (a list cannot hold a hole). A batch over a pipe declared `??` is refused, and an item left without a result by a failure fails the batch. See [PipeBatch](pipe-controllers/PipeBatch.md).
 
 ### Binding steps under absence
 
@@ -109,8 +164,8 @@ You never discover an unhandled absence at run time. Validation walks every cont
 
 | Error | Meaning |
 |---|---|
-| `optional_marker_invalid` | Grammar misuse: a marker combined with multiplicity, or `!` on an output. |
-| `optional_not_handled` | A maybe-absent value escapes through a non-optional boundary. The message names the absence origin, the propagation path, and the fixes. |
+| `optional_marker_invalid` | Grammar misuse: a marker combined with multiplicity, `!` on an output, or `??` on an input. |
+| `optional_not_handled` | A maybe-absent value escapes through a non-optional boundary. The message names the absence origin, the propagation path, and the fixes. A batch over a pipe declared `??` is refused under it too. |
 | `optional_output_required` | A `continue`-reachable PipeCondition without a `?` output. |
 | `optional_input_unguarded` | An unguarded template reference to a declared-optional input, an `output_filename` included, under the code `method.optional_unhandled`. |
 | `optional_branch_required_field` | A maybe-absent parallel branch feeding a required structure field. |
@@ -129,6 +184,7 @@ Two more facts surface on the **valid** report (`pipelex validate`, the agent CL
 ## Best Practices
 
 - **Declare `?` at the boundary you mean it.** An optional method input is a statement to your callers; an optional output is a statement to your consumers. Inside the flow, prefer letting plain pipes lift over sprinkling `?` everywhere — the skip semantics usually express "no input, no output" exactly.
+- **Write `??` where the method is worth finishing without the value**, on the smallest pipe that can do without it. A `??` on the main pipe turns almost every failure into a completed run with no result.
 - **Guard every optional reference in templates** with `@?` when you just want the content inserted, or `{% if %}` when the surrounding prose changes with presence.
 - **Reserve `!` for genuine assertions** — places where your flow analysis says the value could be absent but you know better and want a loud failure rather than a skip. If the lint says it's redundant, remove it.
 - **Check `liftable_pipes` when validating**: it is the list of "this may silently not run" — confirm each entry is intended.
@@ -140,4 +196,4 @@ Two more facts surface on the **valid** report (`pipelex validate`, the agent CL
 - [PipeParallel](pipe-controllers/PipeParallel.md) — combining under absence
 - [PipeBatch](pipe-controllers/PipeBatch.md) — compaction of absent branch results
 - [Execution Graph Tracing](../../under-the-hood/execution-graph-tracing.md) — skipped nodes, `skip_reason`, and optional data edges
-- [Per-Pipe IO Contracts](../../under-the-hood/pipe-io-contracts.md) — how an input's marker is reported on `pipe_io_contracts` as the three-valued `presence`, and an output's as the two-valued `optional`
+- [Per-Pipe IO Contracts](../../under-the-hood/pipe-io-contracts.md) — how an input's marker is reported on `pipe_io_contracts` as the three-valued `presence`, and an output's as `plain`, `optional` or `tolerant`

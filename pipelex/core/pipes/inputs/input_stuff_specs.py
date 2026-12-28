@@ -8,7 +8,7 @@ from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstr
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
 from pipelex.core.pipes.inputs.exceptions import InputStuffSpecNotFoundError
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker, VariableMultiplicity
+from pipelex.core.pipes.variable_multiplicity import AuthoredPresence, VariableMultiplicity
 from pipelex.core.stuffs.stuff_content import StuffContent
 
 
@@ -58,7 +58,7 @@ class InputStuffSpecs(RootModel[PipeInputsRoot]):
         variable_name: str,
         concept: Concept,
         multiplicity: VariableMultiplicity | None = None,
-        presence: PresenceMarker = PresenceMarker.PLAIN,
+        presence: AuthoredPresence = AuthoredPresence.PLAIN,
     ):
         self.root[variable_name] = StuffSpec(concept=concept, multiplicity=multiplicity, presence=presence)
 

@@ -130,6 +130,7 @@ class TestSerializeCompletedOutput:
             kind=AbsenceKind.SKIPPED,
             reason="skipped because input 'analysis' is absent",
             producing_pipe="summarize",
+            upstream=AbsenceRecord(variable_name="analysis", kind=AbsenceKind.NOT_PROVIDED, reason="the caller left out 'analysis'"),
         )
         memory.record_new_main_absence(record)
         pipe_output = PipeOutput(working_memory=memory, pipeline_run_id="run-absent")

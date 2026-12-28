@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import json
 
-from mthds.protocol.pipe_io_contracts import IOMultiplicity, PipeInputContract, PipeIOContract, PipeOutputContract, PresenceMarker
+from mthds.protocol.pipe_io_contracts import (
+    IOMultiplicity,
+    OutputPresenceMarker,
+    PipeInputContract,
+    PipeIOContract,
+    PipeOutputContract,
+    PresenceMarker,
+)
 
 from pipelex.codegen.contracts import MethodContracts
 
@@ -55,7 +62,12 @@ class TestMethodContractsRender:
                 ),
             },
             output=PipeOutputContract(
-                concept_ref="native.Text", multiplicity=IOMultiplicity.SINGLE, item_count=None, optional=False, json_schema={"type": "object"}
+                concept_ref="native.Text",
+                multiplicity=IOMultiplicity.SINGLE,
+                item_count=None,
+                presence=OutputPresenceMarker.PLAIN,
+                optional=False,
+                json_schema={"type": "object"},
             ),
         )
         document = json.loads(_contracts(pipe_io_contracts={"scoring.draft": contract}).render())

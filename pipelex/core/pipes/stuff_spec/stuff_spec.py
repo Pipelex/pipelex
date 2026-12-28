@@ -11,7 +11,7 @@ from pipelex.core.concepts.file_format_fields import FileFormatField
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.concepts.published_shape import PublishedJsonSchema
 from pipelex.core.pipes.variable_multiplicity import (
-    PresenceMarker,
+    AuthoredPresence,
     VariableMultiplicity,
     format_concept_with_multiplicity,
     is_multiple_multiplicity,
@@ -93,7 +93,7 @@ def _decode_file_format_fields(*, encoded: dict[str, Any]) -> dict[str, FileForm
 class StuffSpec(BaseModel):
     concept: Concept
     multiplicity: VariableMultiplicity | None = None
-    presence: PresenceMarker = PresenceMarker.PLAIN
+    presence: AuthoredPresence = AuthoredPresence.PLAIN
     contract_facts: dict[str, Any] = Field(default_factory=dict)
     """The contract facts an expanded input slot authors, empty elsewhere: its constraints are enforced on the caller's
     value at the run's input gate, and every fact is stated in the slot's input JSON Schema."""
