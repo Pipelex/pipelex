@@ -9,6 +9,8 @@ from pipelex.system.usage_stats.usage_stats_switches import packaged_default_say
 from tests.helpers.usage_stats_process import CAN_LOCK_DIRECTORIES, locked_directory, make_project_dir
 from tests.unit.pipelex.system.usage_stats.cases import UsageStatsSwitchCases
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 
 class TestUsageStatsSwitches:
     @pytest.mark.parametrize(("value", "says_off"), UsageStatsSwitchCases.TOOL_SWITCH_READINGS)

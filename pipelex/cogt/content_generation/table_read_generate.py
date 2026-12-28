@@ -47,7 +47,11 @@ async def read_table_of_document(*, table_read_assignment: TableReadAssignment) 
         max_bytes=fetch_max_bytes(),
         input_name=input_name,
     )
-    format_key = table_format_key_of(raw_bytes=raw_bytes, mime_type=table_read_assignment.mime_type, file_name=table_read_assignment.file_name)
+    # Telling a workbook from another zip opens the archive, which costs its number of entries, so it runs on a worker thread
+    # as the parsing below does.
+    format_key = await asyncio.to_thread(
+        table_format_key_of, raw_bytes=raw_bytes, mime_type=table_read_assignment.mime_type, file_name=table_read_assignment.file_name
+    )
     table_format = table_format_of(format_key=format_key)
     if table_format is None:
         subject = f"Input '{input_name}'" if input_name is not None else "The document"

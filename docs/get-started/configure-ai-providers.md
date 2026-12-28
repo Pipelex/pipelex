@@ -18,7 +18,7 @@ Use your existing API keys from LLM providers. This is ideal if you:
 
 **Setup:**
 
-Add your provider keys to a `.env` file in your project root, or to `~/.pipelex/.env` to use them in every project:
+Add your provider keys to a `.env` file in your project root, or to `~/.pipelex/.env` to use them in every project. Pipelex reads a project's `.env` once you have run `pipelex trust .` there ([Project Trust](../configuration/project-trust.md)):
 
 ```bash
 # OpenAI
@@ -140,7 +140,7 @@ By default, this creates the global `~/.pipelex/` directory, with the same files
     └── routing_profiles.toml # Model routing configuration
 ```
 
-To keep the configuration inside a project instead, run `pipelex init --local`: it creates the same structure in a `.pipelex/` directory at your project root, which takes precedence over the global `~/.pipelex/`.
+To keep the configuration inside a project instead, run `pipelex init --local`: it creates the same structure in a `.pipelex/` directory at your project root, which takes precedence over the global `~/.pipelex/` once the folder is trusted ([Project Trust](../configuration/project-trust.md)).
 
 Learn more in our [Inference Backend Configuration](../configuration/config-technical/inference-backend-config.md) guide.
 

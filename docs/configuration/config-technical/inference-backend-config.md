@@ -99,7 +99,7 @@ cp .env.example .env
 # Edit .env and add your provider API keys
 ```
 
-> **Note:** Pipelex automatically loads environment variables from `.env` files using python-dotenv. No need to manually source or export them.
+> **Note:** Pipelex automatically loads environment variables from `.env` files using python-dotenv: the one in your home configuration directory, and the one in the working directory once you [trust it](../project-trust.md). No need to manually source or export them.
 
 The `.env.example` file contains all available providers with helpful comments:
 

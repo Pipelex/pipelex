@@ -25,6 +25,8 @@ from tests.helpers.login_browser import TEST_KEY, saved_base_url
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 DEV_API_URL = "https://api-dev.test"
 
 
