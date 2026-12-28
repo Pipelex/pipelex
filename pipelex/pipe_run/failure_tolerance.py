@@ -10,13 +10,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Self
 
 from pipelex import log
-from pipelex.base_exceptions import iter_cause_chain
+from pipelex.base_exceptions import PipelexError, iter_cause_chain
 from pipelex.errors.problem import ProblemView
 from pipelex.pipe_run.tolerable_failure import declares_tolerance, hides_untolerable_failure, is_tolerable_failure
 from pipelex.tools.log.error_fields import ERROR_CODE_FIELD, ERROR_TYPE_FIELD, error_fields
 
 if TYPE_CHECKING:
-    from pipelex.base_exceptions import PipelexError
     from pipelex.core.memory.working_memory import WorkingMemory, WorkingMemorySnapshot
     from pipelex.core.pipes.pipe_output import PipeOutput
     from pipelex.errors.problem import PipelexProblem
@@ -31,6 +30,22 @@ is completed, so this event is what tells an operator that a provider refused a 
 
 TOLERATED_PROBLEM_FAULT_MESSAGE = "The problem of a tolerated failure could not be built, so the failure stands"
 """The error logged when a tolerated failure's problem raises while its absence is written."""
+
+
+def _first_error_class(*, error: PipelexError, raised: BaseException | None) -> str:
+    """The class of the exception a failure started from.
+
+    A failure that crossed a process boundary ends, on this side, on the exception of its transport: the class is then the one
+    its recovered problem names in the operator's diagnostics, the last of the far side's own cause chain.
+    """
+    chains: list[BaseException] = [error] if raised is None else [error, raised]
+    for node in (node for chain in chains for node in iter_cause_chain(chain)):
+        recovered = node.recovered_problem() if isinstance(node, PipelexError) else None
+        if recovered is not None and recovered.diagnostics is not None:
+            causes = recovered.diagnostics.causes
+            return causes[-1].error_class if causes else recovered.diagnostics.error_class
+    *_, first_error = iter_cause_chain(chains[-1])
+    return type(first_error).__name__
 
 
 class FailureTolerance:
@@ -101,9 +116,6 @@ class FailureTolerance:
         problem = self._make_problem(error=error)
         if problem is None:
             return None
-        # The absence holds the caller's view of the failure alone, so the line names the class of the exception it all started
-        # from. Never its text, which may quote the run's data.
-        *_, first_error = iter_cause_chain(error if raised is None else raised)
         log.warning(
             FAILURE_TOLERATED_MESSAGE,
             fields={
@@ -111,7 +123,9 @@ class FailureTolerance:
                 "pipe_code": self._pipe.code,
                 "failed_pipe_code": problem.location.pipe if problem.location is not None else None,
                 ERROR_CODE_FIELD: problem.code,
-                ERROR_TYPE_FIELD: type(first_error).__name__,
+                # The absence holds the caller's view of the failure alone, so the line names the class of the exception it all
+                # started from. Never its text, which may quote the run's data.
+                ERROR_TYPE_FIELD: _first_error_class(error=error, raised=raised),
             },
         )
         self._working_memory.restore_snapshot(self._memory_before_run)

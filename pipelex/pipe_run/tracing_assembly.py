@@ -160,10 +160,16 @@ def assemble_tracing(
     trace_events: RunTraceEvents | None = None,
     reports_incomplete_graph: bool = False,
 ) -> TracingAssembly:
-    """Read the trace events for ``pipeline_run_id`` once and assemble the requested artifacts.
+    """Read the trace events for ``pipeline_run_id``, a run that completed, once and assemble the requested artifacts.
 
     Feeds the single event read into ``GraphSpecAssembler`` (when ``assemble_graph``)
     and ``UsageAggregator`` (when ``assemble_usage``).
+
+    The artifacts ride on the output of a run that completed, so the graph holds no stack trace: its failed nodes are failures
+    an output declared `??` tolerated (``GraphSpec.without_error_stacks``). A node is recorded as failed before anybody knows
+    whether a pipe above it tolerates the failure, and only the run's end says that every one was, which is why the stack traces
+    are taken out here and not where they are recorded. A reader of a failed run's trace assembles its events with
+    ``GraphSpecAssembler``, which keeps them.
 
     Tracing is observability and treated as best-effort: runtime I/O issues (the
     DynamoDB backend converts its botocore throttle / auth / transport / timeout
@@ -270,7 +276,7 @@ def _assemble_tracing_events(
                 f"Graph assembly failed for pipeline_run_id={pipeline_run_id}: {describe_exception_without_input(exc=assembly_error)}"
             )
         else:
-            result.graph_spec = assembled_graph.graph_spec
+            result.graph_spec = assembled_graph.graph_spec.without_error_stacks()
             log.debug("Assembled the graph from the trace events", fields={"event_count": len(events)})
             # A dry run's graph is never reported, whoever asks: its events state its mode, so the rule holds for a
             # caller that does not know the run's mode, such as a durable-execution activity.

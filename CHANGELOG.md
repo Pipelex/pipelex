@@ -7,6 +7,15 @@
 - **A run can carry the work policy its workflow code asks**: a host whose orchestrator replays its workflow code opens `scoped_run_work_policy(policy=...)` around a run, and the bindings, branches, constructs, judgments and other places that ask the work policy from that code then ask this one, which answers from what the run carries so that a replay receives the same answers. Workflow code never asks the policy of its process, and activities and every other process ask it as before. See `docs/under-the-hood/work-policy-plugins.md`.
 - **`python_parse` states the size of the file about to be parsed**: the work policy receives it as the new measure `item_bytes`, beside the total of the files parsed.
 
+### Changed
+
+- **`forbid_tolerance` (Breaking)**: `mark_request_refusal` of `pipelex.pipe_run.tolerable_failure` takes this name. A host also calls it on a failure it rebuilds across a process boundary, when the far side found that no output declared `??` tolerates it.
+
+### Fixed
+
+- **The graph of a completed run holds no stack trace**: when an output declared `??` tolerated a failure, the failed pipes in the graph the run returned carried the exception's stack trace, text included, in `error_stack`. They now carry their problem alone, and a failed run's trace keeps its stack traces.
+- **The warning of a tolerated failure names the original error**: for a failure that crossed a process boundary, `error.type` named the transport's exception. It now names the class raised on the far side.
+
 ## [v0.149.0] - 2026-12-28
 
 ### Highlights
