@@ -19,4 +19,4 @@ class TestFileListArtefact:
             name="photos",
         )
 
-        assert text_size(FileListArtefact(images, token="[Image 1]"), limit=1_000_000) == len("[Image 1]")
+        assert text_size(FileListArtefact(images, token="[Image 1]"), limit=1_000) == len("[Image 1]")
