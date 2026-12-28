@@ -7,6 +7,7 @@ from PIL import Image as PilImage
 
 from pipelex.cogt.doc_gen.layout_image_pixels import (
     ImageDecodeMemory,
+    declared_image_size,
     decoded_bytes_per_pixel,
     decoding_bytes,
     jpeg_coefficient_bytes,
@@ -43,6 +44,25 @@ class _Decoder:
 
 
 class TestLayoutImagePixels:
+    @pytest.mark.parametrize(
+        ("image_format", "size"),
+        [
+            ("PNG", (64, 32)),
+            ("JPEG", (64, 32)),
+            ("GIF", (64, 32)),
+            ("WEBP", (64, 32)),
+            ("BMP", (64, 32)),
+            ("TIFF", (64, 32)),
+            # Opening an icon decodes it, so its header is left unread.
+            ("ICO", None),
+            ("JPEG2000", None),
+        ],
+    )
+    def test_the_size_is_read_in_the_formats_an_engine_prints(self, image_format: str, size: tuple[int, int] | None) -> None:
+        buffer = io.BytesIO()
+        PilImage.new("RGB", (64, 32)).save(buffer, image_format)
+        assert declared_image_size(data=buffer.getvalue(), position="image 1 of the document") == size
+
     @pytest.mark.parametrize(
         ("mode", "bytes_per_pixel"),
         [("1", 1), ("L", 1), ("P", 1), ("I;16", 2), ("I;16B", 2), ("LA", 4), ("RGB", 4), ("RGBA", 4), ("CMYK", 4), ("I", 4), ("F", 4)],
