@@ -353,7 +353,7 @@ async def _execute_run(
         output_load = await load_stored_values_of_output(
             content=main_resolved.content, read_scope=run_read_scope, storage_provider=get_storage_provider()
         )
-    if output_load.refusal is not None:
+    if output_load.refusal is not None and not is_pretty_printed:
         typer.secho(output_load.refusal, fg=typer.colors.YELLOW, err=True)
     if is_pretty_printed:
         if isinstance(main_resolved, AbsenceRecord):
@@ -361,8 +361,10 @@ async def _execute_run(
                 f"Final output of pipe [red]{pipe_code}[/red] resolved absent: {main_resolved.reason}",
             )
         elif output_load.refusal is not None:
-            # The refusal is on stderr already: what prints is what each stored value is, never the values themselves.
-            get_console().print(render_unloaded_output_markdown(content=main_resolved.content, refusal=output_load.refusal), markup=False)
+            # What prints is the refusal and what each stored value is, never the values themselves.
+            get_console().print(
+                render_unloaded_output_markdown(content=main_resolved.content, refusal=output_load.refusal), markup=False, emoji=False
+            )
         else:
             title = f"Final output of pipe [red]{pipe_code}[/red]"
             main_resolved.pretty_print_stuff(title=title)

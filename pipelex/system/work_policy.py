@@ -71,8 +71,8 @@ class WorkPlace(StrEnum):
     # failure. Each question states one of them.
     FUNCTION_RESPONSE_READ = "function_response_read"
 
-    # Recording a prompt, a completion, or a pipe's inputs or output on a trace span. CHARACTERS: about what the run's spans recorded
-    # in all: a text counts its characters, any other value one.
+    # Recording a prompt, a completion, or a pipe's inputs or output on a trace span. CHARACTERS: about what the run's spans hold
+    # in all, with this content whole even when it is then cut: a text counts its characters, any other value one.
     SPAN_CONTENT = "span_content"
 
 

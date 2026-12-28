@@ -77,14 +77,15 @@ def make_span_content(
     if is_work_policy_askable():
         tally = _scoped_span_content_tally.get() or SpanContentTally()
         nb_content_characters = measure()
-        if capture.max_length is not None:
-            nb_content_characters = min(nb_content_characters, capture.max_length + 1)
+        # The content is written whole before it is cut, so it is asked about whole.
         nb_characters = tally.nb_characters + nb_content_characters
         try:
             check_work(place=WorkPlace.SPAN_CONTENT, amounts={WorkMeasure.CHARACTERS: nb_characters}, caller_identity=caller_identity)
         except WorkRefusedError as exc:
             return f"[not recorded: {exc.reason} {exc.advice}]"
-        tally.nb_characters = nb_characters
+        if capture.max_length is not None:
+            nb_content_characters = min(nb_content_characters, capture.max_length + 1)
+        tally.nb_characters += nb_content_characters
     content = write()
     if capture.max_length is not None and len(content) > capture.max_length:
         return content[: capture.max_length + 1]

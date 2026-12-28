@@ -65,3 +65,9 @@ class TestHeldValues:
             value = [value, value]
 
         assert count_written_characters(value=value) == 3 * 2**60 + (2**60 - 1)
+
+    def test_the_names_of_fields_are_written_for_each_object(self) -> None:
+        one = count_written_characters(value=ListContent[TextContent](items=[TextContent(text="ab")]))
+        two = count_written_characters(value=ListContent[TextContent](items=[TextContent(text="ab"), TextContent(text="cd")]))
+
+        assert two - one >= sum(len(name) for name in TextContent.model_fields)

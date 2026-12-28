@@ -36,7 +36,7 @@ def _parts_of(*, node: object, with_private: bool) -> list[object]:
 def count_written_characters(*, value: object) -> int:
     """Count about how many characters a dump of `value` writes, again at each place that holds a part.
 
-    A text and a mapping's key count their characters, and anything else, a number or a list alike, counts one, so a long
+    A text, a mapping's key and the name of a field count their characters, and anything else, a number or a list alike, counts one, so a long
     list of numbers counts at least its length. Each part is walked once whatever number of places hold it, and a part
     that holds itself counts nothing more inside itself, so the walk ends on any value.
     """
@@ -49,6 +49,8 @@ def count_written_characters(*, value: object) -> int:
         node, are_parts_counted = pending.pop()
         if are_parts_counted:
             nb_characters = 1
+            if isinstance(node, BaseModel):
+                nb_characters += sum(len(name) for name in (*node.__dict__, *(node.__pydantic_extra__ or ())))
             for part in _parts_of(node=node, with_private=False):
                 if isinstance(part, str):
                     nb_characters += len(part)

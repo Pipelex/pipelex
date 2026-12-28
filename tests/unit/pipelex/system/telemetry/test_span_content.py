@@ -81,11 +81,13 @@ class TestSpanContent:
         # A refused content is not held, so it does not count for the next one.
         assert policy.amounts_at(place=WorkPlace.SPAN_CONTENT, measure=WorkMeasure.CHARACTERS) == [6, 12, 8]
 
-    def test_a_cut_content_counts_what_the_span_records_of_it(self) -> None:
+    def test_a_cut_content_is_asked_about_whole_and_then_counts_what_the_span_holds_of_it(self) -> None:
         capture = SpanContentCapture(is_captured=True, max_length=4)
 
-        with recording_work_policy(limits={WorkPlace.SPAN_CONTENT: 10}) as policy, scoped_span_content_tally():
-            recorded = [_record(content="a" * 100, capture=capture) for _ in range(2)]
+        with recording_work_policy(limits={WorkPlace.SPAN_CONTENT: 105}) as policy, scoped_span_content_tally():
+            recorded = [_record(content="a" * 100, capture=capture) for _ in range(3)]
 
-        assert recorded == ["aaaaa", "aaaaa"]
-        assert policy.amounts_at(place=WorkPlace.SPAN_CONTENT, measure=WorkMeasure.CHARACTERS) == [5, 10]
+        assert recorded[:2] == ["aaaaa", "aaaaa"]
+        assert recorded[2] is not None
+        assert REFUSAL.reason in recorded[2]
+        assert policy.amounts_at(place=WorkPlace.SPAN_CONTENT, measure=WorkMeasure.CHARACTERS) == [100, 105, 110]

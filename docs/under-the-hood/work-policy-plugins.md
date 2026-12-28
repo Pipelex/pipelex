@@ -74,9 +74,9 @@ Each place states the totals below, for the run unless its row says otherwise. A
 | `stored_output_rendering` | A run's output is written as Markdown and HTML. | `characters`: about what its stored values write, counted at each place that holds one. |
 | `trace_events_read` | The trace events of a run are read back, and before each further page of them. | `bytes`: the size of the events read. `items`: how many, when that is known before they are decoded. |
 | `function_response_read` | The answer of a function run in another process is read, one answer at a time. | `values`: the values of the memory it returned. `bytes`: the size of the report of its failure. A question states one of the two. |
-| `span_content` | A prompt, an answer, or a pipe's inputs or output is recorded on a trace span. | `characters`: about what the run's spans recorded in all. |
+| `span_content` | A prompt, an answer, or a pipe's inputs or output is recorded on a trace span. | `characters`: about what the run's spans hold in all, with this content whole even when it is then cut. |
 
-A value, in `values`, is each object, list, mapping, mapping key and scalar of a tree, which is what copying the tree costs. The `characters` of a tree about to be written are those of its texts and mapping keys, with one for any other value.
+A value, in `values`, is each object, list, mapping, mapping key and scalar of a tree, which is what copying the tree costs. The `characters` of a tree about to be written are those of its texts, its mapping keys and its field names, with one for any other value.
 
 ### What a policy must hold to
 
