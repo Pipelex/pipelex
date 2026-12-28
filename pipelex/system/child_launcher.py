@@ -1,0 +1,73 @@
+"""What a process started by ``pipelex.system.child_process`` runs first: it prepares the process, then runs the program.
+
+It is run as a file, never imported by the child as a module of Pipelex, whose package takes longer to import than most of
+these processes take to do their work. So it imports nothing but the standard library, and neither may a program it runs import
+Pipelex if it is to start fast.
+
+Its one argument is a JSON object: `program`, the path of the Python file to run; `max_memory_bytes`, the most memory the
+process may hold, or null; and `absent_modules`, the modules the program does without, which importing refuses.
+"""
+
+import contextlib
+import json
+import os
+import runpy
+import signal
+import sys
+import threading
+import time
+from pathlib import Path
+
+# How the process ends when it passes its cap. No Python program ends so by itself, nor does one stopped by a signal.
+MEMORY_CAP_EXIT_CODE = 117
+# How often the process looks at the memory it holds: often enough that it ends within a few megabytes of its cap.
+_SECONDS_BETWEEN_LOOKS = 0.005
+# Of the processes of a machine or a container out of memory, Linux stops the one with the highest score, which grows with the
+# memory held. This is the most a process may add to its own.
+_FIRST_TO_BE_STOPPED = "1000"
+_LINUX_MEMORY_FILE = "/proc/self/statm"
+
+
+def can_hold_a_cap() -> bool:
+    """Whether a process can look at the memory it holds on this system, which Linux alone tells it."""
+    return os.path.exists(_LINUX_MEMORY_FILE)
+
+
+def _be_stopped_first() -> None:
+    """Have Linux stop this process, rather than the one that started it, when memory runs out; any other system is left as it is."""
+    with contextlib.suppress(OSError):
+        Path("/proc/self/oom_score_adj").write_text(_FIRST_TO_BE_STOPPED, encoding="ascii")
+
+
+def _end_past(*, max_memory_bytes: int) -> None:
+    """Watch the memory this process holds, and end the process at once when it passes the cap.
+
+    The process ends itself rather than have the system refuse it memory: a library whose allocation is refused may leave out
+    what it was for, such as an image of a page, and go on as if nothing had happened.
+    """
+    page_size = os.sysconf("SC_PAGE_SIZE")
+    with open(_LINUX_MEMORY_FILE, "rb", buffering=0) as memory_file:
+        while True:
+            memory_file.seek(0)
+            # The second field counts the pages the process holds in memory.
+            if int(memory_file.read().split()[1]) * page_size > max_memory_bytes:
+                os._exit(MEMORY_CAP_EXIT_CODE)
+            time.sleep(_SECONDS_BETWEEN_LOOKS)
+
+
+def main() -> None:
+    settings = json.loads(sys.argv[1])
+    # Interrupting the program that started this process is that program's to handle, and it ends this process then.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    _be_stopped_first()
+    max_memory_bytes: int | None = settings["max_memory_bytes"]
+    if max_memory_bytes is not None and can_hold_a_cap():
+        threading.Thread(target=_end_past, kwargs={"max_memory_bytes": max_memory_bytes}, daemon=True).start()
+    for module_name in settings["absent_modules"]:
+        # What `import` reads as a module that is not installed.
+        sys.modules[module_name] = None  # type: ignore[assignment] # pyright: ignore[reportArgumentType]
+    runpy.run_path(settings["program"], run_name="__main__")
+
+
+if __name__ == "__main__":
+    main()

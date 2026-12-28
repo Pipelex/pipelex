@@ -1,8 +1,5 @@
 """Page views are sized before they are drawn: a large page is drawn smaller, and a very long PDF is refused."""
 
-import asyncio
-import threading
-
 import pytest
 from mthds.protocol.problem.registry import CoreCode
 from PIL import Image
@@ -15,7 +12,6 @@ from pipelex.config import PDF_READING_FALLBACK
 from pipelex.errors.problem import ProblemView
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
-from pipelex.tools.pdf import pypdfium2_renderer as renderer_module
 from pipelex.tools.pdf.exceptions import PdfTooManyPagesError
 from pipelex.tools.pdf.pdf_reading_config import PdfReadingConfig
 from pipelex.tools.pdf.pypdfium2_renderer import pypdfium2_renderer
@@ -95,37 +91,6 @@ class TestPageViewLimits:
         )
 
         assert len(encoded) == 3
-
-    async def test_a_cancelled_render_closes_the_document_only_once_the_page_being_drawn_is_done(self, mocker: MockerFixture):
-        drawing_started = threading.Event()
-        release_drawing = threading.Event()
-        events: list[str] = []
-        original_render = renderer_module.PyPdfium2Renderer._render_page_sync  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
-
-        def _slow_render(**kwargs: object) -> Image.Image:
-            drawing_started.set()
-            release_drawing.wait(timeout=10)
-            page_view = original_render(**kwargs)  # type: ignore[arg-type]
-            events.append("page drawn")
-            return page_view
-
-        mocker.patch.object(renderer_module.PyPdfium2Renderer, "_render_page_sync", side_effect=_slow_render)
-
-        def _record_close(_pdf_doc: object) -> None:
-            events.append("closed")
-
-        close_document = mocker.patch.object(renderer_module.pdfium.PdfDocument, "close", autospec=True, side_effect=_record_close)
-        task = asyncio.create_task(_page_view_sizes(pdf=blank_pages_pdf(page_sizes=[(50, 50)]), dpi=72, limits=_limits()))
-        await asyncio.to_thread(drawing_started.wait, 10)
-
-        task.cancel()
-        await asyncio.sleep(0.05)
-        release_drawing.set()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-        assert events == ["page drawn", "closed"]
-        close_document.assert_called_once()
 
     @pytest.mark.parametrize(
         ("limit_overrides", "expected_limit"),

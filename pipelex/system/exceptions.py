@@ -91,10 +91,11 @@ class WorkRefusedError(PipelexError):
     """The work policy a plugin installed refused a piece of work before it was done (`pipelex.system.work_policy`).
 
     Raised by `check_work` in the place that asked, which lets it through: nothing was spent, and asking again for the
-    same work meets the same answer.
+    same work meets the same answer. Also raised for work whose process passed the memory a plugin allows it
+    (`pipelex.system.process_memory`), which ended it.
 
     Attributes:
-        place: The place that asked, a `WorkPlace` value.
+        place: The place that asked, a `WorkPlace` value, or the work of the process, a `ProcessPlace` value.
         reason: Which limit the work met, in the policy's words, written for the caller.
         advice: What to change so that the work passes, in the policy's words, written for the caller.
     """
@@ -110,3 +111,23 @@ class WorkRefusedError(PipelexError):
     @override
     def problem_params(self) -> dict[str, Any]:
         return {"place": self.place, "reason": self.reason, "advice": self.advice}
+
+
+class ProcessOutOfMemoryError(PipelexError):
+    """Memory ran out for a process started for one piece of work (`pipelex.system.child_process`), which is gone.
+
+    The process that started it goes on. Other work may have taken the memory, so the same work may pass at another time.
+
+    Attributes:
+        place: The work the process was started for, a `ProcessPlace` value.
+    """
+
+    error_code = PipelexErrorCode.DEPLOYMENT_OUT_OF_MEMORY
+
+    def __init__(self, message: str, *, place: str):
+        self.place = place
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"place": self.place}

@@ -297,6 +297,7 @@ OptionalValueAbsentError | pipe.forced_input_absent
 OutputShapeUnavailableError | request.unsupported
 OutputStructureSchemaError | method.concept_invalid
 PdfDocumentUnreadableError | input.file_unreadable
+PdfReadingStoppedError | input.file_unreadable
 PdfTooManyPagesError | input.too_large
 PipeBatchTooWideError | input.too_large
 PipeComposeError | inherits cause, else pipe.output_invalid
@@ -371,6 +372,7 @@ PluginError | abstract
 PluginErrorCodeNotRegisteredError | pipelex.plugin.broken
 PluginLayerViolationError | pipelex.plugin.broken
 PluginModelDeclarationError | pipelex.config.invalid
+ProcessOutOfMemoryError | pipelex.deployment.out_of_memory
 PromptContentError | one of runtime.unexpected, method.wiring_invalid
 PromptDocumentFactoryError | runtime.unexpected
 PromptDocumentFormatError | input.file_type_unsupported

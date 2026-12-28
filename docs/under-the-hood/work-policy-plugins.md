@@ -1,6 +1,6 @@
 ---
 title: "Work Policy Plugins"
-description: "The question Pipelex asks before costly work, how a plugin answers it, how a place in the runtime asks it from any kind of code, and how a refusal reaches the caller."
+description: "The question Pipelex asks before costly work, how a plugin answers it, how a place in the runtime asks it from any kind of code, how a refusal reaches the caller, and how a plugin caps the memory of the processes Pipelex starts."
 ---
 
 # Work Policy Plugins
@@ -67,8 +67,8 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 | `method_repository_clone` | Before git starts to download from the repository of a method package, and several times a second while it does. `bytes` is what git has downloaded so far, compressed as it was sent, so `0` at first. A refusal stops the download. |
 | `method_package_fetch` | Once the package is found in its repository. First `items`, the files it holds, before any is downloaded; then `items` and `bytes`, their size as written, before any is written. |
 | `method_fetch_queue` | Before a package missing while a method loads waits for its turn to be fetched. `items` is how many such fetches the caller has running or waiting in this process, this one included. |
-| `pdf_text` | Before the built-in extraction reads the text of each page of a PDF, and again once the page's length is known. `items` is the pages of the document, `characters` those the pages read and the next one hold, what lies outside a page's edges included, and `seconds` the time the pages read so far took. |
-| `extracted_images` | Before an extraction keeps each image: as the built-in extraction reads it from a PDF, and again as it is fetched, when a model's answer names it by URL, and stored. The built-in extraction also asks before it looks for images in each page of the PDF, and while it goes through a page of many objects. `items` is the images, each place that shows one counted, `bytes` what they hold, the same image counted once, and `seconds` the time taken so far to look for them and to keep them. |
+| `pdf_text` | Before the built-in extraction reads the text of each page of a PDF, and again once the page's length is known. `items` is the pages of the document, `characters` those the pages read and the next one hold, what lies outside a page's edges included, and `seconds` the time the pages read so far took. It also asks each second that a page takes, with that page's time counted. |
+| `extracted_images` | Before an extraction keeps each image: as the built-in extraction reads it from a PDF, and again as it is fetched, when a model's answer names it by URL, and stored. The built-in extraction also asks before it looks for images in each page of the PDF, while it goes through a page of many objects, and each second that a page takes. `items` is the images, each place that shows one counted, `bytes` what they hold, the same image counted once, and `seconds` the time taken so far to look for them and to keep them. |
 | `print_files` | Before each file a printed document names is read, and once it is. `items` is the files, this one included, and `bytes` what those read hold. An image the layout shows several times is read and counted once. |
 | `document_prints` | Before a document is printed, ahead of its template and images being read. `items` is how many prints the caller has working or waiting in this process, this one included, and `bytes` what the files read for those prints hold together. Then as each file is read, the document's template or one it names, with `bytes` alone, this file included. |
 | `archive_entries` | Before the directory of a zip archive is read, as a spreadsheet or an Office template is opened, whether a run input, the host or the method gives it. `items` is the entries the directory lists, and may be a few more when the archive holds another one. |
@@ -135,7 +135,7 @@ check_work(
 
 - **In synchronous and asynchronous code**, it is the same call, with nothing to await.
 - **In a loop**, state the running total with the next step included, and ask before that step. When counting the amount is itself costly, guard the count with `has_work_policy()`, which is false when nobody will answer. In a tight loop, ask once every so many steps rather than at each.
-- **Before a subprocess**, ask in the parent, before starting it. The policy is held by the process that booted the runtime, and a child process does not hold it, so a question asked there passes. When only the child can measure the work, it reports the amount to the parent, which asks.
+- **Before a subprocess**, ask in the parent, before starting it. The policy is held by the process that booted the runtime, and a child process does not hold it, so a question asked there passes. When only the child can measure the work, it reports the amount to the parent, which asks. How much memory the child may hold is [another question](#capping-the-memory-of-a-process), answered before it starts.
 - **In an activity of a distributed worker**, ask as anywhere else: the worker booted the runtime and holds the policy.
 - **In workflow code that an orchestrator replays**, as Temporal does, the policy of the process is never asked. The replay may run on a worker whose policy holds another limit, and a refusal the first execution did not meet departs from the recorded history. There the question goes to [the policy the run carries](#a-policy-carried-by-a-run). Work done in an activity is asked about in the activity, whose outcome the orchestrator records.
 
@@ -170,6 +170,64 @@ with scoped_run_work_policy(policy=make_policy_from(limits=workflow_argument.wor
 `WorkRefusedError` (`pipelex/system/exceptions.py`) carries [`pipelex.deployment.work_refused`](../errors/pipelex/deployment/work_refused.md), an HTTP 422 that is never retried. Its parameters are the `place`, the policy's `reason` and its `advice`, and its sentence states both.
 
 Like every [coded error](error-model.md), it keeps its code through the wrappers that take their cause's code and across a worker boundary. Raised while a method loads or validates, it is the method's to fix, so it becomes an item of the invalid verdict, whose message holds the reason and the advice. A place that catches broad exceptions around its work lets this one through. The API server checks the Python a request sends before it loads the method, so a refusal of that check answers the request with the 422 itself.
+
+---
+
+## Capping the memory of a process
+
+The amounts of a work policy are known before the work is done. The memory that some work takes is not, so Pipelex does that work in a process of its own, started for it and gone when it ends:
+
+| place | the work |
+| --- | --- |
+| `pdf_reading_process` | Reading one PDF with PDFium: its text and its embedded images when the extraction is the built-in one, its page views, or how many pages it has. |
+| `document_print_process` | Printing one document, asked by a print engine that prints in a process of its own. No engine Pipelex ships does. |
+
+One plugin may say how much memory such a process may hold. It claims the answer with `claim_process_memory`, giving a factory that boot calls once, and under the same terms as the work policy: any plugin may claim it, one holds it, and a plugin may hold both.
+
+```python
+from pipelex.plugins.registrar import PluginRegistrar
+from pipelex.system.process_memory import ProcessMemoryCap, ProcessMemoryFn, ProcessMemoryRequest, ProcessPlace
+from pipelex.system.work_policy import WorkRefusal
+
+
+def make_process_memory() -> ProcessMemoryFn:
+    max_pdf_bytes = read_my_settings().max_pdf_bytes
+
+    def process_memory(request: ProcessMemoryRequest, /) -> ProcessMemoryCap | None:
+        match request.place:
+            case ProcessPlace.PDF_READING_PROCESS:
+                return ProcessMemoryCap(
+                    max_bytes=max_pdf_bytes,
+                    refusal=WorkRefusal(
+                        reason="Reading this PDF takes more memory than a run may use here.",
+                        advice="Split the PDF into documents with fewer pages, or make its images smaller.",
+                    ),
+                )
+            case _:
+                return None
+
+    return process_memory
+
+
+class MyProcessMemoryPlugin:
+    name = "my_process_memory"
+    targets_api = 19
+
+    def register(self, registrar: PluginRegistrar) -> None:
+        registrar.claim_process_memory(make_process_memory)
+```
+
+The function is asked before each process starts, with the `place` and the `caller_identity`, and `None` sets no cap. When nothing claims it, no process has one. `max_bytes` counts all the memory the process holds, what it loads to start included, which is a few tens of megabytes for a PDF. It bounds one process: several may run at once.
+
+**Past its cap the process ends itself**, and the step fails with `pipelex.deployment.work_refused`, whose parameters are the place and the cap's reason and advice. It watches the memory it holds rather than have the system refuse it memory, because a library that is refused some may leave out what it was for, such as an image on a page view, and go on without an error. So it may pass the cap by a few megabytes before it ends.
+
+**The cap holds on Linux**, where a process can read how much memory it holds. On macOS and Windows the process runs without a cap, and the runtime logs a warning at boot when a plugin claims the answer.
+
+**A reading with a cap is never done without its process.** Where Pipelex cannot start a process to read a PDF, it reads the PDF in its own, but not when the plugin gives a cap: the step then fails with `runtime.unexpected`.
+
+What an operator sees when the machine itself runs out of memory, with or without a cap, is in [The process a PDF is read in](../building-methods/pipes/pipe-operators/PipeExtract.md#the-process-a-pdf-is-read-in).
+
+A print engine that starts a process of its own applies the same terms by starting it with `ChildProcess` (`pipelex/system/child_process.py`).
 
 ## Related
 

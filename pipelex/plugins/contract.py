@@ -203,6 +203,8 @@ if TYPE_CHECKING:
 # ``WorkPolicyFn`` and the values of ``WorkPlace`` and ``WorkMeasure``. A new place or measure is an addition, so a
 # policy lets pass a place it does not know.
 # ``scoped_run_work_policy`` joined it as an addition: an orchestrator that replays its workflow code opens it around a run.
+# ``claim_process_memory`` joined the menu under v19 without a bump, on the same reasoning: a plugin claims it to say how much
+# memory a process started for one piece of work may hold (``pipelex.system.process_memory``), and unclaimed, none has a cap.
 PLUGIN_API_VERSION: int = 19
 
 

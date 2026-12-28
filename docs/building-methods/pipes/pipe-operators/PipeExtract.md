@@ -92,6 +92,16 @@ When the extraction's model is the built-in `pypdfium2-extract-pdf`, it reads th
 
 The defaults leave every ordinary document untouched. If you run the runtime yourself, raise them in your `.pipelex/pipelex.toml` for documents that need more.
 
+### The process a PDF is read in
+
+The runtime draws page views, and reads a PDF with `pypdfium2-extract-pdf`, in a process of its own that it starts for the document and that ends with it. A few documents are read at once, as many as the machine has processors but at least two and at most four, and the others wait for their turn. Nothing needs to be set, and what is read does not depend on the process. Where no process can be started, as in an application frozen into one executable, the runtime reads the PDF itself, one page at a time.
+
+If you run the runtime yourself, this is what you see when a PDF does not go well:
+
+- **The machine or the container runs out of memory.** On Linux the kernel stops the process reading the PDF before it stops the runtime. The step fails with [`pipelex.deployment.out_of_memory`](../../../errors/pipelex/deployment/out_of_memory.md), an HTTP 503 that may be retried, and the runtime and its other runs go on. The kernel's log names a `python` process that it killed: `dmesg` shows it on the machine, and some container platforms report an out-of-memory kill in a container that keeps running. If it happens often, give the runtime more memory, or have fewer documents read at once by running fewer methods together. On macOS and Windows the system decides which program it stops.
+- **PDFium cannot survive the document.** The step fails with `input.file_unreadable`, as for any PDF that cannot be read.
+- **A plugin caps the memory of the process, and the document needs more.** The step fails with `pipelex.deployment.work_refused`, with the plugin's reason and advice. See [Work Policy Plugins](../../../under-the-hood/work-policy-plugins.md#capping-the-memory-of-a-process).
+
 ### Example: Processing a PDF
 
 This example defines a pipe that takes a PDF, extracts text and full-page images, and outputs them as a list of pages.
