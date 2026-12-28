@@ -32,3 +32,10 @@ class TestHeaderMatching:
 
         # Each exact header binds its own field; a header spelling neither exactly is still ambiguous.
         assert matched == {0: ["unit_price"], 1: ["unitprice"], 2: ["unit_price", "unitprice"]}
+
+    def test_columns_matching_the_same_fields_share_one_list(self) -> None:
+        """A wide table whose headers are all ambiguous holds the list of the fields they match once."""
+        matched = column_fields(headers=dict.fromkeys(range(50), "Unit price"), field_names=["unitprice", "unit_price", "UNIT_PRICE"])
+
+        assert matched[0] == ["UNIT_PRICE", "unit_price", "unitprice"]
+        assert all(matched[column_index] is matched[0] for column_index in range(50))

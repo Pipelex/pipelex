@@ -245,11 +245,10 @@ class TemplateImageAnalyzer:
             if any(image_search.holds_image(content_class=reached_class) for reached_class in reached_classes):
                 return (False, False, True, None)
             return None
-        sub_paths: list[str] = []
-        for reached_class in reached_classes:
-            for sub_path in image_search.image_paths(content_class=reached_class):
-                if sub_path not in sub_paths:
-                    sub_paths.append(sub_path)
+        # Each path once, in the order the search reached it.
+        sub_paths = list(
+            dict.fromkeys(sub_path for reached_class in reached_classes for sub_path in image_search.image_paths(content_class=reached_class))
+        )
         if sub_paths:
             return (False, False, True, sub_paths)
         return None
