@@ -32,6 +32,8 @@ permissions:
 # No pipelex process a job starts reports anonymous usage statistics (docs/setup/usage-statistics.md).
 env:
   DO_NOT_TRACK: "1"
+  # The CLI steps run in the checkout, whose own `.pipelex/` applies only once its folder is trusted.
+  PIPELEX_TRUSTED_FOLDERS: ${{ github.workspace }}
 
 jobs:
   # 1. Resolve every dependency to the latest version still allowed by our

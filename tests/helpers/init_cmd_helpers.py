@@ -202,6 +202,7 @@ class MockedInitEnvironment:
 
         # Patch all locations where config_manager is used
         self.mocker.patch("pipelex.cli.commands.init.command.config_manager", self.mock_config_manager)
+        self.mocker.patch("pipelex.cli.project_trust.config_manager", self.mock_config_manager)
         self.mocker.patch("pipelex.cli.commands.init.backends.config_manager", self.mock_config_manager)
         self.mocker.patch("pipelex.cli.commands.init.routing.config_manager", self.mock_config_manager)
         self.mocker.patch("pipelex.cli.commands.init.config_files.config_manager", self.mock_config_manager)

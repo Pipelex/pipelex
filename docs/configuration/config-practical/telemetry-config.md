@@ -27,7 +27,7 @@ Telemetry config is layered: a project `.pipelex/telemetry.toml` is merged **on 
 
 1. `~/.pipelex/telemetry.toml`
 2. `~/.pipelex/telemetry_override.toml`
-3. `{project_root}/.pipelex/telemetry.toml` *(if it exists and the project dir is distinct from the global dir)*
+3. `{project_root}/.pipelex/telemetry.toml` *(if it exists, the project dir is distinct from the global dir, and its folder is [trusted](../project-trust.md))*
 4. `{project_root}/.pipelex/telemetry_override.toml` *(same condition)*
 
 Files are deep-merged, with later layers winning per leaf key. This means Langfuse keys or OTLP endpoints declared once in `~/.pipelex/telemetry.toml` keep applying across every project — a project file can override specific keys without redeclaring the rest.
