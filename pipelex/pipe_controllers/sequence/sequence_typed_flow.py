@@ -200,7 +200,11 @@ def derive_binding_spec(
         derivation = derive_binding(
             path=binding_step.from_path,
             root=BindingRoot(concept_ref=root_concept_key, multiplicity=root_spec.multiplicity),
-            resolver=LibraryConceptWalkResolver(concept_library=concept_library, declared_structures=walks.declared_structures),
+            resolver=LibraryConceptWalkResolver(
+                concept_library=concept_library,
+                declared_structures=walks.declared_structures,
+                class_backed_concepts=walks.class_backed_concepts,
+            ),
         )
     except BindingPathUnresolvedError as exc:
         raise binding_path_unresolved_error(sequence_code=sequence_code, domain_code=domain_code, binding_step=binding_step, exc=exc) from exc

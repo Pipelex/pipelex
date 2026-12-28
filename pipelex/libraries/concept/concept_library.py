@@ -1,4 +1,4 @@
-from typing import Any, Callable, Self, cast
+from typing import Any, Callable, NamedTuple, Self, cast
 
 from kajson.exceptions import ClassRegistryInheritanceError, ClassRegistryNotFoundError
 from mthds.protocol.problem.registry import CoreCode, MethodNameConflictConflict
@@ -21,6 +21,19 @@ from pipelex.tools.typing.class_utils import are_structure_classes_compatible
 
 ConceptLibraryRoot = dict[str, Concept]
 
+#: What stands between a dependency's alias and the ref of its concept, in the key the concept is held under.
+_ALIAS_SEPARATOR = "->"
+
+
+class _KeyIndex(NamedTuple):
+    """The library's keys by what they are looked up by, read off the whole library once for each of its states."""
+
+    state_token: int
+    #: By the spelling after a `->` of the key, the aliased keys ending with it, sorted.
+    aliased_keys_by_ref: dict[str, list[str]]
+    #: By the name of a structure class, the keys of the concepts whose structure it is, sorted.
+    keys_by_structure_class: dict[str, list[str]]
+
 
 class ConceptLibrary(RootModel[ConceptLibraryRoot], ConceptLibraryAbstract):
     root: ConceptLibraryRoot = Field(default_factory=dict)
@@ -30,6 +43,7 @@ class ConceptLibrary(RootModel[ConceptLibraryRoot], ConceptLibraryAbstract):
         self._concept_resolver: Callable[[str], Concept | None] | None = None
         # Replaced on every change to what the library holds, so a value derived from the concepts it resolves knows it is stale.
         self._state_token: int = next_library_state_token()
+        self._key_index: _KeyIndex | None = None
 
     @property
     @override
@@ -220,9 +234,36 @@ class ConceptLibrary(RootModel[ConceptLibraryRoot], ConceptLibraryAbstract):
         candidate_keys: list[str] = []
         if concept_ref in self.root:
             candidate_keys.append(concept_ref)
-        aliased_suffix = f"->{concept_ref}"
-        candidate_keys.extend(sorted(key for key in self.root if key.endswith(aliased_suffix)))
+        candidate_keys.extend(self._current_key_index().aliased_keys_by_ref.get(concept_ref, []))
         return candidate_keys
+
+    @override
+    def list_concept_keys_for_structure_class(self, *, class_name: str) -> list[str]:
+        return list(self._current_key_index().keys_by_structure_class.get(class_name, []))
+
+    def _current_key_index(self) -> _KeyIndex:
+        """The index of the library's keys, built again only once the library has changed."""
+        state_token = self._state_token
+        key_index = self._key_index
+        if key_index is not None and key_index.state_token == state_token:
+            return key_index
+        aliased_keys_by_ref: dict[str, list[str]] = {}
+        # The first key each concept is found under, by the concept's identity: its own before an aliased one.
+        concepts_by_identity: dict[int, tuple[str, Concept]] = {}
+        for key in sorted(self.root, key=lambda root_key: (_ALIAS_SEPARATOR in root_key, root_key)):
+            concept = self.root[key]
+            concepts_by_identity.setdefault(id(concept), (key, concept))
+            _, *aliased_spellings = key.split(_ALIAS_SEPARATOR)
+            for spelling_index in range(len(aliased_spellings)):
+                aliased_keys_by_ref.setdefault(_ALIAS_SEPARATOR.join(aliased_spellings[spelling_index:]), []).append(key)
+        keys_by_structure_class: dict[str, list[str]] = {}
+        for key, concept in concepts_by_identity.values():
+            keys_by_structure_class.setdefault(concept.structure_class_name, []).append(key)
+        for class_keys in keys_by_structure_class.values():
+            class_keys.sort()
+        key_index = _KeyIndex(state_token=state_token, aliased_keys_by_ref=aliased_keys_by_ref, keys_by_structure_class=keys_by_structure_class)
+        self._key_index = key_index
+        return key_index
 
     @override
     def get_native_concept(self, native_concept: NativeConceptCode) -> Concept:
