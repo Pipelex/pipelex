@@ -265,6 +265,7 @@ MigrationSnapshotRefusedError | runtime.unexpected
 MissingBundleValidatorError | one of pipelex.plugin.not_found, runtime.unsupported, pipelex.config.dependency_missing, runtime.unexpected
 MissingDependencyError | pipelex.config.dependency_missing
 MissingItemFailureError | runtime.unexpected
+MissingItemRefusedError | input.invalid
 MissingOrchestratorError | one of pipelex.plugin.not_found, runtime.unsupported, pipelex.config.dependency_missing, runtime.unexpected
 MistralExtractResponseError | provider.response_invalid
 MistralModelListingError | provider.response_invalid

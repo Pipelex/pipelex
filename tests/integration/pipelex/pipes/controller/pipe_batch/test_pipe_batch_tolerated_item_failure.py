@@ -1,4 +1,4 @@
-"""A batch never hides a failed item: a pipe declared `??` is refused at load, and a failure tolerated inside an item fails the batch."""
+"""A failure in a batch never vanishes: a list that may hold failed items must be declared `X?[]`, and fails where it leaves as `X[]`."""
 
 from typing import TYPE_CHECKING, cast
 
@@ -107,7 +107,7 @@ _ABSENCE_FROM_BEFORE_THE_BATCH = """
 type = "PipeSequence"
 description = "Every item reads a value that a failure tolerated before the batch left absent"
 inputs = { source = "Text" }
-output = "Text[]"
+output = "OUTPUT"
 steps = [
     { pipe = "list_words", result = "words" },
     { pipe = "read_whole", result = "whole" },
@@ -240,14 +240,23 @@ steps = [
 """.replace("MODULE", _MODULE)
 
 _TOLERANT_ABOVE_THE_BATCH = """
-[pipe.work]
+[pipe.handle_words]
 type = "PipeSequence"
-description = "Fails with its batch, and gives a single value"
+description = "Gives the list of the items that succeed, and fails when one of them failed"
 inputs = { source = "Text" }
-output = "Text??"
+output = "Text[]"
 steps = [
     { pipe = "list_words", result = "words" },
     { pipe = "handle_word", batch_over = "words", batch_as = "word", result = "results" },
+]
+
+[pipe.work]
+type = "PipeSequence"
+description = "Fails with its list, and gives a single value"
+inputs = { source = "Text" }
+output = "Text??"
+steps = [
+    { pipe = "handle_words", result = "results" },
     { pipe = "read_whole_again", result = "summary" },
 ]
 
@@ -351,10 +360,22 @@ class TestPipeBatchToleratedItemFailure:
         assert _texts(response) == ["done one", "done three"]
 
     async def test_a_failure_tolerated_before_the_batch_is_no_failure_of_its_items(self):
-        response = await _execute(_ABSENCE_FROM_BEFORE_THE_BATCH, source="one bad three")
+        """No item failed, so the batch gives its list, every item missing because of the one earlier failure."""
+        response = await _execute(_ABSENCE_FROM_BEFORE_THE_BATCH.replace("OUTPUT", "Text?[]"), source="one bad three")
 
         assert response.state == RunState.COMPLETED
-        assert _texts(response) == []
+        gaps = cast("ListContent[StuffContent]", response.pipe_output.main_stuff.content).gaps
+        assert [gap.record.kind for gap in gaps] == [AbsenceKind.SKIPPED] * 3
+        assert [gap.record.origin().producing_pipe for gap in gaps] == ["read_whole"] * 3
+
+    async def test_a_list_missing_items_for_a_failure_before_the_batch_cannot_be_given_without_them(self):
+        """Whenever in the run the failure happened, the list that leaves as `Text[]` fails with it."""
+        with pytest.raises(PipelineExecutionError) as exc_info:
+            await _execute(_ABSENCE_FROM_BEFORE_THE_BATCH.replace("OUTPUT", "Text[]"), source="one bad three")
+
+        location = exc_info.value.to_problem(view=ProblemView.CALLER).location
+        assert location is not None
+        assert location.pipe == "read_whole"
 
     @pytest.mark.parametrize(
         ("topic", "main"),
@@ -395,7 +416,7 @@ class TestPipeBatchToleratedItemFailure:
         assert result.problem.location.pipe == "read_word"
 
     @pytest.mark.parametrize(
-        ("topic", "main"),
+        ("topic", "main", "site", "named_input"),
         [
             (
                 "a batched step",
@@ -410,17 +431,8 @@ steps = [
     { pipe = "read_word", batch_over = "words", batch_as = "word", result = "results" },
 ]
 """,
-            ),
-            (
-                "a batched branch",
-                """
-[pipe.main]
-type = "PipeParallel"
-description = "Batches a tolerant pipe"
-inputs = { words = "Text[]" }
-output = "Composite"
-branches = [{ pipe = "read_word", batch_over = "words", batch_as = "word", result = "results" }]
-""",
+                "sequence_step",
+                "results",
             ),
             (
                 "a PipeBatch",
@@ -434,19 +446,22 @@ branch_pipe_code = "read_word"
 input_list_name = "words"
 input_item_name = "word"
 """,
+                "batch_result",
+                "read_word",
             ),
         ],
     )
-    async def test_a_batch_over_a_tolerant_pipe_is_refused_at_load(self, topic: str, main: str):
-        """The list a batch returns cannot show the items that failed, so the marker is refused in the three forms of batch."""
+    async def test_a_list_that_may_hold_failed_items_is_refused_where_it_leaves_as_a_plain_list(
+        self, topic: str, main: str, site: str, named_input: str
+    ):
         with pytest.raises(ValidateBundleError) as exc_info:
             await validate_bundle(mthds_contents=[_BUNDLE + main])
 
         items = exc_info.value.validation_error_items()
         assert [item.error_type for item in items] == [PipeValidationErrorType.OPTIONAL_NOT_HANDLED], topic
-        assert "'Text?'" in items[0].message
+        assert "'Text?[]'" in items[0].message
         problem = exc_info.value.to_problem(view=ProblemView.CALLER)
         assert problem.errors is not None
         assert problem.errors[0].code == CoreCode.METHOD_OPTIONAL_UNHANDLED
         assert problem.errors[0].params is not None
-        assert problem.errors[0].params.model_dump(exclude_none=True) == {"pipe": "main", "input": "read_word", "site": "batch_result"}
+        assert problem.errors[0].params.model_dump(exclude_none=True) == {"pipe": "main", "input": named_input, "site": site}, topic

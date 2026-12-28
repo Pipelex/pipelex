@@ -66,7 +66,7 @@ from markupsafe import Markup
 from pydantic import BaseModel
 from typing_extensions import override
 
-from pipelex.tools.jinja2.exceptions import SandboxRefusalError
+from pipelex.tools.jinja2.exceptions import MissingItemReadError, SandboxRefusalError
 from pipelex.tools.jinja2.jinja2_render_budget import (
     DEFAULT_RENDER_BUDGET_UNITS,
     ELEMENT_UNITS,
@@ -294,6 +294,17 @@ def _describe_call(*, obj: object) -> DescribedOperation:
 _READING = "reading an attribute or an item"
 
 
+def _refuse_field_of_a_value_without_fields(*, obj: object) -> None:
+    """Fail the render that reads a field of a value whose type declares it has none, the gap of a list.
+
+    Raises:
+        MissingItemReadError: The value's type declares a surface without fields.
+    """
+    surface = get_template_surface(obj)
+    if surface is not None and not surface.has_fields:
+        raise MissingItemReadError
+
+
 def _reads_value_field(*, obj: object, name: str) -> bool:
     """Whether reading `name` on `obj` reads a value held in storage (`ValueFieldReadable`).
 
@@ -391,6 +402,7 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
         # `__getattr__`, and never reaches Jinja's fallback to `obj[attribute]`, which it does not check.
         if _is_private_name(name=attribute) and not isinstance(obj, Undefined) and not _declares_private_name(obj=obj, name=attribute):
             self.unsafe_undefined(obj, attribute)
+        _refuse_field_of_a_value_without_fields(obj=obj)
         # A value held in storage reads as its value, or refuses unloaded, wherever the template reaches it: its field holds None.
         if _reads_value_field(obj=obj, name=attribute):
             return cast("ValueFieldReadable", obj).require_value()
@@ -412,6 +424,7 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
             and not _declares_private_name(obj=obj, name=argument)
         ):
             self.unsafe_undefined(obj, argument)
+        _refuse_field_of_a_value_without_fields(obj=cast("object", obj))
         if isinstance(argument, str) and _reads_value_field(obj=cast("object", obj), name=argument):
             return cast("ValueFieldReadable", obj).require_value()
         if isinstance(argument, str):

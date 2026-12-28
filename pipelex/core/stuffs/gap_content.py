@@ -9,6 +9,7 @@ from typing_extensions import override
 
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.stuffs.stuff_content import StuffContent
+from pipelex.tools.jinja2.template_surface import TemplateSurface
 
 __all__ = ["GapContent"]
 
@@ -22,12 +23,15 @@ class GapContent(StuffContent):
 
     - It is false, so that `if item` tells a value from a gap, in a template as in a function.
     - It prints the reason of the first absence of its chain, the one saying why the item is really missing.
+    - It has no field a template may read: such a read fails the render, never printing an empty text in the field's place.
     - It serializes as the standard's absence document, and reads back from it.
     """
 
     model_config = ConfigDict(frozen=True)
 
     record: AbsenceRecord
+
+    __template_surface__ = TemplateSurface(callable_names=frozenset(), private_names=frozenset(), has_fields=False)
 
     @model_validator(mode="before")
     @classmethod

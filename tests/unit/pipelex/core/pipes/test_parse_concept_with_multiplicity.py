@@ -102,8 +102,10 @@ class TestParseConceptWithMultiplicity:
             "Text?!",
             "Text!?",
             "Text!!",
-            # Fixed order: multiplicity then presence — marker before brackets is a syntax error
-            "Text?[]",
+            # `Text?[]` is the one form with a marker before the brackets, the items of its list being the absent ones
+            "Text?[3]",
+            "Text??[3]",
+            "Text![]",
             "Text![3]",
             "?Text",
             "!Text",

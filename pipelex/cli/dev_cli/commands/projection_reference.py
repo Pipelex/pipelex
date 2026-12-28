@@ -302,7 +302,9 @@ def slot_bundle_representation(*, field: InputFormField) -> str:
     else:
         multiplicity = None
     concept_ref = field.concept_ref if field.concept_ref is not None else ""
-    return f"concept: {format_concept_with_multiplicity(concept_ref, multiplicity=multiplicity, presence=presence)}"
+    optional_items = isinstance(field, ListItem) and field.optional_items
+    spec = format_concept_with_multiplicity(concept_ref, multiplicity=multiplicity, presence=presence, optional_items=optional_items)
+    return f"concept: {spec}"
 
 
 def project_inputs_template(*, descriptor: PipeInputFormDescriptor, explicit: bool) -> dict[str, Any]:

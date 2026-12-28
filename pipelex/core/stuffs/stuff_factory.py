@@ -432,7 +432,8 @@ class StuffFactory:
                 # The items that exist say what the list is of: a gap holds no concept.
                 values = list_content.values
                 if len(values) == 0:
-                    msg = f"Cannot create Stuff '{name}' from a ListContent holding no item"
+                    list_label = "a ListContent whose every item is missing" if list_content.has_gaps else "empty ListContent"
+                    msg = f"Cannot create Stuff '{name}' from {list_label}"
                     raise StuffFactoryError(msg)
 
                 first_item = values[0]
