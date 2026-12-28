@@ -92,7 +92,7 @@ When the provider refuses the image, or is down, `illustration` is absent and `l
 - a configuration fault or a defect of the runtime;
 - a refusal of the request itself, before any pipe starts, such as a missing input of the main pipe.
 
-**When it applies.** The failure is judged once the retries of the call are spent. The nearest `??` pipe tolerates it: a PipeSequence declared `Text??` tolerates the failure of any of its steps, and what its steps had stored before the failure is dropped, so no half-finished work reaches the rest of the run. Every other name the controller always stores is then absent, or an empty list for a list. A step that asks the pipe for several items, with `nb_output = 3` or `multiple_output = true`, gets no tolerance, since a list cannot be absent.
+**When it applies.** The failure is judged once the retries of the call are spent. The nearest `??` pipe tolerates it: a PipeSequence declared `Text??` tolerates the failure of any of its steps, and working memory is put back as it was before the pipe ran, so no half-finished work reaches the rest of the run. When several branches of a parallel or items of a batch fail, `??` tolerates them only if it tolerates each of their failures. Every other name the controller always stores is then absent, or an empty list for a list. A step that asks the pipe for several items, with `nb_output = 3` or `multiple_output = true`, gets no tolerance, since a list cannot be absent.
 
 **What remains visible.** The run is completed, the graph shows the pipe that failed as failed, with its problem, and the runtime logs the warning `A pipe failed and its output tolerates the failure` with the pipe and the error code. A dry run tolerates nothing: a failure there is a fault of the method.
 

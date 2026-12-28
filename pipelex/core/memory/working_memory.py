@@ -1,3 +1,4 @@
+import copy
 import tempfile
 from collections.abc import Iterable, Mapping
 from operator import attrgetter
@@ -71,7 +72,7 @@ def _is_reserved_for_params(*, name: str) -> bool:
 
 
 class WorkingMemorySnapshot(NamedTuple):
-    """What a working memory held at one moment: its names and what each was bound to, never copies of the values."""
+    """What a working memory held at one moment: its names and a copy of the value of each, which a later change in place never reaches."""
 
     root: StuffDict
     aliases: dict[str, str]
@@ -124,8 +125,12 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             pretty_print(content, title=f"{stuff.stuff_name} ({stuff.concept.code})")
 
     def take_snapshot(self) -> WorkingMemorySnapshot:
-        """What this memory holds now, for `restore_snapshot` to put back."""
-        return WorkingMemorySnapshot(root=dict(self.root), aliases=dict(self.aliases), absences=dict(self.absences))
+        """What this memory holds now, for `restore_snapshot` to put back.
+
+        The values are copied, since a function reads the memory's own objects and may change one in place before it fails. They
+        are copied together, so a stuff held under two names stays one object. An absence record never changes.
+        """
+        return WorkingMemorySnapshot(root=copy.deepcopy(self.root), aliases=dict(self.aliases), absences=dict(self.absences))
 
     def restore_snapshot(self, snapshot: WorkingMemorySnapshot) -> None:
         """Put back, in place, what this memory held when the snapshot was taken: every name written since is gone or rebound.
@@ -317,7 +322,20 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         the D4 plural empty-list note); an absence that RESOLVES a slot goes through
         `record_resolved_absence` instead.
         """
-        self.absences[record.variable_name] = record
+        self._write_absence(name=record.variable_name, record=record)
+
+    def _write_absence(self, *, name: str, record: AbsenceRecord) -> None:
+        """Every record is written last, over an earlier one of the same name too, so the ledger reads in the order things happened."""
+        self.absences.pop(name, None)
+        self.absences[name] = record
+
+    def latest_failure_among(self, *, names: Iterable[str]) -> AbsenceRecord | None:
+        """Among the absences recorded under these names, the one recorded last whose chain starts with a failure; `None` when none does."""
+        records = [record for name in names if (record := self.get_optional_absence(name)) is not None and record.origin().problem is not None]
+        if not records:
+            return None
+        recorded = list(self.absences.values())
+        return max(records, key=lambda record: max(index for index, held in enumerate(recorded) if held is record))
 
     def record_resolved_absence(self, record: AbsenceRecord) -> None:
         """Record an absence as the slot's RESOLUTION: a stale value (or alias) under the same
@@ -348,7 +366,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         self.remove_main_stuff()
         self.remove_alias_to_main_stuff()
         self.record_resolved_absence(record)
-        self.absences[MAIN_STUFF_NAME] = record
+        self._write_absence(name=MAIN_STUFF_NAME, record=record)
 
     def resolve_stuff(self, name: str) -> Stuff | AbsenceRecord:
         """Tri-state resolved accessor for post-run reads: a value or a recorded absence.

@@ -660,6 +660,36 @@ class PipeAbstract(ABC, BaseModel):
         pipe_run_params: PipeRunParams,
         output_name: str | None = None,
     ) -> InputPresenceScan:
+        try:
+            presence_scan = await self._check_inputs_before_run(
+                job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params
+            )
+        except Exception as gate_exc:
+            # Observes and re-raises. The run's entry pipe reads what the caller sent, so what is refused here is the request,
+            # before any pipe starts: no output tolerates it, the main pipe's own declared `??` included.
+            if len(pipe_run_params.pipe_stack) <= 1:
+                mark_request_refusal(error=gate_exc)
+            raise
+
+        # The pipe is about to be lifted (skipped): its own validation is moot, on inputs it will never consume.
+        if presence_scan.liftable:
+            return presence_scan
+
+        # Specific pipe validation function. What fails here is the pipe's own work, such as a condition evaluating its
+        # expression, so it is a failure of its run, at the entry as anywhere.
+        await self._validate_before_run(
+            job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
+        )
+        return presence_scan
+
+    async def _check_inputs_before_run(
+        self, *, job_metadata: JobMetadata, working_memory: WorkingMemory, pipe_run_params: PipeRunParams
+    ) -> InputPresenceScan:
+        """Check that this pipe can run on the inputs it was given: each is present, readable, and what its slot declares.
+
+        Returns:
+            What was found absent, a pipe with a `liftable` input being skipped rather than run.
+        """
         # A PipeSignature has no implementation: reject live execution before the input
         # checks below, so callers get the actionable error, not a misleading "missing inputs".
         if self.is_signature and pipe_run_params.run_mode.is_live:
@@ -700,8 +730,8 @@ class PipeAbstract(ABC, BaseModel):
                 missing_inputs=presence_scan.missing_names,
             ).with_error_code(missing_inputs_code)
 
-        # The pipe is about to be lifted (skipped): per-pipe validation and resource checks are
-        # moot — they would inspect inputs the pipe will never consume.
+        # The pipe is about to be lifted (skipped): resource checks are moot — they would inspect
+        # inputs the pipe will never consume.
         if presence_scan.liftable:
             return presence_scan
 
@@ -741,10 +771,6 @@ class PipeAbstract(ABC, BaseModel):
         if not pipe_run_params.run_mode.is_dry and len(pipe_run_params.pipe_stack) > 1:
             await self._ensure_received_files_in_formats(working_memory=working_memory, pipe_run_params=pipe_run_params, job_metadata=job_metadata)
 
-        # Specific pipe validation function
-        await self._validate_before_run(
-            job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
-        )
         return presence_scan
 
     async def ensure_inputs_honour_their_contracts(
@@ -1073,16 +1099,9 @@ class PipeAbstract(ABC, BaseModel):
                         trace_context=child_trace_context,
                     )
         try:
-            try:
-                presence_scan = await self.validate_before_run(
-                    job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
-                )
-            except Exception as gate_exc:
-                # Observes and re-raises. The run's entry pipe reads what the caller sent, so what its gate refuses is the
-                # request, before any pipe starts: no output tolerates it, the main pipe's own declared `??` included.
-                if len(pipe_run_params.pipe_stack) <= 1:
-                    mark_request_refusal(error=gate_exc)
-                raise
+            presence_scan = await self.validate_before_run(
+                job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
+            )
             if presence_scan.liftable:
                 # Implicit lifting (D3): a plain input fed a recorded absence skips the pipe;
                 # its output is recorded absent with provenance chaining to the input's record.
@@ -1267,7 +1286,9 @@ class PipeAbstract(ABC, BaseModel):
         Companion slots the pipe would also have written (`lifted_companion_slots`) are resolved
         the same way, so no downstream consumer meets a neither-value-nor-record hard miss.
         """
-        lifted_input = liftable[0]
+        # A record holds one cause. A failure comes before any other absence, since it is what a reader has to be told, and the
+        # latest one before an earlier one: a batch reads there whether the item that gives nothing had a failure of its own.
+        latest_failure = working_memory.latest_failure_among(names=[absent.named_stuff_spec.variable_name for absent in liftable])
         absent_names = [absent.named_stuff_spec.variable_name for absent in liftable]
         log.info("Pipe run skipped for absent inputs", fields={"pipe_type": self.pipe_type, "pipe_code": self.code, "variable_names": absent_names})
 
@@ -1284,7 +1305,7 @@ class PipeAbstract(ABC, BaseModel):
                 kind=AbsenceKind.SKIPPED,
                 reason=self._make_skip_reason(liftable=liftable),
                 producing_pipe=self.code,
-                upstream=lifted_input.absence_record,
+                upstream=latest_failure or liftable[0].absence_record,
             ),
         )
         return PipeOutput(working_memory=working_memory, pipeline_run_id=job_metadata.run_metadata.pipeline_run_id)

@@ -207,6 +207,67 @@ branches = [
 ]
 """.replace("MODULE", _MODULE)
 
+_NESTED_BRANCHES_FAIL = """
+[pipe.refused]
+type = "PipeFunc"
+description = "Is refused for security"
+inputs = { source = "Text" }
+output = "Text"
+function_name = "MODULE.tolerated_refused"
+
+[pipe.inner]
+type = "PipeParallel"
+description = "The first branch fails, and the second one is refused for security"
+inputs = { source = "Text" }
+output = "Composite"
+branches = [
+    { pipe = "fragile_plain", result = "first" },
+    { pipe = "refused", result = "second" },
+]
+
+[pipe.main]
+type = "PipeParallel"
+description = "Both branches fail, the first one with the failure that stands in place of the refusal"
+inputs = { source = "Text" }
+output = "Composite??"
+branches = [
+    { pipe = "inner", result = "both" },
+    { pipe = "fragile_plain", result = "other" },
+]
+""".replace("MODULE", _MODULE)
+
+_EMPTY_EXPRESSION = """
+[pipe.main]
+type = "PipeCondition"
+description = "The expression renders nothing"
+inputs = { source = "Text" }
+output = "Text??"
+expression = "''"
+default_outcome = "fail"
+
+[pipe.main.outcomes]
+go = "fragile_plain"
+"""
+
+_CHANGED_IN_PLACE = """
+[pipe.scribble]
+type = "PipeFunc"
+description = "Changes its input in place, then fails"
+inputs = { source = "Text" }
+output = "Text??"
+function_name = "MODULE.tolerated_scribble"
+
+[pipe.main]
+type = "PipeSequence"
+description = "Goes on after the function that changed its input"
+inputs = { source = "Text" }
+output = "Text"
+steps = [
+    { pipe = "scribble", result = "first" },
+    { pipe = "guard", result = "report" },
+]
+""".replace("MODULE", _MODULE)
+
 _LONG_SOURCE = """
 [pipe.main]
 type = "PipeFunc"
@@ -248,6 +309,13 @@ def tolerated_fragile(working_memory: WorkingMemory) -> TextContent:
 def tolerated_refused(working_memory: WorkingMemory) -> TextContent:
     msg = f"This address is not one a run may read, whatever the source of {len(working_memory.root)} inputs"
     raise SsrfBlockedError(msg)
+
+
+@pipe_func()
+def tolerated_scribble(working_memory: WorkingMemory) -> TextContent:
+    working_memory.get_stuff_as_text(name="source").text = "scribbled"
+    msg = "failed after the change"
+    raise ValueError(msg)
 
 
 @pipe_func()
@@ -408,6 +476,24 @@ class TestToleratedFailure:
             await _execute(_TWO_BRANCHES_FAIL)
 
         assert exc_info.value.to_problem(view=ProblemView.CALLER).code == CoreCode.PIPE_FUNCTION_RAISED
+
+    async def test_nor_the_security_refusal_of_a_branch_nested_in_a_sibling(self):
+        with pytest.raises(PipelineExecutionError):
+            await _execute(_NESTED_BRANCHES_FAIL)
+
+    async def test_a_main_condition_tolerates_its_own_empty_expression(self):
+        """Evaluating the expression is the condition's run, not a check of the request, at the entry as when nested."""
+        response = await _execute(_EMPTY_EXPRESSION)
+
+        result = response.pipe_output.working_memory.resolve_main_stuff()
+        assert isinstance(result, AbsenceRecord)
+        assert result.problem is not None
+        assert result.problem.code == CoreCode.PIPE_CONDITION_UNMATCHED
+
+    async def test_what_a_function_changed_in_place_before_failing_is_put_back(self):
+        response = await _execute(_CHANGED_IN_PLACE, source="as sent")
+
+        assert response.pipe_output.working_memory.get_stuff_as_str(name="source") == "as sent"
 
     async def test_a_refusal_of_what_the_caller_sent_is_never_tolerated(self):
         """The main pipe's own checks refuse the request before any pipe starts, so its `??` does not turn that into a result."""

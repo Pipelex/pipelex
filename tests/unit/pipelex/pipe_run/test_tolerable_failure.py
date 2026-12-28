@@ -1,6 +1,7 @@
 """Which failures an output declared `??` tolerates: decided on the code alone, and never when a refusal or an end of the run hides below it."""
 
 import asyncio
+from functools import partial
 
 import pytest
 from mthds.protocol.problem.registry import CORE_CODE_SPECS, CoreCode
@@ -20,6 +21,7 @@ from pipelex.pipe_run.exceptions import PipeRouterError
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.pipe_run.tolerable_failure import declares_tolerance, is_tolerable_failure, mark_request_refusal
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.network.exceptions import SsrfBlockedError
 
 _ALL_CODES = (*CoreCode, *PipelexErrorCode)
@@ -146,6 +148,54 @@ class TestTolerableFailure:
         mark_request_refusal(error=refusal)
         assert not is_tolerable_failure(error=refusal)
         assert not is_tolerable_failure(error=_raised_from(refusal, error=PipeFuncRaisedError("raised")))
+
+    @pytest.mark.parametrize("error", [FileNotFoundError("gone"), ValueError("bad"), KeyError("name")])
+    def test_a_builtin_exception_can_refuse_the_request(self, error: Exception):
+        """The entry gate marks whatever it raises, and the mark must not raise in its place."""
+        mark_request_refusal(error=error)
+        assert not is_tolerable_failure(error=_raised_from(error, error=PipeFuncRaisedError("raised")))
+
+    @pytest.mark.parametrize(
+        ("topic", "sibling_code", "is_tolerated"),
+        [
+            ("a failure ?? tolerates", CoreCode.PROVIDER_UNAVAILABLE, True),
+            ("a defect of the runtime", CoreCode.RUNTIME_UNEXPECTED, False),
+            ("a mistake in the method", CoreCode.METHOD_TEMPLATE_INVALID, False),
+            ("a configuration fault", PipelexErrorCode.CONFIG_INVALID, False),
+        ],
+    )
+    @pytest.mark.parametrize("is_sibling_first", [False, True])
+    @pytest.mark.asyncio
+    async def test_every_branch_that_failed_must_be_tolerable(
+        self, topic: str, sibling_code: CoreCode | PipelexErrorCode, is_tolerated: bool, is_sibling_first: bool
+    ):
+        """Only one failure of several is raised, and the outcome does not depend on which."""
+
+        async def fail(code: CoreCode | PipelexErrorCode) -> None:
+            await asyncio.sleep(0)
+            failure = _failure(code)
+            raise PipeRouterError.make_located(
+                failure=failure, run_mode=PipeRunMode.LIVE, pipe_code="branch", output_name=None, pipe_stack=["main", "branch"]
+            ) from failure
+
+        codes = [CoreCode.PROVIDER_FAILED, sibling_code]
+        if is_sibling_first:
+            codes.reverse()
+        with pytest.raises(PipeRouterError) as exc_info:
+            await gather_bounded([partial(fail, code) for code in codes], max_concurrency=None)
+        assert is_tolerable_failure(error=exc_info.value) == is_tolerated, topic
+
+    @pytest.mark.asyncio
+    async def test_the_raw_errors_of_calls_a_pipe_makes_together_do_not_decide(self):
+        """The pipe turns them into its own code, which decides: only what no wrapper may hide counts below it."""
+
+        async def fail() -> None:
+            await asyncio.sleep(0)
+            raise _failure(CoreCode.RUNTIME_UNEXPECTED)
+
+        with pytest.raises(_AnyCodeError) as exc_info:
+            await gather_bounded([fail, fail], max_concurrency=None)
+        assert is_tolerable_failure(error=_raised_from(exc_info.value, error=PipeFuncRaisedError("raised")))
 
     def test_a_cyclic_chain_ends(self):
         outer, inner = PipeFuncRaisedError("outer"), PipeFuncRaisedError("inner")

@@ -13,8 +13,9 @@ it decides the same. A failure is tolerated when all of these hold:
 - the run is live: a dry run spends nothing and proves the method, so a failure there is a fault of the method to report;
 - the registry declares the failure's code `tolerable`, the core registry for a core code and Pipelex's own for its codes. A
   code neither registry holds is not tolerable;
-- the failure hides no refusal made for security, no cancellation and no end of the run, whatever wraps it, nor stands in place of one
-  that ended a sibling branch;
+- the failure hides no refusal made for security, no cancellation and no end of the run, whatever wraps it;
+- when several branches or items failed, every one of their failures is tolerable: the first stands for the others, and the
+  outcome does not depend on which came first;
 - the run had started: a request refused at its entry pipe's gate, such as one whose forced input is absent, is refused
   whatever the main pipe declares.
 """
@@ -22,13 +23,13 @@ it decides the same. A failure is tolerated when all of these hold:
 from __future__ import annotations
 
 import asyncio
-import weakref
 from typing import TYPE_CHECKING, cast
 
 from mthds.protocol.problem.tolerance import is_tolerable_code
 
 from pipelex.base_exceptions import PipelexError
 from pipelex.errors.registry.pipelex_codes import PIPELEX_ERROR_ENTRIES
+from pipelex.pipe_run.exceptions import find_failure_location
 from pipelex.pipe_run.located_failure import reported_failure_code
 from pipelex.pipe_run.pipe_run_params import output_multiplicity_to_apply
 from pipelex.tools.misc.async_utils import sibling_failures_of
@@ -42,13 +43,14 @@ if TYPE_CHECKING:
 # The families of the codes that no wrapper may turn into a tolerated failure: a refusal made for security, and the end of the run.
 _NEVER_TOLERATED_FAMILIES = ("security.", "pipelex.security.", "run.")
 
-# The failures that refused a run's request before its first pipe started, held weakly so the mark never keeps an error alive.
-_REQUEST_REFUSALS: weakref.WeakSet[BaseException] = weakref.WeakSet()
+# Marks a failure that refused a run's request before its first pipe started. On the error itself, whatever its class: a builtin
+# exception can be neither held weakly nor, for some, hashed.
+_REQUEST_REFUSAL_ATTRIBUTE = "_is_request_refusal"
 
 
 def mark_request_refusal(*, error: BaseException) -> None:
     """Record that `error` refused the run's request at its entry pipe's gate, before any pipe started, so that no output tolerates it."""
-    _REQUEST_REFUSALS.add(error)
+    setattr(error, _REQUEST_REFUSAL_ATTRIBUTE, True)
 
 
 def declares_tolerance(*, output: StuffSpec, pipe_run_params: PipeRunParams) -> bool:
@@ -82,13 +84,28 @@ def is_tolerable_failure(*, error: BaseException) -> bool:
 def hides_untolerable_failure(*, error: BaseException) -> bool:
     """Whether `error` or any failure it stands for is one no output tolerates, whatever code wraps it.
 
-    That is a refusal made for security, a cancellation, the end of the run, or the refusal of the run's request.
+    That is a refusal made for security, a cancellation, the end of the run, the refusal of the run's request, or the failure of a
+    sibling branch or item whose own code is not tolerable.
     """
-    return any(_forbids_tolerance(error=node) for node in _iter_errors_below(error=error))
+    return any(_forbids_tolerance(error=node) or _has_untolerable_sibling(error=node) for node in _iter_errors_below(error=error))
+
+
+def _has_untolerable_sibling(*, error: BaseException) -> bool:
+    """Whether `error` was raised in place of the failure of another pipe whose code is not tolerable.
+
+    A pipe's failure is located by the router that ran it. A sibling with no location is one of the calls a pipe makes together,
+    whose errors the pipe turns into its own code, so only what no wrapper may hide counts there.
+    """
+    return any(
+        isinstance(sibling, PipelexError)
+        and find_failure_location(error=sibling) is not None
+        and not is_tolerable_code(reported_failure_code(failure=sibling), PIPELEX_ERROR_ENTRIES)
+        for sibling in sibling_failures_of(error=error)
+    )
 
 
 def _forbids_tolerance(*, error: BaseException) -> bool:
-    if isinstance(error, asyncio.CancelledError) or error in _REQUEST_REFUSALS:
+    if isinstance(error, asyncio.CancelledError) or getattr(error, _REQUEST_REFUSAL_ATTRIBUTE, False):
         return True
     if not isinstance(error, PipelexError):
         return False

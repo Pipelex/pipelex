@@ -43,12 +43,16 @@ MULTIPLICITY_PATTERN = r"^([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)(
 # A concept reference followed by any run of brackets and presence symbols, which `MULTIPLICITY_PATTERN` reads only when it
 # is one multiplicity suffix then one marker. What this matches and that pattern does not is a marker written twice or
 # before the brackets, such as `Text?!` or `Text??[]`.
-_MISPLACED_MARKERS_PATTERN = r"^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*(?:\[\d*\]|[?!])*[?!](?:\[\d*\]|[?!])*$"
+# One group reads the whole run, so that a reference of any length is read in one pass: whether it holds a marker is asked apart.
+_SUFFIX_RUN_PATTERN = r"^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*((?:\[\d*\]|[?!])+)$"
 
 
 def has_misplaced_markers(*, concept_spec: str) -> bool:
     """Whether a concept reference the parser refuses is wrong by its presence markers alone: two of them, or one before its brackets."""
-    return re.match(MULTIPLICITY_PATTERN, concept_spec) is None and re.match(_MISPLACED_MARKERS_PATTERN, concept_spec) is not None
+    if re.match(MULTIPLICITY_PATTERN, concept_spec) is not None:
+        return False
+    suffix_run = re.match(_SUFFIX_RUN_PATTERN, concept_spec)
+    return suffix_run is not None and any(marker in suffix_run.group(1) for marker in "?!")
 
 
 def normalize_variable_multiplicity(*, multiplicity: VariableMultiplicity | None) -> VariableMultiplicity | None:

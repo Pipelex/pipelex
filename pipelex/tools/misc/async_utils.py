@@ -112,7 +112,7 @@ _SIBLING_FAILURES_ATTRIBUTE = "_gather_sibling_failures"
 
 
 def sibling_failures_of(*, error: BaseException) -> tuple[BaseException, ...]:
-    """The other failures of the `gather_bounded` that raised `error`, which it was raised in place of; empty for any other error."""
+    """The other failures of every `gather_bounded` that raised `error`, one inside the other, which it was raised in place of."""
     return getattr(error, _SIBLING_FAILURES_ATTRIBUTE, ())
 
 
@@ -211,6 +211,7 @@ async def gather_bounded(
     if failures:
         raised, *siblings = failures
         if siblings:
-            setattr(raised, _SIBLING_FAILURES_ATTRIBUTE, tuple(siblings))
+            # The same error may have been raised by a gather inside this one, whose siblings it already holds.
+            setattr(raised, _SIBLING_FAILURES_ATTRIBUTE, (*sibling_failures_of(error=raised), *siblings))
         raise raised
     return results
