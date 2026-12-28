@@ -201,7 +201,7 @@ class InputShaper:
             # input gate, besides the budget of the run's inputs the caller may have opened around the shaping.
             with charging_pattern_searches_to(budget=PatternSearchBudget.for_input()):
                 stuff = cls._shape_with_gaps(
-                    value,
+                    value=value,
                     concept_provider=concept_provider,
                     stuff_spec=stuff_spec,
                     variable_name=variable_name,
@@ -224,8 +224,8 @@ class InputShaper:
     @classmethod
     def _shape_with_gaps(
         cls,
-        value: Any,
         *,
+        value: Any,
         concept_provider: ConceptProviderAbstract,
         stuff_spec: StuffSpec,
         variable_name: str,
@@ -314,15 +314,15 @@ class InputShaper:
     def _with_other_items(cls, *, value: Any, items: list[Any]) -> Any:
         """The provided list holding these items instead of its own, in the form it was provided in."""
 
-        def in_the_form_of(content: Any) -> Any:
+        def in_the_form_of(*, content: Any) -> Any:
             return ListContent[StuffContent](items=items) if isinstance(content, ListContent) else items
 
         if isinstance(value, DictStuff):
-            return value.model_copy(update={"content": in_the_form_of(value.content)})
+            return value.model_copy(update={"content": in_the_form_of(content=value.content)})
         if cls._is_envelope_dict(value):
             envelope = cast("dict[str, Any]", value)
-            return {"concept": envelope["concept"], "content": in_the_form_of(envelope["content"])}
-        return in_the_form_of(value)
+            return {"concept": envelope["concept"], "content": in_the_form_of(content=envelope["content"])}
+        return in_the_form_of(content=value)
 
     @classmethod
     def _items_of_provided_list(cls, *, content: Any) -> list[Any] | None:

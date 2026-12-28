@@ -7,6 +7,8 @@ from pydantic import Field
 from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.file_format_sites import FILE_LIST_ITEM_SEGMENT, UNTRACKED_LIST, FileFormatReceiver, FileFormatSites
+from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.pipeline import input_normalizer
@@ -58,6 +60,17 @@ class TestInputNormalizerBatchedLists:
             ((), True),
         ):
             assert _reaches(mocker=mocker, receiver=_receiver(consumed_path=("form",), batched_lists=batched_lists), paths=[("form",)]) == [expected]
+
+    def test_a_list_whose_every_item_is_missing_runs_nothing(self, mocker: MockerFixture) -> None:
+        gap = GapContent(record=AbsenceRecord(variable_name="cases", kind=AbsenceKind.NOT_PROVIDED, reason="left out"))
+        for items, expected in (([gap, gap], False), ([gap, _Case()], True)):
+            context = mocker.MagicMock(entry_contents={"cases": ListContent[Any](items=items)}, batched_list_answers={})
+
+            reaches = input_normalizer._receiver_reaches_file(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+                receiver=_receiver(consumed_path=("form",), batched_lists=(("cases",),)), file_input_path=("form",), context=context
+            )
+
+            assert reaches is expected
 
     def test_two_batches_over_one_list_leave_the_step_to_judge(self, mocker: MockerFixture) -> None:
         receiver = _receiver(consumed_path=("cases", _ITEM, "files", _ITEM), batched_lists=(("cases",), ("cases",), ("cases", _ITEM, "files")))

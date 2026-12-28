@@ -233,7 +233,7 @@ class Stuff(PrettyRenderable, CustomBaseModel, StuffAbstract[Concept, StuffConte
 
         return ListContent[StuffContentType](items=converted_items)
 
-    def as_list_with_gaps(self, item_type: type[StuffContentType]) -> "ListContent[StuffContentType | GapContent]":
+    def as_list_with_gaps(self, *, item_type: type[StuffContentType]) -> "ListContent[StuffContentType | GapContent]":
         """Get content as a ListContent whose existing items are of type T, a `GapContent` standing in the place of each missing one.
 
         Raises:

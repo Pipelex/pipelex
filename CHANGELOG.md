@@ -2,8 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A list keeps the place of each item that is missing**: write `X?[]` for a list whose items may be missing. Each missing item leaves a gap that holds the reason, and the result writes it as an absence document in the item's slot. A pipe declared `X[]` reads the items that exist, and one declared `X?[]` reads every slot. A sequence, a batch, a condition and a signature may declare it as an output, and a controller and a signature as an input. See `docs/building-methods/pipes/understanding-optionality.md`.
+- **A batch goes on when an item fails**: declare the batched pipe's output `X??` and the list `X?[]`. Validation used to refuse a batch over such a pipe. The batch still fails when every item failed, and it starts no other item once one failed because the organization is out of credit.
+- **A caller may leave an item out**: a list sent for an input declared `X?[]` may hold an absence document, from an earlier run or written by hand. The run keeps its reason alone. Any other list refuses one as `input.invalid`.
+- **Contracts and forms state `optional_items`**: `pipe_io_contracts`, `input_form` and `output_form` carry `optional_items: true` on a list declared `X?[]`, and its JSON Schema accepts an absence document as an item.
+- **The error registry states `stops_batch`**: an entry says whether a failure of one item keeps a batch from starting the others, and the code's page shows it.
+
 ### Changed
 
+- **A batch over a pipe that may give nothing keeps one slot per item (Breaking)**: the list used to lose the items that gave nothing. It now holds a gap for each until it is read as `X[]`. A method that declares its lists `X[]` gives the same result as before. What changes is a list read where nothing declares it: a component of a `Composite`, a list kept in the run's working memory, and a step's list in the run's graph. In Python, `get_stuff_as_list` and `main_stuff_as_list` refuse a list with gaps, and `get_stuff_as_list_with_gaps` and `main_stuff_as_list_with_gaps` read it.
+- **A failure from before a batch is no longer lost with the items skipped for it (Breaking)**: when every item reads a value that a tolerated failure left absent, the batch used to give an empty list. A pipe giving that list as `X[]` now fails with the failure. Declare it `X?[]` to go on.
+- **The runtime implements MTHDS 14.0.0 (Breaking)**: a package whose `METHODS.toml` caps `mthds_version` below 14, such as `^13.0.0`, is warned about. Widen the constraint to include 14.0.0.
 - **`forbid_tolerance` (Breaking)**: `mark_request_refusal` of `pipelex.pipe_run.tolerable_failure` takes this name. A host also calls it on a failure it rebuilds across a process boundary, when the far side found that no output declared `??` tolerates it.
 
 ### Fixed

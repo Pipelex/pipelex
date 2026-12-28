@@ -1055,7 +1055,7 @@ class PipeAbstract(ABC, BaseModel):
         given_content = leave_gaps_out(
             content=content, list_label=f"the output of pipe '{self.code}'", giving_pipe_code=self.code, pipe_run_params=pipe_run_params
         )
-        pipe_output.working_memory.replace_main_content(given_content)
+        pipe_output.working_memory.replace_main_content(content=given_content)
 
     @final
     async def _run_pipe_traced(

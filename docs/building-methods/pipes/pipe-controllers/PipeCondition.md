@@ -215,7 +215,7 @@ An absent output propagates like any recorded absence:
 - A downstream pipe consuming it as a **plain** input is skipped (lifted), and its own output is recorded absent in turn.
 - A downstream pipe declaring the input **optional** (`?`) runs and handles both arms.
 - A downstream pipe declaring the input **forced** (`!`) fails with a typed error carrying the full provenance chain.
-- Inside a `PipeBatch`, an absent branch result is dropped from the aggregated list (compaction): batching a "keep or skip" condition over items yields a list of only the kept results.
+- Inside a `PipeBatch`, an absent branch result leaves a [gap](../understanding-optionality.md#lists-whose-items-may-be-missing) in its slot, and a batch declared `X[]` leaves the gaps out: batching a "keep or skip" condition over items yields a list of only the kept results.
 - Inside a `PipeParallel`, an absent branch result is omitted from the combined output (a non-required structured field absorbs it as its default — `null` unless the field declares another default).
 
 !!! warning "Breaking change: `continue` no longer passes the previous output through"

@@ -120,9 +120,9 @@ class TestListWithGaps:
 
         with pytest.raises(StuffContentTypeError, match="get_stuff_as_list_with_gaps"):
             stuff.as_list_of_fixed_content_type(TextContent)
-        assert stuff.as_list_with_gaps(TextContent).items[1] == _GAP
+        assert stuff.as_list_with_gaps(item_type=TextContent).items[1] == _GAP
         with pytest.raises(StuffContentTypeError):
-            stuff.as_list_with_gaps(ImageContent)
+            stuff.as_list_with_gaps(item_type=ImageContent)
 
     def test_a_path_going_past_a_list_leaves_its_gaps_out(self) -> None:
         memory = WorkingMemory()

@@ -2732,6 +2732,10 @@ rationale = "Memory getter keyed by the stuff name; single operand."
 param = "name"
 rationale = "Memory getter keyed by the stuff name; item type stays keyword."
 
+["pipelex/core/memory/working_memory.py::WorkingMemory.get_stuff_as_list_with_gaps"]
+param = "name"
+rationale = "Same call shape as get_stuff_as_list: the name read is the subject of the call."
+
 ["pipelex/core/memory/working_memory.py::WorkingMemory.get_stuff_as_mermaid"]
 param = "name"
 rationale = "Memory getter keyed by the stuff name; single operand."

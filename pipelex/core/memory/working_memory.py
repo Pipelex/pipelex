@@ -529,7 +529,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             self.remove_alias_to_main_stuff()
             self.set_stuff(name=MAIN_STUFF_NAME, stuff=stuff)
 
-    def replace_main_content(self, content: StuffContent) -> None:
+    def replace_main_content(self, *, content: StuffContent) -> None:
         """Give the main stuff another content, under the name it is stored under and with its code.
 
         The stuff itself is replaced rather than changed, so the same stuff stored under another name keeps its content.
@@ -896,7 +896,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         """
         return self.get_stuff_as_list(name=MAIN_STUFF_NAME, item_type=item_type)
 
-    def main_stuff_as_list_with_gaps(self, item_type: type[StuffContentType]) -> ListContent[StuffContentType | GapContent]:
+    def main_stuff_as_list_with_gaps(self, *, item_type: type[StuffContentType]) -> ListContent[StuffContentType | GapContent]:
         """Get main stuff content as a ListContent in which a `GapContent` stands in the place of each missing item."""
         return self.get_stuff_as_list_with_gaps(name=MAIN_STUFF_NAME, item_type=item_type)
 

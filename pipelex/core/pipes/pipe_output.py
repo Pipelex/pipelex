@@ -116,7 +116,7 @@ class PipeOutput(PipeOutputAbstract[WorkingMemory]):
         """
         return self.working_memory.main_stuff_as_list(item_type=item_type)
 
-    def main_stuff_as_list_with_gaps(self, item_type: type[StuffContentType]) -> "ListContent[StuffContentType | GapContent]":
+    def main_stuff_as_list_with_gaps(self, *, item_type: type[StuffContentType]) -> "ListContent[StuffContentType | GapContent]":
         """Get main stuff content as a ListContent in which a `GapContent` stands in the place of each missing item.
 
         It reads the output of a pipe declared `X?[]`, whose gaps `main_stuff_as_list` refuses.
