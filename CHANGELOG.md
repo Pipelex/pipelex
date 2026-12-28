@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A plugin can answer before costly work is done**: a plugin may claim the new work policy with `registrar.claim_work_policy(...)`. The runtime asks it, with what the work is about to spend and for whom, and it lets the work pass or refuses it with a reason and advice, which the caller receives as `pipelex.deployment.work_refused`, HTTP 422. A runtime without such a plugin behaves as before. See `docs/under-the-hood/work-policy-plugins.md`.
+
 ### Changed
 
 - **`instructor` 1.18 is required (Breaking)**: `pipelex` now requires `instructor` 1.18, where it accepted 1.17. An application that holds an older `instructor` upgrades it to install this version.

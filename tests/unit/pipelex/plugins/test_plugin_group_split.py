@@ -55,6 +55,7 @@ KERNEL_TIER_CLAIMS: dict[str, Callable[[PluginRegistrar], None]] = {
     "isolated_execution_probe": lambda registrar: registrar.claim_isolated_execution_probe(object),
     "workflow_execution_probe": lambda registrar: registrar.claim_workflow_execution_probe(object),
     "method_file_store": lambda registrar: registrar.claim_method_file_store(object),
+    "work_policy": lambda registrar: registrar.claim_work_policy(lambda: lambda _request: None),
 }
 
 

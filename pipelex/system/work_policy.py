@@ -1,0 +1,139 @@
+"""The work policy: one question asked before costly work, which the plugin installed for it may answer with a refusal.
+
+Some work costs memory or time in proportion to what a method or its inputs ask for. Before it spends either, the place
+about to do such work asks :func:`check_work`, saying which place it is (:class:`WorkPlace`), what the work is about to
+spend (:class:`WorkMeasure`) and for whom it is done. A plugin claims the answer for the whole process with
+``PluginRegistrar.claim_work_policy``: it lets the work pass, or refuses it with a :class:`WorkRefusal`, which the place
+raises as :class:`~pipelex.system.exceptions.WorkRefusedError`. Which work to refuse, and past which amount, is the
+plugin's alone: this module holds no number. When no plugin claims the policy, every question passes at once.
+
+**One synchronous call, for every kind of caller.** A place asks with the same plain call from synchronous code, from a
+coroutine, from a worker thread, from an activity and from replayable workflow code. A policy therefore answers from the
+request and from what it holds in memory: it never blocks, awaits or reads a file, a socket or a clock, and it answers
+the same request the same way for as long as its process lives, so that a replayed workflow meets the same answer.
+
+**One process.** The policy is installed at boot in the process that booted the runtime, and a child process does not
+hold it. A place that hands work to a subprocess asks before it starts it, in the parent.
+
+The module sits below both hubs, like ``pipelex.system.telemetry.workflow_execution``, because the places asking are in
+every layer, ``pipelex.tools`` included. ``RuntimeBoot`` installs the claimed policy and resets the slot on both teardown
+paths.
+"""
+
+from collections.abc import Mapping
+from enum import StrEnum
+from typing import NamedTuple, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from pipelex.system.caller_identity import CallerIdentity, get_current_caller_identity
+from pipelex.system.exceptions import WorkRefusedError
+
+
+class WorkPlace(StrEnum):
+    """The places that ask the work policy, each named by the work it is about to do.
+
+    A name is part of the plugin contract, and a caller reads it in a refusal: a policy keys its rules by it. A new
+    place adds its member in the change that makes it ask, saying what each amount it states counts.
+    """
+
+    # Fetching a method package from its repository. BYTES: the size of the files fetched. ITEMS: how many files.
+    METHOD_PACKAGE_FETCH = "method_package_fetch"
+
+
+class WorkMeasure(StrEnum):
+    """What an amount counts. The place's own entry in :class:`WorkPlace` says of what."""
+
+    BYTES = "bytes"
+    CHARACTERS = "characters"
+    ITEMS = "items"
+
+
+class WorkRequest(NamedTuple):
+    """What a policy is asked: the work about to be done, what it is about to spend, and for whom.
+
+    Attributes:
+        place: The place asking.
+        amounts: What the work will have spent in all if it goes on, by measure: the total of the piece of work, what it
+            already spent included, never the increment alone. A place states every amount it knows before it spends it,
+            so a measure may be absent.
+        caller_identity: The caller the work is done for, or None when the host stated none.
+    """
+
+    place: WorkPlace
+    amounts: Mapping[WorkMeasure, int]
+    caller_identity: CallerIdentity | None
+
+
+class WorkRefusal(BaseModel):
+    """A policy's refusal, in sentences written for the caller, who reads both."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    reason: str = Field(min_length=1, description="Which limit the work met, as a complete sentence.")
+    advice: str = Field(min_length=1, description="What to change so that the work passes, as a complete sentence.")
+
+
+class WorkPolicyFn(Protocol):
+    """A plugin's work policy: the request in, a refusal or None out, None letting the work pass.
+
+    Called synchronously, from any thread and possibly from several at once, on the event loop included, so it neither
+    blocks nor awaits. A refusal is returned, never raised: an exception it raises is a fault of the plugin's and reaches
+    the place as it is, so the work does not go on.
+    """
+
+    def __call__(self, request: WorkRequest, /) -> WorkRefusal | None: ...
+
+
+class WorkPolicySlot:
+    """Process-global slot holding the policy a plugin claimed, or None, which lets every work pass."""
+
+    def __init__(self) -> None:
+        self._policy: WorkPolicyFn | None = None
+
+    def install(self, *, policy: WorkPolicyFn) -> None:
+        self._policy = policy
+
+    def reset(self) -> None:
+        self._policy = None
+
+    def current(self) -> WorkPolicyFn | None:
+        return self._policy
+
+
+work_policy_slot = WorkPolicySlot()
+
+
+def has_work_policy() -> bool:
+    """Whether a plugin answers in this process, so a place can skip measuring what only the question needs."""
+    return work_policy_slot.current() is not None
+
+
+def check_work(
+    *,
+    place: WorkPlace,
+    amounts: Mapping[WorkMeasure, int],
+    caller_identity: CallerIdentity | None = None,
+) -> None:
+    """Ask the work policy whether the work about to be done may go on; return when it may.
+
+    Args:
+        place: The place asking.
+        amounts: What the work will have spent in all if it goes on, by measure. A loop states its running total with
+            the next step included.
+        caller_identity: The caller the work is done for. None reads the ambient one, which a pipe run, a run's setup and
+            a validation hold; a place running outside them passes the one its job metadata names.
+
+    Raises:
+        WorkRefusedError: The policy refuses the work.
+    """
+    policy = work_policy_slot.current()
+    if policy is None:
+        return
+    request = WorkRequest(place=place, amounts=amounts, caller_identity=caller_identity or get_current_caller_identity())
+    refusal = policy(request)
+    if refusal is None:
+        return
+    stated_amounts = ", ".join(f"{measure}={amount}" for measure, amount in amounts.items())
+    msg = f"The work policy refused '{place}' ({stated_amounts}): {refusal.reason} {refusal.advice}"
+    raise WorkRefusedError(msg, place=place, reason=refusal.reason, advice=refusal.advice)
