@@ -6,6 +6,7 @@ from typing import Annotated
 import typer
 
 from pipelex.cli.commands.build.inputs._inputs_core import execute_generate_inputs
+from pipelex.cli.default_output_path import default_output_path_or_exit
 from pipelex.cli.method_resolver import method_output_base_dir, resolve_method_target
 from pipelex.pipe_machinery.rendering.input_renderer import InputsTemplateFormat
 from pipelex.pipeline.default_file_names import DEFAULT_INPUTS_FILE_NAME, DEFAULT_INPUTS_TOML_FILE_NAME
@@ -70,7 +71,11 @@ def build_inputs_method_cmd(
                 default_file_name = DEFAULT_INPUTS_FILE_NAME
             case InputsTemplateFormat.TOML:
                 default_file_name = DEFAULT_INPUTS_TOML_FILE_NAME
-        output_path_path = method_output_base_dir(method=method) / "results" / default_file_name
+        output_path_path = default_output_path_or_exit(
+            base_dir=method_output_base_dir(method=method),
+            relative_path=Path("results") / default_file_name,
+            command="build inputs",
+        )
 
     execute_generate_inputs(
         pipe_code=pipe_code,

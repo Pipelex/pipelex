@@ -65,6 +65,8 @@ pipelex build inputs method <NAME> [OPTIONS]
 - `--format` - Template format: `json` (default) or `toml`
 - `--explicit` - Emit the ceremonial `{concept, content}` envelope form instead of the light values
 
+A default file stays in the folder it is the default of, the method's, the bundle file's or the working directory: when a symbolic link there, on the file or on `results/`, leads out of it, the command refuses to write and names the link's target. A path given with `--output` is written as given.
+
 ## Examples
 
 **Generate inputs for a pipe by code:**

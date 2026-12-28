@@ -13,7 +13,7 @@ from pipelex.cli.commands.validate._validate_core import (
 )
 from pipelex.cli.error_handlers import ErrorContext
 from pipelex.cli.exceptions import ExportedPipeAmbiguousError
-from pipelex.cli.method_resolver import resolve_pipe_from_exports
+from pipelex.cli.method_resolver import describe_answering_method, resolve_pipe_from_exports
 from pipelex.mthds_parsing.helpers import MTHDS_EXTENSION, is_pipelex_file
 from pipelex.pipelex import Pipelex
 
@@ -103,9 +103,9 @@ def validate_pipe_cmd(
         )
         raise typer.Exit(2)
 
-    # Check installed methods' exports for additional library dirs
+    # The caller's own library answers first; an installed method exporting the pipe answers only when it does not.
     try:
-        extra_dirs = resolve_pipe_from_exports(pipe_code)
+        answering_method = resolve_pipe_from_exports(pipe_code, library_dirs=library_dir)
     except ExportedPipeAmbiguousError as exc:
         typer.secho(
             f"Ambiguous pipe code '{pipe_code}': {exc}",
@@ -113,11 +113,9 @@ def validate_pipe_cmd(
             err=True,
         )
         raise typer.Exit(2) from exc
-    if extra_dirs:
-        if library_dir is None:
-            library_dir = extra_dirs
-        else:
-            library_dir = [*extra_dirs, *library_dir]
+    if answering_method:
+        typer.secho(describe_answering_method(pipe_code=pipe_code, method=answering_method), err=True)
+        library_dir = [str(answering_method.path), *(library_dir or [])]
 
     library_dirs_paths = [Path(lib_dir) for lib_dir in library_dir] if library_dir else None
 

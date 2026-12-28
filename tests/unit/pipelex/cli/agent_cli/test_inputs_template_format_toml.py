@@ -38,7 +38,7 @@ class TestAgentInputsTemplateFormatToml:
         """Patch the pipe command's dependencies; inputs_core returns a copy of result."""
         mocker.patch(f"{PIPE_CMD_MODULE}.make_pipelex_for_agent_cli")
         mocker.patch(f"{PIPE_CMD_MODULE}.Pipelex.teardown_if_needed")
-        mocker.patch(f"{PIPE_CMD_MODULE}.resolve_pipe_from_exports", return_value=[])
+        mocker.patch(f"{PIPE_CMD_MODULE}.resolve_pipe_from_exports", return_value=None)
         mocker.patch(f"{PIPE_CMD_MODULE}.inputs_core", new=mocker.AsyncMock(return_value=dict(result)))
 
     def test_toml_format_prints_raw_toml(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
