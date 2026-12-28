@@ -18,9 +18,14 @@ on:
   pull_request:
   workflow_dispatch:
 
+# One group per pull request, by its number: two pull requests can come from branches of one name.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
+
+# Every job only reads the repository.
+permissions:
+  contents: read
 
 # No pipelex process a job starts reports anonymous usage statistics (docs/setup/usage-statistics.md).
 env:
@@ -45,6 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           path: pipelex
 
       # The MTHDS standard's own repository — public, so GITHUB_TOKEN is credential enough.

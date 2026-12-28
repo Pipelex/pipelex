@@ -10,10 +10,13 @@ name: Publish the API server image 🐳 to Docker Hub
 #   distributions are on PyPI and the GitHub Release has tagged the release commit.
 # - `workflow_dispatch`, the retry. Re-running the release run's failed jobs is the first resort and
 #   needs nothing else; dispatching this workflow with the version is for when the fix is a change to
-#   this file, which a re-run would not pick up. Dispatch it from the branch carrying that fix: the
-#   job builds the commit the tag names, never the head of the ref it was dispatched from. The
-#   Dockerfile and the `deploy-docker-hub` recipe are that commit's too, so only a fix to this file
-#   reaches a retry.
+#   this file, which a re-run would not pick up. Dispatch it from `main`, or from the
+#   `pre-release/v*` branch the release was merged into, once that fix is there: the job builds the
+#   commit the tag names, never the head of the ref it was dispatched from. The Dockerfile and the
+#   `deploy-docker-hub` recipe are that commit's too, so only a fix to this file reaches a retry.
+#
+# The token comes from the `docker-hub` environment, which admits those branches alone. A caller still
+# passes it by name: GitHub then hands this job the environment's value.
 #
 # A version already on Docker Hub is never built again, because a rebuild is a different image and a
 # version tag names one image for good: a retry that finds it there only moves `latest`. `latest`
@@ -45,6 +48,9 @@ jobs:
   publish:
     name: Build, smoke-test, push and confirm the image
     runs-on: ubuntu-latest
+    environment:
+      name: docker-hub
+      url: https://hub.docker.com/r/pipelex/pipelex-api
     # One push at a time, never cancelled half-way: a second release, or a retry dispatched while the
     # release run is still pushing, waits for the first. GitHub keeps one waiting job per group, so a
     # third one queued behind them replaces the waiting one, which a retry can simply be dispatched again for.
@@ -69,6 +75,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]] && [[ ! "$GITHUB_REF" =~ ^refs/heads/pre-release/v ]]; then
+            echo "::error::Publishing is allowed only from main or pre-release/v*. Got: $GITHUB_REF"
+            exit 1
+          fi
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]; then
             echo "::error::'$VERSION' is not a release version (X.Y.Z, or X.Y.Z followed by aN, bN or rcN)."
             exit 1
@@ -88,6 +98,25 @@ jobs:
                 ;;
             esac
           fi
+          # A tag can name any commit, so the one this tag names must also be on a branch a release
+          # ships from: `main`, or a `pre-release/v*` branch. Comparing the commit with the
+          # branch answers `ahead` when the branch holds it and more, `identical` when it is the head.
+          BRANCHES=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/pre-release/v" --jq '.[].ref' \
+            | sed 's#^refs/heads/##')
+          MERGED_INTO=""
+          while read -r BRANCH; do
+            [ -n "$BRANCH" ] || continue
+            STATUS=$(gh api "repos/$GITHUB_REPOSITORY/compare/$RELEASE_SHA...${BRANCH//\//%2F}?per_page=1" --jq '.status')
+            if [ "$STATUS" = "ahead" ] || [ "$STATUS" = "identical" ]; then
+              MERGED_INTO="$BRANCH"
+              break
+            fi
+          done < <(printf '%s\n' main "$BRANCHES")
+          if [ -z "$MERGED_INTO" ]; then
+            echo "::error::v$VERSION tags $RELEASE_SHA, which is on neither main nor a pre-release/v* branch. Refusing to publish it."
+            exit 1
+          fi
+          echo "$RELEASE_SHA is on $MERGED_INTO"
           # A pre-release (PEP 440 a, b or rc) gets its own tag only. A stable version moves `latest`
           # only while no newer stable version is tagged, so a retry of an older release cannot pull
           # `latest` back from the newest one.
