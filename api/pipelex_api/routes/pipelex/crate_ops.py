@@ -94,13 +94,13 @@ class CrateInvalidReport(BaseModel):
 
 
 async def invalid_crate_report_response(validate_error: ValidateBundleError, *, view: ProblemView) -> JSONResponse:
-    """Render a produced "could not resolve" verdict as a 200 `CrateInvalidReport`, in a thread of the method-load pool.
+    """Render a produced "could not resolve" verdict as a 200 `CrateInvalidReport`, in a thread of the method-derivation pool.
 
     The items are those of the error's problem in the view of the request's reader (`ValidateBundleError.problem_items`,
     one per item of pipelex's one shared builder), and the message is its `detail`, the sentence its code renders, which
     reads the same in every view. `exclude_none` drops each item's unset members, as the standard writes a problem item.
     A verdict of many items takes long to build, the close matches of each missing name among them, so the event loop
-    never does: the method-derivation pool does, where no slow load holds it up.
+    never does, and no slow load holds it up.
     """
     return await run_method_derivation(_invalid_crate_report_response, validate_error=validate_error, view=view)
 

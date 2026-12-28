@@ -13,6 +13,7 @@ from pipelex.libraries import concepts_libraries
 from pipelex.libraries.concepts_libraries import ConceptsLibraryCache, typed_by_crate_concepts_off_loop, typed_by_run_concepts
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.libraries.library_crate_factory import LibraryCrateFactory
+from pipelex.libraries.method_derivation_threads import METHOD_DERIVATION_THREADS, run_method_derivation
 from pipelex.libraries.method_load_threads import METHOD_LOAD_THREADS, run_method_load
 from pipelex.mthds_parsing.parser import MthdsParser
 
@@ -64,7 +65,7 @@ def cache() -> Generator[ConceptsLibraryCache, None, None]:
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestConceptsLibrariesOffTheEventLoop:
-    async def test_the_library_is_loaded_in_the_method_load_pool_and_kept(
+    async def test_the_library_is_loaded_in_the_method_derivation_pool_and_kept(
         self, held_loads: _HeldLoads, cache: ConceptsLibraryCache, mocker: MockerFixture
     ) -> None:
         mocker.patch.object(concepts_libraries, "CONCEPTS_LIBRARIES", cache)
@@ -78,7 +79,7 @@ class TestConceptsLibrariesOffTheEventLoop:
             assert get_current_library_id_or_none() == first_library_id
 
         assert len(held_loads.thread_names) == 1
-        assert held_loads.thread_names[0].startswith(METHOD_LOAD_THREADS.name)
+        assert held_loads.thread_names[0].startswith(METHOD_DERIVATION_THREADS.name)
 
     async def test_renders_of_the_same_concepts_wait_for_one_load(self, held_loads: _HeldLoads, cache: ConceptsLibraryCache) -> None:
         crate = _concepts_crate(domain_code="shared_receipts")
@@ -89,7 +90,7 @@ class TestConceptsLibrariesOffTheEventLoop:
                 return library_id
 
         # More renders than the pool has threads: those waiting for the load take none.
-        renders = [asyncio.create_task(hold()) for _ in range(METHOD_LOAD_THREADS.max_workers * 2)]
+        renders = [asyncio.create_task(hold()) for _ in range(METHOD_DERIVATION_THREADS.max_workers * 2)]
         await held_loads.wait_for_a_held_load()
         await asyncio.sleep(0.05)
         # Meanwhile the event loop goes on, and so does a render of other concepts.
@@ -99,6 +100,18 @@ class TestConceptsLibrariesOffTheEventLoop:
 
         assert len(set(await asyncio.gather(*renders))) == 1
         assert len(held_loads.thread_names) == 2
+
+    async def test_a_render_waits_for_no_method_load(self, cache: ConceptsLibraryCache) -> None:
+        """A method's load may wait on a fetch, and the runs under way go on meanwhile."""
+        method_loads_may_end = threading.Event()
+        method_loads = [asyncio.create_task(run_method_load(method_loads_may_end.wait, 30)) for _ in range(METHOD_LOAD_THREADS.max_workers)]
+        await asyncio.sleep(0.05)
+        try:
+            async with asyncio.timeout(10), cache.library_for_off_loop(concepts_crate=_concepts_crate(domain_code="prompt_receipts")) as library_id:
+                assert cache.held_library_ids() == [library_id]
+        finally:
+            method_loads_may_end.set()
+            await asyncio.gather(*method_loads)
 
     async def test_a_render_joins_the_load_under_way_whatever_else_the_pool_runs(self, held_loads: _HeldLoads, cache: ConceptsLibraryCache) -> None:
         crate = _concepts_crate(domain_code="joined_receipts")
@@ -111,8 +124,10 @@ class TestConceptsLibrariesOffTheEventLoop:
 
         loading_render = asyncio.create_task(hold())
         await held_loads.wait_for_a_held_load()
-        # The other loads take every thread left, and more of them wait for one.
-        other_loads = [asyncio.create_task(run_method_load(other_loads_may_end.wait, 30)) for _ in range(METHOD_LOAD_THREADS.max_workers * 2)]
+        # Other derivations take every thread left, and more of them wait for one.
+        other_loads = [
+            asyncio.create_task(run_method_derivation(other_loads_may_end.wait, 30)) for _ in range(METHOD_DERIVATION_THREADS.max_workers * 2)
+        ]
         await asyncio.sleep(0.05)
         joining_render = asyncio.create_task(hold())
         await asyncio.sleep(0.05)

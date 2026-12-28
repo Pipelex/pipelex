@@ -19,7 +19,7 @@ from typing import Any, NamedTuple
 
 from pipelex.interpreter_hub import get_current_library_id_or_none, get_library_manager, scoped_current_library
 from pipelex.libraries.library_crate import LibraryCrate
-from pipelex.libraries.method_load_threads import run_method_load
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.tools.misc.async_utils import loop_takes_callbacks_from_other_threads
 
 _CONCEPTS_LIBRARY_PREFIX = "concepts_typing"
@@ -109,7 +109,7 @@ class ConceptsLibraryCache:
                 outcomes.append(self._hold_or_build(concepts_crate=concepts_crate))
 
             try:
-                await run_method_load(hold_or_build)
+                await run_method_derivation(hold_or_build)
             except asyncio.CancelledError:
                 # The thread's call has ended or never runs. The library it holds for this caller, who leaves, is let go.
                 if outcomes and isinstance(outcomes[0], str):
@@ -198,7 +198,8 @@ async def typed_by_run_concepts(*, crate_fingerprint: str, concepts_crate: Mappi
     The current library is the run's own in the process that loaded the run's method, so its concepts' classes are the
     ones the data was built with. Anywhere else, such as in an activity on a worker, the data is typed in a library loaded
     from the run's concepts alone, which reads no file, and which this process keeps for the renders that follow. It is
-    loaded in the method-load pool, so that the event loop, which other runs share, goes on meanwhile.
+    loaded in the method-derivation pool, so that the event loop, which other runs share, goes on meanwhile, and no method
+    whose load waits on a fetch holds it up.
 
     Args:
         crate_fingerprint: The fingerprint of the run's whole crate, by which a process holding it renders in it.
@@ -232,7 +233,7 @@ def typed_by_crate_concepts(*, crate: LibraryCrate) -> Generator[None, None, Non
 
 @asynccontextmanager
 async def typed_by_crate_concepts_off_loop(*, crate: LibraryCrate) -> AsyncGenerator[None, None]:
-    """Do what `typed_by_crate_concepts` does, loading the library in the method-load pool, off the event loop.
+    """Do what `typed_by_crate_concepts` does, loading the library in the method-derivation pool, off the event loop.
 
     Args:
         crate: The run's whole crate.

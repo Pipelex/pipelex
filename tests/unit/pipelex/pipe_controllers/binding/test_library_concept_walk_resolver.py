@@ -2,7 +2,7 @@ import datetime
 from typing import Any, cast
 
 import pytest
-from pydantic import Field
+from pydantic import Field, create_model
 from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.concept import Concept
@@ -415,6 +415,22 @@ class TestLibraryConceptWalkResolver:
 
         classes["_VesselRecord"] = _RefittedVessel
         assert walk_vessel().field_names == ["name"]
+
+    def test_a_class_naming_a_type_defined_later_is_read_again_once_it_is_complete(self, mocker: MockerFixture) -> None:
+        unfinished_vessel = create_model("_UnfinishedVessel", __base__=StructuredContent, name=("LaterDefinedName", ...))
+        classes: dict[str, type[StuffContent]] = {**_CLASSES, "_VesselRecord": unfinished_vessel}
+        class_backed_concepts = ClassBackedConcepts()
+        concept_library = _make_concept_library(mocker, concepts_by_key=_CONCEPTS, classes=classes)
+        resolver = LibraryConceptWalkResolver(concept_library=concept_library, class_backed_concepts=class_backed_concepts)
+
+        unfinished_name = resolver.resolve_walkable_concept(concept_ref="harbour.Vessel").get_field(name="name")
+        unfinished_vessel.model_rebuild(_types_namespace={"LaterDefinedName": str})
+        finished_name = resolver.resolve_walkable_concept(concept_ref="harbour.Vessel").get_field(name="name")
+
+        assert unfinished_name is not None
+        assert unfinished_name.value_kind is BindingValueKind.UNDERIVABLE
+        assert finished_name is not None
+        assert finished_name.value_kind is BindingValueKind.TEXT
 
     def test_a_field_whose_class_several_concepts_share_names_them_all(self, mocker: MockerFixture) -> None:
         concepts_by_key = {

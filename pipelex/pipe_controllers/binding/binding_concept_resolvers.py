@@ -335,7 +335,9 @@ class LibraryConceptWalkResolver(ConceptWalkResolver):
             if not field_name.startswith("_")
         )
         walkable_concept = WalkableConcept(concept_ref=concept_key, shape=ConceptShape.STRUCTURE, fields=walkable_fields)
-        self._class_backed_concepts.walks[concept_key] = ClassWalk(structure_class=structure_class, walkable_concept=walkable_concept)
+        # A class naming a type Python has not defined yet reads otherwise once Pydantic completes it, still the same class.
+        if structure_class.__pydantic_complete__:
+            self._class_backed_concepts.walks[concept_key] = ClassWalk(structure_class=structure_class, walkable_concept=walkable_concept)
         return walkable_concept
 
     def _walkable_field_from_class_field(self, *, name: str, field_info: FieldInfo, package_alias: str | None) -> WalkableField:

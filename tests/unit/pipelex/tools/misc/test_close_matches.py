@@ -44,11 +44,25 @@ class TestCloseMatches:
         assert close_matches(name="invoice", candidates=iter(["invoices", "note"]), cutoff=0.6, max_matches=5) == ["invoices"]
 
     @pytest.mark.timeout(30)
-    def test_names_of_thousands_of_characters_are_offered_too(self) -> None:
-        """Difflib takes minutes to compare two such names, whose letters all recur at a distance."""
-        letters = [chr(0x4E00 + letter_index) for letter_index in range(300)]
-        name = "".join(letters * 40)
+    @pytest.mark.parametrize(
+        "name",
+        [
+            # Difflib takes minutes to compare two such names, whose letters all recur at a distance.
+            pytest.param("".join(chr(0x4E00 + letter_index) for letter_index in range(300)) * 40, id="many-letters"),
+            pytest.param("a" * 1_000_000, id="one-letter-repeated"),
+        ],
+    )
+    def test_a_name_of_thousands_of_characters_is_offered_the_one_it_misspells(self, name: str) -> None:
+        middle = len(name) // 2
+        misspelt_name = f"{name[:middle]}_{name[middle:]}"
 
-        near_name = "".join(letter for letter_index, letter in enumerate(name) if letter_index % 5)
-        far_name = "".join(letter for letter_index, letter in enumerate(name) if letter_index % 4 == 0)
-        assert close_matches(name=name, candidates=[far_name, near_name], cutoff=0.6, max_matches=5) == [near_name]
+        offered = close_matches(name=misspelt_name, candidates=["note", name, f"_{name[: middle // 2]}_"], cutoff=0.6, max_matches=5)
+
+        assert offered == [name]
+
+    def test_a_long_name_is_not_offered_another_made_of_the_same_words(self) -> None:
+        draw = random.Random(7)
+        words = ["Customer", "Invoice", "Line", "Item", "Total"]
+        name, other_name = ("".join(draw.choices(words, k=100)) for _ in range(2))
+
+        assert close_matches(name=name, candidates=[other_name], cutoff=0.6, max_matches=5) == []

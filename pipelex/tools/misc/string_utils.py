@@ -434,6 +434,25 @@ def matches_wildcard_pattern(text: str, *, pattern: str) -> bool:
 _DIFFLIB_COMPARED_CHARACTERS = 400
 
 
+def _common_prefix_length(*, first: str, second: str) -> int:
+    """How many characters two texts both start with, found by comparing slices, which reads each text a few times at most."""
+    shared_length = 0
+    unshared_length = min(len(first), len(second)) + 1
+    while unshared_length - shared_length > 1:
+        middle = (shared_length + unshared_length) // 2
+        if first[shared_length:middle] == second[shared_length:middle]:
+            shared_length = middle
+        else:
+            unshared_length = middle
+    return shared_length
+
+
+def _common_ends_length(*, first: str, second: str) -> int:
+    """How many characters two texts share at their start and, past those, at their end."""
+    start_length = _common_prefix_length(first=first, second=second)
+    return start_length + _common_prefix_length(first=first[start_length:][::-1], second=second[start_length:][::-1])
+
+
 def _longest_common_subsequence_length(*, character_positions: dict[str, int], name_length: int, candidate: str) -> int:
     """The length of the longest common subsequence of a name and a candidate, in one step per character of the candidate.
 
@@ -456,7 +475,8 @@ def close_matches(*, name: str, candidates: Iterable[str], cutoff: float, max_ma
     which is quick to measure, says the most a candidate may score. The candidates are compared from the highest such score,
     and the first that cannot enter the matches found so far ends the search.
 
-    Two names of hundreds of characters are scored by that common subsequence itself, which stays quick to measure.
+    Two names of hundreds of characters are scored by the characters they share at their start and at their end, which are read
+    in a time proportional to their length and still tell a name from another with a typo in it.
 
     Args:
         name: The name that matched nothing.
@@ -468,7 +488,8 @@ def close_matches(*, name: str, candidates: Iterable[str], cutoff: float, max_ma
         The candidates offered, nearest first; an empty list when none is near.
     """
     character_positions: dict[str, int] = {}
-    for position, character in enumerate(name):
+    # A name this long alone is compared by its ends with every candidate.
+    for position, character in enumerate(name if len(name) <= _DIFFLIB_COMPARED_CHARACTERS else ""):
         character_positions[character] = character_positions.get(character, 0) | (1 << position)
     # Each candidate that may be near enough, with the highest score it may have.
     ranked_candidates: list[tuple[float, str]] = []
@@ -476,7 +497,11 @@ def close_matches(*, name: str, candidates: Iterable[str], cutoff: float, max_ma
         total_length = len(name) + len(candidate)
         if total_length and 2.0 * min(len(name), len(candidate)) / total_length < cutoff:
             continue
-        common_length = _longest_common_subsequence_length(character_positions=character_positions, name_length=len(name), candidate=candidate)
+        common_length = (
+            _common_ends_length(first=name, second=candidate)
+            if total_length > _DIFFLIB_COMPARED_CHARACTERS
+            else _longest_common_subsequence_length(character_positions=character_positions, name_length=len(name), candidate=candidate)
+        )
         highest_score = 2.0 * common_length / total_length if total_length else 1.0
         if highest_score >= cutoff:
             ranked_candidates.append((highest_score, candidate))
