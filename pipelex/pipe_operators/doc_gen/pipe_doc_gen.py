@@ -45,7 +45,7 @@ from pipelex.kernel.templating_style_ops import resolve_templating_style
 from pipelex.pipe_machinery.template_guard_lint import lint_authored_template
 from pipelex.pipe_operators.doc_gen.doc_gen_rendering import render_doc_gen_template
 from pipelex.pipe_operators.doc_gen.exceptions import PipeDocGenRunError, PipeDocGenTemplateFileUncheckedError
-from pipelex.pipe_operators.doc_gen.table_match_check import RecordLists, record_lists, table_match_fields_refusal
+from pipelex.pipe_operators.doc_gen.table_match_check import RecordLists, joined_texts, record_lists, table_match_fields_refusal
 from pipelex.pipe_operators.doc_gen.template_field_check import check_template_field_paths
 from pipelex.pipe_operators.doc_gen.template_role_choice import TemplateRoleChoice, choose_template_for_role
 from pipelex.pipe_operators.pipe_operator import PipeOperator
@@ -338,6 +338,7 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
         Raises:
             PipeValidationError: No list of records carries every field, or a list that does holds one of a kind that
                 cannot match a row, or the step's data holds no list of records.
+            WorkRefusedError: The work policy refuses the text naming the step's lists.
         """
         refusal = table_match_fields_refusal(found=record_lists(input_shapes=self.input_shapes()), match_on=self.match_on, match_row=self.match_row)
         if refusal is not None:
@@ -352,13 +353,14 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
         Raises:
             PipeValidationError: The list is not one of records of the step's data, or, under an update, its records
                 lack a field the update matches rows by, or hold one of a kind that cannot match.
+            WorkRefusedError: The work policy refuses the text naming the step's lists.
         """
         found = record_lists(input_shapes=self.input_shapes())
-        named_list = next((record_list for record_list in found.lists if record_list.path == sheet_range.list), None)
+        named_list = next((record_list for record_list in found.lists if record_list.path.is_written_as(text=sheet_range.list)), None)
         if named_list is None:
-            if any(sheet_range.list == path or sheet_range.list.startswith(f"{path}.") for path in found.undeclared_paths):
+            if any(path.leads_to(text=sheet_range.list) for path in found.undeclared_paths):
                 return
-            available = ", ".join(f"'{record_list.path}'" for record_list in found.lists) or "none"
+            available = joined_texts(texts=(f"'{record_list.path.written()}'" for record_list in found.lists), separator=", ") or "none"
             self._refuse_table_match(
                 field_name="sheet_range",
                 finding=(

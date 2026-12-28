@@ -161,7 +161,7 @@ class WorkPlace(StrEnum):
     JUDGMENT_QUESTIONS = "judgment_questions"
 
     # Describing the inputs of a document step for its template. ITEMS: the fields and items described, at each place that holds them.
-    # CHARACTERS: their names, titles and descriptions, counted the same way.
+    # CHARACTERS: their names, titles and descriptions, counted the same way; or, asked alone, the text of a refusal naming the step's lists.
     INPUT_SHAPES = "input_shapes"
 
     # Writing one value out as indented JSON or as Markdown. CHARACTERS: the text written, its indentation included, a list's items together.
