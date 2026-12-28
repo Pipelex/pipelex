@@ -10,19 +10,26 @@ calling convention, which needs the annotations resolved, is checked once the mo
 """
 
 import ast
+import sys
 from collections.abc import Mapping
-from functools import lru_cache
+from enum import StrEnum
 from typing import NamedTuple
 
 from pipelex.pipe_operators.func.function_name import FUNCTION_NAMES_MIGRATION_COMMAND
 from pipelex.system.registries.func_registry import PIPE_FUNC_MARKER_MODULE, PIPE_FUNC_MARKER_NAME
+from pipelex.tools.misc.byte_budget_cache import ByteBudgetCache
 
 _MARKER_PARENT_MODULE, _, _MARKER_MODULE_LEAF = PIPE_FUNC_MARKER_MODULE.rpartition(".")
 _MARKER_SPELLING = f"@{PIPE_FUNC_MARKER_NAME}()"
 _COMPOUND_STATEMENTS = (ast.If, ast.Try, ast.TryStar, ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.While, ast.Match)
-# The modules read lately: the steps calling functions of one module, and every validation of a method loaded again,
-# read the same source, which is parsed and walked once, however many steps call its functions.
-_MODULE_INDEXES_KEPT = 64
+
+
+class MarkerFault(StrEnum):
+    """Why a function's decorators are refused."""
+
+    MARKER_ARGUMENTS = "marker_arguments"
+    MARKER_NOT_CALLED = "marker_not_called"
+    NO_MARKER = "no_marker"
 
 
 class ModuleIndex(NamedTuple):
@@ -31,9 +38,20 @@ class ModuleIndex(NamedTuple):
     #: How each name is first bound by a statement other than a function definition, described for a message.
     other_binding_kinds: Mapping[str, str]
     #: The names a single top-level function definition binds, each with why its decorators are refused, None when they are not.
-    marker_violations: Mapping[str, str | None]
+    marker_faults: Mapping[str, MarkerFault | None]
     #: The names several top-level function definitions bind.
     names_defined_twice: frozenset[str]
+
+
+# About what a name of an index takes beside its characters: its entry in the index's dictionaries.
+_INDEXED_NAME_BYTES = 100
+
+# The modules read lately, by label and source: the steps calling functions of one module, and every validation of a method
+# loaded again, read the same source, which is parsed and walked once, however many steps call its functions. The sources
+# are kept as the keys, so an entry weighs its source and its index.
+_MODULE_INDEXES: ByteBudgetCache[tuple[str, str], ModuleIndex | str] = ByteBudgetCache(
+    budget_bytes=16 * 1024 * 1024, entry_bytes=4 * 1024 * 1024, max_entries=64
+)
 
 
 def _parsed_module(*, source: str, module_label: str) -> ast.Module | str:
@@ -49,9 +67,25 @@ def _parsed_module(*, source: str, module_label: str) -> ast.Module | str:
         return f"The module {module_label} does not parse as Python: it nests too deeply."
 
 
-@lru_cache(maxsize=_MODULE_INDEXES_KEPT)
 def module_index_of(*, source: str, module_label: str) -> ModuleIndex | str:
     """The index of the module's top level, or the message refusing a source that does not parse."""
+    module_key = (module_label, source)
+    module_index = _MODULE_INDEXES.get(key=module_key)
+    if module_index is None:
+        module_index = _read_module_index(source=source, module_label=module_label)
+        weight = sys.getsizeof(source) + sys.getsizeof(module_label) + _index_weight(module_index=module_index)
+        _MODULE_INDEXES.keep(key=module_key, value=module_index, weight=weight)
+    return module_index
+
+
+def _index_weight(*, module_index: ModuleIndex | str) -> int:
+    """About how many bytes an index takes in memory."""
+    if isinstance(module_index, str):
+        return sys.getsizeof(module_index)
+    return sum(sys.getsizeof(name) + _INDEXED_NAME_BYTES for names in module_index for name in names)
+
+
+def _read_module_index(*, source: str, module_label: str) -> ModuleIndex | str:
     module = _parsed_module(source=source, module_label=module_label)
     if isinstance(module, str):
         return module
@@ -70,8 +104,8 @@ def module_index_of(*, source: str, module_label: str) -> ModuleIndex | str:
     marker_refs = marker_references(module=module)
     return ModuleIndex(
         other_binding_kinds=other_binding_kinds,
-        marker_violations={
-            name: _marker_violation(definition=definition, marker_refs=marker_refs, module_label=module_label)
+        marker_faults={
+            name: _marker_fault(definition=definition, marker_refs=marker_refs)
             for name, definition in definitions.items()
             if name not in names_defined_twice
         },
@@ -112,11 +146,27 @@ def function_violation(*, module_index: ModuleIndex | str, function: str, module
         )
     if function in module_index.names_defined_twice:
         return f"The module {module_label} defines '{function}' more than once at top level, so which one runs depends on the order: keep one."
-    if function not in module_index.marker_violations:
+    if function not in module_index.marker_faults:
         return (
             f"The module {module_label} defines no top-level function '{function}': the function must be a def or async def at the top of the module."
         )
-    return module_index.marker_violations[function]
+    marker_fault = module_index.marker_faults[function]
+    if marker_fault is None:
+        return None
+    match marker_fault:
+        case MarkerFault.MARKER_ARGUMENTS:
+            return (
+                f"The function '{function}' of {module_label} passes arguments to {_MARKER_SPELLING}, which takes none: the import path "
+                "in function_name is the function's only name, so the registration name the marker once took is gone. "
+                f"Run `{FUNCTION_NAMES_MIGRATION_COMMAND} <method folder>` to rewrite the method."
+            )
+        case MarkerFault.MARKER_NOT_CALLED:
+            return f"The function '{function}' of {module_label} is decorated with the marker without parentheses: write {_MARKER_SPELLING}."
+        case MarkerFault.NO_MARKER:
+            return (
+                f"The function '{function}' of {module_label} is not decorated with {_MARKER_SPELLING}, imported from {PIPE_FUNC_MARKER_MODULE}: "
+                "only a function carrying the marker can be called from a PipeFunc step."
+            )
 
 
 def _other_binding_kind(*, statement: ast.stmt) -> str:
@@ -189,21 +239,11 @@ def marker_call(*, definition: ast.FunctionDef | ast.AsyncFunctionDef, marker_re
     return None
 
 
-def _marker_violation(*, definition: ast.FunctionDef | ast.AsyncFunctionDef, marker_refs: frozenset[str], module_label: str) -> str | None:
+def _marker_fault(*, definition: ast.FunctionDef | ast.AsyncFunctionDef, marker_refs: frozenset[str]) -> MarkerFault | None:
     """Why the function's decorators do not include the marker as `@pipe_func()`, or None when they do."""
-    function = definition.name
     for decorator in definition.decorator_list:
         if isinstance(decorator, ast.Call) and _dotted_name(expression=decorator.func) in marker_refs:
-            if decorator.args or decorator.keywords:
-                return (
-                    f"The function '{function}' of {module_label} passes arguments to {_MARKER_SPELLING}, which takes none: the import path "
-                    "in function_name is the function's only name, so the registration name the marker once took is gone. "
-                    f"Run `{FUNCTION_NAMES_MIGRATION_COMMAND} <method folder>` to rewrite the method."
-                )
-            return None
+            return MarkerFault.MARKER_ARGUMENTS if decorator.args or decorator.keywords else None
         if _dotted_name(expression=decorator) in marker_refs:
-            return f"The function '{function}' of {module_label} is decorated with the marker without parentheses: write {_MARKER_SPELLING}."
-    return (
-        f"The function '{function}' of {module_label} is not decorated with {_MARKER_SPELLING}, imported from {PIPE_FUNC_MARKER_MODULE}: "
-        "only a function carrying the marker can be called from a PipeFunc step."
-    )
+            return MarkerFault.MARKER_NOT_CALLED
+    return MarkerFault.NO_MARKER

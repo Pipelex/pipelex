@@ -21,7 +21,7 @@ Both answer the one question the walk asks, `resolve_walkable_concept`, with the
 import datetime
 import types
 from collections.abc import Mapping
-from typing import Any, Literal, Union, get_args, get_origin
+from typing import Any, Literal, NamedTuple, Union, cast, get_args, get_origin
 
 from pydantic.fields import FieldInfo
 from typing_extensions import override
@@ -440,45 +440,116 @@ def _python_value_kind(*, annotation: Any) -> BindingValueKind | None:
     return None
 
 
+# How many refined concepts a refusal names one after the other. A longer chain is named by its first concept and its last.
+_REFINED_CONCEPTS_NAMED = 10
+
+
+class _RefinementEnd(NamedTuple):
+    """The concept a chain of `refines` ends on, and how many `refines` lead to it."""
+
+    concept: WalkableConcept
+    nb_refines: int
+
+
 class BlueprintConceptWalkResolver(ConceptWalkResolver):
     """The walk's view of one bundle's concept blueprints, keyed by domain-qualified ref, and of the natives.
 
     With `walks_single_field_natives`, a single-field native is walked through its pinned field, as a template reads it,
     rather than refused as a binding's leaf: the fix planner asks whether a template's read of a dotted path holds.
 
-    A concept with a structure, its own or one it inherits, is read once, however many paths the resolver walks.
+    A concept is read once, and a chain of `refines` followed once, however many paths the resolver walks.
     """
 
     def __init__(self, *, concept_blueprints: Mapping[str, ConceptBlueprint | str], walks_single_field_natives: bool = False):
         self._concept_blueprints = concept_blueprints
         self._walks_single_field_natives = walks_single_field_natives
-        # By concept ref. A concept without a structure is not kept: why it has none names every concept it refines.
-        self._structures: dict[str, WalkableConcept] = {}
+        # By concept ref: the concept itself, or the ref of the one it refines.
+        self._read_concepts: dict[str, WalkableConcept | str] = {}
+        # By concept ref, for the concepts that refine another.
+        self._refinement_ends: dict[str, _RefinementEnd] = {}
 
     @override
     def resolve_walkable_concept(self, *, concept_ref: str) -> WalkableConcept:
-        return self._resolve(concept_ref=concept_ref, visited=frozenset())
-
-    def _resolve(self, *, concept_ref: str, visited: frozenset[str]) -> WalkableConcept:
-        known_structure = self._structures.get(concept_ref)
-        if known_structure is not None:
-            return known_structure
-        walkable_concept = self._read(concept_ref=concept_ref, visited=visited)
-        match walkable_concept.shape:
+        read_concept = self._read_once(concept_ref=concept_ref)
+        if isinstance(read_concept, WalkableConcept):
+            return read_concept
+        refinement_end = self._find_refinement_end(concept_ref=concept_ref)
+        match refinement_end.concept.shape:
             case ConceptShape.STRUCTURE:
-                self._structures[concept_ref] = walkable_concept
+                # The copy shares the fields, so many concepts refining a large one cost no more than their number.
+                return refinement_end.concept.model_copy(update={"concept_ref": concept_ref})
             case ConceptShape.VALUE | ConceptShape.NO_STRUCTURE:
-                pass
-        return walkable_concept
+                return WalkableConcept(
+                    concept_ref=concept_ref,
+                    shape=refinement_end.concept.shape,
+                    shape_reason=self._refinement_reason(first_refined_ref=read_concept, refinement_end=refinement_end),
+                )
 
-    def _read(self, *, concept_ref: str, visited: frozenset[str]) -> WalkableConcept:
+    def _refinement_reason(self, *, first_refined_ref: str, refinement_end: _RefinementEnd) -> str:
+        """Why a concept refining another has nothing to walk, naming what it refines down to the concept that says why."""
+        end_concept, nb_refines = refinement_end
+        if nb_refines > _REFINED_CONCEPTS_NAMED:
+            return (
+                f"refines '{first_refined_ref}', which, {nb_refines - 2} concepts further, refines '{end_concept.concept_ref}', "
+                f"which {end_concept.shape_reason}"
+            )
+        refined_ref = first_refined_ref
+        reason = f"refines '{refined_ref}', which "
+        for _ in range(nb_refines - 1):
+            # Every concept on the way to the end refines another.
+            refined_ref = cast("str", self._read_concepts[refined_ref])
+            reason += f"refines '{refined_ref}', which "
+        return f"{reason}{end_concept.shape_reason}"
+
+    def _find_refinement_end(self, *, concept_ref: str) -> _RefinementEnd:
+        """The concept a refining one ends on, kept for every concept on the way to it."""
+        followed_refs: list[str] = []
+        followed_positions: dict[str, int] = {}
+        current_ref = concept_ref
+        while True:
+            refinement_end = self._refinement_ends.get(current_ref)
+            if refinement_end is not None:
+                break
+            read_concept = self._read_once(concept_ref=current_ref)
+            if isinstance(read_concept, WalkableConcept):
+                refinement_end = _RefinementEnd(concept=read_concept, nb_refines=0)
+                break
+            if current_ref in followed_positions:
+                # Every concept of a cycle comes back to itself, and the others end on the one by which they enter it.
+                cycle_start = followed_positions[current_ref]
+                cycle_refs = followed_refs[cycle_start:]
+                del followed_refs[cycle_start:]
+                for cycle_ref in cycle_refs:
+                    self._refinement_ends[cycle_ref] = _RefinementEnd(
+                        concept=WalkableConcept(
+                            concept_ref=cycle_ref, shape=ConceptShape.NO_STRUCTURE, shape_reason="refines itself through a cycle"
+                        ),
+                        nb_refines=len(cycle_refs),
+                    )
+                continue
+            followed_positions[current_ref] = len(followed_refs)
+            followed_refs.append(current_ref)
+            current_ref = read_concept
+        for nb_further_refines, followed_ref in enumerate(reversed(followed_refs), start=1):
+            self._refinement_ends[followed_ref] = _RefinementEnd(
+                concept=refinement_end.concept, nb_refines=refinement_end.nb_refines + nb_further_refines
+            )
+        return self._refinement_ends[concept_ref]
+
+    def _read_once(self, *, concept_ref: str) -> WalkableConcept | str:
+        read_concept = self._read_concepts.get(concept_ref)
+        if read_concept is None:
+            read_concept = self._read(concept_ref=concept_ref)
+            self._read_concepts[concept_ref] = read_concept
+        return read_concept
+
+    def _read(self, *, concept_ref: str) -> WalkableConcept | str:
+        """The concept itself, or the ref of the one it refines when its fields are that one's."""
         if NativeConceptCode.is_native_concept_ref_or_code(concept_ref_or_code=concept_ref):
             return walkable_native_concept(
                 native_code=NativeConceptCode(concept_ref.rsplit(".", maxsplit=1)[-1]),
                 walks_single_field=self._walks_single_field_natives,
             )
-        if concept_ref in visited:
-            return WalkableConcept(concept_ref=concept_ref, shape=ConceptShape.NO_STRUCTURE, shape_reason="refines itself through a cycle")
         concept_blueprint = self._concept_blueprints.get(concept_ref)
         if concept_blueprint is None:
             return WalkableConcept(concept_ref=concept_ref, shape=ConceptShape.NO_STRUCTURE, shape_reason="is not declared in this bundle")
@@ -498,7 +569,5 @@ class BlueprintConceptWalkResolver(ConceptWalkResolver):
                 shape_reason="has a Python class for a structure, which a bundle does not show",
             )
         if concept_blueprint.refines is not None:
-            refined_ref = qualify_concept_ref(concept_ref=concept_blueprint.refines, domain_code=domain_code)
-            refined = self._resolve(concept_ref=refined_ref, visited=visited | {concept_ref})
-            return _inherited_walkable_concept(concept_ref=concept_ref, refined=refined)
+            return qualify_concept_ref(concept_ref=concept_blueprint.refines, domain_code=domain_code)
         return WalkableConcept(concept_ref=concept_ref, shape=ConceptShape.NO_STRUCTURE, shape_reason=_DESCRIBED_ONLY_REASON)
