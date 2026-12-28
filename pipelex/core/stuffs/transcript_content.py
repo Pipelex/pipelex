@@ -137,12 +137,15 @@ class TranscriptContent(StuffContent):
             return None
         restored_segments: list[TranscriptSegmentContent] = []
         position = 0
+        # Where the whitespace that starts at `position` ends: a segment starts there at the latest.
+        whitespace_end = 0
         for segment in self.segments:
-            segment_start = position
-            while not self.text.startswith(segment.text, segment_start):
-                if segment_start >= len(self.text) or not self.text[segment_start].isspace():
-                    return None
-                segment_start += 1
+            whitespace_end = max(whitespace_end, position)
+            while whitespace_end < len(self.text) and self.text[whitespace_end].isspace():
+                whitespace_end += 1
+            segment_start = self.text.find(segment.text, position, whitespace_end + len(segment.text))
+            if segment_start < 0:
+                return None
             gap = self.text[position:segment_start]
             restored_segments.append(segment.model_copy(update={"text": gap + segment.text}) if gap else segment)
             position = segment_start + len(segment.text)

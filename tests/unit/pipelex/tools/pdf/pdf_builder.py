@@ -86,3 +86,31 @@ def pages_with_images_pdf(*, page_images: list[list[bytes]]) -> bytes:
         ).encode()
     objects[2] = f"<</Type/Pages/Kids[{' '.join(kids)}]/Count {nb_pages}>>".encode()
     return pdf_bytes(objects=dict(sorted(objects.items())))
+
+
+def jpeg_2000_image_xobject(*, width: int, height: int, declared_width: int, declared_height: int, is_bare: bool = False) -> bytes:
+    """A gray JPEG 2000 image XObject that declares a size of its own, in its file or as the bare image such a file holds."""
+    buffer = io.BytesIO()
+    Image.new("L", (width, height), color=90).save(buffer, format="JPEG2000", no_jp2=is_bare)
+    return _jpeg_2000_xobject(data=buffer.getvalue(), declared_width=declared_width, declared_height=declared_height)
+
+
+def unreadable_jpeg_2000_image_xobject(*, declared_width: int, declared_height: int) -> bytes:
+    return _jpeg_2000_xobject(data=b"not an image", declared_width=declared_width, declared_height=declared_height)
+
+
+def _jpeg_2000_xobject(*, data: bytes, declared_width: int, declared_height: int) -> bytes:
+    size = f"/Width {declared_width}/Height {declared_height}"
+    return _stream(dictionary=f"/Type/XObject/Subtype/Image{size}/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/JPXDecode".encode(), data=data)
+
+
+def pdf_with_a_page_that_does_not_load() -> bytes:
+    """A PDF that opens, and whose page tree counts two pages where the second is no page."""
+    return pdf_bytes(
+        objects={
+            1: PDF_CATALOG,
+            2: b"<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>",
+            3: b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>",
+            4: b"null",
+        }
+    )

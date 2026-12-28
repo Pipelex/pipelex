@@ -79,6 +79,8 @@ class _HtmlTextExtractor(HTMLParser):
         super().__init__(convert_charrefs=True)
         self._paragraphs: list[str] = []
         self._current: list[str] = []
+        # Whether the current paragraph holds more than spaces, which starting a cell asks for each one.
+        self._has_text = False
         self._hidden_depth = 0
 
     def _break(self) -> None:
@@ -86,6 +88,7 @@ class _HtmlTextExtractor(HTMLParser):
         if paragraph:
             self._paragraphs.append(paragraph)
         self._current = []
+        self._has_text = False
 
     @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -93,7 +96,7 @@ class _HtmlTextExtractor(HTMLParser):
             self._hidden_depth += 1
         elif tag in _HTML_BLOCK_TAGS:
             self._break()
-        elif tag in _HTML_CELL_TAGS and "".join(self._current).strip():
+        elif tag in _HTML_CELL_TAGS and self._has_text:
             self._current.append(_HTML_CELL_SEPARATOR)
 
     @override
@@ -107,6 +110,7 @@ class _HtmlTextExtractor(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._hidden_depth == 0:
             self._current.append(data)
+            self._has_text = self._has_text or bool(data.strip())
 
     def paragraphs(self) -> list[str]:
         self._break()
