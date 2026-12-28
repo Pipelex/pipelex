@@ -28,6 +28,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+# Every job only reads the repository.
+permissions:
+  contents: read
+
 # No pipelex process a job starts reports anonymous usage statistics (docs/setup/usage-statistics.md).
 env:
   DO_NOT_TRACK: "1"
@@ -54,6 +58,7 @@ jobs:
       # which is exactly what must be gated. workflow_dispatch can override.
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           ref: ${{ inputs.ref || github.sha }}
 
       - name: Install uv (with cache)
@@ -94,6 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           ref: ${{ inputs.ref || github.sha }}
 
       - name: Install uv (with cache)
@@ -132,6 +138,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           ref: ${{ inputs.ref || github.sha }}
 
       - name: Install uv (with cache)
