@@ -188,6 +188,24 @@ class TestXlsxLoader:
         loaded = _load(raw_bytes=raw_bytes, data_only=True)
         assert _content(workbook=loaded) == _content(workbook=openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True))
 
+    @pytest.mark.parametrize("reference", ["J:J", "5:5"])
+    def test_a_sheet_with_a_link_over_one_whole_column_or_row_is_read(self, reference: str) -> None:
+        raw_bytes = _with_sheet_elements(
+            raw_bytes=single_table_workbook(header=["item"], rows=[["Paper"]]),
+            elements=f'<hyperlinks><hyperlink ref="{reference}" location="Expenses!A1"/></hyperlinks>',
+        )
+
+        assert [row.cells for row in _read(raw_bytes=raw_bytes, limits=TABLE_READING_FALLBACK).rows] == [["Paper"]]
+
+    def test_the_cells_of_a_sheet_are_searched_once_for_its_extent_whatever_its_links(self, mocker: MockerFixture) -> None:
+        links = "".join(f'<hyperlink ref="{row}:{row + 1}" location="A1"/>' for row in range(1, 40, 2))
+        raw_bytes = _with_sheet_elements(raw_bytes=sheet_workbook(cells={"A1": "item"}), elements=f"<hyperlinks>{links}</hyperlinks>")
+        search = mocker.patch.object(Worksheet, "max_column", new_callable=mocker.PropertyMock, return_value=1)
+
+        _load(raw_bytes=raw_bytes, data_only=True)
+
+        assert search.call_count == 1
+
     @pytest.mark.parametrize(
         ("links", "expected_size"),
         [

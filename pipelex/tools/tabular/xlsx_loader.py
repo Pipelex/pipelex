@@ -18,9 +18,8 @@ from openpyxl.formula.translate import Translator
 from openpyxl.packaging.relationship import RelationshipList, get_dependents, get_rels_path  # pyright: ignore[reportUnknownVariableType]
 from openpyxl.reader.excel import ExcelReader
 from openpyxl.styles.numbers import BUILTIN_FORMATS, NumberFormatList, is_date_format, is_timedelta_format
-from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
+from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter, range_boundaries
 from openpyxl.worksheet._reader import FORMULA_TAG, WorkSheetParser, WorksheetReader  # ruff: ignore[import-private-name]
-from openpyxl.worksheet.hyperlink import HyperlinkList
 from openpyxl.worksheet.table import Table
 from openpyxl.xml.constants import ARC_STYLE
 from openpyxl.xml.functions import fromstring, localname, tostring
@@ -237,24 +236,32 @@ class _BoundedWorksheetReader(WorksheetReader):
 
     @override
     def bind_hyperlinks(self) -> None:
-        # One link at a time: a link to a cell below the others extends the columns the next one may cover whole.
-        for link in list(self.parser.hyperlinks.hyperlink):
+        links = self.parser.hyperlinks.hyperlink
+        if any(":" in link.ref for link in links):
+            self._bound_linked_ranges(links=links)
+        super().bind_hyperlinks()
+
+    def _bound_linked_ranges(self, *, links: Any) -> None:
+        """Count the cells of each linked range, and write whole columns and rows as the cells they reach.
+
+        openpyxl takes whole columns down to the sheet's last row, and whole rows across to its last column, searching the
+        sheet's cells for it at each link. It is searched for once here, then follows the cells each link adds to the sheet.
+
+        Raises:
+            TableTooLargeError: The merged and linked ranges cover more cells than the limit.
+            ValueError: A link's reference is no cell nor range.
+        """
+        last_row, last_column = self.ws.max_row, self.ws.max_column
+        for link in links:
+            min_column, min_row, max_column, max_row = range_boundaries(link.ref)
+            first_cell = (min_row or 1, min_column or 1)
+            last_cell = (max_row or last_row, max_column or last_column)
+            nb_cells = max(last_cell[0] - first_cell[0] + 1, 0) * max(last_cell[1] - first_cell[1] + 1, 0)
             if ":" in link.ref:
-                self._expansion.add_cells(nb_cells=_nb_cells_of_range(reference=link.ref, worksheet=self.ws))
-            self.parser.hyperlinks = HyperlinkList(hyperlink=[link])
-            super().bind_hyperlinks()
-
-
-def _nb_cells_of_range(*, reference: str, worksheet: "Worksheet") -> int:
-    """The cells openpyxl makes for a range: whole columns reach the sheet's last row, and whole rows its last column.
-
-    Raises:
-        ValueError: The reference is no range.
-    """
-    min_column, min_row, max_column, max_row = range_boundaries(reference)
-    nb_columns = worksheet.max_column if min_column is None or max_column is None else max_column - min_column + 1
-    nb_rows = worksheet.max_row if min_row is None or max_row is None else max_row - min_row + 1
-    return max(nb_columns, 0) * max(nb_rows, 0)
+                self._expansion.add_cells(nb_cells=nb_cells)
+                link.ref = f"{get_column_letter(first_cell[1])}{first_cell[0]}:{get_column_letter(last_cell[1])}{last_cell[0]}"
+            if nb_cells:
+                last_row, last_column = max(last_row, last_cell[0]), max(last_column, last_cell[1])
 
 
 class _BoundedSheetParser(WorkSheetParser):
