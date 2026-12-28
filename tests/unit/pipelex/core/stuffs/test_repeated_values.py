@@ -1,8 +1,10 @@
 """What writing a run's values out repeats of the parts they share, and the limits that bound it."""
 
+import contextlib
 from typing import Callable
 
 import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pytest_mock import MockerFixture
 
 from pipelex.config import get_config, repeated_values_limits_from_config
@@ -10,6 +12,7 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.repeated_values import (
@@ -32,7 +35,10 @@ from pipelex.pipe_operators.llm.pipe_llm_blueprint import PipeLLMBlueprint
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.runtime_hub import RuntimeHub
 from pipelex.system.configuration.config_loader import ConfigLoader
-from pipelex.system.job_metadata import JobMetadata, RunMetadata
+from pipelex.system.job_metadata import JobMetadata, OtelContext, RunMetadata
+from pipelex.system.telemetry.otel_constants import OTelConstants, PipelexSpanAttr, SpanOutcome
+from pipelex.system.telemetry.otel_factory import OtelFactory
+from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
 from pipelex.tools.misc.toml_utils import load_toml_from_path
 
 SMALL_LIMITS = RepeatedValuesLimits(max_values=50, max_characters=500)
@@ -52,11 +58,36 @@ def _memory_of(*, contents: list[StuffContent]) -> PipeOutput:
     return PipeOutput(working_memory=WorkingMemoryFactory.make_from_multiple_stuffs(stuffs, main_name="value_0"))
 
 
+def _names_of(content: StuffContent) -> int:
+    """The characters of the names of a content's own fields."""
+    return sum(len(name) for name in type(content).model_fields)
+
+
+_TEXT_NAMES = _names_of(TextContent(text=""))
+_LIST_NAMES = len("items")
+
+
 class TestRepeatedValues:
     def test_a_value_sharing_nothing_repeats_nothing_however_large(self) -> None:
         texts = ListContent[TextContent](items=[TextContent(text=f"paragraph {index}") for index in range(2000)])
 
         assert measure_repeats(value=texts) == Repeats(values=0, characters=0)
+
+    def test_a_shared_object_repeats_the_names_of_its_fields(self) -> None:
+        """A dump writes an object's field names again at each place holding it, an extra field's included."""
+        composite = CompositeContent.model_validate({"a_component_with_a_long_name": TextContent(text="x")})
+
+        twice = measure_repeats(value=ListContent[StuffContent](items=[composite, composite]))
+
+        assert twice.characters == len("a_component_with_a_long_name") + _TEXT_NAMES + len("x")
+
+    @pytest.mark.parametrize("number", [0, 7, -12, 10**100, 10**4000 - 1])
+    def test_an_integer_held_many_times_repeats_its_digits(self, number: int) -> None:
+        shared = [number]
+        repeats = measure_repeats(value=[shared] * 3)
+
+        digits = len(str(abs(number))) if number.bit_length() < 10_000 else 4000
+        assert 2 * digits <= repeats.characters <= 2 * (digits + 1)
 
     def test_a_part_held_twice_is_written_once_more(self) -> None:
         shared = TextContent(text="hello")
@@ -65,7 +96,7 @@ class TestRepeatedValues:
         twice = measure_repeats(value=ListContent[StuffContent](items=[shared, shared]))
 
         assert alone == Repeats(values=0, characters=0)
-        assert twice.characters == len("hello")
+        assert twice.characters == _TEXT_NAMES + len("hello")
         assert twice.values > 0
 
     def test_a_text_held_in_several_fields_repeats_its_characters(self) -> None:
@@ -88,7 +119,9 @@ class TestRepeatedValues:
         repeats = measure_repeats(value=_pairs_chain(depth=200, text="abc"))
 
         assert repeats.values > 2**200
-        assert repeats.characters == 3 * (2**200 - 1)
+        nb_texts = 2**200
+        # Each level holds two lists of the level below, and only one of each level is distinct.
+        assert repeats.characters == (3 + _TEXT_NAMES) * nb_texts - 3 - _TEXT_NAMES + _LIST_NAMES * (nb_texts - 1 - 200)
 
     def test_values_added_one_by_one_repeat_what_they_repeat_measured_together(self) -> None:
         shared = _pairs_chain(depth=4, text="abc")
@@ -99,7 +132,9 @@ class TestRepeatedValues:
             meter.add(value=value)
 
         assert meter.repeats == measure_repeats(value=values)
-        assert meter.repeats.characters == 5 * 3 * 2**4 + 3 * (2**4 - 1)
+        written_once = (3 + _TEXT_NAMES) * 2**4 + _LIST_NAMES * (2**4 - 1)
+        distinct = 3 + _TEXT_NAMES + _LIST_NAMES * 4
+        assert meter.repeats.characters == 6 * written_once - distinct
 
     def test_a_part_an_earlier_value_held_repeats_in_every_later_one(self) -> None:
         """Distinct values each holding one text, such as composed outputs copying one input, repeat it but once."""
@@ -130,7 +165,7 @@ class TestRepeatedValues:
         repeats = meter.add(value=part)
 
         assert repeats == measure_repeats(value=[whole, part])
-        assert repeats.characters == len("hello") + len("world")
+        assert repeats.characters == len("hello") + len("world") + 2 * _TEXT_NAMES + _LIST_NAMES
 
     @pytest.mark.parametrize("unit", ["values", "characters"])
     def test_a_value_repeating_exactly_what_a_limit_allows_is_kept(self, unit: str) -> None:
@@ -185,7 +220,7 @@ class TestRepeatedValues:
         empty_presence_scan = InputPresenceScan(missing_names=[], forced_absent=[], liftable=[])
         mocker.patch.object(PipeLLM, "validate_before_run", mocker.AsyncMock(return_value=empty_presence_scan))
         mocker.patch.object(PipeLLM, "validate_after_run", mocker.AsyncMock(return_value=None))
-        mocker.patch.object(PipeLLM, "live_run_pipe", mocker.AsyncMock(return_value=_memory_of(contents=[_pairs_chain(depth=10, text="abc")])))
+        mocker.patch.object(PipeLLM, "_live_run_pipe", mocker.AsyncMock(return_value=_memory_of(contents=[_pairs_chain(depth=10, text="abc")])))
         job_metadata = JobMetadata(
             run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="pytest", pipeline_run_id="test-run")
         )
@@ -198,6 +233,51 @@ class TestRepeatedValues:
             )
 
         assert exc_info.value.slot == "the output of the pipe 'combine'"
+
+    @pytest.mark.parametrize(("depth", "is_refused"), [(2, False), (10, True)], ids=["within the limits", "past the limits"])
+    @pytest.mark.asyncio(loop_scope="class")
+    async def test_a_live_pipe_s_output_is_held_to_the_limits_before_its_span_writes_it_out(
+        self,
+        mocker: MockerFixture,
+        load_empty_library: Callable[[], str],
+        span_exporter: InMemorySpanExporter,
+        depth: int,
+        is_refused: bool,
+    ) -> None:
+        """A span that records the output writes one within the limits, and ends as a failure on one past them."""
+        load_empty_library()
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=SMALL_LIMITS)
+        mocker.patch.object(TelemetryManagerAbstract, "get_langfuse_enabled", return_value=True)
+        make_output_json = mocker.spy(OtelFactory, "make_output_json")
+        pipe = PipeFactory[PipeLLM].make_from_blueprint(
+            domain_code="combining",
+            pipe_code="combine",
+            blueprint=PipeLLMBlueprint(description="Combine the parts.", output="native.Text", prompt="Combine."),
+        )
+        pipe_output = _memory_of(contents=[_pairs_chain(depth=depth, text="abc")])
+        mocker.patch.object(PipeLLM, "_live_run_pipe", mocker.AsyncMock(return_value=pipe_output))
+        job_metadata = JobMetadata(
+            run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="pytest", pipeline_run_id="test-run"),
+            otel_context=OtelContext(
+                trace_id=0x0123456789ABCDEF0123456789ABCDEF,
+                trace_name="combine",
+                trace_name_redacted="combine",
+                span_id=OTelConstants.OTEL_VIRTUAL_ROOT_PARENT_SPAN_ID,
+                is_sampled=True,
+            ),
+        )
+
+        with pytest.raises(RepeatedValuesOverLimitError) if is_refused else contextlib.nullcontext():
+            await pipe.live_run_pipe(
+                job_metadata=job_metadata,
+                working_memory=WorkingMemoryFactory.make_empty(),
+                pipe_run_params=PipeRunParamsFactory.make_run_params(),
+            )
+
+        assert make_output_json.call_count == (0 if is_refused else 1)
+        [span] = span_exporter.get_finished_spans()
+        assert span.attributes is not None
+        assert span.attributes[PipelexSpanAttr.OUTCOME] == (SpanOutcome.FAILURE if is_refused else SpanOutcome.SUCCESS)
 
     def test_the_fallback_is_the_value_the_shipped_config_sets(self) -> None:
         """The limits a process without a config is held to are the shipped defaults, so the two cannot drift apart."""

@@ -119,6 +119,7 @@ class TestOptionalMethodInputs:
             kind=AbsenceKind.SKIPPED,
             reason="skipped because input 'clause' is absent",
             producing_pipe="extract_source",
+            upstream=AbsenceRecord(variable_name="clause", kind=AbsenceKind.NOT_PROVIDED, reason="no 'clause' was given"),
         )
         chained_memory.record_absence(upstream_record)
 

@@ -15,7 +15,7 @@ When a new `pipelex` release ships changes to the model deck — new models, new
 
 ## When to run it
 
-Pipelex prints a one-line yellow advisory on most CLI invocations when it detects that the installed deck is older than the running package, or when no deck manifest is present yet. It is suppressed for `init`, `login`, `doctor`, `update`, `migrate`, and `which`, and `pipelex run` prints it only for a run that executes on this machine, since a run on the hosted API reads no local deck:
+Pipelex prints a one-line yellow advisory on most CLI invocations when it detects that the installed deck is older than the running package, or when no deck manifest is present yet. It is suppressed for `init`, `login`, `trust`, `doctor`, `update`, `migrate`, and `which`, and `pipelex run` prints it only for a run that executes on this machine, since a run on the hosted API reads no local deck:
 
 ```text
 ⚠ Pipelex model deck may be out of date — run pipelex update to refresh
@@ -64,7 +64,7 @@ The deck loader merges all `*.toml` files under the deck directory in alphabetic
 
 | Flag | Description |
 |---|---|
-| `--local` / `-l` | Update the project-local `.pipelex/` files instead of the ones the layered resolution picks |
+| `--local` / `-l` | Update the project-local `.pipelex/` files instead of the ones the layered resolution picks. Refused when the project's folder is not [trusted](../../configuration/project-trust.md) |
 | `--yes` / `-y` | Apply updates non-interactively (skip the confirmation prompt) |
 | `--dry-run` | Show the plan without modifying any file |
 | `--no-backup` | Do not create `.bak` files for locally-modified managed files |

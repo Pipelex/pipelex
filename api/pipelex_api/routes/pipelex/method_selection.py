@@ -25,13 +25,13 @@ from pipelex_api.method_source import fetched_method_async
 from pipelex_api.method_tree_request import (
     RequestMethod,
     ensure_method_holds_a_bundle,
-    ensure_python_allowed,
+    ensure_python_allowed_async,
     read_request_method,
     record_request_method,
     tree_documents_of,
     with_resources,
 )
-from pipelex_api.routes.pipelex.pipeline import get_request_user_id, resolve_blob_scope
+from pipelex_api.routes.pipelex.pipeline import get_request_caller_identity, resolve_blob_scope
 
 # How the refusals of a sent method name it, as the run routes name it.
 _SENT_METHOD_LABEL = "This method"
@@ -67,11 +67,14 @@ async def select_request_method(
     (`LibraryManager.load_libraries`), which runs that file's module-level code in this process. Which files those are
     is a static scan's call, so the policy refuses every `.py` there, exactly as a run and `/v1/validate` do.
     """
+    caller_identity = get_request_caller_identity(request)
     if method_ref is not None:
-        fetched = await fetched_method_async(method_ref=method_ref, caller_id=get_request_user_id(request))
+        fetched = await fetched_method_async(method_ref=method_ref, caller_identity=caller_identity)
         package_label = f"Method package {fetched.label}"
         ensure_method_holds_a_bundle(request_method=fetched.request_method, label=package_label)
-        ensure_python_allowed(request_method=fetched.request_method, label=package_label, origin=CustomCodeOrigin.PACKAGE)
+        await ensure_python_allowed_async(
+            request_method=fetched.request_method, label=package_label, origin=CustomCodeOrigin.PACKAGE, caller_identity=caller_identity
+        )
         return SelectedMethod(request_method=fetched.request_method, method_label=fetched.label)
     blob_store = RunnerBlobStore.make_for_scope(scope=resolve_blob_scope(request, read_scope=read_scope))
     sent_method = await read_request_method(documents=tree_documents_of(body=await request.body()), blob_store=blob_store)
@@ -81,7 +84,9 @@ async def select_request_method(
         raise RunnerRequestError(msg, field="files")
     request_method = with_resources(request_method=sent_method, resources=decode_bundle_resources(resources=resources))
     ensure_method_holds_a_bundle(request_method=request_method, label=_SENT_METHOD_LABEL)
-    ensure_python_allowed(request_method=request_method, label=_SENT_METHOD_LABEL, origin=CustomCodeOrigin.BUNDLE)
+    await ensure_python_allowed_async(
+        request_method=request_method, label=_SENT_METHOD_LABEL, origin=CustomCodeOrigin.BUNDLE, caller_identity=caller_identity
+    )
     if read_scope is not None:
         await record_request_method(request_method=request_method, blob_store=blob_store)
     return SelectedMethod(request_method=request_method, method_label=REQUEST_METHOD_LABEL)

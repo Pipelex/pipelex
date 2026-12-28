@@ -29,10 +29,13 @@ What fetching costs is bounded (`pipelex.methods.fetch_limits`): one load fetche
 `MAX_FETCHES_PER_LOAD` packages, refused all together before any fetch when it would need more
 (:func:`addresses_to_fetch`), and starts no fetch once `LOAD_FETCH_SECONDS` have passed since its first
 (:class:`LoadFetches`), a fetch under way running to its own time limits;
-at most `MAX_CONCURRENT_FETCHES` fetches run at once in the process, whatever load asked for them;
+at most `MAX_CONCURRENT_FETCHES` fetches run at once in the process, whatever load asked for them,
+their turns shared out between the callers waiting (`pipelex.methods.fetch_turns`);
 a reference whose fetch failed is answered with that failure for `FAILED_FETCH_RETRY_SECONDS`
-before it is fetched again; and the copies fetched on a miss are kept within a bound in the store
-(`pipelex.methods.fetched_copies`).
+before it is fetched again, and so is every reference to its repository at the same tag when the
+repository itself could not be fetched, or at any tag when it did not answer; and the copies fetched on a miss are kept within a bound in the store
+(`pipelex.methods.fetched_copies`). Before a fetch waits for its turn, the work policy is told how many
+its caller has running or waiting (`WorkPlace.METHOD_FETCH_QUEUE`).
 """
 
 import asyncio
@@ -46,7 +49,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from time import monotonic, time_ns
-from typing import Any, NamedTuple, TypeVar
+from typing import NamedTuple, TypeVar
 
 from pipelex import log
 from pipelex.cli.installed_methods import (
@@ -75,6 +78,7 @@ from pipelex.methods.fetch_limits import (
     MAX_FETCHES_PER_LOAD,
     TAG_CHECK_TIMEOUT_SECONDS,
 )
+from pipelex.methods.fetch_turns import FetchTurn, FetchTurns
 from pipelex.methods.fetched_copies import bound_fetched_copies, mark_fetched_copy_used
 from pipelex.methods.fetched_references import (
     HeldCopy,
@@ -91,7 +95,10 @@ from pipelex.methods.fetching import fetch_method_package
 from pipelex.methods.method_ref import MethodRef, looks_like_method_ref, parse_method_ref
 from pipelex.methods.remote_commit import LS_REMOTE_TIMEOUT_SECONDS, find_remote_commit_sha, no_such_commit_error
 from pipelex.methods.structures_check import describe_structured_content_violations, scan_structured_content_classes
+from pipelex.system.caller_identity import get_current_caller_identity
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.telemetry.otel_constants import OTelLogAttr
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
 from pipelex.tools.misc.async_utils import WorkerThreads, loop_takes_callbacks_from_other_threads
@@ -143,17 +150,47 @@ def runtime_store_dir_name(*, name: str, full_address: str, commit_sha: str) -> 
     return f"{name}-{address_digest}-{commit_sha}"
 
 
-# The fetches running at once in the process, across every load: a fetch waits for a slot within its load's time.
-_FETCH_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_FETCHES)
+# The fetches running at once in the process, across every load: a fetch waits for its turn within its load's time.
+_FETCH_TURNS = FetchTurns(max_running=MAX_CONCURRENT_FETCHES)
+
+
+class _RepositoryKey(NamedTuple):
+    """What one failure to fetch a repository answers for: the repository, case-folded as GitHub matches it, at one tag, None
+    being its default branch, or at every one of them.
+    """
+
+    folded_repository: str
+    tag: str | None
+    is_every_tag: bool = False
+
+
+def _repository_key(*, ref: MethodRef, is_every_tag: bool = False) -> _RepositoryKey:
+    return _RepositoryKey(folded_repository=ref.repo_address.casefold(), tag=None if is_every_tag else ref.tag, is_every_tag=is_every_tag)
+
+
+def _fetch_failed_message(*, ref: MethodRef, reason: str) -> str:
+    return (
+        f"Method '{ref.ref_str}' is referenced but not installed, and fetching it failed: {reason} "
+        f"Correct the address or the tag, {VENDORING_HINT}, or {MANUAL_INSTALL_HINT}."
+    )
+
+
+def _with_retry_time(*, message: str) -> str:
+    return f"{message} This runtime fetches it again {FAILED_FETCH_RETRY_SECONDS} seconds after the failed fetch."
 
 
 class _FailedFetches:
-    """The references whose fetch failed lately, each with the error it raised, raised again without a fetch."""
+    """The references whose fetch failed lately, each with the error it raised, raised again without a fetch, and the
+    repositories that could not be fetched lately, each with the reason, which answers every reference to them at the same tag,
+    or at any tag when the repository did not answer.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         # reference key -> (when the fetch failed, on the monotonic clock; the error it raised)
         self._failures: dict[str, tuple[float, MethodRefError]] = {}
+        # repository key -> (when its fetch failed, on the monotonic clock; why, naming no package of it)
+        self._repository_failures: dict[_RepositoryKey, tuple[float, str]] = {}
 
     def recent_failure(self, *, ref: MethodRef) -> MethodRefError | None:
         """The error a fetch of `ref` raised less than `FAILED_FETCH_RETRY_SECONDS` ago, or None."""
@@ -168,17 +205,33 @@ class _FailedFetches:
                 return None
             return error
 
-    def record(self, *, ref: MethodRef, error: MethodRefError) -> None:
+    def recent_repository_failure(self, *, ref: MethodRef) -> MethodRefError | None:
+        """The error of `ref` when its repository, at its tag, could not be fetched for another reference as recently, or None."""
+        with self._lock:
+            failures = [self._repository_failures.get(_repository_key(ref=ref, is_every_tag=is_every_tag)) for is_every_tag in (False, True)]
+        recent_reason = next(
+            (failure[1] for failure in failures if failure is not None and monotonic() - failure[0] < FAILED_FETCH_RETRY_SECONDS), None
+        )
+        if recent_reason is None:
+            return None
+        reason = f"its repository could not be fetched a moment ago: {recent_reason}"
+        return MethodDependencyFetchError(_with_retry_time(message=_fetch_failed_message(ref=ref, reason=reason)))
+
+    def record(self, *, ref: MethodRef, error: MethodRefError, repository_failure: str | None = None, is_every_tag: bool = False) -> None:
         now = monotonic()
         with self._lock:
-            expired = [key for key, (failed_at, _error) in self._failures.items() if now - failed_at >= FAILED_FETCH_RETRY_SECONDS]
-            for key in expired:
-                del self._failures[key]
+            self._failures = {key: failure for key, failure in self._failures.items() if now - failure[0] < FAILED_FETCH_RETRY_SECONDS}
             self._failures[reference_key(ref=ref)] = (now, error)
+            self._repository_failures = {
+                key: failure for key, failure in self._repository_failures.items() if now - failure[0] < FAILED_FETCH_RETRY_SECONDS
+            }
+            if repository_failure is not None:
+                self._repository_failures[_repository_key(ref=ref, is_every_tag=is_every_tag)] = (now, repository_failure)
 
     def forget_all(self) -> None:
         with self._lock:
             self._failures = {}
+            self._repository_failures = {}
 
 
 _FAILED_FETCHES = _FailedFetches()
@@ -189,9 +242,21 @@ def forget_failed_fetches() -> None:
     _FAILED_FETCHES.forget_all()
 
 
+def _recent_failure(*, ref: MethodRef) -> MethodRefError | None:
+    """The error that answers `ref` without a fetch: its own fetch failed lately, or its repository could not be fetched.
+
+    A repository's failure never answers a tag whose copy the store holds: that copy does, once the tag cannot be checked.
+    """
+    own_failure = _FAILED_FETCHES.recent_failure(ref=ref)
+    if own_failure is not None:
+        return own_failure
+    repository_failure = _FAILED_FETCHES.recent_repository_failure(ref=ref)
+    return None if repository_failure is None or _is_tag_check(ref=ref) else repository_failure
+
+
 def _raise_recent_failure(*, ref: MethodRef) -> None:
-    """Raise again the error a fetch of `ref` raised lately, when it did, rather than fetch it again."""
-    recent_failure = _FAILED_FETCHES.recent_failure(ref=ref)
+    """Raise the error that answers `ref` without a fetch, when there is one, rather than fetch it."""
+    recent_failure = _recent_failure(ref=ref)
     if recent_failure is not None:
         raise recent_failure.with_traceback(None)
 
@@ -258,14 +323,19 @@ def _out_of_fetch_time_message(*, ref: MethodRef) -> str:
 
 
 @contextmanager
-def _fetch_slot(*, ref: MethodRef, seconds_left: float) -> Generator[None, None, None]:
-    """Hold one of the process's fetch slots for a fetch, waiting no longer than the load has left to fetch."""
-    if not _FETCH_SLOTS.acquire(timeout=seconds_left):
-        raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
+def _asking_for_a_turn() -> Generator[FetchTurn, None, None]:
+    """Ask for the turn of one fetch, for the current caller, and end it when the block ends, whether or not it came.
+
+    Raises:
+        WorkRefusedError: The work policy refuses the fetches the caller has running or waiting, this one included.
+    """
+    caller_identity = get_current_caller_identity()
+    turn = _FETCH_TURNS.ask(caller_id=caller_identity.user_id if caller_identity is not None else None)
     try:
-        yield
+        check_work(place=WorkPlace.METHOD_FETCH_QUEUE, amounts={WorkMeasure.ITEMS: turn.caller_fetch_count}, caller_identity=caller_identity)
+        yield turn
     finally:
-        _FETCH_SLOTS.release()
+        _FETCH_TURNS.end(turn=turn)
 
 
 def too_many_fetches_message(*, full_address: str, fetch_count: int) -> str:
@@ -477,7 +547,7 @@ def addresses_to_fetch(
             continue
         if installed.other_version is not None and store_root is None:
             continue
-        if _FAILED_FETCHES.recent_failure(ref=ref) is not None:
+        if _recent_failure(ref=ref) is not None:
             continue
         seen_keys.add(fetch_key)
         if held is None:
@@ -502,13 +572,15 @@ def _remembering_failure(*, ref: MethodRef) -> Generator[None, None, None]:
         _FAILED_FETCHES.record(ref=ref, error=exc)
         raise
     except MethodRefError as exc:
-        msg = (
-            f"Method '{ref.ref_str}' is referenced but not installed, and fetching it failed: {exc} "
-            f"Correct the address or the tag, {VENDORING_HINT}, or {MANUAL_INSTALL_HINT}."
-        )
-        remembered = MethodDependencyFetchError(f"{msg} This runtime fetches it again {FAILED_FETCH_RETRY_SECONDS} seconds after the failed fetch.")
+        msg = _fetch_failed_message(ref=ref, reason=str(exc))
+        remembered = MethodDependencyFetchError(_with_retry_time(message=msg))
         remembered.__cause__ = exc
-        _FAILED_FETCHES.record(ref=ref, error=remembered)
+        if isinstance(exc, MethodFetchError):
+            _FAILED_FETCHES.record(
+                ref=ref, error=remembered, repository_failure=exc.repository_failure, is_every_tag=exc.is_repository_failure_at_every_tag
+            )
+        else:
+            _FAILED_FETCHES.record(ref=ref, error=remembered)
         raise MethodDependencyFetchError(msg) from exc
 
 
@@ -531,7 +603,12 @@ def _fetch_and_install(*, ref: MethodRef, methods_dir: Path | None, store_root: 
             # Python structure classes (the security seam); locally the caller's scan warns instead.
             fetched = fetch_method_package(ref=ref, dest_dir=clone_dir, refuse_structures=is_pipe_func_sandbox_hosted())
 
-        violations = scan_structured_content_classes(package_dir=fetched.package_dir)
+        try:
+            violations = scan_structured_content_classes(package_dir=fetched.package_dir)
+        except WorkRefusedError as refusal:
+            # The scan only feeds the warning below: what it may not parse costs that warning, never the package.
+            log.debug("The Python of a fetched method was not checked for structure classes", fields=error_fields(exc=refusal))
+            violations = []
         if violations:
             # The remedy rides in `user_action`, which the console prints whole; `STRUCTURES_REFUSAL_REMEDY` says it at length in the refusal.
             log.warning(
@@ -595,7 +672,7 @@ def _load_tag(*, ref: MethodRef, store_root: Path, held: HeldCopy | None, second
         held: The copy the tag named when it was last checked, when the store still holds it. It answers for the tag when
             the repository cannot be reached, or does not answer within `TAG_CHECK_TIMEOUT_SECONDS`, and until the next
             check, so an unreachable repository is not asked by every load; a tag known to have moved, or gone, is never answered by it.
-        seconds_left: How long the check of a tag whose copy is held may still take, the wait for its fetch slot deducted.
+        seconds_left: How long the check of a tag whose copy is held may still take, the wait for its turn deducted.
 
     Raises:
         MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
@@ -638,8 +715,9 @@ def _is_tag_check(*, ref: MethodRef) -> bool:
     return store_root is not None and ref.tag is not None and find_held_copy(store_root=store_root, ref=ref) is not None
 
 
-def _copy_held_unchecked(*, ref: MethodRef, bounds_error: MethodFetchBoundsReachedError) -> InstalledMethod | None:
-    """The copy the tag `ref` pins named when it was last checked, for a load whose bounds left it no time to check it again.
+def _copy_held_unchecked(*, ref: MethodRef, refusal: MethodFetchBoundsReachedError | WorkRefusedError) -> InstalledMethod | None:
+    """The copy the tag `ref` pins named when it was last checked, for a load that may not check it again: its bounds left it
+    no time to, or the work policy refused it.
 
     Its record is left as it is, so the next load checks the tag.
     """
@@ -648,8 +726,8 @@ def _copy_held_unchecked(*, ref: MethodRef, bounds_error: MethodFetchBoundsReach
     if store_root is None or held is None:
         return None
     log.warning(
-        "A load reached its fetch limits before checking a tag, so its last copy was used",
-        fields={"method_ref": ref.ref_str, "commit_sha": held.commit_sha, **error_fields(exc=bounds_error)},
+        "A load could not check a tag, so its last copy was used",
+        fields={"method_ref": ref.ref_str, "commit_sha": held.commit_sha, **error_fields(exc=refusal)},
     )
     mark_held_copy_used(store_root=store_root, ref=ref, method=held.method)
     return held.method
@@ -694,6 +772,7 @@ def resolve_address_based_method(
         MethodInstallError: The fetch succeeded but installing the package failed — including
             the install target being occupied by a different package that shares the bare
             directory name (never silently loaded, never silently overwritten).
+        WorkRefusedError: The work policy refuses the fetch. It is this caller's refusal, so it is not remembered.
     """
     lookup = _lookup_address(full_address=full_address)
     ref = lookup.ref
@@ -774,8 +853,8 @@ def resolve_address_based_method(
         return _fetch_missing(
             ref=ref, extra_search_dirs=extra_search_dirs, methods_dir=methods_dir, load_fetches=load_fetches, seconds_left=seconds_left
         )
-    except MethodFetchBoundsReachedError as exc:
-        unchecked_copy = _copy_held_unchecked(ref=ref, bounds_error=exc) if store_root is not None else None
+    except (MethodFetchBoundsReachedError, WorkRefusedError) as exc:
+        unchecked_copy = _copy_held_unchecked(ref=ref, refusal=exc) if store_root is not None else None
         if unchecked_copy is None:
             raise
         if load_fetches is not None:
@@ -791,42 +870,70 @@ def _fetch_missing(
     load_fetches: LoadFetches | None,
     seconds_left: float,
 ) -> InstalledMethod:
-    """Fetch and install the package `ref` names, or check its tag, in one of the process's fetch slots.
+    """Fetch and install the package `ref` names, or check its tag, on the calling thread, once it has its turn to fetch.
 
     Raises:
-        MethodFetchBoundsReachedError: No slot freed within `seconds_left`.
+        MethodFetchBoundsReachedError: Its turn did not come within `seconds_left`.
+        WorkRefusedError: The work policy refuses the fetch.
+        The failures of `_fetch_in_turn`.
+    """
+    deadline = monotonic() + seconds_left
+    with _asking_for_a_turn() as turn:
+        if not turn.wait(timeout_seconds=seconds_left):
+            raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
+        return _fetch_in_turn(
+            ref=ref,
+            extra_search_dirs=extra_search_dirs,
+            methods_dir=methods_dir,
+            load_fetches=load_fetches,
+            seconds_left=max(deadline - monotonic(), 0.0),
+        )
+
+
+def _fetch_in_turn(
+    *,
+    ref: MethodRef,
+    extra_search_dirs: list[Path] | None,
+    methods_dir: Path | None,
+    load_fetches: LoadFetches | None,
+    seconds_left: float,
+) -> InstalledMethod:
+    """Fetch and install the package `ref` names, or check its tag, in the turn its caller holds.
+
+    Raises:
+        MethodFetchBoundsReachedError: No time is left to check the tag.
         MethodDependencyFetchError: The fetch failed, or failed lately, or another version was installed meanwhile where only
             one can be.
         MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
         MethodInstallError: Installing the package failed.
+        WorkRefusedError: The work policy refuses the package or its repository.
     """
     store_root = runtime_methods_store() if methods_dir is None else None
     deadline = monotonic() + seconds_left
-    with _fetch_slot(ref=ref, seconds_left=seconds_left):
-        # While this load waited for its slot, another may have fetched the package, or failed to: the store and the
-        # failures are read again, so the package is not fetched twice.
-        _raise_recent_failure(ref=ref)
-        found = _look_up_installed(address=ref.address, tag=ref.tag, methods=discover_installed_methods(extra_search_dirs=extra_search_dirs))
-        held = find_held_copy(store_root=store_root, ref=ref) if store_root is not None else None
-        installed: InstalledMethod
-        if found.answering is not None:
-            installed = found.answering
-            mark_fetched_copy_used(method_dir=installed.path)
-        elif store_root is None:
-            if found.other_version is not None:
-                raise _other_version_error(ref=ref, installed=found.other_version)
-            installed = _fetch_and_install(ref=ref, methods_dir=methods_dir, store_root=None)
+    # While this load waited for its turn, another may have fetched the package, or failed to: the store and the
+    # failures are read again, so the package is not fetched twice.
+    _raise_recent_failure(ref=ref)
+    found = _look_up_installed(address=ref.address, tag=ref.tag, methods=discover_installed_methods(extra_search_dirs=extra_search_dirs))
+    held = find_held_copy(store_root=store_root, ref=ref) if store_root is not None else None
+    installed: InstalledMethod
+    if found.answering is not None:
+        installed = found.answering
+        mark_fetched_copy_used(method_dir=installed.path)
+    elif store_root is None:
+        if found.other_version is not None:
+            raise _other_version_error(ref=ref, installed=found.other_version)
+        installed = _fetch_and_install(ref=ref, methods_dir=methods_dir, store_root=None)
+    else:
+        if held is not None and held.is_current:
+            installed = held.method
+        elif ref.tag is None:
+            installed = _fetch_and_install(ref=ref, methods_dir=None, store_root=store_root)
         else:
-            if held is not None and held.is_current:
-                installed = held.method
-            elif ref.tag is None:
-                installed = _fetch_and_install(ref=ref, methods_dir=None, store_root=store_root)
-            else:
-                seconds_to_check = deadline - monotonic()
-                if held is not None and seconds_to_check <= 0:
-                    raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
-                installed = _load_tag(ref=ref, store_root=store_root, held=held, seconds_left=seconds_to_check)
-            mark_held_copy_used(store_root=store_root, ref=ref, method=installed)
+            seconds_to_check = deadline - monotonic()
+            if held is not None and seconds_to_check <= 0:
+                raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
+            installed = _load_tag(ref=ref, store_root=store_root, held=held, seconds_left=seconds_to_check)
+        mark_held_copy_used(store_root=store_root, ref=ref, method=installed)
     if load_fetches is None:
         keep = {installed.path}
     else:
@@ -838,76 +945,10 @@ def _fetch_missing(
     return installed
 
 
-# The threads the fetches a load hands out run in: as many as fetches run at once in the process, so a fetch waiting for
-# its turn waits in the pool's queue, holding no thread, and a load waiting for its fetches holds no method-load thread.
+# The threads the fetches a load hands out run in, once their turn is given: as many as fetches run at once in the process, so a
+# fetch given its turn finds a thread, one waiting for it holds none, and a load waiting for its fetches holds no
+# method-load thread.
 _FETCH_THREADS = WorkerThreads(name="pipelex-fetch-on-miss", max_workers=MAX_CONCURRENT_FETCHES)
-
-
-class _FetchStart:
-    """Whether a fetch handed to the fetch pool started in time, or was withdrawn first: never both."""
-
-    def __init__(self, *, loop: asyncio.AbstractEventLoop) -> None:
-        self._lock = threading.Lock()
-        self._started = False
-        self._withdrawn = False
-        self._loop = loop
-        # Done once the fetch started, for the event loop to stop waiting for its turn.
-        self.started: asyncio.Future[None] = loop.create_future()
-
-    def start(self) -> bool:
-        """Start the fetch, from its thread, unless it was withdrawn."""
-        with self._lock:
-            if self._withdrawn:
-                return False
-            self._started = True
-        try:
-            self._loop.call_soon_threadsafe(_mark_done, self.started)
-        except RuntimeError:
-            # The loop closed, its caller gone: the fetch still runs, and installs for the next load to find.
-            pass
-        return True
-
-    def withdraw(self) -> bool:
-        """Withdraw the fetch, from the event loop, unless it started: a fetch under way runs to its own time limits."""
-        with self._lock:
-            if self._started:
-                return False
-            self._withdrawn = True
-            return True
-
-
-def _mark_done(  # kw-only: ignore — a callback of the event loop
-    future: asyncio.Future[None],
-) -> None:
-    if not future.done():
-        future.set_result(None)
-
-
-def _fetch_once_started(
-    *,
-    fetch_start: _FetchStart,
-    deadline: float,
-    ref: MethodRef,
-    extra_search_dirs: list[Path] | None,
-    load_fetches: LoadFetches,
-) -> InstalledMethod:
-    """Run in the fetch pool: fetch the package `ref` names unless the fetch was withdrawn, with what is left until `deadline`.
-
-    Raises:
-        MethodFetchBoundsReachedError: The fetch was withdrawn, its load's time being spent.
-        MethodDependencyFetchError: `_fetch_missing` raised it.
-        MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
-        MethodInstallError: Installing the package failed.
-    """
-    if not fetch_start.start():
-        raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
-    return _fetch_missing(
-        ref=ref,
-        extra_search_dirs=extra_search_dirs,
-        methods_dir=None,
-        load_fetches=load_fetches,
-        seconds_left=max(deadline - monotonic(), 0.0),
-    )
 
 
 class _FetchRounds:
@@ -945,7 +986,11 @@ class _FetchRounds:
         return not_yet
 
     async def fetch(self, *, deferred: MethodFetchesDeferred) -> None:
-        """Fetch the packages a load handed out, one after the other as the load would have, in the fetch pool."""
+        """Fetch the packages a load handed out, one after the other as the load would have, in the fetch pool.
+
+        Raises:
+            WorkRefusedError: The work policy refuses one of them, which fails the load, so none after it is fetched.
+        """
         load_fetches = self._batch_fetches.setdefault(deferred.batch, LoadFetches(batch=deferred.batch))
         for relied_on_copy in deferred.relied_on_copies:
             load_fetches.rely_on(method_dir=relied_on_copy)
@@ -962,7 +1007,12 @@ class _FetchRounds:
                     ref=ref, extra_search_dirs=deferred.extra_search_dirs, load_fetches=load_fetches, seconds_left=seconds_left
                 )
             except MethodFetchBoundsReachedError as exc:
-                outcome = _copy_held_unchecked(ref=ref, bounds_error=exc) or exc
+                outcome = _copy_held_unchecked(ref=ref, refusal=exc) or exc
+            except WorkRefusedError as exc:
+                held_copy = _copy_held_unchecked(ref=ref, refusal=exc)
+                if held_copy is None:
+                    raise
+                outcome = held_copy
             except MethodRefError as exc:
                 outcome = exc
             if isinstance(outcome, InstalledMethod):
@@ -980,47 +1030,30 @@ class _FetchRounds:
         load_fetches: LoadFetches,
         seconds_left: float,
     ) -> InstalledMethod:
-        """Fetch one package in the fetch pool, withdrawn when it has not started within `seconds_left`, as a load's own fetch
-        waits for its slot no longer; once started, it runs to its own time limits and answers with what it did.
+        """Fetch one package in the fetch pool, once it has its turn, which it waits for no longer than `seconds_left`, as a
+        load's own fetch does; once started, it runs to its own time limits and answers with what it did.
+
+        A caller cancelled while it waits gives its turn up. Cancelled while the fetch runs, it waits for the fetch to end, as a
+        call to the pool does (`WorkerThreads.run`), so the turn is ended only once its thread is free.
 
         Raises:
-            MethodDependencyFetchError: The fetch did not start in time, or failed.
+            MethodDependencyFetchError: The turn did not come in time, or the fetch failed.
             MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
             MethodInstallError: Installing the package failed.
+            WorkRefusedError: The work policy refuses the fetch.
         """
-        fetch_start = _FetchStart(loop=asyncio.get_running_loop())
-        fetch_task = asyncio.ensure_future(
-            _FETCH_THREADS.run(
-                _fetch_once_started,
-                fetch_start=fetch_start,
-                deadline=monotonic() + seconds_left,
+        deadline = monotonic() + seconds_left
+        with _asking_for_a_turn() as turn:
+            if not await turn.wait_async(timeout_seconds=seconds_left):
+                raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
+            return await _FETCH_THREADS.run(
+                _fetch_in_turn,
                 ref=ref,
                 extra_search_dirs=extra_search_dirs,
+                methods_dir=None,
                 load_fetches=load_fetches,
+                seconds_left=max(deadline - monotonic(), 0.0),
             )
-        )
-        try:
-            turn_or_end: set[asyncio.Future[Any]] = {fetch_task, fetch_start.started}
-            await asyncio.wait(turn_or_end, timeout=seconds_left, return_when=asyncio.FIRST_COMPLETED)
-            if not fetch_task.done() and fetch_start.withdraw():
-                # Still waiting for its turn when the load's time ran out: withdrawn from the pool's queue, or, picked up
-                # meanwhile, refused by its thread at once.
-                fetch_task.cancel()
-                await asyncio.wait({fetch_task})
-                if not fetch_task.cancelled():
-                    # The thread's refusal, superseded by the one raised here.
-                    fetch_task.exception()
-                raise MethodFetchBoundsReachedError(_out_of_fetch_time_message(ref=ref))
-            return await fetch_task
-        finally:
-            if not fetch_task.done():
-                # This caller was cancelled: the fetch is withdrawn when still queued, and otherwise runs to its end, which
-                # this caller waits for, as a call to the pool does (`WorkerThreads.run`).
-                fetch_start.withdraw()
-                fetch_task.cancel()
-                await asyncio.wait({fetch_task})
-                if not fetch_task.cancelled():
-                    fetch_task.exception()
 
 
 _FETCH_ROUNDS: ContextVar[_FetchRounds | None] = ContextVar("pipelex_fetch_rounds", default=None)
@@ -1058,7 +1091,8 @@ async def fetching_off_the_load(*, load: Callable[[], Awaitable[_T]]) -> _T:
     (`MethodFetchesDeferred`), giving its method-load thread back. The packages are fetched here, in the fetch pool,
     under the same bounds as a load's own fetches (`LoadFetches`), while the caller awaits on the event loop; then the
     load runs again and finds them installed. A package is fetched once, whatever came of it: when the load runs again,
-    a fetch that failed answers with its error, as the load's own fetch would have.
+    a fetch that failed answers with its error, as the load's own fetch would have. A fetch the work policy refuses fails the
+    load at once, with that refusal.
 
     On an event loop that takes no callbacks from other threads, such as a Temporal workflow's, the fetch pool's calls run
     inline anyway, so the load runs once and fetches on its own, as it always did there.

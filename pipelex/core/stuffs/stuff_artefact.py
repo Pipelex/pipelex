@@ -505,3 +505,9 @@ def unwrap_stuff_artefact(*, artefact: StuffArtefact) -> Stuff:
     """
     # The one read of the slot from outside the class, which is the point: the class exposes no accessor.
     return artefact._stuff  # type: ignore[no-any-return]  # ruff: ignore[private-member-access]
+
+
+def stuff_of_artefact(*, artefact: StuffArtefact) -> Stuff:
+    """The stuff an artefact wraps, for our own code: the artefact's attributes answer the content's fields, never the stuff."""
+    stuff: Stuff = object.__getattribute__(artefact, "_stuff")  # ruff: ignore[unnecessary-dunder-call] - a plain read is a private access
+    return stuff

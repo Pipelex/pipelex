@@ -22,6 +22,7 @@ from pipelex.pipe_run.caller_webhook_delivery import CALLER_WEBHOOK_SECRET_ENV, 
 from pipelex.pipe_run.delivery_assignment import CallerWebhookTarget, DeliveryAssignment, DeliveryStatus, StorageTarget, WebhookTarget
 from pipelex.pipe_run.exceptions import PipeRouterError, WebhookDeliveryError
 from pipelex.pipe_run.pipe_run import PipeRun
+from pipelex.system.caller_identity import CallerIdentity, get_current_caller_identity
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.network.exceptions import SsrfBlockedError
@@ -50,6 +51,7 @@ class TestPipeRun:
     async def test_the_run_and_its_delivery_count_url_text_on_one_tally(self, mocker: MockerFixture) -> None:
         """A direct run's delivery reads the run's output in this process, against the tally its pipes counted on."""
         seen_tallies: list[RunUrlTextTally | None] = []
+        delivery_callers: list[CallerIdentity | None] = []
 
         async def run_pipe(*_args: object, **_kwargs: object) -> object:
             await asyncio.sleep(0)
@@ -59,6 +61,7 @@ class TestPipeRun:
         async def deliver(*_args: object, **_kwargs: object) -> None:
             await asyncio.sleep(0)
             seen_tallies.append(get_scoped_run_url_text_tally())
+            delivery_callers.append(get_current_caller_identity())
 
         mock_router = mocker.AsyncMock()
         mock_router.run = mocker.AsyncMock(side_effect=run_pipe)
@@ -74,6 +77,8 @@ class TestPipeRun:
         run_tally, delivery_tally = seen_tallies
         assert run_tally is not None
         assert delivery_tally is run_tally
+        # The delivery writes the run's texts for the run's caller, though the pipe's own scope has closed.
+        assert delivery_callers == [CallerIdentity(user_id="pytest")]
         assert get_scoped_run_url_text_tally() is None
 
     async def test_run_forwards_request_id_to_delivery_executor(self, mocker: MockerFixture) -> None:

@@ -1,3 +1,4 @@
+import asyncio
 import sys
 from typing import TYPE_CHECKING, Literal
 
@@ -15,7 +16,7 @@ from pipelex.core.pipes.inputs.input_stuff_specs_factory import InputStuffSpecsF
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.pipes.variable_multiplicity import (
-    PresenceMarker,
+    AuthoredPresence,
     VariableMultiplicity,
     is_multiple_multiplicity,
     is_multiplicity_compatible,
@@ -36,7 +37,7 @@ from pipelex.pipe_controllers.absence_taint import (
     optional_input_taints,
     scan_taint_triggers,
 )
-from pipelex.pipe_controllers.batch.batch_contract import listed_item_refusal
+from pipelex.pipe_controllers.batch.batch_contract import batched_pipe_refusal
 from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivation
 from pipelex.pipe_controllers.binding.binding_step import BindingOutcome, BindingStep
 from pipelex.pipe_controllers.binding.exceptions import BindingStepRunError
@@ -52,7 +53,7 @@ from pipelex.pipe_controllers.sequence.sequence_typed_flow import (
     SequenceStep,
     SequenceTypedFlow,
     authored_step_count,
-    authored_step_number,
+    authored_step_numbers,
     build_sequence_typed_flow,
     derive_binding_spec,
     step_memory_writes,
@@ -103,7 +104,10 @@ class PipeSequence(PipeController):
 
     def _step_number(self, *, step_index: int) -> int:
         """The number messages give a step: its place among the steps the author wrote, counting from 1."""
-        return authored_step_number(steps=self.sequential_sub_pipes, step_index=step_index)
+        memo = self._current_flow_memo()
+        if memo.step_numbers is None:
+            memo.step_numbers = authored_step_numbers(steps=self.sequential_sub_pipes)
+        return memo.step_numbers[step_index]
 
     @override
     def traced_step_count(self) -> int:
@@ -339,7 +343,7 @@ class PipeSequence(PipeController):
         """Check every pipe step against the typed flow: each name its pipe reads must hold the concept and multiplicity it reads.
 
         The flow derives every binding step on the way. A step asking a sequence ending with a binding for a count of outputs
-        is checked against what that binding binds first. A batched step's pipe is held to declaring its item as one value here
+        is checked against what that binding binds first. A batched step's pipe is held to what a batch asks of it (`batched_pipe_refusal`) here
         rather than in `_step_input_refusal`, which also says which declared inputs the steps accept, and which a run calls again.
         """
         self._refuse_unhonoured_output_counts()
@@ -349,14 +353,14 @@ class PipeSequence(PipeController):
                 continue
             step_pipe = get_optional_pipe(pipe_code=step.pipe_code)
             if step.batch_params is not None and step_pipe is not None:
-                item_refusal = listed_item_refusal(
+                batch_refusal = batched_pipe_refusal(
                     calling_pipe=self,
                     batch_label=f"step {self._step_number(step_index=step_index)}",
                     batched_pipe=step_pipe,
                     batch_params=step.batch_params,
                 )
-                if item_refusal is not None:
-                    raise item_refusal
+                if batch_refusal is not None:
+                    raise batch_refusal
             refusal = self._step_input_refusal(step_index=step_index, step=step, slots=typed_flow.slots_by_pipe_step.get(step_index, {}))
             if refusal is not None:
                 raise refusal
@@ -786,11 +790,12 @@ class PipeSequence(PipeController):
         # optional when its declaration, last step, or taint propagation says it may be absent.
         # Plural outputs must stay plain because the grammar forbids combining multiplicity with
         # a presence marker and represents an absent plural result as an empty list.
-        expected_output_presence = PresenceMarker.PLAIN
+        expected_output_presence = AuthoredPresence.PLAIN
         if not is_plural_last_step_output and (
             self.output.presence.is_optional or is_last_step_output_optional or taint_analysis.output_taint is not None
         ):
-            expected_output_presence = PresenceMarker.OPTIONAL
+            # A declared `??` is kept: it says the same of the value, and more of the sequence's failures.
+            expected_output_presence = self.output.presence if self.output.presence.is_optional else AuthoredPresence.OPTIONAL
         expected_output_ref = StuffSpec(
             concept=last_step_concept,
             multiplicity=effective_last_step_output_multiplicity,
@@ -858,7 +863,7 @@ class PipeSequence(PipeController):
             # Only a binding whose root the flow cannot type brings a list here, any other last step having its multiplicity compared
             # first. No list can carry `?`, so the refusal is the one of a value that does not fulfil it.
             declared_ref = self.output.to_bundle_representation(relative_to_domain=self.domain_code)
-            single_ref = StuffSpec(concept=self.output.concept, presence=PresenceMarker.OPTIONAL).to_bundle_representation(
+            single_ref = StuffSpec(concept=self.output.concept, presence=AuthoredPresence.OPTIONAL).to_bundle_representation(
                 relative_to_domain=self.domain_code
             )
             msg = (
@@ -882,7 +887,8 @@ class PipeSequence(PipeController):
             msg = (
                 f"PipeSequence '{self.code}' output '{self.output.concept.concept_ref}' may resolve absent at run time, "
                 f"but the output is not declared optional. {taint_analysis.output_taint.describe()} "
-                f"Fix: declare the sequence output optional ('{self.output.concept.concept_ref}?'), absorb the absence "
+                f"Fix: declare the sequence output optional ('{self.output.concept.concept_ref}?', or "
+                f"'{self.output.concept.concept_ref}??' for its failures to leave it absent too), absorb the absence "
                 f"with an optional input ('X?') on a downstream step and guard its use, or assert presence with a "
                 f"force input ('X!')."
             )
@@ -999,14 +1005,9 @@ class PipeSequence(PipeController):
             step_output_taint: SlotTaint | None = None
             if not is_plural_result:
                 if step_lifted and trigger_taint is not None:
-                    step_output_taint = SlotTaint(
-                        source=trigger_taint.source,
-                        origin_slot_name=trigger_taint.origin_slot_name,
-                        chain=(
-                            *trigger_taint.chain,
-                            f"pipe '{sub_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"
-                            + (f" → slot '{output_slot_name}'" if output_slot_name else ""),
-                        ),
+                    step_output_taint = trigger_taint.carried_on(
+                        step=f"pipe '{sub_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"
+                        + (f" → slot '{output_slot_name}'" if output_slot_name else "")
                     )
                 elif sub_pipe.output.presence.is_optional:
                     step_output_taint = SlotTaint(
@@ -1037,13 +1038,8 @@ class PipeSequence(PipeController):
                     # becoming a guaranteed empty list (D4), while a name only some runs store keeps what a run leaves.
                     memory_write = write_after_lift(
                         memory_write=step_write,
-                        lift_taint=SlotTaint(
-                            source=trigger_taint.source,
-                            origin_slot_name=trigger_taint.origin_slot_name,
-                            chain=(
-                                *trigger_taint.chain,
-                                f"pipe '{sub_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent → slot '{written_name}'",
-                            ),
+                        lift_taint=trigger_taint.carried_on(
+                            step=f"pipe '{sub_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent → slot '{written_name}'"
                         ),
                     )
                 written_taint = taint_after_write(prior_taint=slot_taints.get(written_name), memory_write=memory_write)
@@ -1083,13 +1079,8 @@ class PipeSequence(PipeController):
         if derivation is not None and derivation.is_plural:
             return None
         if root_taint is not None:
-            return SlotTaint(
-                source=root_taint.source,
-                origin_slot_name=root_taint.origin_slot_name,
-                chain=(
-                    *root_taint.chain,
-                    (f"{binding_step.label} may be skipped when '{binding_step.root_name}' is absent → slot '{binding_step.output_name}'"),
-                ),
+            return root_taint.carried_on(
+                step=f"{binding_step.label} may be skipped when '{binding_step.root_name}' is absent → slot '{binding_step.output_name}'"
             )
         if derivation is not None and derivation.may_find_nothing:
             return SlotTaint(
@@ -1179,6 +1170,8 @@ class PipeSequence(PipeController):
             if isinstance(sub_pipe, BindingStep):
                 if typed_flow is None:
                     typed_flow = self.build_typed_flow()
+                # A binding copies its value without awaiting anything, so a run of them would hold the event loop to its end.
+                await asyncio.sleep(0)
                 wrap = self._run_binding_step(
                     binding_step=sub_pipe,
                     step_index=sub_pipe_index,
@@ -1383,7 +1376,7 @@ class PipeSequence(PipeController):
         bound_ref = StuffSpec(
             concept=bound_spec.concept,
             multiplicity=bound_spec.multiplicity,
-            presence=PresenceMarker.OPTIONAL if derived_binding.derivation.may_find_nothing else PresenceMarker.PLAIN,
+            presence=AuthoredPresence.OPTIONAL if derived_binding.derivation.may_find_nothing else AuthoredPresence.PLAIN,
         ).to_bundle_representation(relative_to_domain=self.domain_code)
         declared_ref = self.output.to_bundle_representation(relative_to_domain=self.domain_code)
         msg = (

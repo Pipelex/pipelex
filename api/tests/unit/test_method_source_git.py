@@ -16,7 +16,7 @@ from mthds.method_tree.digest import digest_of_contents
 from pipelex.methods.exceptions import MethodPackageSymlinkError
 
 from pipelex_api.method_source import fetched_method
-from tests.unit._constants import STUB_METHOD_ADDRESS, STUB_METHOD_MANIFEST, VALID_MTHDS
+from tests.unit._constants import STUB_CALLER_IDENTITY, STUB_METHOD_ADDRESS, STUB_METHOD_MANIFEST, VALID_MTHDS
 
 _METHOD_REF = f"{STUB_METHOD_ADDRESS}@v0.1.0"
 
@@ -35,7 +35,7 @@ class TestMethodSourceGit:
         (package_dir / "uncommitted.txt").write_text("not in the commit", encoding="utf-8")
         (package_dir / "documents.mthds").write_text("edited after the commit", encoding="utf-8")
 
-        fetched = fetched_method(_METHOD_REF)
+        fetched = fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY)
 
         contents = fetched.request_method.tree.contents
         assert contents == {
@@ -53,7 +53,7 @@ class TestMethodSourceGit:
         _commit_all(package_dir=package_dir)
 
         with pytest.raises(MethodPackageSymlinkError) as exc_info:
-            fetched_method(_METHOD_REF)
+            fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY)
 
         message = str(exc_info.value)
         assert "linked.mthds" in message

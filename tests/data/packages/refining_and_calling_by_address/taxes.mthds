@@ -1,0 +1,43 @@
+domain      = "pkg_test_taxes"
+description = "A consumer refining a concept of the invoicing library, calling its pipe and reading the fields it inherits"
+main_pipe   = "pkg_test_bill_order"
+
+[concept.PkgTestTaxedInvoice]
+description = "An invoice with its tax worked out"
+refines     = "github.com/mthds/invoicing-lib/invoicing->pkg_test_invoicing.PkgTestInvoice"
+
+[pipe.pkg_test_bill_order]
+type = "PipeSequence"
+description = "Invoice an order, work out its tax, then read the taxed total"
+inputs = { order = "Text" }
+output = "Text"
+steps = [
+  { pipe = "github.com/mthds/invoicing-lib/invoicing->pkg_test_invoicing.pkg_test_make_invoice", result = "invoice" },
+  { pipe = "pkg_test_tax_invoice", result = "taxed" },
+  { pipe = "pkg_test_read_taxed_invoice", result = "line" },
+]
+
+[pipe.pkg_test_tax_invoice]
+type        = "PipeLLM"
+description = "Work out the tax of an order's invoice"
+inputs      = { order = "Text" }
+output      = "PkgTestTaxedInvoice"
+prompt      = "Write the taxed invoice for: $order"
+
+# The two readings of an inherited field, neither calling a model: a binding step, then a template.
+[pipe.pkg_test_read_taxed_invoice]
+type = "PipeSequence"
+description = "Read the total a taxed invoice inherits"
+inputs = { taxed = "PkgTestTaxedInvoice" }
+output = "Text"
+steps = [
+  { from = "taxed.total", result = "amount" },
+  { pipe = "pkg_test_write_line", result = "line" },
+]
+
+[pipe.pkg_test_write_line]
+type        = "PipeCompose"
+description = "Write the amount and the total on one line"
+inputs      = { amount = "Number", taxed = "PkgTestTaxedInvoice" }
+output      = "Text"
+template    = "{{ amount.number }} of {{ taxed.total }}"

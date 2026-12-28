@@ -9,7 +9,8 @@ from typing import Annotated, Any
 
 import typer
 
-from pipelex.cli.agent_cli.commands.agent_cli_factory import make_pipelex_for_agent_cli
+from pipelex.base_exceptions import PipelexConfigError
+from pipelex.cli.agent_cli.commands.agent_cli_factory import make_pipelex_for_agent_cli, report_agent_init_failure
 from pipelex.cli.agent_cli.commands.agent_output import (
     CliOutputFormat,
     agent_argument_error,
@@ -21,6 +22,8 @@ from pipelex.cli.agent_cli.commands.run._output_helpers import format_run_markdo
 from pipelex.cli.agent_cli.commands.run._run_core import run_pipeline_core
 from pipelex.cli.agent_cli.commands.run._run_hosted import (
     BASE_URL_OPTION_HELP,
+    COSTS_OPTION_HELP,
+    GRAPH_OPTION_HELP,
     HOSTED_OPTION_HELP,
     RUNNER_OPTION_HELP,
     refuse_local_only_flags,
@@ -40,6 +43,7 @@ from pipelex.mthds_parsing.helpers import MTHDS_EXTENSION
 from pipelex.pipe_operators.exceptions import PipeOperatorModelAvailabilityError
 from pipelex.pipelex import Pipelex
 from pipelex.pipeline.exceptions import PipelineExecutionError
+from pipelex.system.exceptions import WorkRefusedError
 
 
 def run_method_cmd(
@@ -69,13 +73,13 @@ def run_method_cmd(
         typer.Option("--mock-inputs", help="Generate mock data for missing required inputs (requires --dry-run)"),
     ] = False,
     graph: Annotated[
-        bool,
-        typer.Option("--graph/--no-graph", help="Generate execution graph visualizations (saved alongside output)"),
-    ] = True,
+        bool | None,
+        typer.Option("--graph/--no-graph", help=GRAPH_OPTION_HELP),
+    ] = None,
     costs: Annotated[
-        bool,
-        typer.Option("--costs/--no-costs", help="Emit usage (cost) tracing events. Default on."),
-    ] = True,
+        bool | None,
+        typer.Option("--costs/--no-costs", help=COSTS_OPTION_HELP),
+    ] = None,
     library_dir: Annotated[
         list[str] | None,
         typer.Option("--library-dir", "-L", help="Directory to search for pipe definitions (.mthds files)"),
@@ -133,13 +137,16 @@ def run_method_cmd(
 
     execution = resolve_agent_run_execution(runner=runner, hosted=hosted, base_url=base_url, workspace=workspace)
     if execution.is_hosted:
-        refuse_local_only_flags(dry_run=dry_run, mock_inputs=mock_inputs)
+        refuse_local_only_flags(dry_run=dry_run, mock_inputs=mock_inputs, graph=graph, costs=costs)
         # A published address and a stored method are resolved by the hosted API, so nothing is fetched here; an
         # installed or local method is resolved as on a local run, and its files are sent.
         try:
             target = resolve_hosted_method_target(name=name, pipe_override=pipe, library_dirs=library_dir)
         except (HostedRunSourceError, MethodRefError) as exc:
             agent_error(exc.message, cause=exc)
+        except PipelexConfigError as exc:
+            # Listing a local method's tree reads its limits from the configuration, which nothing has read before it.
+            report_agent_init_failure(error=exc)
         hosted_inputs = parse_cli_inputs(
             inputs_arg=resolve_inputs_arg_against_dir(inputs, base_dir=target.inputs_anchor_dir),
             stdin_fallback=True,
@@ -163,7 +170,7 @@ def run_method_cmd(
             library_dirs=library_dir,
             raise_ref_errors=True,
         )
-    except MethodRefError as exc:
+    except (MethodRefError, WorkRefusedError) as exc:
         # Method-reference failure (parse, fetch, location, bounds, refusal): report it through
         # the structured error envelope instead of the human CLI's plain red text.
         agent_error(str(exc), cause=exc)
@@ -211,8 +218,8 @@ def run_method_cmd(
                 dry_run=dry_run,
                 mock_inputs=mock_inputs,
                 library_dirs=all_library_dirs,
-                graph=graph,
-                costs=costs,
+                graph=graph is not False,
+                costs=costs is not False,
                 with_memory=with_memory,
                 inputs_base_dir=parsed_inputs.inputs_base_dir,
                 output_dir_override=output_dir_override,

@@ -131,3 +131,22 @@ class TestCrateClassCache:
         cache.clear()
         assert cache.lookup(fingerprint="crate-a", seed=SEED, field_order=ORDER) is None
         assert cache.fingerprints() == []
+
+    def test_a_class_of_many_fields_counts_as_several(self):
+        """A class weighs what its fields do, so the bound counts one of many fields as several, and an ordinary one as one."""
+        fields: dict[str, Any] = {f"line_{line_index}": (str, ...) for line_index in range(41)}
+        wide_class = create_model("cached__Form", **fields)
+        cache = CrateClassCache()
+
+        cache.insert(
+            fingerprint="form", seed=SEED, field_order=ORDER, built=CrateClasses(concepts=[], classes={"cached__Form": wide_class}), max_classes=2
+        )
+        assert cache.fingerprints() == []
+
+        cache.insert(
+            fingerprint="form", seed=SEED, field_order=ORDER, built=CrateClasses(concepts=[], classes={"cached__Form": wide_class}), max_classes=4
+        )
+        cache.insert(fingerprint="idea", seed=SEED, field_order=ORDER, built=_built(class_names=["Idea"]), max_classes=4)
+        assert cache.fingerprints() == ["form", "idea"]
+        cache.insert(fingerprint="verdict", seed=SEED, field_order=ORDER, built=_built(class_names=["Verdict"]), max_classes=4)
+        assert cache.fingerprints() == ["idea", "verdict"]

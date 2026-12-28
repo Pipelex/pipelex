@@ -4,20 +4,36 @@ name: Dependency canary
 # an upstream release that a fresh `pip install pipelex` would pull, but our
 # committed uv.lock masks. Runs DAILY against newer-than-locked dependencies and
 # exercises the REAL CLI (it's the CLI that broke), so such a break shows up here
-# — on our dashboard — instead of in a user's install or a deploy.
+# instead of in a user's install or a deploy. A scheduled run that fails says so
+# in Slack (the `notify` job). What to do then is in
+# docs/contribute/dependency-ranges.md.
 
 on:
   schedule:
     - cron: "0 6 * * *" # every day, 06:00 UTC
   workflow_dispatch:
+    inputs:
+      notify:
+        description: Post this run's outcome to Slack, whatever it is, to test the notification
+        type: boolean
+        default: false
 
+# One run at a time per branch and per trigger, never a running one cancelled. GitHub keeps one
+# waiting run per group and cancels the one before it, so a dispatch sharing the schedule's group
+# could end a waiting scheduled run, and a cancelled run tells nobody.
 concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+# Every job only reads the repository.
+permissions:
+  contents: read
 
 # No pipelex process a job starts reports anonymous usage statistics (docs/setup/usage-statistics.md).
 env:
   DO_NOT_TRACK: "1"
+  # The CLI steps run in the checkout, whose own `.pipelex/` applies only once its folder is trusted.
+  PIPELEX_TRUSTED_FOLDERS: ${{ github.workspace }}
 
 jobs:
   # 1. Resolve every dependency to the latest version still allowed by our
@@ -37,6 +53,8 @@ jobs:
       PIPELEX_NO_DECK_NOTICE: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install
         run: make install
@@ -56,11 +74,11 @@ jobs:
       - name: The interpreter is the one this job names
         run: .venv/bin/python -c 'import sys; want = "${{ matrix.python-version }}"; got = "%d.%d" % sys.version_info[:2]; assert got == want, f"ran {got}, expected {want}"'
 
-  # 2. Force the typer/click family PAST its pyproject cap, then run the CLI
-  #    smoke test and the real CLI commands. This is the signal to bump the cap:
-  #    when it goes red, a new typer/click broke the CLI -- validate, fix if
-  #    needed, then raise the bound in pyproject.toml. `uv pip install` ignores
-  #    the cap on purpose.
+  # 2. Force typer PAST its pyproject cap, then run the tests of what pipelex
+  #    builds on typer's own classes, and the real CLI commands. When it goes red,
+  #    a new typer broke the CLI: fix the code, then raise the bound in
+  #    pyproject.toml. When it stays green on a typer past the cap, the bound can
+  #    be raised. `uv pip install` ignores the cap on purpose.
   beyond-typer-cap:
     name: Beyond typer cap (real CLI)
     runs-on: ubuntu-latest
@@ -70,18 +88,68 @@ jobs:
       PIPELEX_NO_DECK_NOTICE: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install
         run: make install
 
-      - name: Force latest typer/click (ignores the cap)
-        run: uv pip install --upgrade typer click
+      - name: Force latest typer (ignores the cap)
+        run: uv pip install --upgrade typer
 
-      - name: CLI smoke test (every subcommand starts)
-        run: .venv/bin/pytest tests/unit/pipelex/cli/test_cli_entrypoint_smoke.py -q
+      - name: CLI tests (every subcommand starts, errors print their panel, usage statistics name the command)
+        run: >-
+          .venv/bin/pytest -q
+          tests/unit/pipelex/cli/test_cli_entrypoint_smoke.py
+          tests/unit/pipelex/cli/test_cli_executables.py
+          tests/unit/pipelex/cli/test_root_group.py
+          tests/unit/pipelex/cli/test_usage_stats_cli.py
 
       - name: Exercise the real CLI (validate + dry-run a real pipeline)
         run: |
           .venv/bin/pipelex --version
           .venv/bin/pipelex validate bundle tests/data/packages/analytics_dep/analytics.mthds
           .venv/bin/pipelex run bundle tests/data/packages/analytics_dep/analytics.mthds --dry-run --mock-inputs
+
+  # 3. Post one message to #alerting-github when a scheduled run fails, and the
+  #    outcome of a dispatched run that ticked `notify`, whatever it is, which is
+  #    how the webhook is tested. A job that ran out of time counts as failed:
+  #    GitHub calls it cancelled, though nobody cancelled the run.
+  #
+  #    The webhook is a secret of the `slack-notify` Environment, which admits
+  #    `dev` and `main` only. When the Environment holds no value the job FAILS
+  #    rather than skipping, so a missing webhook is a red job instead of a
+  #    silence. The message is built from the jobs' names, the branch, the actor
+  #    and links, never from a log.
+  notify:
+    name: notify
+    needs: [latest-within-ranges, beyond-typer-cap]
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))) || (github.event_name == 'workflow_dispatch' && inputs.notify)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: slack-notify
+    permissions: {}
+    steps:
+      - name: Post to Slack
+        env:
+          WEBHOOK: ${{ secrets.SLACK_ALERTING_GITHUB_WEBHOOK_URL }}
+          NEEDS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GUIDE_URL: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/docs/contribute/dependency-ranges.md
+        run: |
+          set -euo pipefail
+          if [ -z "$WEBHOOK" ]; then
+            echo "::error::the slack-notify Environment holds no SLACK_ALERTING_GITHUB_WEBHOOK_URL, so nothing was posted"
+            exit 1
+          fi
+          jq -n --argjson needs "$NEEDS" --arg event "$GITHUB_EVENT_NAME" --arg actor "$GITHUB_ACTOR" \
+            --arg repository "$GITHUB_REPOSITORY" --arg branch "$GITHUB_REF_NAME" --arg sha "${GITHUB_SHA:0:12}" \
+            --arg run "$RUN_URL" --arg guide "$GUIDE_URL" '
+            ($needs | to_entries | map(select(.value.result != "success") | .key)) as $failed
+            | (if $event == "workflow_dispatch" then "A dependency canary run started by \($actor)"
+               else "The scheduled dependency canary" end) as $who
+            | {text: (if ($failed | length) > 0
+                then ":red_circle: \($who) failed on `\($branch)` in `\($repository)` at `\($sha)` (\($failed | join(", "))): a release of a dependency may break a fresh install. <\($run)|Open the run>. <\($guide)|What to do>."
+                else ":large_green_circle: \($who) passed on `\($branch)` in `\($repository)` at `\($sha)`. This message tests the Slack notification. <\($run)|Open the run>."
+                end)}' \
+            | curl --fail-with-body -sS --retry 3 --max-time 30 -H 'Content-Type: application/json' --data @- "$WEBHOOK"

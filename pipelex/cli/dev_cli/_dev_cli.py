@@ -2,12 +2,10 @@
 
 import sys
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
-from click import Command, Context
 from rich.traceback import Traceback
-from typer.core import TyperGroup
 from typing_extensions import override
 
 from pipelex.cli.dev_cli.commands.check_actions_allowlist_cmd import check_actions_allowlist_cmd
@@ -41,15 +39,17 @@ from pipelex.cli.dev_cli.commands.sync_kit_configs_cmd import sync_kit_configs_c
 from pipelex.cli.dev_cli.commands.sync_main_config_cmd import SyncTarget, sync_main_config_cmd
 from pipelex.cli.dev_cli.commands.trace_input_semantics_cmd import trace_input_semantics_cmd
 from pipelex.cli.dev_cli.commands.update_migration_schemas_cmd import update_migration_schemas_cmd
+from pipelex.cli.project_trust import print_ignored_project_files
+from pipelex.cli.root_group import PipelexRootGroup
 from pipelex.runtime_hub import get_console
 from pipelex.tools.misc.package_utils import get_package_version
 
 
-class PipelexDevCLI(TyperGroup):
+class PipelexDevCLI(PipelexRootGroup):
     """Custom Typer group for pipelex-dev CLI."""
 
     @override
-    def list_commands(self, ctx: Context) -> list[str]:
+    def list_commands(self, ctx: Any) -> list[str]:
         """List commands in proper order."""
         return [
             "check-actions-allowlist",
@@ -84,7 +84,7 @@ class PipelexDevCLI(TyperGroup):
         ]
 
     @override
-    def get_command(self, ctx: Context, cmd_name: str) -> Command | None:
+    def get_command(self, ctx: Any, cmd_name: str) -> Any:
         """Get command by name."""
         cmd = super().get_command(ctx, cmd_name)
         if cmd is None:
@@ -113,6 +113,7 @@ app.add_typer(openrouter_app, name="openrouter")
 
 @app.callback(invoke_without_command=True)
 def app_callback(_ctx: typer.Context) -> None:
+    print_ignored_project_files()
     # Skip banner if --quiet or -q flag is present
     if "--quiet" in sys.argv or "-q" in sys.argv or _ctx.invoked_subcommand == "openrouter":
         return

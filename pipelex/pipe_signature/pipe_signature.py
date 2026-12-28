@@ -4,6 +4,7 @@ from typing_extensions import override
 
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
+from pipelex.core.pipes.dry_run_mock_threads import run_dry_run_mock_build
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
@@ -114,6 +115,6 @@ class PipeSignature(PipeReadingStoredInputs):
             multiplicity=(resolution.specific_output_count or True) if resolution.is_multiple_outputs_enabled else None,
         )
         typed_named = WorkingMemoryFactory.convert_stuff_spec_to_typed_named(stuff_spec=mock_spec, name=mock_name)
-        mock_stuff = WorkingMemoryFactory.make_mock_stuff(typed_named_stuff_spec=typed_named)
+        mock_stuff = await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, typed_named)
         working_memory.set_new_main_stuff(stuff=mock_stuff, name=mock_name)
         return PipeOutput(working_memory=working_memory, pipeline_run_id=job_metadata.run_metadata.pipeline_run_id)

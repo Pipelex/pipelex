@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 from typing import TYPE_CHECKING
 
 import pytest
@@ -16,11 +17,14 @@ from pipelex.methods.exceptions import (
 )
 from pipelex.methods.fetching import ensure_package_within_bounds, fetch_method_package
 from pipelex.methods.method_ref import parse_method_ref
+from tests.helpers.method_repositories import commit_directory
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from pytest_mock import MockerFixture
+
+    from pipelex.methods.repository_clone import RepositoryClone
 
 FAKE_SHA = "0123456789abcdef0123456789abcdef01234567"
 
@@ -47,11 +51,16 @@ class Invoice(StructuredContent):
 """
 
 
-def _write_package(destination: Path, *, manifest: str = MANIFEST) -> None:
+def _write_package(destination: Path, *, manifest: str = MANIFEST, structures: str | None = None) -> None:
+    """What a clone leaves in `destination`: a repository holding the package in a commit, and no file written out."""
     package_dir = destination / "methods" / "documents"
     package_dir.mkdir(parents=True, exist_ok=True)
     (package_dir / "METHODS.toml").write_text(manifest, encoding="utf-8")
     (package_dir / "documents.mthds").write_text("# placeholder", encoding="utf-8")
+    if structures is not None:
+        (package_dir / "structures.py").write_text(structures, encoding="utf-8")
+    commit_directory(destination)
+    shutil.rmtree(destination / "methods")
 
 
 class TestFetchMethodPackage:
@@ -60,9 +69,9 @@ class TestFetchMethodPackage:
     def test_bare_address_clones_default_branch(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """A tag-less reference clones the default branch and records the resolved SHA."""
 
-        def fake_clone(*, clone_url: str, destination: Path) -> None:
-            assert clone_url == "https://github.com/Pipelex/methods.git"
-            _write_package(destination)
+        def fake_clone(*, repository: RepositoryClone) -> None:
+            assert repository.clone_url == "https://github.com/Pipelex/methods.git"
+            _write_package(repository.clone_dir)
 
         clone_default = mocker.patch("pipelex.methods.fetching.clone_default_branch", side_effect=fake_clone)
         clone_at_tag = mocker.patch("pipelex.methods.fetching.clone_at_version")
@@ -83,10 +92,10 @@ class TestFetchMethodPackage:
     def test_tagged_ref_clones_at_version(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """A `@<tag>` reference clones at that tag."""
 
-        def fake_clone(*, clone_url: str, version_tag: str, destination: Path) -> None:
-            assert clone_url == "https://github.com/Pipelex/methods.git"
+        def fake_clone(*, repository: RepositoryClone, version_tag: str) -> None:
+            assert repository.clone_url == "https://github.com/Pipelex/methods.git"
             assert version_tag == "v0.2.0"
-            _write_package(destination)
+            _write_package(repository.clone_dir)
 
         clone_at_tag = mocker.patch("pipelex.methods.fetching.clone_at_version", side_effect=fake_clone)
         clone_default = mocker.patch("pipelex.methods.fetching.clone_default_branch")
@@ -112,9 +121,9 @@ class TestFetchMethodPackage:
     ) -> None:
         """The provenance records the display name the fetched manifest declares, and null when it declares none."""
 
-        def fake_clone(*, clone_url: str, destination: Path) -> None:
-            assert clone_url == "https://github.com/Pipelex/methods.git"
-            _write_package(destination, manifest=manifest)
+        def fake_clone(*, repository: RepositoryClone) -> None:
+            assert repository.clone_url == "https://github.com/Pipelex/methods.git"
+            _write_package(repository.clone_dir, manifest=manifest)
 
         mocker.patch("pipelex.methods.fetching.clone_default_branch", side_effect=fake_clone)
         mocker.patch("pipelex.methods.fetching.resolve_head_commit_sha", return_value=FAKE_SHA)
@@ -182,10 +191,9 @@ class TestFetchMethodPackage:
         rule-naming error before anything reaches the module-import machinery.
         """
 
-        def fake_clone(*, clone_url: str, destination: Path) -> None:
-            assert clone_url == "https://github.com/Pipelex/methods.git"
-            _write_package(destination)
-            (destination / "methods" / "documents" / "structures.py").write_text(STRUCTURES_MODULE, encoding="utf-8")
+        def fake_clone(*, repository: RepositoryClone) -> None:
+            assert repository.clone_url == "https://github.com/Pipelex/methods.git"
+            _write_package(repository.clone_dir, structures=STRUCTURES_MODULE)
 
         mocker.patch("pipelex.methods.fetching.clone_default_branch", side_effect=fake_clone)
         mocker.patch("pipelex.methods.fetching.resolve_head_commit_sha", return_value=FAKE_SHA)
@@ -205,10 +213,9 @@ class TestFetchMethodPackage:
     def test_without_refusal_flag_structures_package_is_returned(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """The refusal is opt-in: without the flag (local CLI parity-warning mode) the package is returned."""
 
-        def fake_clone(*, clone_url: str, destination: Path) -> None:
-            assert clone_url == "https://github.com/Pipelex/methods.git"
-            _write_package(destination)
-            (destination / "methods" / "documents" / "structures.py").write_text(STRUCTURES_MODULE, encoding="utf-8")
+        def fake_clone(*, repository: RepositoryClone) -> None:
+            assert repository.clone_url == "https://github.com/Pipelex/methods.git"
+            _write_package(repository.clone_dir, structures=STRUCTURES_MODULE)
 
         mocker.patch("pipelex.methods.fetching.clone_default_branch", side_effect=fake_clone)
         mocker.patch("pipelex.methods.fetching.resolve_head_commit_sha", return_value=FAKE_SHA)

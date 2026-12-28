@@ -44,12 +44,14 @@ from pipelex.pipe_controllers.absence_taint import (
     optional_input_taints,
     scan_taint_triggers,
 )
-from pipelex.pipe_controllers.batch.batch_contract import listed_item_refusal
+from pipelex.pipe_controllers.batch.batch_contract import batched_pipe_refusal
 from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, memo_for_walk
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.sub_pipe import SubPipe
 from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
 from pipelex.pipe_machinery.pipe_abstract import CompanionSlot
+from pipelex.pipe_run.copied_values import count_copied_values
+from pipelex.pipe_run.pipe_run_budget import get_copied_values_tally
 from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
 from pipelex.system.invocation_path import branch_segment
 from pipelex.system.job_metadata import JobMetadata
@@ -192,16 +194,16 @@ class PipeParallel(PipeController):
 
     @override
     def validate_inputs_with_library(self):
-        """Hold each batched branch's pipe to declaring the batch item as one value."""
+        """Hold each batched branch's pipe to what a batch asks of the pipe it runs."""
         for sub_pipe in self.parallel_sub_pipes:
             if sub_pipe.batch_params is None:
                 continue
             branch_pipe = get_required_pipe(pipe_code=sub_pipe.pipe_code, referring_pipe_code=self.code)
-            item_refusal = listed_item_refusal(
+            batch_refusal = batched_pipe_refusal(
                 calling_pipe=self, batch_label=f"branch '{sub_pipe.output_name}'", batched_pipe=branch_pipe, batch_params=sub_pipe.batch_params
             )
-            if item_refusal is not None:
-                raise item_refusal
+            if batch_refusal is not None:
+                raise batch_refusal
 
     @override
     def validate_output_static(self):
@@ -392,16 +394,11 @@ class PipeParallel(PipeController):
             ):
                 continue
             if trigger_scan.trigger_names and trigger_scan.trigger_taint is not None:
-                branch_taints[sub_pipe.output_name] = SlotTaint(
-                    source=trigger_scan.trigger_taint.source,
-                    origin_slot_name=trigger_scan.trigger_taint.origin_slot_name,
-                    chain=(
-                        *trigger_scan.trigger_taint.chain,
-                        (
-                            f"branch '{branch_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"
-                            f" → result '{sub_pipe.output_name}'"
-                        ),
-                    ),
+                branch_taints[sub_pipe.output_name] = trigger_scan.trigger_taint.carried_on(
+                    step=(
+                        f"branch '{branch_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"
+                        f" → result '{sub_pipe.output_name}'"
+                    )
                 )
             elif branch_pipe.output.presence.is_optional:
                 branch_taints[sub_pipe.output_name] = SlotTaint(
@@ -551,36 +548,47 @@ class PipeParallel(PipeController):
         }
         self._register_execution_data(job_metadata=job_metadata, execution_data=execution_data_dict)
 
-        async def _run_branch(*, branch_index: int) -> PipeOutput:
+        branch_count = len(self.parallel_sub_pipes)
+        memory_values = count_copied_values(value=working_memory)
+        copied_values_tally = get_copied_values_tally()
+        copied_values_tally.ask_to_fan_out(branch_count=branch_count, copied_values=[memory_values] * branch_count)
+
+        async def _run_branch(*, branch_index: int) -> "Stuff | AbsenceRecord":
+            """Run one branch and keep only what the parallel combines: its main stuff or its recorded absence.
+
+            The branch's working memory, with every intermediate value its steps added, is dropped as soon as the branch ends.
+            """
             sub_pipe = self.parallel_sub_pipes[branch_index]
             # The count this pipe's caller asks for is asked of the combined output, which no branch gives.
             branch_run_params = pipe_run_params.make_deep_copy()
             branch_run_params.output_multiplicity = None
-            return await sub_pipe.run_pipe(
-                calling_pipe_code=self.code,
-                job_metadata=job_metadata.for_child_at(segment=branch_segment(branch_number=branch_index + 1)),
-                working_memory=working_memory.make_deep_copy(),
-                sub_pipe_run_params=branch_run_params,
-                library_crate=library_crate,
-            )
+            with copied_values_tally.live_branch(copied_values=memory_values):
+                pipe_output = await sub_pipe.run_pipe(
+                    calling_pipe_code=self.code,
+                    job_metadata=job_metadata.for_child_at(segment=branch_segment(branch_number=branch_index + 1)),
+                    working_memory=working_memory.make_deep_copy(),
+                    sub_pipe_run_params=branch_run_params,
+                    library_crate=library_crate,
+                )
+                return pipe_output.working_memory.resolve_main_stuff()
 
         # Each branch's pipe is named by its invocation path, whose `branch_<n>` segment numbers the branches from 1 in
         # the order they are declared; a branch that batches runs as the PipeBatch made for it, at that segment.
-        branch_factories: list[Callable[[], Awaitable[PipeOutput]]] = [
-            functools.partial(_run_branch, branch_index=branch_index) for branch_index in range(len(self.parallel_sub_pipes))
+        branch_factories: list[Callable[[], Awaitable[Stuff | AbsenceRecord]]] = [
+            functools.partial(_run_branch, branch_index=branch_index) for branch_index in range(branch_count)
         ]
 
         # Every branch starts at once. When one fails, its siblings still running are awaited to their end before the
         # failure of the lowest branch is raised, as a PipeBatch does with its items: no branch is left at work past this
         # pipe, so none outlives the run that started it, whose teardown follows the failure.
-        pipe_outputs = await gather_bounded(branch_factories, max_concurrency=None)
+        branch_results = await gather_bounded(branch_factories, max_concurrency=None)
 
         structure_class = get_concept_library().get_structure_class(concept=self.output.concept)
         seen_output_names: set[str] = set()
         output_stuffs: dict[str, Stuff] = {}
         output_stuff_contents: dict[str, StuffContent] = {}
 
-        for output_index, pipe_output in enumerate(pipe_outputs):
+        for output_index, branch_resolved in enumerate(branch_results):
             sub_pipe_output_name = branch_output_name(
                 pipe_code=self.code,
                 sub_pipe=self.parallel_sub_pipes[output_index],
@@ -588,7 +596,6 @@ class PipeParallel(PipeController):
                 run_mode=pipe_run_params.run_mode,
             )
             seen_output_names.add(sub_pipe_output_name)
-            branch_resolved = pipe_output.working_memory.resolve_main_stuff()
             if isinstance(branch_resolved, AbsenceRecord):
                 # Combine under absence (D11): a required structured field cannot be fed a hole —
                 # typed error (statically unreachable once Step D's taint pass lands). Otherwise the

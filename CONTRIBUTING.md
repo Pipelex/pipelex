@@ -71,6 +71,7 @@ The development interpreter is the one `.python-version` names at the root of th
 ## Environment Setup
 
 - Copy `.env.example` to `.env`
+- The `make` targets and the tests apply this checkout's `.env` and `.pipelex/`; to have a `pipelex` command you run yourself apply them, run `.venv/bin/pipelex trust .` once
 - Fill in required credentials (OPENAI_API_KEY, AWS_ACCESS_KEY_ID, etc.)
 - Never commit `.env`
 

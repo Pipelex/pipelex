@@ -54,6 +54,8 @@ class RunUrlTextTally:
         self._settled = asyncio.Event()
         self._reads: dict[str, asyncio.Task[Any]] = {}
         self._waiters: dict[asyncio.Task[Any], int] = {}
+        # The values of the trees the run parsed from stored JSON texts, counted only when the work policy is asked about them.
+        self.parsed_json_values = 0
 
     @property
     def loaded(self) -> int:

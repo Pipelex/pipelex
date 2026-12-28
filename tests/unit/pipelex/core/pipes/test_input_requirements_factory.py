@@ -5,7 +5,7 @@ import pytest
 from pipelex.core.concepts.exceptions import ConceptStringError
 from pipelex.core.pipes.inputs.input_stuff_specs_factory import InputStuffSpecsFactory, InputStuffSpecsFactoryError
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker
+from pipelex.core.pipes.variable_multiplicity import AuthoredPresence
 from pipelex.interpreter_hub import get_concept_library
 from pipelex.libraries.concept.exceptions import ConceptLibraryError
 from tests.unit.pipelex.core.pipes.data import (
@@ -83,15 +83,15 @@ class TestMakeInputRequirementsFromString:
     @pytest.mark.parametrize(
         ("stuff_spec_str", "expected_presence", "expected_multiplicity"),
         [
-            ("native.Text", PresenceMarker.PLAIN, None),
-            ("native.Text?", PresenceMarker.OPTIONAL, None),
-            ("native.Text!", PresenceMarker.FORCE, None),
+            ("native.Text", AuthoredPresence.PLAIN, None),
+            ("native.Text?", AuthoredPresence.OPTIONAL, None),
+            ("native.Text!", AuthoredPresence.FORCE, None),
         ],
     )
     def test_presence_markers(
         self,
         stuff_spec_str: str,
-        expected_presence: PresenceMarker,
+        expected_presence: AuthoredPresence,
         expected_multiplicity: int | bool | None,
         load_empty_library: Callable[[], None],
     ):

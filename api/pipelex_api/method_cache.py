@@ -1,10 +1,11 @@
-"""Per-instance on-disk clone cache for fetched method packages, keyed by resolved commit SHA.
+"""Per-instance on-disk clone cache for fetched method packages, keyed by resolved commit SHA and package address.
 
 A `method_ref` run fetches a public git repository. Cloning on every request would hammer
 GitHub's anonymous-clone rate limits and add seconds of latency, so this server keeps the
 clones on local disk — but **never keyed by tag**: tags can move, and a moved tag must
 change what runs. Instead, each request first resolves the reference to its commit SHA with
-a cheap `git ls-remote` (no clone), then looks the clone up by that SHA. A repointed tag or
+a cheap `git ls-remote` (no clone), then looks the clone up by that SHA and the address the reference requests: a clone holds the files of
+the one package it was fetched for, so two packages of a repository are two entries. A repointed tag or
 an advanced default branch resolves to a new SHA and therefore a fresh clone; the cached
 copy of the old SHA ages out on its own.
 
@@ -16,7 +17,7 @@ newest, and an entry larger than the byte bound by itself goes first. A fresh cl
 the byte bound by itself is refused before it is installed, with its size and the limit named.
 Package location, bounds, and the structures scan are NOT cached: they re-run against the
 cached clone on every request, so a deployment-mode change (or a ceiling change) applies
-immediately.
+immediately. The byte bound also stops a clone as it downloads, once git has stored more than it.
 
 Concurrency: clones land in a per-request staging directory, outside any lock, and are
 installed with a `rename`. Everything that changes the installed entries, and the lookup that hands
@@ -36,6 +37,7 @@ seam (`pipelex_api.method_source`) reads everything it needs out of the clone in
 `pinned_package`, before the run starts, so a pin is never held across a run.
 """
 
+import hashlib
 import os
 import shutil
 import stat
@@ -58,6 +60,7 @@ from pipelex.methods.method_ref import MethodRef
 from pipelex.methods.package_locator import locate_package_in_clone
 from pipelex.methods.package_reason import MethodPackageReason
 from pipelex.methods.remote_commit import resolve_remote_commit_sha
+from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.environment import get_optional_env
 
 from pipelex_api.exceptions import RunnerMisconfiguredError
@@ -68,6 +71,8 @@ _LOCK_FILE_NAME = ".lock"
 _PINS_DIR_NAME = ".pins"
 _EVICTION_PENDING_NAME = ".eviction-pending"
 _PIN_SUFFIX = ".pin"
+# How many hexadecimal characters of the digest of a requested address name its entries.
+_ADDRESS_DIGEST_CHARS = 16
 _DEFAULT_CACHE_DIR_NAME = "pipelex-api-method-cache"
 METHOD_CACHE_DIR_ENV = "METHOD_CACHE_DIR"
 
@@ -107,7 +112,9 @@ class MethodCloneCache:
             yield
 
     @contextmanager
-    def pinned_package(self, *, ref: MethodRef, clone_url: str | None = None) -> Generator[FetchedMethodPackage, None, None]:
+    def pinned_package(
+        self, *, ref: MethodRef, clone_url: str | None = None, caller_identity: CallerIdentity | None = None
+    ) -> Generator[FetchedMethodPackage, None, None]:
         """The package a reference points at, its clone kept from eviction until the caller leaves the block.
 
         The reference is resolved to its commit SHA, and on a miss cloned into staging, before the cache is taken. The
@@ -121,6 +128,7 @@ class MethodCloneCache:
         Args:
             ref: The parsed method reference.
             clone_url: Override for the derived clone URL (tests, non-default remotes).
+            caller_identity: The caller a missing package is fetched for, None reading the ambient one.
 
         Raises:
             MethodFetchError: If SHA resolution or the clone fails, or `@<tag>` is not a tag.
@@ -129,10 +137,11 @@ class MethodCloneCache:
             MethodPackageTooLargeError: If the selected package exceeds the ceilings, or the clone alone exceeds the
                 cache's byte bound.
             MethodPackageSymlinkError: If the selected package contains a symlink.
+            WorkRefusedError: If the work policy refuses the clone or the package's files.
         """
         commit_sha = resolve_remote_commit_sha(ref=ref, clone_url=clone_url)
         hit_pin: _ClonePin | None = None
-        clone_dir = self._root / commit_sha
+        clone_dir = self._root / _entry_name(commit_sha=commit_sha, ref=ref)
         with self._cache_locked():
             if clone_dir.is_dir():
                 os.utime(clone_dir)  # LRU bookkeeping: mtime is the eviction order
@@ -151,12 +160,18 @@ class MethodCloneCache:
         staging_root.mkdir(parents=True, exist_ok=True)
         staging_dir = staging_root / uuid.uuid4().hex
         try:
-            fetched = fetch_method_package(ref=ref, dest_dir=staging_dir, clone_url=clone_url)
-            _ensure_clone_fits_the_cache(clone_dir=staging_dir, ref=ref)
-            target_dir = self._root / fetched.commit_sha
+            fetched = fetch_method_package(
+                ref=ref,
+                dest_dir=staging_dir,
+                clone_url=clone_url,
+                caller_identity=caller_identity,
+                ensure_clone_size=lambda clone_bytes: _ensure_clone_fits_the_cache(clone_bytes=clone_bytes, ref=ref),
+            )
+            _ensure_clone_fits_the_cache(clone_bytes=_directory_size_bytes(staging_dir), ref=ref)
+            target_dir = self._root / _entry_name(commit_sha=fetched.commit_sha, ref=ref)
             with self._cache_locked():
                 if target_dir.exists():
-                    # Another request installed the same SHA while this one was cloning; its copy is identical (same commit).
+                    # Another request installed the same package at the same commit while this one was cloning; its copy is identical.
                     log.debug(f"A concurrent request installed method clone {fetched.commit_sha} first, and its copy is used")
                 else:
                     staging_dir.rename(target_dir)
@@ -285,17 +300,25 @@ class MethodCloneCache:
             pending_marker.unlink(missing_ok=True)
 
 
-def _ensure_clone_fits_the_cache(*, clone_dir: Path, ref: MethodRef) -> None:
-    """Refuse a fresh clone larger than the cache's byte bound by itself, before it is installed.
+def _entry_name(*, commit_sha: str, ref: MethodRef) -> str:
+    """The name of the entry holding the clone fetched for the package `ref` requests, at this commit.
+
+    The address counts without regard to case, as a package is located by it.
+    """
+    address_digest = hashlib.sha256(ref.address.casefold().encode("utf-8")).hexdigest()[:_ADDRESS_DIGEST_CHARS]
+    return f"{commit_sha}-{address_digest}"
+
+
+def _ensure_clone_fits_the_cache(*, clone_bytes: int, ref: MethodRef) -> None:
+    """Refuse a clone larger than the cache's byte bound by itself, as it downloads and again before it is installed.
 
     Raises:
         MethodPackageTooLargeError: The clone takes more bytes than `MAX_METHOD_CACHE_TOTAL_BYTES`, naming its size and the
             limit.
     """
-    clone_bytes = _directory_size_bytes(clone_dir)
     if clone_bytes > MAX_METHOD_CACHE_TOTAL_BYTES:
         msg = (
-            f"The repository behind method reference '{ref.ref_str}' takes {clone_bytes} bytes once cloned, over the "
+            f"The repository behind method reference '{ref.ref_str}' takes {clone_bytes} bytes or more once cloned, over the "
             f"{MAX_METHOD_CACHE_TOTAL_BYTES}-byte limit of this server's method cache, so it is not kept."
         )
         raise MethodPackageTooLargeError(msg).with_params(reason=MethodPackageReason.REPOSITORY_TOO_LARGE, limit=MAX_METHOD_CACHE_TOTAL_BYTES)

@@ -17,7 +17,9 @@ from instructor import from_anthropic, from_genai, from_mistral, from_openai
 from mistralai.client import Mistral
 from openai import AsyncOpenAI
 
+from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
+from pipelex.providers.openai.openai_responses_llm_worker import OpenAIResponsesLLMWorker
 from tests.helpers import (
     anthropic_structured_request,
     google_structured_request,
@@ -25,14 +27,15 @@ from tests.helpers import (
     openai_completions_request,
     openai_responses_request,
 )
+from tests.helpers.completion_stop import make_text_llm_job
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from pydantic import BaseModel
     from pytest_mock import MockerFixture
 
     from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
-    from pipelex.cogt.llm.structured_output import StructureMethod
 
 _BAD_REQUEST_BODY = {"error": {"message": "stubbed refusal", "type": "invalid_request_error"}}
 
@@ -83,12 +86,16 @@ class StubTransport:
 
 
 def make_openai_responses_worker(mocker: MockerFixture, structure_method: StructureMethod, http_clients: HttpClients) -> LLMWorkerAbstract:
-    worker, _ = openai_responses_request.make_worker(
-        mocker, thinking_mode=ThinkingMode.NONE, response=openai_responses_request.function_call_response()
+    prepared, _ = openai_responses_request.make_worker(
+        mocker,
+        thinking_mode=ThinkingMode.NONE,
+        response=openai_responses_request.function_call_response(),
+        structure_method=structure_method,
     )
     sdk_client = AsyncOpenAI(api_key="test-key", max_retries=0, http_client=http_clients.httpx_client)
-    worker.instructor_for_objects = from_openai(client=sdk_client, mode=structure_method.as_instructor_mode())
-    return worker
+    return OpenAIResponsesLLMWorker(
+        openai_responses_factory=prepared.openai_responses_factory, sdk_instance=sdk_client, inference_model=prepared.inference_model
+    )
 
 
 def make_openai_completions_worker(mocker: MockerFixture, structure_method: StructureMethod, http_clients: HttpClients) -> LLMWorkerAbstract:
@@ -122,3 +129,41 @@ def make_google_worker(mocker: MockerFixture, structure_method: StructureMethod,
     sdk_client = genai.Client(api_key="test-key", http_options=genai_types.HttpOptions(httpx_async_client=http_clients.httpx_client))
     worker.instructor_for_objects = from_genai(client=sdk_client, mode=structure_method.as_instructor_mode(), use_async=True)
     return worker
+
+
+async def generate_with_google_over_http(
+    mocker: MockerFixture,
+    *,
+    structure_method: StructureMethod,
+    schema: type[BaseModel],
+    answers: list[dict[str, Any]],
+    sent_name: str | None = None,
+) -> tuple[BaseModel, list[dict[str, Any]]]:
+    """The object the Google worker generates from the answers, given one per request, and the bodies of the requests sent.
+
+    `sent_name` is the name the class is sent under, when it is not its own.
+    """
+    remaining = iter(answers)
+    transport = StubTransport(
+        make_answer=lambda _body: google_structured_request.make_response(
+            structure_method=structure_method, schema_name=sent_name or schema.__name__, payload=next(remaining)
+        ).model_dump(mode="json", by_alias=True, exclude_none=True)
+    )
+    llm_job = make_text_llm_job()
+    llm_job.job_config.schema_reask_max_attempts = len(answers)
+    async with transport.make_httpx_client() as httpx_client, transport.make_httpx2_client() as httpx2_client:
+        worker = make_google_worker(mocker, structure_method, HttpClients(httpx_client=httpx_client, httpx2_client=httpx2_client))
+        generated = await worker._gen_object(llm_job=llm_job, schema=schema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+    return generated, transport.bodies
+
+
+def google_schema_in_body(*, body: dict[str, Any], structure_method: StructureMethod) -> tuple[Any, Any]:
+    """What the body of a Google request states in the older schema field and in the newer one."""
+    match structure_method:
+        case StructureMethod.INSTRUCTOR_GENAI_TOOLS:
+            declaration = body["tools"][0]["functionDeclarations"][0]
+            # The SDK writes this one under its Python name, which the API reads as well as the camel-case one
+            return declaration.get("parameters"), declaration.get("parametersJsonSchema") or declaration.get("parameters_json_schema")
+        case _:
+            generation_config = body["generationConfig"]
+            return generation_config.get("responseSchema"), generation_config.get("responseJsonSchema")

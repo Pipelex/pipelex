@@ -16,6 +16,7 @@ import zlib
 from pathlib import PurePosixPath
 from typing import Final
 
+from pipelex.tools.misc.archive_entries import ask_for_archive_entries
 from pipelex.tools.misc.filetype_utils import format_key_from_mime_type, guess_file_type_from_bytes
 
 # The entry of an Office Open XML package that names the content type of each of its parts.
@@ -55,10 +56,14 @@ def office_format_of_zip(*, data: bytes) -> str | None:
     in single or double quotes, so no XML parser reads what the caller sent. The entry is inflated a bounded amount at a
     time and abandoned past `_MAX_CONTENT_TYPES_BYTES`, so a zip whose entry declares a few bytes and inflates to many is
     never expanded in memory.
+
+    Raises:
+        WorkRefusedError: the work policy refuses the archive's entries.
     """
     buffer = io.BytesIO(data)
     if not zipfile.is_zipfile(buffer):
         return None
+    ask_for_archive_entries(data=data)
     try:
         with zipfile.ZipFile(buffer) as package:
             content_types_info = package.getinfo(_CONTENT_TYPES_ENTRY)

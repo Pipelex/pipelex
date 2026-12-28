@@ -44,7 +44,7 @@ PDFs. The check returns those conversions, which setup only logs: the step decid
 then. Without a converter, a refusal a converter would have avoided says so.
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from enum import StrEnum
 from typing import Any, Final, NamedTuple
 
@@ -83,6 +83,7 @@ from pipelex.pipe_run.pipe_run_params import BatchParams
 from pipelex.pipeline.exceptions import FileInputWalkBudgetError, PipelineInputFormatUnsupportedError
 from pipelex.pipeline.input_normalizer import IdentifiedFileInput
 from pipelex.runtime_hub import get_model_deck
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 from pipelex.tools.misc.filetype_utils import PDF_FORMAT_KEY, UNKNOWN_FILE_TYPE, describe_file_format, describe_format_keys
 from pipelex.tools.misc.path_scoped_memo import PathScopedMemo
 from pipelex.tools.tabular.table_reader import table_format_named_by
@@ -94,9 +95,9 @@ from pipelex.tools.uri.resolved_uri import UriKind
 # receiver's path takes too, which the two share.
 LIST_ITEM_SEGMENT: Final[str] = FILE_LIST_ITEM_SEGMENT
 
-# The frame key under which a batch's branch records the list it iterates over, which no variable name takes, a name never
-# holding brackets: `[batch]0` for the outermost batch.
-_BATCHED_LIST_KEY_PREFIX: Final[str] = "[batch]"
+# How many looks, each at a step of a sequence or at a name a visit follows, count as one more pipe visited. Each is a small
+# part of the work a visit is, but a visit of a long sequence makes one for every step, however few pipes the steps name.
+_LOOKUPS_PER_VISIT: Final[int] = 1000
 
 # A model reference resolves through presets, aliases and waterfalls in a handful of hops; this
 # only stops a malformed deck that points a reference back at itself.
@@ -117,9 +118,70 @@ _TABLE_ADVICE: Final[str] = "Give an Excel workbook (.xlsx) or a CSV file (.csv)
 _PAGE_VIEWS_MODEL_ADVICE: Final[str] = "Use a model that reads PDFs, or remove page_views from the step."
 _PAGE_VIEWS_FILE_AND_MODEL_ADVICE: Final[str] = "Give a PDF to a model that reads PDFs, or remove page_views from the step."
 
-# What a variable of the current frame stands for: the path, from an entry input slot, of the
-# value it holds. `{"transcript": ("transcripts", "[]")}` inside a batch over `transcripts`.
-_Frame = dict[str, tuple[str, ...]]
+
+class _Frame:
+    """What the variables a visit sees stand for, and the batches it is made inside of.
+
+    A variable stands for the path, from an entry input slot, of the value it holds: `{"transcript": ("transcripts", "[]")}`
+    inside a batch over `transcripts`. A sequence changes its frame as its steps store values, and most steps change nothing
+    in it, so what tells two frames apart is kept until a variable's path does change.
+    """
+
+    def __init__(self, *, paths: dict[str, tuple[str, ...]], batched_lists: tuple[tuple[str, ...], ...] = ()) -> None:
+        self._paths = paths
+        # The lists the batches enclosing the frame iterate over, outermost first.
+        self.batched_lists = batched_lists
+        self._followed: frozenset[tuple[str, tuple[str, ...]]] | None = None
+
+    def __len__(self) -> int:
+        """How many variables are followed: none, and a visit can find nothing."""
+        return len(self._paths)
+
+    @property
+    def followed(self) -> frozenset[tuple[str, tuple[str, ...]]]:
+        """Every variable with its path, which equals another frame's when both follow the same."""
+        if self._followed is None:
+            self._followed = frozenset(self._paths.items())
+        return self._followed
+
+    def get(self, *, name: str) -> tuple[str, ...] | None:
+        return self._paths.get(name)
+
+    def copy(self) -> "_Frame":
+        frame = _Frame(paths=dict(self._paths), batched_lists=self.batched_lists)
+        frame._followed = self._followed
+        return frame
+
+    def follow(self, *, name: str, path: tuple[str, ...]) -> bool:
+        """Have the variable stand for this path, and tell whether that changed the frame."""
+        if self._paths.get(name) == path:
+            return False
+        self._paths[name] = path
+        self._followed = None
+        return True
+
+    def stop_following(self, *, names: Collection[str]) -> bool:
+        """Follow these variables no more, and tell whether that changed the frame."""
+        followed_names = [name for name in names if name in self._paths] if len(names) < len(self._paths) else self._paths.keys() & names
+        for name in followed_names:
+            del self._paths[name]
+        if followed_names:
+            self._followed = None
+        return bool(followed_names)
+
+    def inside_batch(self, *, batch_params: BatchParams) -> "_Frame":
+        """The frame a batch's branch sees: the item slot stands for an item of the list slot, when that is tracked.
+
+        The frame also records the list the batch iterates over, so a step slot found in the branch is judged at setup only
+        when that list holds an item (`FileFormatReceiver.batched_lists`): over an empty list no branch runs, and a value the
+        branches share reaches none of them.
+        """
+        paths = dict(self._paths)
+        paths.pop(batch_params.input_item_stuff_name, None)
+        list_path = _tracked_path(frame=self, variable_path=batch_params.input_list_stuff_name)
+        if list_path:
+            paths[batch_params.input_item_stuff_name] = (*list_path, LIST_ITEM_SEGMENT)
+        return _Frame(paths=paths, batched_lists=(*self.batched_lists, list_path or UNTRACKED_LIST))
 
 
 class FileConsumerKind(StrEnum):
@@ -279,7 +341,7 @@ def walk_file_inputs(entry_pipe: PipeAbstract) -> FileInputWalk:
     Returns:
         The consumers and the receivers, by entry input slot name, in the order the walk found them.
     """
-    frame: _Frame = {input_name: (input_name,) for input_name in entry_pipe.inputs.root}
+    frame = _Frame(paths={input_name: (input_name,) for input_name in entry_pipe.inputs.root})
     walk = _ConsumerWalk(entry_pipe=entry_pipe, max_visits=get_config().interpreter.method_limits.max_file_input_walk_visits)
     _visit(pipe=entry_pipe, frame=frame, is_conditional=False, visiting=frozenset(), walk=walk)
     consumers_by_slot: dict[str, list[FileInputConsumer]] = {}
@@ -334,6 +396,10 @@ class _ConsumerRefusal(NamedTuple):
     model_param: str | None
 
 
+#: How many of the violations it found a refusal writes out, before it says how many more there are.
+MAX_REFUSALS_WRITTEN = 1000
+
+
 def check_file_inputs_against_consumers(
     *, consumers_by_slot: dict[str, list[FileInputConsumer]], file_inputs: list[IdentifiedFileInput], can_convert_documents: bool
 ) -> list[ForeseenConversion]:
@@ -343,9 +409,12 @@ def check_file_inputs_against_consumers(
     liftable step may never run, so it is left to the operator's own check. A consumer that asks for page views needs a
     PDF whatever its model reads; beyond that, a file of a known format is compared with what the model reads, a model
     that could not be resolved being opaque, and a web-page model given an http(s) URL fetching the page itself. Every
-    violation is collected and reported together. When the runtime converts documents, an Office file a certain consumer
-    will read as its PDF is accepted, and returned. A `PipeDocGen` step filling an input's file as its template is left to
-    the check of the templates a run supplies, which judges the file from its bytes rather than its label.
+    violation is counted, and the first ones are written out together (`MAX_REFUSALS_WRITTEN`). When the runtime converts
+    documents, an Office file a certain consumer will read as its PDF is accepted, and returned. A `PipeDocGen` step filling
+    an input's file as its template is left to the check of the templates a run supplies, which judges the file from its
+    bytes rather than its label.
+
+    Every file is compared with every consumer of its input, so asynchronous code runs this in a worker thread.
 
     Args:
         consumers_by_slot: The consumers of the run's entry pipe, by entry input slot (`collect_file_input_consumers`).
@@ -358,11 +427,16 @@ def check_file_inputs_against_consumers(
 
     Raises:
         PipelineInputFormatUnsupportedError: If any file input is certain to reach a consumer that cannot take it.
+        WorkRefusedError: The work policy refuses the comparisons.
     """
     foreseen_conversions: list[ForeseenConversion] = []
     if not file_inputs:
         return foreseen_conversions
-    refusals: list[_ConsumerRefusal] = []
+    if is_work_policy_askable():
+        comparison_count = sum(len(consumers_by_slot.get(str(file_input.path[0]), [])) for file_input in file_inputs)
+        check_work(place=WorkPlace.FILE_INPUT_CHECKS, amounts={WorkMeasure.ITEMS: comparison_count})
+    written_refusals: list[_ConsumerRefusal] = []
+    refusal_count = 0
     # The code's parameters name one violation, the first, which the message lists among the others: its file is named
     # by the root input, as `input`, and the path down to it, as the location's `field`.
     first_violation: tuple[IdentifiedFileInput, _ConsumerRefusal] | None = None
@@ -395,11 +469,17 @@ def check_file_inputs_against_consumers(
             )
             if refusal is None:
                 continue
-            refusals.append(refusal)
+            refusal_count += 1
+            if refusal_count <= MAX_REFUSALS_WRITTEN:
+                written_refusals.append(refusal)
             if first_violation is None:
                 first_violation = (file_input, refusal)
     if first_violation is not None:
-        msg = " ".join([*(refusal.sentence for refusal in refusals), *dict.fromkeys(refusal.advice for refusal in refusals)])
+        sentences = [refusal.sentence for refusal in written_refusals]
+        unwritten_count = refusal_count - len(written_refusals)
+        if unwritten_count:
+            sentences.append(f"And {unwritten_count} more of the same kind.")
+        msg = " ".join([*sentences, *dict.fromkeys(refusal.advice for refusal in written_refusals)])
         violating_input, first_refusal = first_violation
         raise PipelineInputFormatUnsupportedError(msg, input_name=str(violating_input.path[0]), field=violating_input.display_path).with_params(
             format=first_refusal.format_param, model=first_refusal.model_param
@@ -514,7 +594,8 @@ class _VisitKey(NamedTuple):
     """What a visit of a pipe depends on besides the path it was reached by, so one key is visited once."""
 
     visit_key: str
-    frame: frozenset[tuple[str, tuple[str, ...]]]
+    followed: frozenset[tuple[str, tuple[str, ...]]]
+    batched_lists: tuple[tuple[str, ...], ...]
     is_conditional: bool
 
 
@@ -522,8 +603,10 @@ class _ConsumerWalk:
     """One walk of an entry pipe: the consumers it found, and what it remembers so that it visits each pipe once.
 
     A pipe reached along several paths with the same frame finds the same consumers each time, so it is visited once
-    (`PathScopedMemo`), and what a step writes is computed once per pipe. The walk is bounded all the same, since frames
-    themselves can differ along every path: past `max_visits` visits, the method is refused.
+    (`PathScopedMemo`), and what a step writes and which steps may be skipped are computed once per pipe. The walk is bounded
+    all the same, since frames themselves can differ along every path: past `max_visits` visits, the method is refused. A
+    visit goes through every step of a sequence and may follow many names, so those it looks at count too, many of them as
+    one visit.
     """
 
     def __init__(self, *, entry_pipe: PipeAbstract, max_visits: int) -> None:
@@ -539,10 +622,27 @@ class _ConsumerWalk:
         self.entry_pipe = entry_pipe
         self._max_visits = max_visits
         self._nb_visits = 0
+        self._nb_pending_lookups = 0
+        # The steps a run may skip, by the pipe holding them, since a pipe is visited once per frame.
+        self._liftable_refs: dict[int, frozenset[str]] = {}
 
-    def count_visit(self) -> None:
-        """Count one pipe visited, refusing the method once the walk passes its budget."""
-        self._nb_visits += 1
+    def liftable_refs_of(self, *, pipe: PipeSequence | PipeParallel) -> frozenset[str]:
+        """The refs of the steps or branches of the pipe that a run may skip, as the absence-taint analysis tells them."""
+        liftable_refs = self._liftable_refs.get(id(pipe))
+        if liftable_refs is None:
+            liftable_steps = pipe.analyze_taint().liftable_steps if isinstance(pipe, PipeSequence) else pipe.analyze_branch_taint().liftable_steps
+            liftable_refs = frozenset(liftable_step.pipe_ref for liftable_step in liftable_steps)
+            self._liftable_refs[id(pipe)] = liftable_refs
+        return liftable_refs
+
+    def count_lookups(self, *, nb_lookups: int) -> None:
+        """Count looks at steps and at followed names, many of which make one visit (`_LOOKUPS_PER_VISIT`)."""
+        nb_visits, self._nb_pending_lookups = divmod(self._nb_pending_lookups + nb_lookups, _LOOKUPS_PER_VISIT)
+        self.count_visits(nb_visits=nb_visits)
+
+    def count_visits(self, *, nb_visits: int) -> None:
+        """Count pipes visited, refusing the method once the walk passes its budget."""
+        self._nb_visits += nb_visits
         if self._nb_visits > self._max_visits:
             msg = (
                 f"Finding which steps of '{self.entry_pipe.pipe_ref}' read the run's file inputs would visit more than "
@@ -560,8 +660,9 @@ def _visit(*, pipe: PipeAbstract, frame: _Frame, is_conditional: bool, visiting:
     walk.visit_memo.touch(node=pipe.visit_key)
     if pipe.visit_key in visiting or not frame:
         return
+    walk.count_lookups(nb_lookups=len(frame))
     walk.visit_memo.recall_or_compute(
-        key=_VisitKey(visit_key=pipe.visit_key, frame=frozenset(frame.items()), is_conditional=is_conditional),
+        key=_VisitKey(visit_key=pipe.visit_key, followed=frame.followed, batched_lists=frame.batched_lists, is_conditional=is_conditional),
         path=visiting,
         compute=lambda: _visit_pipe(pipe=pipe, frame=frame, is_conditional=is_conditional, visiting=visiting | {pipe.visit_key}, walk=walk),
     )
@@ -569,20 +670,20 @@ def _visit(*, pipe: PipeAbstract, frame: _Frame, is_conditional: bool, visiting:
 
 def _visit_pipe(*, pipe: PipeAbstract, frame: _Frame, is_conditional: bool, visiting: frozenset[str], walk: _ConsumerWalk) -> None:
     """The visit `_visit` makes once per pipe, frame and conditionality; `visiting` already holds the pipe."""
-    walk.count_visit()
+    walk.count_visits(nb_visits=1)
     if pipe is not walk.entry_pipe and not is_conditional:
         _record_file_format_receivers(pipe=pipe, frame=frame, walk=walk)
     if isinstance(pipe, PipeSequence):
         _visit_sequence(sequence=pipe, frame=frame, is_conditional=is_conditional, visiting=visiting, walk=walk)
     elif isinstance(pipe, PipeParallel):
-        liftable_refs = {liftable_step.pipe_ref for liftable_step in pipe.analyze_branch_taint().liftable_steps}
+        liftable_refs = walk.liftable_refs_of(pipe=pipe)
         for sub_pipe in pipe.parallel_sub_pipes:
             _visit_sub_pipe(sub_pipe=sub_pipe, frame=frame, is_conditional=is_conditional, liftable_refs=liftable_refs, visiting=visiting, walk=walk)
     elif isinstance(pipe, PipeBatch):
         if branch_pipe := get_optional_pipe(pipe_code=pipe.branch_pipe_code):
             _visit(
                 pipe=branch_pipe,
-                frame=_batch_frame(frame=frame, batch_params=pipe.batch_params),
+                frame=frame.inside_batch(batch_params=pipe.batch_params),
                 is_conditional=is_conditional,
                 visiting=visiting,
                 walk=walk,
@@ -604,10 +705,14 @@ def _visit_pipe(*, pipe: PipeAbstract, frame: _Frame, is_conditional: bool, visi
 
 
 def _visit_sequence(*, sequence: PipeSequence, frame: _Frame, is_conditional: bool, visiting: frozenset[str], walk: _ConsumerWalk) -> None:
-    liftable_refs = {liftable_step.pipe_ref for liftable_step in sequence.analyze_taint().liftable_steps}
+    liftable_refs = walk.liftable_refs_of(pipe=sequence)
     typed_flow = sequence.build_typed_flow() if any(isinstance(step, BindingStep) for step in sequence.sequential_sub_pipes) else None
-    step_frame = dict(frame)
+    step_frame = frame.copy()
+    # The steps visited since the frame last changed, by the pipe each names and what it batches over: visiting the same one
+    # again would find what it found.
+    visited_steps: set[tuple[str, str | None, str | None]] = set()
     for step_index, sub_pipe in enumerate(sequence.sequential_sub_pipes):
+        walk.count_lookups(nb_lookups=1)
         if isinstance(sub_pipe, BindingStep):
             # A binding stores a copy of the value at its path, and its result stands for where that value comes from, built
             # on the path its root stands for: a single value, a renamed copy or one list field of a single root is at the
@@ -619,23 +724,37 @@ def _visit_sequence(*, sequence: PipeSequence, frame: _Frame, is_conditional: bo
             # rather than at the items of one path, which a frame cannot say, since it maps a slot to the value at one path
             # and a batch's item to that path's items, so its result stops being followed.
             derivation = typed_flow.binding_derivations.get(step_index) if typed_flow is not None else None
-            root_path = step_frame.get(sub_pipe.root_name)
+            root_path = step_frame.get(name=sub_pipe.root_name)
             provenance_path = derivation.provenance_path(item_segment=LIST_ITEM_SEGMENT) if derivation is not None else None
-            if root_path is None or provenance_path is None:
-                step_frame.pop(sub_pipe.output_name, None)
-            else:
-                step_frame[sub_pipe.output_name] = (*root_path, *provenance_path)
+            is_frame_changed = (
+                step_frame.stop_following(names=(sub_pipe.output_name,))
+                if root_path is None or provenance_path is None
+                else step_frame.follow(name=sub_pipe.output_name, path=(*root_path, *provenance_path))
+            )
+            if is_frame_changed:
+                visited_steps.clear()
             continue
-        step_pipe = _visit_sub_pipe(
-            sub_pipe=sub_pipe, frame=step_frame, is_conditional=is_conditional, liftable_refs=liftable_refs, visiting=visiting, walk=walk
+        batch_params = sub_pipe.batch_params
+        step_key = (
+            sub_pipe.pipe_code,
+            batch_params.input_list_stuff_name if batch_params else None,
+            batch_params.input_item_stuff_name if batch_params else None,
         )
+        step_pipe: PipeAbstract | None
+        if step_key in visited_steps:
+            step_pipe = get_optional_pipe(pipe_code=sub_pipe.pipe_code)
+        else:
+            visited_steps.add(step_key)
+            step_pipe = _visit_sub_pipe(
+                sub_pipe=sub_pipe, frame=step_frame, is_conditional=is_conditional, liftable_refs=liftable_refs, visiting=visiting, walk=walk
+            )
         # Whatever the step writes into the flow overwrites the slot of that name: later steps read
         # the step's result there, not the input, so it stops being followed.
         step_writes = _sub_pipe_writes(sub_pipe=sub_pipe, step_pipe=step_pipe, visiting=frozenset(), walk=walk)
         if step_writes.may_write_any:
             return
-        for written_name in step_writes.names:
-            step_frame.pop(written_name, None)
+        if step_frame.stop_following(names=step_writes.names):
+            visited_steps.clear()
 
 
 class _Writes(NamedTuple):
@@ -717,7 +836,7 @@ def _visit_sub_pipe(
     sub_pipe: SubPipe,
     frame: _Frame,
     is_conditional: bool,
-    liftable_refs: set[str],
+    liftable_refs: frozenset[str],
     visiting: frozenset[str],
     walk: _ConsumerWalk,
 ) -> PipeAbstract | None:
@@ -725,7 +844,7 @@ def _visit_sub_pipe(
     step_pipe = get_optional_pipe(pipe_code=sub_pipe.pipe_code)
     if step_pipe is None:
         return None
-    step_frame = _batch_frame(frame=frame, batch_params=sub_pipe.batch_params) if sub_pipe.batch_params else frame
+    step_frame = frame.inside_batch(batch_params=sub_pipe.batch_params) if sub_pipe.batch_params else frame
     _visit(
         pipe=step_pipe,
         frame=step_frame,
@@ -744,46 +863,23 @@ def _record_file_format_receivers(*, pipe: PipeAbstract, frame: _Frame, walk: _C
     step that never runs would.
     """
     for slot_name, stuff_spec in pipe.inputs.root.items():
-        consumed_path = frame.get(slot_name)
+        consumed_path = frame.get(name=slot_name)
         if consumed_path is None:
             continue
-        batched_lists = _batched_lists(frame=frame)
-        receiver_key = (consumed_path, id(stuff_spec), batched_lists)
+        receiver_key = (consumed_path, id(stuff_spec), frame.batched_lists)
         if receiver_key in walk.receiver_keys:
             continue
         sites = FileFormatSites.make_from_stuff_spec(stuff_spec=stuff_spec)
         if sites.is_empty:
             continue
         walk.receiver_keys.add(receiver_key)
-        walk.receivers.append(FileFormatReceiver(consumed_path=consumed_path, sites=sites, pipe_code=pipe.code, batched_lists=batched_lists))
-
-
-def _batch_frame(*, frame: _Frame, batch_params: BatchParams) -> _Frame:
-    """The frame a batch's branch sees: the item slot stands for an item of the list slot, when that is tracked.
-
-    The frame also records the list the batch iterates over, under a key no variable name takes, so a step slot found in
-    the branch is judged at setup only when that list holds an item (`FileFormatReceiver.batched_lists`): over an empty
-    list no branch runs, and a value the branches share reaches none of them.
-    """
-    batch_frame = dict(frame)
-    batch_frame.pop(batch_params.input_item_stuff_name, None)
-    list_path = _tracked_path(frame=frame, variable_path=batch_params.input_list_stuff_name)
-    if list_path:
-        batch_frame[batch_params.input_item_stuff_name] = (*list_path, LIST_ITEM_SEGMENT)
-    nb_batches = sum(1 for variable_name in frame if variable_name.startswith(_BATCHED_LIST_KEY_PREFIX))
-    batch_frame[f"{_BATCHED_LIST_KEY_PREFIX}{nb_batches}"] = list_path or UNTRACKED_LIST
-    return batch_frame
-
-
-def _batched_lists(*, frame: _Frame) -> tuple[tuple[str, ...], ...]:
-    """The lists the batches enclosing the frame iterate over, outermost first."""
-    return tuple(list_path for variable_name, list_path in sorted(frame.items()) if variable_name.startswith(_BATCHED_LIST_KEY_PREFIX))
+        walk.receivers.append(FileFormatReceiver(consumed_path=consumed_path, sites=sites, pipe_code=pipe.code, batched_lists=frame.batched_lists))
 
 
 def _tracked_path(*, frame: _Frame, variable_path: str) -> tuple[str, ...] | None:
     """The entry path a dotted variable path stands for, when its root is tracked: `case.attachment` → `("case", "attachment")`."""
     root_name, *field_names = variable_path.split(".")
-    if root_path := frame.get(root_name):
+    if root_path := frame.get(name=root_name):
         return (*root_path, *field_names)
     return None
 

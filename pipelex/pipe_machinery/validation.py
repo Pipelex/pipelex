@@ -6,7 +6,7 @@ from pipelex.base_exceptions import PipelexUnexpectedError
 from pipelex.core.memory.working_memory import PRIVATE_BINDING_NAME_PREFIX
 from pipelex.core.pipes.exceptions import PipeValidationError, PipeVariableMultiplicityError
 from pipelex.core.pipes.variable_multiplicity import (
-    PresenceMarker,
+    AuthoredPresence,
     VariableMultiplicity,
     fixed_item_count,
     format_concept_with_multiplicity,
@@ -14,7 +14,6 @@ from pipelex.core.pipes.variable_multiplicity import (
     multiplicity_from_bracket_content,
     parse_concept_with_multiplicity,
     presence_from_symbol,
-    presence_symbol,
 )
 from pipelex.tools.misc.string_utils import (
     FIELD_PATH_PATTERN,
@@ -65,9 +64,9 @@ PARALLEL_BRANCH_BATCH_OVER_PATTERN = r"^[^.]*$"
 RESERVED_NAME_PATTERN = f"^{re.escape(PRIVATE_BINDING_NAME_PREFIX)}"
 
 # The marker of an input declaration as `_input_marker` writes it after the concept: an optional multiplicity
-# suffix (`[]` or `[N]`), then an optional presence symbol (`?` or `!`). Group 1 is the bracket content, group 2
+# suffix (`[]` or `[N]`), then an optional presence symbol (`?`, `??` or `!`). Group 1 is the bracket content, group 2
 # the presence symbol.
-_INPUT_MARKER_PATTERN = r"^(?:\[(\d*)\])?([?!])?$"
+_INPUT_MARKER_PATTERN = r"^(?:\[(\d*)\])?(\?\??|!)?$"
 
 
 def is_input_used_by_variables(input_name: str, *, variable_paths: set[str]) -> bool:
@@ -197,7 +196,7 @@ class _InputMarkerParts(NamedTuple):
     """An input marker split into the two parts the old fold let the last declaration under a root set."""
 
     multiplicity: VariableMultiplicity | None
-    presence: PresenceMarker
+    presence: AuthoredPresence
 
     @property
     def multiplicity_suffix(self) -> str:
@@ -206,8 +205,8 @@ class _InputMarkerParts(NamedTuple):
 
     @property
     def presence_suffix(self) -> str:
-        """The presence part as MTHDS writes it: the empty string for plain, else `?` or `!`."""
-        return presence_symbol(presence=self.presence)
+        """The presence part as MTHDS writes it: the empty string for plain, else `?`, `??` or `!`."""
+        return self.presence.symbol
 
 
 def _parse_input_marker(*, input_marker: str) -> _InputMarkerParts:
@@ -219,7 +218,7 @@ def _parse_input_marker(*, input_marker: str) -> _InputMarkerParts:
     """
     marker_match = re.fullmatch(_INPUT_MARKER_PATTERN, input_marker)
     if marker_match is None:
-        msg = f"Invalid input marker '{input_marker}': expected an optional multiplicity suffix (`[]` or `[N]`), then an optional `?` or `!`."
+        msg = f"Invalid input marker '{input_marker}': expected an optional multiplicity suffix (`[]` or `[N]`), then an optional `?`, `??` or `!`."
         raise PipeVariableMultiplicityError(msg)
     return _InputMarkerParts(
         multiplicity=multiplicity_from_bracket_content(bracket_content=marker_match.group(1)),
@@ -253,15 +252,17 @@ def _multiplicity_form(*, multiplicity: VariableMultiplicity | None) -> str:
     return "fixed-count form"
 
 
-def _presence_name(*, presence: PresenceMarker) -> str:
+def _presence_name(*, presence: AuthoredPresence) -> str:
     """The name of a presence marker, as the docs on optionality give it."""
     match presence:
-        case PresenceMarker.PLAIN:
+        case AuthoredPresence.PLAIN:
             return "plain"
-        case PresenceMarker.OPTIONAL:
+        case AuthoredPresence.OPTIONAL:
             return "optional"
-        case PresenceMarker.FORCE:
+        case AuthoredPresence.FORCE:
             return "forced"
+        case AuthoredPresence.TOLERANT:
+            return "tolerant"
 
 
 def _marker_edit(*, root_name: str, root_part: str, key_part: str) -> str:
@@ -371,7 +372,22 @@ def _input_marker(*, input_spec: str) -> str:
     return format_concept_with_multiplicity("", multiplicity=parsed_spec.multiplicity, presence=parsed_spec.presence)
 
 
-def _input_marker_change(*, dotted_name: str, input_specs: Mapping[str, str]) -> _InputMarkerChange | None:
+def _last_names_by_root(*, input_specs: Mapping[str, str]) -> dict[str, tuple[str | None, str]]:
+    """By root, the last two names declared under it, in declaration order: the root's own and each well-formed dotted key's.
+
+    The first of the two is `None` when one name alone is declared under the root.
+    """
+    last_names: dict[str, tuple[str | None, str]] = {}
+    for input_name in input_specs:
+        root_name = get_root_from_dotted_path(input_name) if _is_dotted_field_path(name=input_name) else input_name
+        previous_names = last_names.get(root_name)
+        last_names[root_name] = (previous_names[1] if previous_names is not None else None, input_name)
+    return last_names
+
+
+def _input_marker_change(
+    *, dotted_name: str, input_specs: Mapping[str, str], last_names_by_root: Mapping[str, tuple[str | None, str]]
+) -> _InputMarkerChange | None:
     """The markers deleting a redundant dotted input would trade on its root's contract, or ``None`` when deleting it keeps that contract.
 
     Before dotted names were refused, every declaration under a root, the root's own and each well-formed dotted
@@ -384,17 +400,14 @@ def _input_marker_change(*, dotted_name: str, input_specs: Mapping[str, str]) ->
 
     When this is reported, the declaration before the key is the root itself, since a key followed by another under
     the same root is always safe to delete and is reported first.
+
+    `last_names_by_root` is `_last_names_by_root` of the same table, built once for every key asked about.
     """
-    root_name = get_root_from_dotted_path(dotted_name)
-    names_under_root = [
-        input_name
-        for input_name in input_specs
-        if input_name == root_name or (_is_dotted_field_path(name=input_name) and get_root_from_dotted_path(input_name) == root_name)
-    ]
-    if names_under_root[-1] != dotted_name:
+    previous_name, last_name = last_names_by_root[get_root_from_dotted_path(dotted_name)]
+    if last_name != dotted_name or previous_name is None:
         return None
     dotted_marker = _input_marker(input_spec=input_specs[dotted_name])
-    previous_marker = _input_marker(input_spec=input_specs[names_under_root[-2]])
+    previous_marker = _input_marker(input_spec=input_specs[previous_name])
     if previous_marker == dotted_marker:
         return None
     return _InputMarkerChange(dropped_input_marker=dotted_marker, root_input_marker=previous_marker)
@@ -428,8 +441,10 @@ def validate_input_names(*, input_specs: Mapping[str, str]) -> None:
         if _is_dotted_field_path(name=invalid_name) and get_root_from_dotted_path(invalid_name) in input_specs
     ]
     if redundant_names:
+        last_names_by_root = _last_names_by_root(input_specs=input_specs)
         marker_changes = {
-            redundant_name: _input_marker_change(dotted_name=redundant_name, input_specs=input_specs) for redundant_name in redundant_names
+            redundant_name: _input_marker_change(dotted_name=redundant_name, input_specs=input_specs, last_names_by_root=last_names_by_root)
+            for redundant_name in redundant_names
         }
         reported_name = next((redundant_name for redundant_name in redundant_names if marker_changes[redundant_name] is None), redundant_names[0])
         marker_change = marker_changes[reported_name]

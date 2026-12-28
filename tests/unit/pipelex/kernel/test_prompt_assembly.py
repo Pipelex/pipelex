@@ -21,6 +21,7 @@ from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.page_content import PageContent
+from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_and_images_content import TextAndImagesContent
@@ -42,6 +43,25 @@ _PAGE_VIEW = "pipelex-storage://org/page-view.png"
 _CLAIM = "pipelex-storage://org/claim.pdf"
 _ANNEX_FIRST = "pipelex-storage://org/annex-1.pdf"
 _ANNEX_SECOND = "pipelex-storage://org/annex-2.pdf"
+
+
+class _Inspection(StructuredContent):
+    report: DocumentContent | None = None
+
+
+class _Case(StructuredContent):
+    """A structure holding documents in its fields, as a method's concept does, each of them optional."""
+
+    form: DocumentContent | None = None
+    annexes: list[DocumentContent] | None = None
+    exhibits: ListContent[DocumentContent] | None = None
+    inspection: _Inspection | None = None
+
+
+class _Binder(StructuredContent):
+    """A structure whose field holds a document or something else, as a class written in Python may type it."""
+
+    sheet: DocumentContent | TextContent | ListContent[TextContent] | str
 
 
 def _memory(contents: dict[str, StuffContent]) -> WorkingMemory:
@@ -95,6 +115,115 @@ class TestPromptAssembly:
             _ANNEX_FIRST,
             _ANNEX_SECOND,
         ]
+
+    async def test_documents_held_in_fields_are_attached_under_their_own_numbers(self) -> None:
+        """A field, a list field of either kind and a field two levels down each print the token of the document handed over."""
+        case = _Case(
+            form=DocumentContent(url=_CLAIM, mime_type="application/pdf"),
+            annexes=[DocumentContent(url=_ANNEX_FIRST), DocumentContent(url=_ANNEX_SECOND)],
+            exhibits=ListContent[DocumentContent](items=[DocumentContent(url=_ANNEX_SECOND)]),
+            inspection=_Inspection(report=DocumentContent(url=_ANNEX_FIRST)),
+        )
+        content = UserPromptContent(
+            template=_template(
+                "Form: $case.form or {{ case.form }} at {{ case.form.url }} Annexes: $case.annexes Exhibits: {{ case.exhibits }} "
+                "Report: $case.inspection.report Each: {% for annex in case.annexes %}{{ annex }}{% endfor %}"
+            ),
+            document_references=[
+                DocumentReference(variable_path="case.form", kind=DocumentReferenceKind.DIRECT),
+                DocumentReference(variable_path="case.annexes", kind=DocumentReferenceKind.DIRECT_LIST),
+                DocumentReference(variable_path="case.exhibits", kind=DocumentReferenceKind.DIRECT_LIST),
+                DocumentReference(variable_path="case.inspection.report", kind=DocumentReferenceKind.DIRECT),
+            ],
+        )
+
+        assembled = await assemble_user_prompt(prompt_content=content, context_provider=_memory({"case": case}), templating_style=_STYLE)
+
+        assert assembled.text == (
+            f"Form: [Document 1] or [Document 1] at {_CLAIM} Annexes: [Document 2]\n[Document 3] Exhibits: [Document 4] "
+            "Report: [Document 5] Each: [Document 2][Document 3]"
+        )
+        documents = [document for document in assembled.documents if isinstance(document, PromptDocumentUri)]
+        # Each document takes its own number, a file two fields hold included, as when two inputs hold one file.
+        assert [(document.uri, document.input_name) for document in documents] == [
+            (_CLAIM, "case.form"),
+            (_ANNEX_FIRST, "case.annexes[1]"),
+            (_ANNEX_SECOND, "case.annexes[2]"),
+            (_ANNEX_SECOND, "case.exhibits[1]"),
+            (_ANNEX_FIRST, "case.inspection.report"),
+        ]
+
+    async def test_a_field_holding_no_document_takes_no_number(self) -> None:
+        """A present structure's optional field may be empty, or lie under one that is: only the documents that are there are numbered."""
+        content = UserPromptContent(
+            template=_template("{% if case.form %}$case.form{% endif %}{% if case.annexes %}$case.annexes{% endif %}Claim: $claim"),
+            document_references=[
+                DocumentReference(variable_path="case.form", kind=DocumentReferenceKind.DIRECT),
+                DocumentReference(variable_path="case.annexes", kind=DocumentReferenceKind.DIRECT_LIST),
+                DocumentReference(variable_path="case.inspection.report", kind=DocumentReferenceKind.DIRECT),
+                DocumentReference(variable_path="claim", kind=DocumentReferenceKind.DIRECT),
+            ],
+        )
+
+        assembled = await assemble_user_prompt(
+            prompt_content=content,
+            context_provider=_memory({"case": _Case(), "claim": DocumentContent(url=_CLAIM)}),
+            templating_style=_STYLE,
+        )
+
+        assert assembled.text == "Claim: [Document 1]"
+        assert [document.uri for document in assembled.documents if isinstance(document, PromptDocumentUri)] == [_CLAIM]
+
+    @pytest.mark.parametrize(
+        ("binder", "kind"),
+        [
+            pytest.param(_Binder(sheet=TextContent(text="Lost")), DocumentReferenceKind.DIRECT, id="a_text"),
+            pytest.param(_Binder(sheet="Lost"), DocumentReferenceKind.DIRECT, id="a_string"),
+            pytest.param(_Binder(sheet=TextContent(text="Lost")), DocumentReferenceKind.DIRECT_LIST, id="a_text_for_a_list"),
+            pytest.param(
+                _Binder(sheet=ListContent[TextContent](items=[TextContent(text="Lost")])), DocumentReferenceKind.DIRECT_LIST, id="other_items"
+            ),
+        ],
+    )
+    async def test_a_field_holding_another_value_is_printed_and_takes_no_number(self, binder: _Binder, kind: DocumentReferenceKind) -> None:
+        """A field typed by a union may hold its other member, which the prompt prints as text."""
+        content = UserPromptContent(
+            template=_template("Sheet: $binder.sheet Claim: $claim"),
+            document_references=[
+                DocumentReference(variable_path="binder.sheet", kind=kind),
+                DocumentReference(variable_path="claim", kind=DocumentReferenceKind.DIRECT),
+            ],
+        )
+
+        assembled = await assemble_user_prompt(
+            prompt_content=content, context_provider=_memory({"binder": binder, "claim": DocumentContent(url=_CLAIM)}), templating_style=_STYLE
+        )
+
+        assert "Lost" in assembled.text
+        assert assembled.text.endswith("Claim: [Document 1]")
+        assert [document.uri for document in assembled.documents if isinstance(document, PromptDocumentUri)] == [_CLAIM]
+
+    async def test_a_field_missing_past_the_other_member_of_a_union_takes_no_number(self) -> None:
+        """The template's own guard decides what is printed, as for a field that holds nothing."""
+        content = UserPromptContent(
+            template=_template("Done.{% if binder.sheet.report is defined %} $binder.sheet.report{% endif %}"),
+            document_references=[DocumentReference(variable_path="binder.sheet.report", kind=DocumentReferenceKind.DIRECT)],
+        )
+
+        assembled = await assemble_user_prompt(
+            prompt_content=content, context_provider=_memory({"binder": _Binder(sheet=TextContent(text="Lost"))}), templating_style=_STYLE
+        )
+
+        assert assembled.text == "Done."
+        assert assembled.documents == []
+
+    async def test_a_field_the_structure_does_not_have_is_refused(self) -> None:
+        content = UserPromptContent(
+            template=_template("$note"), document_references=[DocumentReference(variable_path="page.missing", kind=DocumentReferenceKind.DIRECT)]
+        )
+
+        with pytest.raises(PromptContentError, match=r"page\.missing"):
+            await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
 
     async def test_each_file_keeps_the_format_its_content_established(self) -> None:
         content = UserPromptContent(

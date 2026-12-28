@@ -41,12 +41,14 @@ from pipelex.interpreter_hub import (
     get_required_entry_pipe,
 )
 from pipelex.libraries.library_crate import LibraryCrate
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.methods.method_ref import looks_like_method_ref
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.method_entry import loaded_entry_candidates, select_entry
 from pipelex.pipeline.resolve_bundle import resolve_crate_from_method_dir
+from pipelex.system.caller_identity import scoped_caller_identity
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 from pydantic import BaseModel, Field
 
@@ -54,6 +56,7 @@ from pipelex_api.client_disconnect import abandon_when_client_disconnects
 from pipelex_api.exceptions import RunnerRequestError
 from pipelex_api.method_tree_request import RequestMethod, WrittenMethod, manifest_of, written_method
 from pipelex_api.routes.pipelex.method_selection import select_request_method
+from pipelex_api.routes.pipelex.pipeline import get_request_caller_identity
 from pipelex_api.schemas.models import MethodTreeRequest
 
 #: What a route makes of a resolved method, in the worker thread that holds it loaded.
@@ -92,13 +95,19 @@ class CrateInvalidReport(BaseModel):
     message: str = Field(default="MTHDS library could not be resolved", description="Human-readable summary of the verdict.")
 
 
-def invalid_crate_report_response(validate_error: ValidateBundleError, *, view: ProblemView) -> JSONResponse:
-    """Render a produced "could not resolve" verdict as a 200 `CrateInvalidReport`.
+async def invalid_crate_report_response(validate_error: ValidateBundleError, *, view: ProblemView) -> JSONResponse:
+    """Render a produced "could not resolve" verdict as a 200 `CrateInvalidReport`, in a thread of the method-derivation pool.
 
     The items are those of the error's problem in the view of the request's reader (`ValidateBundleError.problem_items`,
     one per item of pipelex's one shared builder), and the message is its `detail`, the sentence its code renders, which
     reads the same in every view. `exclude_none` drops each item's unset members, as the standard writes a problem item.
+    A verdict of many items takes long to build, the close matches of each missing name among them, so the event loop
+    never does, and no slow load holds it up.
     """
+    return await run_method_derivation(_invalid_crate_report_response, validate_error=validate_error, view=view)
+
+
+def _invalid_crate_report_response(*, validate_error: ValidateBundleError, view: ProblemView) -> JSONResponse:
     problem = validate_error.to_problem(view=view)
     invalid_report = CrateInvalidReport(errors=list(problem.errors or []), message=problem.detail)
     return JSONResponse(content=invalid_report.model_dump(mode="json", serialize_as_any=True, by_alias=True, exclude_none=True))
@@ -153,6 +162,9 @@ def _project_written_method(
             return resolution
         try:
             return project(ResolvedMethod(crate=resolution, request_method=request_method, method_label=method_label))
+        except ValidateBundleError as validate_error:
+            # What `project` finds invalid of the method, such as artifacts the work policy refuses, is its verdict too.
+            return validate_error
         finally:
             teardown_current_library()
 
@@ -207,7 +219,11 @@ async def _select_and_project(
     )
     # The load holds every count the method declares to the request's maximum, else the deployment's, as a validation
     # or a run of the same request would: the worker thread reads it from its copy of this context.
-    with scoped_max_declared_item_count(maximum=request_data.max_declared_item_count):
+    # The caller is read from it too, by the questions the work policy is asked.
+    with (
+        scoped_caller_identity(caller_identity=get_request_caller_identity(request)),
+        scoped_max_declared_item_count(maximum=request_data.max_declared_item_count),
+    ):
         return await run_method_load(
             _project_written_method,
             request_method=selected.request_method,

@@ -18,7 +18,7 @@ The `PageContent` object has the following structure:
 
 -   `text_and_images`: Contains the main extracted content.
     -   `text`: The recognized text from the page as a `TextContent`.
-    -   `images`: A list of any images found embedded within the page.
+    -   `images`: A list of any images found embedded within the page. An image the document shows in several places is stored once, and each place lists it with its own caption and size.
 -   `page_view`: An `ImageContent` object representing a full visual rendering of the page.
 
 ## Configuration
@@ -88,7 +88,7 @@ max_embedded_images_pixels = 2_000_000_000
 - A PDF with more pages than `max_page_views_pages`, or than `max_page_views_pixels` gives one pixel each, gets no page views: the step fails with `input.too_large`, naming the input, before any page is drawn.
 - Each page view is drawn, encoded and freed before it is stored, and stored before the next page is drawn, so a long PDF holds at most one page bitmap in memory at a time, and none while it is stored.
 
-When the extraction's model is the built-in `pypdfium2-extract-pdf`, it reads the embedded images page by page and stops once it holds `max_page_images` images. An image it would have to decode into more than `max_embedded_image_pixels` pixels is left out, and so is an image that would take the pixels decoded from one document past `max_embedded_images_pixels`, while a later, smaller image that still fits is decoded and kept; a warning is logged when any is left out. An embedded JPEG returned as it is decodes nothing and counts toward neither limit.
+When the extraction's model is the built-in `pypdfium2-extract-pdf`, it reads the embedded images page by page and stops once it holds `max_page_images` images. An image it would have to decode into more than `max_embedded_image_pixels` pixels is left out, and so is an image that would take the pixels decoded from one document past `max_embedded_images_pixels`, while a later, smaller image that still fits is decoded and kept; a warning is logged when any is left out. An embedded JPEG returned as it is decodes nothing and counts toward neither limit. A JPEG 2000 image is counted at the size it holds itself when that is larger than the one the PDF declares for it, and is left out when that size cannot be read.
 
 The defaults leave every ordinary document untouched. If you run the runtime yourself, raise them in your `.pipelex/pipelex.toml` for documents that need more.
 

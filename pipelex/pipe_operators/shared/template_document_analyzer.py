@@ -3,18 +3,37 @@
 This module provides the TemplateDocumentAnalyzer class which examines Jinja2 templates
 to determine which variables reference documents (directly or as lists) and how they
 should be extracted at runtime.
+
+A dotted reference (`$claim.form`) is followed through the concept's structure to the field it names, as the
+image analyzer follows one. It references a document only where the template prints the field: asking whether
+the field is there, comparing it, counting it, looping over it or making another value of it with a filter such
+as `map` prints no document, so a prompt listing the titles of a claim's annexes does not send the annexes.
+
+The sources of a `SearchResult` are no reference wherever they are held: they are citations of web pages, typed as
+documents to carry their address, title and snippet, and no model reads a web page as a file. A prompt that prints
+them prints them as text.
 """
+
+from typing import Any, cast, get_args, get_origin
 
 from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
+from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.core.stuffs.image_field_search import field_member_types, list_content_item_types, types_reached
+from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.search_result_content import SearchResultContent
+from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_required_concept
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind
+from pipelex.pipe_operators.shared.template_printed_paths import find_printed_dotted_paths
 from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_variable_references
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
+
+_SEARCH_SOURCES_FIELD = "sources"
 
 
 class TemplateDocumentAnalyzer:
@@ -57,6 +76,8 @@ class TemplateDocumentAnalyzer:
         )
 
         document_references: list[DocumentReference] = []
+        # The dotted paths the template prints, found once a dotted reference needs them.
+        printed_paths: set[str] | None = None
 
         for var_ref in variable_refs:
             # Get the root variable name (for dotted paths like "submission.pdf")
@@ -70,6 +91,17 @@ class TemplateDocumentAnalyzer:
             input_spec = input_specs[root_var]
             parsed_input = parse_concept_with_multiplicity(input_spec)
             has_multiplicity = parsed_input.multiplicity is not None and parsed_input.multiplicity is not False
+
+            if var_ref.path != root_var:
+                if has_multiplicity:
+                    # A template reads no field of a list, only of its items
+                    continue
+                if printed_paths is None:
+                    printed_paths = find_printed_dotted_paths(
+                        template_source=template_source, input_names=set(input_specs), template_category=template_category
+                    )
+                if var_ref.path not in printed_paths:
+                    continue
 
             # Resolve the concept for this variable
             concept = cls._resolve_concept(input_spec, domain_code=domain_code)
@@ -167,5 +199,41 @@ class TemplateDocumentAnalyzer:
             # Document doesn't have nested documents concept, so no nested checking needed
             return None
 
-        # For dotted paths, documents are terminal so we don't support nested paths
+        # For dotted paths (e.g., "claim.form"), follow the path through the structure to the types its field may hold.
+        if not root_concept.declares_a_structure_class:
+            # A concept with no structure class, such as Anything, has no fields to follow
+            return None
+        root_class = get_concept_library().get_structure_class(concept=root_concept)
+        field_names = var_path[len(root_var) + 1 :].split(".")
+        if _is_sources_of_a_search(root_class=root_class, field_names=field_names):
+            return None
+        reached_types = types_reached(content_class=root_class, field_names=field_names)
+        if any(_is_document_type(field_type=reached_type) for reached_type in reached_types):
+            return (True, False)
+        if any(_is_document_list_type(field_type=reached_type) for reached_type in reached_types):
+            return (False, True)
         return None
+
+
+def _is_sources_of_a_search(*, root_class: type[StuffContent], field_names: list[str]) -> bool:
+    """Whether the path ends at the `sources` of a `SearchResult`, the input itself, a field of it at any depth, or a concept refining it."""
+    *holder_names, last_name = field_names
+    if last_name != _SEARCH_SOURCES_FIELD:
+        return False
+    holder_types = types_reached(content_class=root_class, field_names=holder_names) if holder_names else [root_class]
+    return any(isinstance(holder_type, type) and issubclass(holder_type, SearchResultContent) for holder_type in holder_types)
+
+
+def _is_document_type(*, field_type: Any) -> bool:
+    return isinstance(field_type, type) and issubclass(field_type, DocumentContent)
+
+
+def _is_document_list_type(*, field_type: Any) -> bool:
+    """Whether a field holding `field_type` holds a list of documents: `list[DocumentContent]` or a `ListContent` of them."""
+    if get_origin(field_type) in {list, tuple}:
+        item_types = get_args(field_type)
+    elif isinstance(field_type, type) and issubclass(field_type, ListContent):
+        item_types = list_content_item_types(list_content_type=cast("type[Any]", field_type))
+    else:
+        return False
+    return any(_is_document_type(field_type=member_type) for item_type in item_types for member_type in field_member_types(field_type=item_type))

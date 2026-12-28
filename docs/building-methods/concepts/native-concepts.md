@@ -54,7 +54,7 @@ Three natives hold data whose shape your method does not describe, and each take
 1. **Data you already have as JSON objects: name it.** Declare a concept that refines `JSON`, with a plain-language description. It takes the object exactly as you have it, with no data model to write, and its name and description tell an agent or a reader what the object means, which a bare `JSON` does not. When you later want the fields validated, turn it into a concept with a structure.
 2. **`JSON` or `JSON[]`** when the data has no name worth giving it. `JSON` is a JSON object, not any JSON value; a list of objects is `JSON[]`.
 3. **`Anything`** when the pipe is generic over its input: it passes a value along or renders it, whatever it is. It is not the place to put JSON data.
-4. **`Dynamic`** is not recommended for inputs for now: what a `Dynamic` input holds is still being settled.
+4. **`Dynamic`** is not recommended for inputs for now: what a `Dynamic` input holds is still being settled. Never use it for a file: a prompt that prints an image or a document held by a `Dynamic` input is refused at run time (see [Files held by a Dynamic input](../pipes/pipe-operators/PipeLLM.md#files-held-by-a-dynamic-input)).
 
 For example, a pipe summarizing orders from a shop's API names them:
 
@@ -197,6 +197,8 @@ class DocumentContent(StuffContent):
 - `filename`: Optional filename of the document
 - `title`: Optional title of the document or source
 - `snippet`: Optional text snippet or excerpt from the document
+
+In the HTML view, the document's title, or its address when it has none, is a link when the address (`public_url`, otherwise `url`) starts with `http://` or `https://`. Any other address, a storage reference or a local path, is written as text.
 
 **Use for:** Contracts, invoices, reports, presentations, web pages, search source citations, any document file.
 
@@ -501,7 +503,9 @@ A caller may give a text input as a URL rather than as its text, a `pipelex-stor
 {"notes": {"concept": "Text", "content": {"url": "pipelex-storage://…/uploads/notes.txt"}}}
 ```
 
-The URL is kept as given and read where a step reads it, its bytes decoded as UTF-8. On a hosted run, a storage reference the run may not read is refused when the run starts, naming the input. Bytes that are not UTF-8, or a JSON value that is not an object, fail the run with `input.file_unreadable`, naming the input.
+Only a caller or the runtime writes such a URL. A model generating a structured output writes the value itself, and an answer that gives a `url` for one of these values is refused as one that does not match its structure.
+
+The URL a caller gives is kept as given and read where a step reads it, its bytes decoded as UTF-8. On a hosted run, a storage reference the run may not read is refused when the run starts, naming the input. Bytes that are not UTF-8, or a JSON value that is not an object, fail the run with `input.file_unreadable`, naming the input.
 
 In Python, `require_text()`, `require_inner_html()` and `require_json_obj()` return the value in either form, once a stored one has been loaded. Code that can read storage loads it with `load_stored_value` (`pipelex.core.stuffs.stored_value_loader`); reading or rendering a stored value that was never loaded raises `StoredValueNotLoadedError` rather than printing nothing.
 

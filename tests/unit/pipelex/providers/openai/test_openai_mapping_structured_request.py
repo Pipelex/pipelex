@@ -1,9 +1,9 @@
 """A structured output holding a mapping field, sent by the Chat Completions worker as the response format.
 
-OpenAI takes no mapping in a strict schema, and instructor, from 1.18, asks for a strict one in its `JSON_SCHEMA` mode
+OpenAI takes no mapping in a strict schema, and instructor asks for a strict one in its `JSON_SCHEMA` mode
 unless it is told `strict=False`, which it also passes on to pydantic. The worker is driven through the real instructor
-loop over the real SDK client, on a stubbed transport. instructor 1.17 sends the same request whatever `strict` is, so
-the argument the worker gives it is asserted as well as the request.
+loop over the real SDK client, on a stubbed transport. The argument the
+worker gives it is asserted as well as the request.
 """
 
 from __future__ import annotations

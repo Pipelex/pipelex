@@ -17,7 +17,7 @@ from pipelex.core.pipes.inputs.input_stuff_specs_factory import InputStuffSpecsF
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.pipes.variable_multiplicity import (
-    PresenceMarker,
+    AuthoredPresence,
     VariableMultiplicity,
     is_multiplicity_compatible,
     multiplicity_kind,
@@ -52,6 +52,7 @@ from pipelex.pipe_machinery.memory_writes import (
     merge_alternative_writes,
     size_of_writes,
     write_after_lift,
+    writes_after_tolerated_failure,
 )
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_machinery.template_guard_lint import lint_authored_template
@@ -200,9 +201,10 @@ class PipeCondition(PipeController):
         that can run stores it, may hold an absence if any outcome may leave one, and keeps a spec only if every outcome
         storing it stores the same one, recording otherwise which outcome stores which spec, so that a binding reading the name
         is refused before the run. An outcome that the condition's own `?` inputs may lift (`analyze_outcome_taint`) may leave
-        an absence under every single name it always stores, since its lift resolves them so (`write_after_lift`). A `continue`
-        outcome stores nothing, a `fail` outcome stops the run, and an outcome pipe that does not resolve is left out, as a
-        sequence assumes an unresolved pipe delivers. The alias the condition may add is left out too: the working memory
+        an absence under every single name it always stores, since its lift resolves them so (`write_after_lift`), and so may
+        an outcome declared `??`, whose failure it tolerates resolves them the same way. A `continue` outcome stores nothing, a
+        `fail` outcome stops the run, and an outcome pipe that does not resolve is left out, as a sequence assumes an unresolved
+        pipe delivers. The alias the condition may add is left out too: the working memory
         refuses an alias over a name it already holds, so it never replaces a value the flow types.
         """
         if visited_pipes is None:
@@ -221,6 +223,8 @@ class PipeCondition(PipeController):
                 continue
             writes = outcome_pipe.memory_writes(visited_pipes=visited_pipes_with_current)
             memo.count_steps(nb_steps=1 + size_of_writes(writes=writes))
+            if outcome_pipe.output.presence.is_tolerant:
+                writes = writes_after_tolerated_failure(pipe_code=outcome_pipe.code, writes=writes)
             if writes and input_taints:
                 trigger_scan = scan_taint_triggers(outcome_pipe, slot_taints=input_taints, visited_pipes=visited_pipes_with_current, memo=memo)
                 writes = self._writes_after_outcome_lift(outcome_pipe=outcome_pipe, writes=writes, trigger_scan=trigger_scan)
@@ -255,11 +259,7 @@ class PipeCondition(PipeController):
         for outcome_pipe, trigger_scan in self._outcome_trigger_scans(input_taints=input_taints, visited_pipes=visited_pipes, memo=memo):
             trigger_taint = trigger_scan.trigger_taint
             if trigger_taint is not None:
-                return SlotTaint(
-                    source=trigger_taint.source,
-                    origin_slot_name=trigger_taint.origin_slot_name,
-                    chain=(*trigger_taint.chain, f"pipe '{outcome_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"),
-                )
+                return trigger_taint.carried_on(step=f"pipe '{outcome_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent")
             absence = asked_single_output_taint(
                 called_pipe=outcome_pipe,
                 is_one_value_asked=True,
@@ -283,13 +283,8 @@ class PipeCondition(PipeController):
         return {
             written_name: write_after_lift(
                 memory_write=memory_write,
-                lift_taint=SlotTaint(
-                    source=trigger_taint.source,
-                    origin_slot_name=trigger_taint.origin_slot_name,
-                    chain=(
-                        *trigger_taint.chain,
-                        f"pipe '{outcome_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent → slot '{written_name}'",
-                    ),
+                lift_taint=trigger_taint.carried_on(
+                    step=f"pipe '{outcome_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent → slot '{written_name}'"
                 ),
             )
             for written_name, memory_write in writes.items()
@@ -429,13 +424,14 @@ class PipeCondition(PipeController):
                 remedy = f"Declare it as '{anything_ref}'."
             else:
                 remedy = (
-                    f"Declare it as '{self._render_output_ref(presence=PresenceMarker.OPTIONAL)}' when every outcome pipe gives one value. A list "
+                    f"Declare it as '{self._render_output_ref(presence=AuthoredPresence.OPTIONAL)}' when every outcome pipe gives one value. A list "
                     "cannot be marked optional, so when they give lists, map that case to a pipe giving an empty list and declare "
                     f"'{self._render_output_ref(multiplicity=True)}'. '{anything_ref}' takes any outcome."
                 )
             msg = (
                 f"PipeCondition '{self.code}' can resolve to 'continue', which resolves the declared output as absent, "
-                f"but its output '{self.output.concept.concept_ref}' is not declared optional. {remedy}"
+                f"but its output '{self.output.concept.concept_ref}' is not declared optional. {remedy} "
+                "A '??' in place of the '?' also leaves the output absent when the condition fails."
             )
             raise PipeValidationError(
                 message=msg,
@@ -446,7 +442,7 @@ class PipeCondition(PipeController):
             ).with_params(input=PIPE_OUTPUT_NAME, site=MethodOptionalUnhandledSite.CONDITION_OUTPUT)
 
     def _render_output_ref(
-        self, *, concept: Concept | None = None, multiplicity: VariableMultiplicity | None = None, presence: PresenceMarker = PresenceMarker.PLAIN
+        self, *, concept: Concept | None = None, multiplicity: VariableMultiplicity | None = None, presence: AuthoredPresence = AuthoredPresence.PLAIN
     ) -> str:
         """An output as this condition's bundle would declare it, of the declared output's own concept unless another is given."""
         return StuffSpec(concept=concept or self.output.concept, multiplicity=multiplicity, presence=presence).to_bundle_representation(
@@ -541,7 +537,10 @@ class PipeCondition(PipeController):
         outcome_concepts = {outcome_pipe.output.concept.concept_ref: outcome_pipe.output.concept for outcome_pipe in outcome_pipes}
         anything_concept = get_native_concept(native_concept=NativeConceptCode.ANYTHING)
         common_concept = next(iter(outcome_concepts.values())) if len(outcome_concepts) == 1 else anything_concept
-        presence = PresenceMarker.OPTIONAL if self._may_output_be_absent() else PresenceMarker.PLAIN
+        presence = AuthoredPresence.PLAIN
+        if self._may_output_be_absent():
+            # A declared `??` is kept: it says the same of the value, and more of the condition's failures.
+            presence = self.output.presence if self.output.presence.is_optional else AuthoredPresence.OPTIONAL
         open_list_spec = StuffSpec(concept=common_concept, multiplicity=True)
         list_ref = self._render_output_ref(concept=common_concept, multiplicity=True)
         if not any(outcome_pipe.output.is_multiple() for outcome_pipe in outcome_pipes):
@@ -563,7 +562,7 @@ class PipeCondition(PipeController):
         return f"Declare the condition's output as '{any_outcome_ref}', which takes any outcome, or {list_advice}, and declare it as '{list_ref}'."
 
     def _may_output_be_absent(self) -> bool:
-        """Whether a single declared output has to carry `?`, or carries it already: a list is never absent, only empty."""
+        """Whether a single declared output has to carry `?` or `??`, or carries one already: a list is never absent, only empty."""
         if self._continue_reachable or self.output.presence.is_optional:
             return True
         return any(
@@ -606,7 +605,8 @@ class PipeCondition(PipeController):
                         f"PipeCondition '{self.code}' maps outcome pipe '{pipe_code}' whose output "
                         f"'{mapped_pipe.output.concept.concept_ref}' is declared optional, but the condition's own output "
                         f"'{self.output.concept.concept_ref}' is not. Declare the condition's output optional "
-                        f"('{self.output.concept.concept_ref}?') so the maybe-absent result stays visible downstream."
+                        f"('{self.output.concept.concept_ref}?', or '{self.output.concept.concept_ref}??' for its failures to leave it "
+                        "absent too) so the maybe-absent result stays visible downstream."
                     )
                     raise PipeValidationError(
                         message=msg,
@@ -628,7 +628,8 @@ class PipeCondition(PipeController):
                     f"PipeCondition '{self.code}' maps outcome pipe '{outcome_pipe.code}', which is skipped when its input "
                     f"'{trigger_name}' is absent, and the condition declares '{trigger_name}' optional, so a run without it "
                     f"resolves the condition's output absent, but that output '{self.output.concept.concept_ref}' is not declared "
-                    f"optional. Declare the condition's output optional ('{self.output.concept.concept_ref}?') so the maybe-absent "
+                    f"optional. Declare the condition's output optional ('{self.output.concept.concept_ref}?', or "
+                    f"'{self.output.concept.concept_ref}??' for its failures to leave it absent too) so the maybe-absent "
                     f"result stays visible downstream, or declare '{trigger_name}' optional on '{outcome_pipe.code}' and handle "
                     f"its absence there. When the condition's expression chooses '{outcome_pipe.code}' only with '{trigger_name}' "
                     f"present, which validation does not read, declare '{trigger_name}' forced on '{outcome_pipe.code}' with '!', "

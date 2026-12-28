@@ -6,10 +6,11 @@ start from, carries the pipes the caller most likely meant (``request.pipe_not_f
 ``domain.pipe_code`` a selection accepts, whatever form the name that missed was written in.
 """
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING
 
 from pipelex.core.qualified_ref import QualifiedRef
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 from pipelex.tools.misc.string_utils import close_matches
 
 if TYPE_CHECKING:
@@ -43,12 +44,32 @@ def close_pipe_refs(*, name: str, pipe_refs: Iterable[str]) -> list[str]:
 
     Returns:
         The refs offered, nearest first.
+
+    Raises:
+        WorkRefusedError: The work policy refuses the names to compare.
+    """
+    return close_pipe_refs_of_names(names=[name], pipe_refs=pipe_refs)
+
+
+def close_pipe_refs_of_names(*, names: Collection[str], pipe_refs: Iterable[str]) -> list[str]:
+    """What `close_pipe_refs` offers for each of several names that name no pipe, in their order, each ref once.
+
+    Every name is compared with every pipe, so the work policy is asked about all the comparisons before the first.
+
+    Raises:
+        WorkRefusedError: The work policy refuses the names to compare.
     """
     refs_by_code: dict[str, list[str]] = {}
     for pipe_ref in sorted(set(pipe_refs)):
         refs_by_code.setdefault(_pipe_code_of(ref=pipe_ref), []).append(pipe_ref)
-    matches = close_matches(name=_pipe_code_of(ref=name), candidates=refs_by_code, cutoff=_CLOSE_PIPE_CUTOFF, max_matches=_CLOSE_PIPE_MAX_MATCHES)
-    return [pipe_ref for code in matches for pipe_ref in refs_by_code[code]]
+    # A run may look a pipe up in workflow code, which asks nothing.
+    if is_work_policy_askable():
+        check_work(place=WorkPlace.CLOSE_NAMES, amounts={WorkMeasure.ITEMS: len(names) * len(refs_by_code)})
+    offered_refs: dict[str, None] = {}
+    for name in names:
+        matches = close_matches(name=_pipe_code_of(ref=name), candidates=refs_by_code, cutoff=_CLOSE_PIPE_CUTOFF, max_matches=_CLOSE_PIPE_MAX_MATCHES)
+        offered_refs.update(dict.fromkeys(pipe_ref for code in matches for pipe_ref in refs_by_code[code]))
+    return list(offered_refs)
 
 
 def _pipe_code_of(*, ref: str) -> str:

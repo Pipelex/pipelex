@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
     from pipelex.core.stuffs.search_result_content import SearchResultContent
 
+FAVICON_URL = "https://example.com/favicon.ico"
 SOURCE_URL = "https://example.com/e-invoicing"
 
 
@@ -52,7 +53,9 @@ class TestLinkupSearchSourceTitles:
     )
     async def test_a_source_title_is_decoded_once_into_plain_text(self, mocker: MockerFixture, sent_title: str, expected_title: str) -> None:
         """Only complete references, ending in `;`, are decoded, once, and a no-break space becomes an ordinary space."""
-        result = await _search_with_source(mocker, source=LinkupSource(name=sent_title, url=SOURCE_URL, snippet="Mandatory from 2026."))
+        result = await _search_with_source(
+            mocker, source=LinkupSource(name=sent_title, url=SOURCE_URL, snippet="Mandatory from 2026.", favicon=FAVICON_URL)
+        )
 
         (document,) = result.sources
         assert document.title == expected_title
@@ -62,7 +65,9 @@ class TestLinkupSearchSourceTitles:
         """A snippet is the page's extracted text, so a reference it quotes stays as written."""
         sent_snippet = "Escape an ampersand as &amp; in HTML."
 
-        result = await _search_with_source(mocker, source=LinkupSource(name="HTML entities", url=SOURCE_URL, snippet=sent_snippet))
+        result = await _search_with_source(
+            mocker, source=LinkupSource(name="HTML entities", url=SOURCE_URL, snippet=sent_snippet, favicon=FAVICON_URL)
+        )
 
         (document,) = result.sources
         assert document.snippet == sent_snippet

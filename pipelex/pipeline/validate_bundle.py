@@ -1,6 +1,6 @@
 import ast
 from collections.abc import Mapping
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Sequence
 
@@ -28,11 +28,12 @@ from pipelex.interpreter_hub import (
     set_current_library,
 )
 from pipelex.libraries.bundle_resources import check_submitted_files
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.libraries.method_tree_listing import MethodTreeListing
 from pipelex.libraries.method_trees import LibraryBundleFile, library_bundle_files_of, read_tree_bundle_as_listed, read_tree_file_as_listed
 from pipelex.libraries.pipe.exceptions import EntryPipeNotFoundError
-from pipelex.libraries.pipe.pipe_suggestions import close_pipe_refs, declared_pipe_refs
+from pipelex.libraries.pipe.pipe_suggestions import close_pipe_refs_of_names, declared_pipe_refs
 from pipelex.methods.fetch_on_miss import fetching_off_the_load
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipelexBundleBlueprint
@@ -45,9 +46,11 @@ from pipelex.pipeline.method_entry import loaded_entry_candidates, read_method_m
 from pipelex.pipeline.validate_bundle_translation import (
     reporting_host_library_faults,
     translate_to_validate_bundle_error,
-    withholding_host_library_files,
+    withholding_host_library_files_off_the_loop,
 )
-from pipelex.system.caller_identity import CallerIdentity
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.python_parse_work import PythonParseWork
 from pipelex.tools.jinja2.jinja2_parsing import sharing_template_parses
 
 PYTHON_SUFFIX = ".py"
@@ -146,9 +149,16 @@ def _pipes_to_dry_run(loaded_pipes: list[PipeAbstract], *, dry_run_pipe_codes: l
         msg = f"Pipe(s) {missing_str} not found in the bundle. Check for typos and make sure they are declared in the bundle."
         # The bundle-scoped wording stays the raise site's own, more precise here than the class's library-lookup message.
         loaded_refs = [pipe.pipe_ref for pipe in loaded_pipes]
-        suggestions = list(dict.fromkeys(ref for code in sorted(missing) for ref in close_pipe_refs(name=code, pipe_refs=loaded_refs)))
+        suggestions = close_pipe_refs_of_names(names=sorted(missing), pipe_refs=loaded_refs)
         raise EntryPipeNotFoundError(msg).with_params(pipe=", ".join(sorted(missing)), suggestions=suggestions)
     return selected
+
+
+async def _select_pipes_to_dry_run(*, loaded_pipes: list[PipeAbstract], dry_run_pipe_codes: list[str] | None) -> list[PipeAbstract]:
+    """`_pipes_to_dry_run` for the pipes a caller names, made off the event loop: a name that misses is compared with every pipe loaded."""
+    if dry_run_pipe_codes is None:
+        return loaded_pipes
+    return await run_method_derivation(_pipes_to_dry_run, loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes)
 
 
 async def validate_bundle(
@@ -267,24 +277,25 @@ async def validate_bundle(
     listing = tree_listing if tree_listing is not None else MethodTreeListing()
     # A package the bundles call by address that this host must fetch is fetched off the method-load thread: the
     # validation stops before fetching, its library is torn down, the packages are fetched, and it runs again.
-    return await fetching_off_the_load(
-        load=lambda: _validate_in_a_fresh_library(
-            mthds_file_path=mthds_file_path,
-            mthds_contents=mthds_contents,
-            mthds_sources=mthds_sources,
-            library_dirs=library_dirs,
-            allow_signatures=allow_signatures,
-            dry_run_pipe_codes=dry_run_pipe_codes,
-            caller_identity=caller_identity,
-            library_dirs_are_callers=library_dirs_are_callers,
-            collect_dry_run_warnings=collect_dry_run_warnings,
-            submitted_files=submitted_files,
-            method_dir=method_dir,
-            methods_dirs=methods_dirs,
-            listing=listing,
-            traces_graph=traces_graph,
+    with scoped_caller_identity(caller_identity=caller_identity):
+        return await fetching_off_the_load(
+            load=lambda: _validate_in_a_fresh_library(
+                mthds_file_path=mthds_file_path,
+                mthds_contents=mthds_contents,
+                mthds_sources=mthds_sources,
+                library_dirs=library_dirs,
+                allow_signatures=allow_signatures,
+                dry_run_pipe_codes=dry_run_pipe_codes,
+                caller_identity=caller_identity,
+                library_dirs_are_callers=library_dirs_are_callers,
+                collect_dry_run_warnings=collect_dry_run_warnings,
+                submitted_files=submitted_files,
+                method_dir=method_dir,
+                methods_dirs=methods_dirs,
+                listing=listing,
+                traces_graph=traces_graph,
+            )
         )
-    )
 
 
 async def _validate_in_a_fresh_library(
@@ -339,12 +350,12 @@ async def _validate_in_a_fresh_library(
 
         # Beside submitted content, a host's library directories are withheld from the verdict: their files are paths
         # on the host. The caller's own directories, and every directory of a bundle file, keep their paths.
-        host_library_withholding: AbstractContextManager[None]
+        host_library_withholding: AbstractAsyncContextManager[None]
         # A host's library directories whose trees cannot be listed, or whose methods refuse to load, are the host's
         # fault, never the caller's verdict.
         host_library_tree_faults: AbstractContextManager[None]
         if mthds_contents is not None and not library_dirs_are_callers:
-            host_library_withholding = withholding_host_library_files(
+            host_library_withholding = withholding_host_library_files_off_the_loop(
                 library_dirs=effective_dirs,
                 caller_sources=[source for source in mthds_sources or [] if source is not None],
                 caller_contents=mthds_contents,
@@ -357,94 +368,97 @@ async def _validate_in_a_fresh_library(
         # event loop (see `validate_bundle`), its refusals translated here, while the library is still open and current.
         # Each template is parsed once for the whole validation, its loads and its dry runs alike (a scope the caller
         # opened around it is the one shared).
-        with host_library_withholding, translate_to_validate_bundle_error(), sharing_template_parses():
-            if effective_dirs:
-                log.verbose(f"Loading libraries from {len(effective_dirs)} directory(ies) ({source_label}) for validation")
-                with host_library_tree_faults:
-                    await run_method_load(library_manager.load_libraries, library_id=library_id, library_dirs=effective_dirs, tree_listing=listing)
-            else:
-                log.verbose(f"No library directories to load ({source_label})")
-            if mthds_contents is not None:
-                loaded_blueprints, loaded_pipes = await run_method_load(
-                    _load_contents,
-                    library_id=library_id,
-                    mthds_contents=mthds_contents,
-                    mthds_sources=mthds_sources,
-                    submitted_files=submitted_files,
-                    library_dirs_are_callers=library_dirs_are_callers,
-                    tree_listing=listing,
-                )
-                main_pipe_ref = select_primary_blueprint(loaded_blueprints).main_pipe_ref
-                sweep = await BundleValidator().sweep_pipes(
-                    _pipes_to_dry_run(loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
-                    library_id=library_id,
-                    allow_signatures=allow_signatures,
-                    caller_identity=caller_identity,
-                    # Submitted content beside a host's library directories: only its own pipes name their file,
-                    # never a pipe of the host's directories, which would put a path on the host into the
-                    # caller's verdict. Beside the caller's own directories, every failure names its file.
-                    source_pipe_refs=None if library_dirs_are_callers else frozenset(pipe.pipe_ref for pipe in loaded_pipes),
-                    collect_dry_run_warnings=collect_dry_run_warnings,
-                    main_pipe_ref=_sweep_main_pipe_ref(blueprints=loaded_blueprints) if dry_run_pipe_codes is None else None,
-                    traces_main_pipe_graph=traces_graph,
-                )
-                result = ValidateBundleResult(
-                    blueprints=loaded_blueprints,
-                    pipes=loaded_pipes,
-                    dry_run_result=sweep.results,
-                    pending_signatures=build_pending_signatures(library.pipe_library.get_pipes_dict()),
-                    main_pipe_ref=main_pipe_ref,
-                    graph_spec=sweep.graph_spec,
-                    is_graph_traced=sweep.is_graph_traced,
-                )
-
-            else:
-                assert mthds_file_path is not None
-                blueprint, loaded_pipes = await run_method_load(
-                    _load_bundle_file, library_id=library_id, mthds_file_path=mthds_file_path, tree_listing=listing
-                )
-                loaded_blueprints = [blueprint]
-
-                main_pipe_ref = select_primary_blueprint(loaded_blueprints).main_pipe_ref
-                sweep_main_pipe_ref = _sweep_main_pipe_ref(blueprints=loaded_blueprints) if dry_run_pipe_codes is None else None
-                # The file is a member of its method tree: the pipes that tree's manifest exports are entry points of the
-                # file as much as of the folder. A pipe another bundle of the tree may call is one too, since the file's
-                # own validation does not load those bundles to see what they reach.
-                file_exported_pipe_refs = (
-                    await run_method_load(
-                        _file_exported_pipe_refs,
+        async with host_library_withholding:
+            with translate_to_validate_bundle_error(), sharing_template_parses():
+                if effective_dirs:
+                    log.verbose(f"Loading libraries from {len(effective_dirs)} directory(ies) ({source_label}) for validation")
+                    with host_library_tree_faults:
+                        await run_method_load(
+                            library_manager.load_libraries, library_id=library_id, library_dirs=effective_dirs, tree_listing=listing
+                        )
+                else:
+                    log.verbose(f"No library directories to load ({source_label})")
+                if mthds_contents is not None:
+                    loaded_blueprints, loaded_pipes = await run_method_load(
+                        _load_contents,
+                        library_id=library_id,
+                        mthds_contents=mthds_contents,
+                        mthds_sources=mthds_sources,
+                        submitted_files=submitted_files,
+                        library_dirs_are_callers=library_dirs_are_callers,
                         tree_listing=listing,
-                        mthds_file_path=mthds_file_path,
-                        file_pipe_refs=frozenset(pipe.pipe_ref for pipe in loaded_pipes),
                     )
-                    if sweep_main_pipe_ref is not None
-                    else frozenset[str]()
-                )
-                if file_exported_pipe_refs is None:
-                    # A manifest that cannot be read leaves the exports unknown: every pipe of the file is a root.
-                    sweep_main_pipe_ref = None
-                sweep = await BundleValidator().sweep_pipes(
-                    _pipes_to_dry_run(loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
-                    library_id=library_id,
-                    allow_signatures=allow_signatures,
-                    caller_identity=caller_identity,
-                    # A file on the caller's own disk: every failure names its file, a sibling file of the
-                    # same method included, since the library directories are the caller's own too.
-                    source_pipe_refs=None,
-                    collect_dry_run_warnings=collect_dry_run_warnings,
-                    main_pipe_ref=sweep_main_pipe_ref,
-                    exported_pipe_refs=file_exported_pipe_refs,
-                    traces_main_pipe_graph=traces_graph,
-                )
-                result = ValidateBundleResult(
-                    blueprints=loaded_blueprints,
-                    pipes=loaded_pipes,
-                    dry_run_result=sweep.results,
-                    pending_signatures=build_pending_signatures(library.pipe_library.get_pipes_dict()),
-                    main_pipe_ref=main_pipe_ref,
-                    graph_spec=sweep.graph_spec,
-                    is_graph_traced=sweep.is_graph_traced,
-                )
+                    main_pipe_ref = select_primary_blueprint(loaded_blueprints).main_pipe_ref
+                    sweep = await BundleValidator().sweep_pipes(
+                        await _select_pipes_to_dry_run(loaded_pipes=loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
+                        library_id=library_id,
+                        allow_signatures=allow_signatures,
+                        caller_identity=caller_identity,
+                        # Submitted content beside a host's library directories: only its own pipes name their file,
+                        # never a pipe of the host's directories, which would put a path on the host into the
+                        # caller's verdict. Beside the caller's own directories, every failure names its file.
+                        source_pipe_refs=None if library_dirs_are_callers else frozenset(pipe.pipe_ref for pipe in loaded_pipes),
+                        collect_dry_run_warnings=collect_dry_run_warnings,
+                        main_pipe_ref=_sweep_main_pipe_ref(blueprints=loaded_blueprints) if dry_run_pipe_codes is None else None,
+                        traces_main_pipe_graph=traces_graph,
+                    )
+                    result = ValidateBundleResult(
+                        blueprints=loaded_blueprints,
+                        pipes=loaded_pipes,
+                        dry_run_result=sweep.results,
+                        pending_signatures=build_pending_signatures(library.pipe_library.get_pipes_dict()),
+                        main_pipe_ref=main_pipe_ref,
+                        graph_spec=sweep.graph_spec,
+                        is_graph_traced=sweep.is_graph_traced,
+                    )
+
+                else:
+                    assert mthds_file_path is not None
+                    blueprint, loaded_pipes = await run_method_load(
+                        _load_bundle_file, library_id=library_id, mthds_file_path=mthds_file_path, tree_listing=listing
+                    )
+                    loaded_blueprints = [blueprint]
+
+                    main_pipe_ref = select_primary_blueprint(loaded_blueprints).main_pipe_ref
+                    sweep_main_pipe_ref = _sweep_main_pipe_ref(blueprints=loaded_blueprints) if dry_run_pipe_codes is None else None
+                    # The file is a member of its method tree: the pipes that tree's manifest exports are entry points of the
+                    # file as much as of the folder. A pipe another bundle of the tree may call is one too, since the file's
+                    # own validation does not load those bundles to see what they reach.
+                    file_exported_pipe_refs = (
+                        await run_method_load(
+                            _file_exported_pipe_refs,
+                            tree_listing=listing,
+                            mthds_file_path=mthds_file_path,
+                            file_pipe_refs=frozenset(pipe.pipe_ref for pipe in loaded_pipes),
+                        )
+                        if sweep_main_pipe_ref is not None
+                        else frozenset[str]()
+                    )
+                    if file_exported_pipe_refs is None:
+                        # A manifest that cannot be read leaves the exports unknown: every pipe of the file is a root.
+                        sweep_main_pipe_ref = None
+                    sweep = await BundleValidator().sweep_pipes(
+                        await _select_pipes_to_dry_run(loaded_pipes=loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
+                        library_id=library_id,
+                        allow_signatures=allow_signatures,
+                        caller_identity=caller_identity,
+                        # A file on the caller's own disk: every failure names its file, a sibling file of the
+                        # same method included, since the library directories are the caller's own too.
+                        source_pipe_refs=None,
+                        collect_dry_run_warnings=collect_dry_run_warnings,
+                        main_pipe_ref=sweep_main_pipe_ref,
+                        exported_pipe_refs=file_exported_pipe_refs,
+                        traces_main_pipe_graph=traces_graph,
+                    )
+                    result = ValidateBundleResult(
+                        blueprints=loaded_blueprints,
+                        pipes=loaded_pipes,
+                        dry_run_result=sweep.results,
+                        pending_signatures=build_pending_signatures(library.pipe_library.get_pipes_dict()),
+                        main_pipe_ref=main_pipe_ref,
+                        graph_spec=sweep.graph_spec,
+                        is_graph_traced=sweep.is_graph_traced,
+                    )
         success = True
         return result
     finally:
@@ -470,8 +484,10 @@ def _ensure_tree_python_parses(*, tree: MethodTree) -> None:
 
     Raises:
         ValidateBundleError: One item per Python file that is not UTF-8 text or does not parse, located on its line.
+        WorkRefusedError: The work policy refuses the Python the tree holds.
     """
     items: list[PipelexBundleBlueprintValidationErrorData] = []
+    parse_work = PythonParseWork()
     for tree_path in tree.tree_paths:
         if not tree_path.endswith(PYTHON_SUFFIX):
             continue
@@ -482,6 +498,7 @@ def _ensure_tree_python_parses(*, tree: MethodTree) -> None:
                 _tree_python_item(tree_path=tree_path, finding="not UTF-8 text", message=f"The Python file '{tree_path}' is not UTF-8 text.")
             )
             continue
+        parse_work.before_parse(source=source)
         try:
             ast.parse(source, filename=tree_path)
         except SyntaxError as exc:
@@ -681,9 +698,9 @@ async def _validate_method_dir(
         if not blueprints:
             msg = "The method holds no .mthds bundle, so it has nothing to validate."
             raise ValidateBundleError(message=msg)
-        _check_manifest_presentation(tree=tree, member_blueprints=blueprints, member_pipes=loaded_pipes)
-        # The tree's entry pipe and the pipes its manifest exports are read from its files on this host's disk: blocking
-        # work, done in a worker thread.
+        # The manifest's example files, the tree's entry pipe and the pipes its manifest exports are read from its files on this host's disk:
+        # blocking work, done in a worker thread.
+        await run_method_load(_check_manifest_presentation, tree=tree, member_blueprints=blueprints, member_pipes=loaded_pipes)
         main_pipe_ref = await run_method_load(_method_entry_ref, tree=tree)
         exported_pipe_refs = (
             await run_method_load(_method_exported_pipe_refs, tree=tree) | _bundle_main_pipe_refs(blueprints=blueprints)
@@ -691,7 +708,7 @@ async def _validate_method_dir(
             else frozenset[str]()
         )
         sweep = await BundleValidator().sweep_pipes(
-            _pipes_to_dry_run(loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
+            await _select_pipes_to_dry_run(loaded_pipes=loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
             library_id=library_id,
             allow_signatures=allow_signatures,
             caller_identity=caller_identity,
@@ -731,10 +748,11 @@ def _method_entry_ref(*, tree: MethodTree) -> str | None:
     """The pipe a run of the method tree starts at when it names none, by the MTHDS protocol's rule, None when it has none.
 
     A tree with no entry pipe, which a run naming no pipe refuses, is validated as a library: every pipe of it is dry-run.
+    A `WorkRefusedError` is that same refusal, the work policy refusing only the close names it would have suggested.
     """
     try:
         return select_method_entry(tree=tree).pipe_ref
-    except MethodEntryError:
+    except (MethodEntryError, WorkRefusedError):
         return None
 
 
@@ -814,8 +832,9 @@ def _check_manifest_presentation(*, tree: MethodTree, member_blueprints: list[Pi
         entry = select_entry(
             candidates=loaded_entry_candidates(blueprints=member_blueprints), manifest=manifest, method_label=tree_method_label(tree=tree)
         )
-    except MethodEntryError:
+    except (MethodEntryError, WorkRefusedError):
         # A main pipe that names no single pipe is the entry rule's refusal, never this one's: its examples are then not judged.
+        # The work policy refuses only the close names that refusal would have suggested.
         main_pipe = None
     else:
         main_pipe = next((pipe for pipe in member_pipes if pipe.pipe_ref == entry.pipe_ref), None)

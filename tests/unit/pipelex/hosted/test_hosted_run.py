@@ -20,6 +20,7 @@ from pipelex_sdk.errors import (
     RunFailedError,
     RunLifecycleUnavailableError,
     RunTimeoutError,
+    SecretFileRefusedError,
     StoredTextLoadError,
 )
 from pipelex_sdk.runs import PipelexRunResultStart, RunResults, RunStatus
@@ -502,6 +503,28 @@ class TestHostedRun:
         assert error.uri == HostedStoredTexts.FOREIGN_URL
         assert error.path == "$"
         assert error.reason == "unsupported_url"
+
+    @pytest.mark.asyncio
+    async def test_a_bundle_that_holds_a_key_is_refused_before_it_is_sent(self) -> None:
+        """The CLI sends bundles alone, and none of them can be left out, so the refusal names the file and quotes nothing of it."""
+        key = "plx_sk_test_not_a_secret"
+        requested: list[str] = []
+
+        def _handle(request: httpx.Request) -> httpx.Response:
+            requested.append(request.url.path)
+            return httpx.Response(200, content=HostedVersions.HOSTED.encode("utf-8"), headers={"content-type": "application/json"})
+
+        sdk_client = PipelexAPIClient(api_key=key, base_url="https://hosted.test")
+        sdk_client.client = httpx.AsyncClient(transport=httpx.MockTransport(_handle))
+        try:
+            with pytest.raises(SecretFileRefusedError) as exc_info:
+                await run_hosted(client=sdk_client, request=HostedRunRequest(contents={"probe.mthds": f'domain = "probe"  # {key}\n'.encode()}))
+        finally:
+            await sdk_client.close()
+
+        assert set(requested) <= {"/v1/version"}
+        assert "probe.mthds" in str(exc_info.value)
+        assert key not in str(exc_info.value)
 
     @pytest.mark.asyncio
     async def test_a_blocking_run_loads_its_stored_texts_too(self, mocker: MockerFixture) -> None:

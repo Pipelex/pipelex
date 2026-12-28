@@ -31,6 +31,18 @@ class _Pair(StructuredContent):
     second: StructuredContent | TextContent
 
 
+class _Line(StructuredContent):
+    label: str
+
+
+class _Sheet(StructuredContent):
+    lines: list[_Line]
+
+
+class _TableBook(StructuredContent):
+    sheets: list[_Sheet]
+
+
 def _value_shared_by_both_fields(*, depth: int) -> StructuredContent:
     """A structure whose two fields hold the same value, `depth` levels deep, as construct steps copying one input build it."""
     value: StructuredContent | TextContent = TextContent(text="A short note.")
@@ -71,6 +83,19 @@ class TestLayoutBuilderLimits:
         with pytest.raises(DocGenLayoutTooLargeError, match="'details'") as exc_info:
             build_layout_document(title="Report", named_contents=named_contents, limits=limits)
         assert exc_info.value.problem_params() == {"input": "details", "limit": 1000, "size": exc_info.value.size, "unit": "bytes"}
+
+    def test_the_path_each_table_keeps_counts_as_text(self) -> None:
+        """A long input name is written again in the path of every table under it, so each path counts toward the text limit."""
+        name = "invoice_" + "x" * 1000
+        report = _TableBook(sheets=[_Sheet(lines=[_Line(label="a")]) for _ in range(50)])
+        laid_out = build_layout_document(title="Report", named_contents=[(name, report)])
+        assert f'"path":"{name}.sheets.49.lines"' in laid_out.model_dump_json()
+
+        limits = DOC_GEN_LIMITS_FALLBACK.model_copy(update={"max_layout_text_bytes": 20_000})
+        with pytest.raises(DocGenLayoutTooLargeError):
+            build_layout_document(title="Report", named_contents=[(name, report)], limits=limits)
+        short_named = build_layout_document(title="Report", named_contents=[("invoice", report)], limits=limits)
+        assert '"path":"invoice.sheets.49.lines"' in short_named.model_dump_json()
 
     def test_a_markdown_table_counts_every_cell_its_rows_are_padded_to(self) -> None:
         """A table's short rows parse as wide as its header, so a few bytes of Markdown can make many cells."""

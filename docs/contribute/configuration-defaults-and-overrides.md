@@ -14,7 +14,7 @@ Pipelex configuration is merged in layers:
 
 - **Shipped defaults**: maintained by the Pipelex project and used as the baseline by the installed package.
 - **Global config** (`~/.pipelex/`, or the directory `PIPELEX_HOME` names): machine-wide settings for a developer, applied to every project on the machine. One resolver, `get_pipelex_home_dir()` in `pipelex/system/environment.py`, locates it; `ConfigLoader.global_config_dir` and the import-time `.env` load both ask it, and a unit test refuses any other join of `Path.home()` with `.pipelex`.
-- **Project config** (`{project_root}/.pipelex/`): per-project settings, edited by teams using Pipelex.
+- **Project config** (`{project_root}/.pipelex/`): per-project settings, edited by teams using Pipelex. Read only when its folder is [trusted](../configuration/project-trust.md): `ConfigLoader.project_config_dir` answers `None` otherwise, so every reader of the project layer goes through it, and `pipelex/system/folder_trust.py` holds the rule. The `Makefile` and the root `conftest.py` declare this checkout trusted; a test that plants a project of its own takes the `every_folder_trusted` fixture, or sets `PIPELEX_TRUSTED_FOLDERS` for the process it starts.
 - **Override files** at each level (`pipelex_local.toml`, `pipelex_{environment}.toml`, `pipelex_{run_mode}.toml`, `pipelex_override.toml`, `pipelex_temporary_override.toml`): optional, typically gitignored, used for personal or ephemeral tweaks.
 
 The key idea: global personal preferences layer **under** project-specific settings — both are loaded, and project values win on collisions. Nothing in `~/.pipelex/` is shadowed by the mere existence of a project `.pipelex/`.

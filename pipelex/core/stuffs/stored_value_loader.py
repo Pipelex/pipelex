@@ -19,10 +19,9 @@ refusal is an input's (`input.file_unreadable`, `input.too_large`), naming the s
 """
 
 import asyncio
-import re
 from collections.abc import Awaitable, Callable, Sequence
 from functools import partial
-from typing import Annotated, Final
+from typing import Annotated
 
 from pydantic import Field
 from pydantic.dataclasses import dataclass
@@ -34,14 +33,10 @@ from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.core.stuffs.stored_value_walker import StoredValueAtPath
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, StorageProviderAbstract
+from pipelex.tools.uri.json_text_values import ask_to_parse_json, count_json_values
 from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
 from pipelex.tools.uri.uri_text import count_parsed_url_text, load_text_from_any_uri, load_text_under_limit
-from pipelex.tools.uri.url_text_budget import RunUrlTextTally, scoped_run_url_text_budget
-
-# One token of a JSON text that is a value or an object's key: a string, a key when a colon follows it (the group), the
-# opening of an object or a list, or a number, `true`, `false` or `null`. Its repeats are possessive and a string never
-# closed runs to the end of the text, so a text is read once whatever it holds.
-_JSON_VALUE_OR_KEY: Final[re.Pattern[str]] = re.compile(r'"[^"\\]*+(?:\\.[^"\\]*+)*+(?:"(\s*+:)?+|\\?\Z)|[\[{]|[^\s\[\]{},:"]++', re.DOTALL)
+from pipelex.tools.uri.url_text_budget import RunUrlTextTally, get_scoped_run_url_text_tally, scoped_run_url_text_budget
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -93,6 +88,7 @@ async def load_stored_value(
         UriTextTooLargeError: The stored value is past `[runtime.network] max_fetch_bytes`.
         UriTextRunBudgetError: The value would take the run's URL text past `[runtime.network] max_run_url_text_bytes`,
             a `JSON` value's parsed tree counted as its text's bytes again.
+        WorkRefusedError: The work policy refuses the parsing of a `JSON` value.
         UriTextNotUtf8Error: The stored bytes are not UTF-8.
         StoredValueUnreadableError: The stored text is not a value of the content's kind.
     """
@@ -103,8 +99,12 @@ async def load_stored_value(
     )
     if isinstance(content, JSONContent):
         await count_parsed_url_text(text=text, position=position, input_name=input_name)
+        await ask_to_parse_json(text=text, tree_count=1, tally=get_scoped_run_url_text_tally())
     try:
-        content.accept_loaded_text(text=text)
+        if isinstance(content, JSONContent):
+            await asyncio.to_thread(content.accept_loaded_text, text=text)
+        else:
+            content.accept_loaded_text(text=text)
     except StoredValueUnreadableError as exc:
         exc.with_input(input_name=input_name)
         raise
@@ -161,25 +161,6 @@ async def load_stored_values(
             for stored_value in stored_values
         ]
         await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
-
-
-def count_json_values(*, text: str, limit: int) -> int:
-    """How many values a JSON text holds, read without parsing it: exact up to `limit`, and more than `limit` past it.
-
-    An object, a list, a string, a number, a boolean and a null count as one each, and an object's keys do not count. A
-    text that is not valid JSON gets a count too, and its parsing refuses it.
-    """
-    nb_values = 0
-    nb_keys = 0
-    for token in _JSON_VALUE_OR_KEY.finditer(text):
-        if token.group(1) is None:
-            nb_values += 1
-        else:
-            nb_keys += 1
-        # Every key of a valid text is followed by its value, so more keys than the limit are more values than it too.
-        if nb_values > limit or nb_keys > limit:
-            return limit + 1
-    return nb_values
 
 
 async def _load_stored_values_within_budget(

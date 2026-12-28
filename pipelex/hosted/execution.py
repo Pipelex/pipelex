@@ -4,12 +4,13 @@ Both CLIs call `resolve_run_execution` before they boot anything, because the an
 local run boots the runtime with its inference, a hosted run boots nothing and talks to the hosted API.
 """
 
-from pipelex.core.validation import raise_config_setup_error
+from pipelex.core.validation import config_syntax_error, raise_config_setup_error
 from pipelex.hosted.run_config import RunExecution
 from pipelex.runtime_hub import get_optional_config
 from pipelex.system.configuration.config_loader import CONFIG_REFUSED, config_manager
 from pipelex.system.configuration.config_surface import PIPELEX_CONFIG_SURFACE_ID
 from pipelex.system.configuration.configs import PipelexConfig
+from pipelex.tools.misc.exceptions import TomlError
 
 
 def get_or_load_pipelex_config() -> PipelexConfig:
@@ -19,13 +20,16 @@ def get_or_load_pipelex_config() -> PipelexConfig:
     home configuration directory, then the project's `.pipelex/`, project over home.
 
     Raises:
-        PipelexConfigError: If the configuration files do not validate, with what a `pipelex migrate` would find.
+        PipelexConfigError: If a configuration file is not valid TOML, naming it with the line and column, or if the files do
+            not validate, with what a `pipelex migrate` would find.
     """
     booted = get_optional_config()
     if isinstance(booted, PipelexConfig):
         return booted
     try:
         return config_manager.load_config_validated(config_cls=PipelexConfig)
+    except TomlError as toml_error:
+        raise config_syntax_error(toml_error=toml_error, context="Could not setup config because of") from toml_error
     except CONFIG_REFUSED as config_error:
         raise_config_setup_error(config_error=config_error, surface_id=PIPELEX_CONFIG_SURFACE_ID)
 

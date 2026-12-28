@@ -14,13 +14,18 @@ that claims nothing inherits rather than overwrites, and only the release stands
 Temporal worker's replay/activity split and the next thing to ask `is_in_isolated_execution()`.
 """
 
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
+from pytest_mock import MockerFixture
 
 from pipelex.core.method_trees.method_file_store import LOCAL_METHOD_FILES, LocalMethodFileStore
 from pipelex.pipe_operators.doc_gen.template_file_stage import DocGenTemplateFileStage
 from pipelex.pipelex import Pipelex
+from pipelex.plugins.contract import PLUGIN_API_VERSION
+from pipelex.plugins.plugin_group import PluginGroup
+from pipelex.plugins.registrar import PluginRegistrar
 from pipelex.runtime_hub import (
     get_boot_orchestrator,
     get_method_file_store,
@@ -31,6 +36,7 @@ from pipelex.runtime_hub import (
 )
 from pipelex.system.runtime import IntegrationMode, runtime_manager
 from pipelex.system.telemetry.workflow_execution import WorkflowExecutionProtocol, get_workflow_execution, workflow_execution_slot
+from pipelex.system.work_policy import WorkRefusal, WorkRequest, work_policy_slot
 
 
 class TestTeardownReleasesBootScopedHubState:
@@ -109,6 +115,40 @@ class TestTeardownReleasesBootScopedHubState:
             )
         finally:
             workflow_execution_slot.reset()
+            Pipelex.teardown_if_needed()
+
+    def test_a_boot_installs_the_claimed_work_policy_and_teardown_releases_it(self, mocker: MockerFixture) -> None:
+        """An installed kernel-group plugin answers the work policy from boot to teardown, with no boot orchestrator named."""
+
+        def pass_everything(_request: WorkRequest, /) -> WorkRefusal | None:
+            return None
+
+        class WorkPolicyPlugin:
+            name = "work_policy_stand_in"
+            targets_api = PLUGIN_API_VERSION
+
+            def register(self, registrar: PluginRegistrar) -> None:
+                registrar.claim_work_policy(lambda: pass_everything)
+
+        entry_point = SimpleNamespace(name=WorkPolicyPlugin.name, load=WorkPolicyPlugin)
+
+        def installed_entry_points(*, group: str) -> list[SimpleNamespace]:
+            return [entry_point] if group == PluginGroup.KERNEL else []
+
+        Pipelex.teardown_if_needed()
+        try:
+            mocker.patch("importlib.metadata.entry_points", side_effect=installed_entry_points)
+            Pipelex.make(
+                integration_mode=IntegrationMode.CI if runtime_manager.is_ci_testing else IntegrationMode.PYTEST,
+                needs_inference=False,
+            )
+            assert work_policy_slot.current() is pass_everything
+
+            Pipelex.teardown_if_needed()
+
+            assert work_policy_slot.current() is None
+        finally:
+            work_policy_slot.reset()
             Pipelex.teardown_if_needed()
 
 

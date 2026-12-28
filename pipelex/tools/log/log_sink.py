@@ -14,6 +14,7 @@ import contextlib
 import json
 import logging
 import math
+import re
 import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -179,6 +180,20 @@ def stream_for_target(*, target: ConsoleTarget) -> TextIO:
             raise ValueError(msg)
 
 
+# A code point UTF-8 cannot encode: half of a UTF-16 pair on its own, which a Python string can hold.
+_UNENCODABLE_CHARACTER = re.compile(r"[\ud800-\udfff]")
+
+
+def spell_unencodable(*, text: str) -> str:
+    r"""The text with each character UTF-8 cannot encode written as its escape, such as ``\ud83d``, and the rest as it is."""
+    return _UNENCODABLE_CHARACTER.sub(lambda match: f"\\u{ord(match[0]):04x}", text)
+
+
+def spell_unencodable_in_json(*, json_text: str) -> str:
+    """The JSON text with its strings spelled as ``spell_unencodable`` spells them: the escape is text there, so its backslash is doubled."""
+    return _UNENCODABLE_CHARACTER.sub(lambda match: f"\\\\u{ord(match[0]):04x}", json_text)
+
+
 def json_fallback(value: Any) -> Any:  # kw-only: ignore — json.dumps calls its ``default`` positionally
     """What ``json.dumps`` writes for a value it does not know: a model's JSON dump, anything else as text.
 
@@ -238,9 +253,11 @@ def render_json(*, value: Any) -> str:
     as the string ``"NaN"``, ``"Infinity"`` or ``"-Infinity"`` rather than the bare token ``json``
     would write. A value ``json`` refuses outright, a circular reference or a mapping with a non-string
     key, is written as its ``repr`` instead: a sink must render every record it is handed, and a
-    serialization failure is a fact about the value, never a reason to lose the line.
+    serialization failure is a fact about the value, never a reason to lose the line. A character UTF-8
+    cannot encode is written as its escape, so the text can always be sent.
     """
     try:
-        return json.dumps(spell_non_finite(value=value), ensure_ascii=False, allow_nan=False, default=json_fallback)
+        json_text = json.dumps(spell_non_finite(value=value), ensure_ascii=False, allow_nan=False, default=json_fallback)
     except (TypeError, ValueError):
-        return json.dumps(repr(value), ensure_ascii=False)
+        json_text = json.dumps(repr(value), ensure_ascii=False)
+    return spell_unencodable_in_json(json_text=json_text)

@@ -16,12 +16,15 @@ from pipelex.interpreter_hub import (
     clear_current_library,
     get_current_library_id_or_none,
     get_library_manager,
+    get_optional_entry_pipe,
+    get_own_pipes,
     get_pipeline_manager,
     get_required_entry_pipe,
     get_required_pipe,
     get_selectable_own_pipe_refs,
     set_current_library,
 )
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.libraries.method_tree_listing import MethodTreeListing
 from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipe_run.pipe_run_params import (
@@ -29,6 +32,7 @@ from pipelex.pipe_run.pipe_run_params import (
     VariableMultiplicity,
     validate_max_loop_turns,
 )
+from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
 from pipelex.pipeline.exceptions import PipeExecutionError, PipelineManagerAlreadyExistsError
 from pipelex.pipeline.execution_seams import acquire_library_async, prepare_pipe_job
 from pipelex.pipeline.pipe_run_order import PipeRunOrder
@@ -40,9 +44,10 @@ from pipelex.runtime_hub import (
     get_telemetry_manager,
     resolve_effective_run_mode,
 )
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.configuration.configs import PipelineExecutionConfig
 from pipelex.system.environment import get_optional_env
-from pipelex.system.exceptions import RunParameterError
+from pipelex.system.exceptions import RunParameterError, WorkRefusedError
 from pipelex.system.job_metadata import validate_method_id, validate_pipeline_run_id, validate_request_id
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.run_extras import validate_run_extras
@@ -56,6 +61,7 @@ from pipelex.system.telemetry.current_span import host_span_to_join
 from pipelex.system.telemetry.events import EventName, EventProperty
 from pipelex.system.telemetry.otel_factory import OtelFactory
 from pipelex.system.template_bindings import TemplateBinding, validate_template_bindings
+from pipelex.system.work_policy import is_work_policy_askable
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tracing.event_log_factory import make_event_log
 
@@ -173,6 +179,41 @@ def validate_run_parameters(
         storage_scope=storage_scope,
         read_scope=read_scope,
     )
+
+
+async def _resolve_entry_pipe(*, pipe_code: str, caller_identity: CallerIdentity) -> "PipeAbstract":
+    """The pipe a caller's code names, refused as `get_required_entry_pipe` refuses one that names none.
+
+    That refusal offers the nearest pipes, which compares the code with every pipe of the method, so it is made off the
+    event loop, for the caller the work policy is told.
+    """
+    pipe = get_optional_entry_pipe(pipe_code=pipe_code)
+    if pipe is not None:
+        return pipe
+    with scoped_caller_identity(caller_identity=caller_identity):
+        return await run_method_derivation(get_required_entry_pipe, pipe_code=pipe_code)
+
+
+async def _ensure_pipe_io_may_be_described(*, caller_identity: CallerIdentity) -> None:
+    """Ask the work policy, before the run spends anything, about the I/O artifacts it builds from its method once it ends.
+
+    By then it is too late to refuse them: a direct run keeps its result and only notes the refusal, and an orchestrator
+    builds them in workflow code, which asks nothing. They depend on the method alone, so they are built here for the
+    questions their builders ask, off the event loop, and dropped. Any other failure to build them is left to the run,
+    which reports it beside its result.
+
+    Raises:
+        WorkRefusedError: The work policy refuses the artifacts.
+    """
+    if not is_work_policy_askable():
+        return
+    with scoped_caller_identity(caller_identity=caller_identity):
+        try:
+            await run_method_derivation(build_pipe_io_artifacts, get_own_pipes())
+        except WorkRefusedError:
+            raise
+        except Exception as build_error:  # ruff: ignore[blind-except]
+            log.debug("The I/O artifacts of a run could not be measured at its setup", fields=error_fields(exc=build_error))
 
 
 async def pipeline_run_setup(
@@ -410,6 +451,9 @@ async def pipeline_run_setup(
         read_scope=read_scope,
     )
     extras = validated.extras
+    # The caller the setup works for, current while it loads the method and shapes the inputs, as each pipe run makes it
+    # current from the run's metadata.
+    caller_identity = CallerIdentity.make_from_host(user_id=user_id, extras=extras)
     method_id = validated.method_id
     max_declared_item_count = validated.max_declared_item_count
     max_loop_turns = validated.max_loop_turns
@@ -485,7 +529,7 @@ async def pipeline_run_setup(
         # Seam 1: open the library and load dirs + blueprints, in a worker thread, off the event loop. Owns its own
         # load-failure teardown, and leaves the library current in this context. The load holds every count the method
         # declares to the run's maximum, the worker thread reading it from its copy of this context.
-        with scoped_max_declared_item_count(maximum=max_declared_item_count):
+        with scoped_caller_identity(caller_identity=caller_identity), scoped_max_declared_item_count(maximum=max_declared_item_count):
             library_id, qualified_main_pipe = await acquire_library_async(
                 library_id=library_id,
                 library_dirs=library_dirs,
@@ -508,7 +552,7 @@ async def pipeline_run_setup(
         pipe: PipeAbstract
         if mthds_contents:
             if pipe_code:
-                pipe = get_required_entry_pipe(pipe_code=pipe_code)
+                pipe = await _resolve_entry_pipe(pipe_code=pipe_code, caller_identity=caller_identity)
             elif qualified_main_pipe:
                 # main_pipe is validated as snake_case (no dots), so acquire_library returns it already
                 # domain-qualified. See PipelexBundleBlueprint.validate_main_pipe_syntax.
@@ -519,7 +563,7 @@ async def pipeline_run_setup(
                 candidates = sorted(get_selectable_own_pipe_refs())
                 raise PipeExecutionError(message=msg).with_error_code(CoreCode.REQUEST_PIPE_UNSPECIFIED).with_params(candidates=candidates)
         elif pipe_code:
-            pipe = get_required_entry_pipe(pipe_code=pipe_code)
+            pipe = await _resolve_entry_pipe(pipe_code=pipe_code, caller_identity=caller_identity)
         else:
             msg = "Either provide pipe_code or mthds_contents to the pipeline API."
             raise PipeExecutionError(message=msg)
@@ -539,6 +583,13 @@ async def pipeline_run_setup(
         # booleans on TraceContext (emit_graph_events / emit_usage_events) say which event stream to emit.
         is_generate_graph = execution_config.is_generate_graph
         is_generate_usage = execution_config.is_generate_usage
+        # The I/O artifacts are the graphspec's companions, and what the ReactFlow page shows its values from: a run that
+        # writes neither builds none.
+        describe_pipe_io = is_generate_graph and (
+            execution_config.graph.graphs_inclusion.graphspec_json or execution_config.graph.graphs_inclusion.reactflow_html
+        )
+        if describe_pipe_io:
+            await _ensure_pipe_io_may_be_described(caller_identity=caller_identity)
         if is_generate_graph or is_generate_usage:
             # Create the event log when tracing is enabled — it is the shared transport for both graph
             # (node/edge) events and usage (cost) events.
@@ -573,10 +624,7 @@ async def pipeline_run_setup(
                 store_writer_id=store_writer_id,
                 emit_graph_events=is_generate_graph,
                 emit_usage_events=is_generate_usage,
-                # The I/O artifacts are the graphspec's companions, and what the ReactFlow page shows its values from: a
-                # run that writes neither builds none.
-                describe_pipe_io=is_generate_graph
-                and (execution_config.graph.graphs_inclusion.graphspec_json or execution_config.graph.graphs_inclusion.reactflow_html),
+                describe_pipe_io=describe_pipe_io,
                 run_mode=pipe_run_mode,
             )
 
@@ -610,6 +658,7 @@ async def pipeline_run_setup(
         # bound here as `PipeRun.run` binds them later, so that a file read to check the inputs is this run's own fetch.
         with (
             log.context(request_id=request_id, pipeline_run_id=pipeline_run_id),
+            scoped_caller_identity(caller_identity=caller_identity),
             scoped_max_declared_item_count(maximum=max_declared_item_count),
             scoped_dry_run_mock_budget() as run_mock_tally,
         ):

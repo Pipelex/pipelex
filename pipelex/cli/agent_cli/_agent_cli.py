@@ -5,13 +5,16 @@ from collections.abc import Sequence
 from typing import Annotated, Any
 
 import typer
-from click import Command, Context
 from mthds.protocol.problem.registry import CoreCode
-from typer.core import TyperGroup
 from typing_extensions import override
 
 from pipelex.cli.agent_cli.commands.agent_cli_factory import silence_logging_for_agent_cli
-from pipelex.cli.agent_cli.commands.agent_output import CliOutputFormat, start_agent_cli_error_format
+from pipelex.cli.agent_cli.commands.agent_output import (
+    CliOutputFormat,
+    hold_ignored_project_files,
+    start_agent_cli_error_format,
+    warn_of_ignored_project_files,
+)
 from pipelex.cli.agent_cli.commands.check_model_cmd import agent_check_model_cmd
 from pipelex.cli.agent_cli.commands.codegen.app import codegen_app
 from pipelex.cli.agent_cli.commands.doctor_cmd import agent_doctor_cmd
@@ -24,12 +27,14 @@ from pipelex.cli.agent_cli.commands.migrate_cmd import agent_migrate_cmd
 from pipelex.cli.agent_cli.commands.models_cmd import agent_models_cmd
 from pipelex.cli.agent_cli.commands.run.app import run_app
 from pipelex.cli.agent_cli.commands.validate.app import validate_app
+from pipelex.cli.root_group import PipelexRootGroup
 from pipelex.cli.usage_stats_cli import run_with_usage_stats
 from pipelex.cli.version_report import version_report_lines
+from pipelex.system.configuration.ignored_project_files import find_ignored_project_files
 from pipelex.system.usage_stats.usage_stats_contract import UsageStatsSurface
 
 
-class PipelexAgentCLI(TyperGroup):
+class PipelexAgentCLI(PipelexRootGroup):
     """Custom Typer group for pipelex-agent CLI."""
 
     @override
@@ -42,24 +47,35 @@ class PipelexAgentCLI(TyperGroup):
         windows_expand_args: bool = True,
         **extra: Any,
     ) -> Any:
-        """Run the command between the start and the end of its usage statistics (`pipelex.cli.usage_stats_cli`)."""
-        return run_with_usage_stats(
-            root=self,
-            args=list(args) if args is not None else sys.argv[1:],
-            surface=UsageStatsSurface.PIPELEX_AGENT,
-            strip_flags=frozenset(),
-            invoke=lambda: super(PipelexAgentCLI, self).main(
-                args=args,
-                prog_name=prog_name,
-                complete_var=complete_var,
-                standalone_mode=standalone_mode,
-                windows_expand_args=windows_expand_args,
-                **extra,
-            ),
-        )
+        """Run the command between the start and the end of its usage statistics (`pipelex.cli.usage_stats_cli`).
+
+        A failure carries the project files it ignored in its problem. Any other end warns of them, an exit code that
+        only reports a verdict included.
+        """
+        try:
+            result = run_with_usage_stats(
+                root=self,
+                args=list(args) if args is not None else sys.argv[1:],
+                surface=UsageStatsSurface.PIPELEX_AGENT,
+                strip_flags=frozenset(),
+                invoke=lambda: super(PipelexAgentCLI, self).main(
+                    args=args,
+                    prog_name=prog_name,
+                    complete_var=complete_var,
+                    standalone_mode=standalone_mode,
+                    windows_expand_args=windows_expand_args,
+                    **extra,
+                ),
+            )
+        except SystemExit:
+            # Says nothing when a problem already said it.
+            warn_of_ignored_project_files()
+            raise
+        warn_of_ignored_project_files()
+        return result
 
     @override
-    def list_commands(self, ctx: Context) -> list[str]:
+    def list_commands(self, ctx: Any) -> list[str]:
         """List commands in proper order."""
         return [
             "init",
@@ -77,13 +93,13 @@ class PipelexAgentCLI(TyperGroup):
         ]
 
     @override
-    def get_command(self, ctx: Context, cmd_name: str) -> Command | None:
+    def get_command(self, ctx: Any, cmd_name: str) -> Any:
         """Get command by name."""
         cmd = super().get_command(ctx, cmd_name)
         if cmd is None:
             from pipelex.cli.agent_cli.commands.agent_output import agent_error  # ruff: ignore[import-outside-top-level]
 
-            # Click resolves the command before it runs the app callback, so the program's own --error-format, already
+            # Typer resolves the command before it runs the app callback, so the program's own --error-format, already
             # parsed, is read here.
             root_error_format = ctx.params.get("error_format")
             start_agent_cli_error_format(root_error_format=CliOutputFormat(root_error_format) if root_error_format else None)
@@ -105,7 +121,7 @@ app = typer.Typer(
 )
 
 
-def version_callback(value: bool) -> None:  # kw-only: ignore — click invokes Option callbacks positionally
+def version_callback(value: bool) -> None:  # kw-only: ignore — Typer invokes Option callbacks positionally
     """Print the version handshake and exit when --version is passed."""
     if value:
         for line in version_report_lines(program_name="pipelex-agent"):
@@ -123,6 +139,7 @@ AGENT_CLI_HELP = (
 
 @app.callback(invoke_without_command=True, help=AGENT_CLI_HELP)
 def app_callback(
+    ctx: typer.Context,
     version: Annotated[  # ruff: ignore[unused-function-argument]
         bool,
         typer.Option(
@@ -167,6 +184,8 @@ def app_callback(
     # A command's own --error-format, then this one, then its --format settle it afterwards; commands without either
     # keep this one, else JSON.
     start_agent_cli_error_format(root_error_format=error_format)
+    # `fmt` and `lint` hand the file to plxt, which reads the project's `.pipelex/plxt.toml` itself: they ignore nothing.
+    hold_ignored_project_files(ignored=None if ctx.invoked_subcommand in {"fmt", "lint"} else find_ignored_project_files())
 
 
 app.command(name="init", help="Initialize Pipelex configuration (non-interactive)")(agent_init_cmd)

@@ -11,7 +11,8 @@ read Markdown an LLM or a person wrote, so they parse it the same way, here:
 
 The parser joins the text fragments emphasis leaves behind in one pass (`join_text_fragments`), where
 markdown-it's own rule holds a copy of every prefix of a run of fragments at once: 64,000 characters of
-unclosed `**a ` peaked at 1.5 GB with it and at 19 MB with this one, for the same tokens.
+unclosed `**a ` peaked at 1.5 GB with it and at 19 MB with this one, for the same tokens. It links a bare URL without
+reading the whole line again at each `://` (`link_bare_url`), for the same tokens too.
 
 A conversion to HTML that a template sets off is charged to that template's render budget
 (`jinja2_render_budget.py`), wherever it happens: the `markdown` filter, and markupsafe's `__html__`, which
@@ -40,7 +41,7 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import cache
-from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Protocol, cast
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock
@@ -83,6 +84,11 @@ _ALLOWANCE_UNITS_PER_OUTPUT_CHARACTER: Final = MARKDOWN_UNITS_PER_CHARACTER // 1
 # characters markdown-it keeps inside a line. A text cut at these has the lines a parsed token's `map` counts.
 LINE_ENDING: Final = re.compile(r"\r\n?|\n")
 
+# The schemes linkify-it links before a `://`, at the end of a text and after no other character of a scheme. They are read
+# in as many of the text's last characters as the longest one has, and one more.
+_LINKED_SCHEME: Final = re.compile(r"(?:^|[^a-z0-9.+-])(https?|ftp)$", re.IGNORECASE)
+_SCHEME_LOOK_BACK: Final = len("https") + 1
+
 # What a table's delimiter row is made of, once its container's indentation and `>` markers are left out.
 _DELIMITER_ROW_CHARACTERS: Final = frozenset("|-: \t")
 
@@ -100,8 +106,50 @@ def get_markdown_parser() -> MarkdownIt:
         msg = "markdown-it-py found no linkify-it-py: Pipelex requires markdown-it-py[linkify]."
         raise MarkdownParserDependencyError(msg)
     linkify.set({"fuzzy_link": False, "fuzzy_email": False})  # pyright: ignore[reportUnknownMemberType]
+    parser.inline.ruler.at("linkify", link_bare_url)
     parser.inline.ruler2.at("fragments_join", join_text_fragments)
     return parser
+
+
+def link_bare_url(state: "StateInline", silent: bool) -> bool:  # kw-only: ignore
+    """markdown-it's inline `linkify`, linking a URL from its `://` without reading the text around it again.
+
+    At each `://`, markdown-it's rule searches all the text read since the last token for a scheme at its end, and copies
+    the rest of the text to match the URL in it, so a line of them takes time growing with the square of its length. Here
+    the search reads back no further than the longest scheme linked, and the URL is matched in place.
+    """
+    linkify = state.md.linkify
+    if linkify is None or state.linkLevel > 0 or state.pos + 3 > state.posMax or not state.src.startswith("://", state.pos):
+        return False
+    scheme_match = _LINKED_SCHEME.search(state.pending[-_SCHEME_LOOK_BACK:])
+    if scheme_match is None:
+        return False
+    scheme = scheme_match.group(1)
+    if not state.src.startswith(scheme, state.pos - len(scheme)):
+        # Inside a link's text, which is first read without keeping it, the pending text is the one before the link.
+        return False
+    after_colon = state.pos + 1
+    length = cast("int", linkify.test_schema_at(state.src, f"{scheme}:", after_colon))  # pyright: ignore[reportUnknownMemberType]
+    if not length:
+        return False
+    # A `*` at the end of a URL closes an emphasis.
+    url = state.src[state.pos - len(scheme) : after_colon + length].rstrip("*")
+    full_url = state.md.normalizeLink(url)
+    if not state.md.validateLink(full_url):
+        return False
+    if not silent:
+        state.pending = state.pending[: -len(scheme)]
+        opening = state.push("link_open", "a", 1)
+        opening.attrs = {"href": full_url}
+        opening.markup = "linkify"
+        opening.info = "auto"
+        text = state.push("text", "", 0)
+        text.content = state.md.normalizeLinkText(url)
+        closing = state.push("link_close", "a", -1)
+        closing.markup = "linkify"
+        closing.info = "auto"
+    state.pos += len(url) - len(scheme)
+    return True
 
 
 def join_text_fragments(state: "StateInline") -> None:

@@ -7,6 +7,7 @@ from pytest_mock import MockerFixture
 
 from pipelex.cogt.content_generation.assignment_models import JudgmentAssignment
 from pipelex.cogt.content_generation.content_generator import ContentGenerator
+from pipelex.cogt.document.prompt_document import PromptDocumentUri
 from pipelex.cogt.judgment.judgment_models import JudgmentOutcome, YesNoAnswer
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.kernel import judgment_ops
@@ -74,6 +75,24 @@ class TestPipeJudgeOptionalFiles:
         assert isinstance(evidence, AssembledUserPrompt)
         assert "[Image 1]" in evidence.text
         assert len(evidence.images) == 1
+
+    async def test_documents_held_in_a_field_are_attached_and_numbered(self, mocker: MockerFixture) -> None:
+        assembly_spy = mocker.spy(judgment_ops, "assemble_user_prompt")
+        letters = [{"url": url, "mime_type": "application/pdf"} for url in PipeJudgeOptionalFileCases.LETTER_URLS]
+
+        await PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.DRY).execute(
+            mthds_contents=[PipeJudgeOptionalFileCases.bundle(optional_input='mail = "Mail"', prompt="$note The letters: $mail.letters")],
+            pipe_code=PipeJudgeOptionalFileCases.PIPE_CODE,
+            inputs={
+                "note": TextContent(text=PipeJudgeOptionalFileCases.NOTE),
+                "mail": {"concept": "judge_optional_files.Mail", "content": {"letters": letters}},
+            },
+        )
+
+        evidence = assembly_spy.spy_return
+        assert isinstance(evidence, AssembledUserPrompt)
+        assert evidence.text == f"{PipeJudgeOptionalFileCases.NOTE} The letters: [Document 1]\n[Document 2]"
+        assert [document.uri for document in evidence.documents if isinstance(document, PromptDocumentUri)] == PipeJudgeOptionalFileCases.LETTER_URLS
 
     @pytest.mark.parametrize("pipe_run_mode", [PipeRunMode.DRY, PipeRunMode.LIVE])
     async def test_a_missing_required_file_is_refused(self, mocker: MockerFixture, pipe_run_mode: PipeRunMode) -> None:

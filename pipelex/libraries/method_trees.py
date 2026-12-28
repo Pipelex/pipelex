@@ -84,7 +84,7 @@ def local_tree_limits() -> TreeLimits:
     tree it runs before it boots, and a hosted run never boots.
 
     Raises:
-        PipelexConfigError: If nothing booted and the configuration files do not validate.
+        PipelexConfigError: If nothing booted and the configuration files do not parse or do not validate.
     """
     limits_config = get_or_load_pipelex_config().interpreter.method_tree_limits
     return TreeLimits(

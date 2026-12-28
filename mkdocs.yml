@@ -699,6 +699,7 @@ plugins:
         - tools/cli/build/output.md: "CLI Build Output"
         - tools/cli/agent-cli.md: "Agent CLI"
         - configuration/index.md: "Configuration Overview"
+        - configuration/project-trust.md: "Project Trust"
         - configuration/config-pipeline-validation/dry-run-config.md: "Dry Run Configuration"
         - configuration/config-practical/error-tracking-config.md: "Error Tracking Configuration"
         - configuration/config-practical/logging-config.md: "Logging Configuration"
@@ -754,6 +755,7 @@ plugins:
         - under-the-hood/secrets-provider-plugins.md: "Secrets Provider Plugins"
         - under-the-hood/log-sink-plugins.md: "Log Sink Plugins"
         - under-the-hood/error-tracker-plugins.md: "Error Tracker Plugins"
+        - under-the-hood/work-policy-plugins.md: "Work Policy Plugins"
         - under-the-hood/document-engine-plugins.md: "Document Engine Plugins"
         - under-the-hood/error-model.md: "Error Model"
         - errors/index.md: "Error Codes"
@@ -767,6 +769,7 @@ plugins:
         - contribute/hub-layering.md: "Hub Layering"
         - contribute/rich-imports.md: "Rich Imports"
         - contribute/actions-allowlist.md: "Actions Allowlist"
+        - contribute/dependency-ranges.md: "Dependency Ranges"
         - contribute/log-calls.md: "Log-Call Guard"
         - contribute/test-duration-map.md: "Test Duration Map"
         - contribute/registration-surface.md: "Registration Surface"
@@ -937,6 +940,7 @@ nav:
       - Overview: tools/cli/index.md
       - Init: tools/cli/init.md
       - Login: tools/cli/login.md
+      - Trust: tools/cli/trust.md
       - Update: tools/cli/update.md
       - Migrate: tools/cli/migrate.md
       - Doctor: tools/cli/doctor.md
@@ -964,6 +968,7 @@ nav:
     - Error Codes: errors/index.md
     - Configuration (TOML reference):
       - Overview: configuration/index.md
+      - Project Trust: configuration/project-trust.md
       - Pipeline Validation Configuration:
         - Dry Run: configuration/config-pipeline-validation/dry-run-config.md
       - Practical Configuration:
@@ -1020,6 +1025,7 @@ nav:
       - Secrets Provider Plugins: under-the-hood/secrets-provider-plugins.md
       - Log Sink Plugins: under-the-hood/log-sink-plugins.md
       - Error Tracker Plugins: under-the-hood/error-tracker-plugins.md
+      - Work Policy Plugins: under-the-hood/work-policy-plugins.md
       - Document Engine Plugins: under-the-hood/document-engine-plugins.md
       - Error Model: under-the-hood/error-model.md
       - Runtime Bridge & Transport: under-the-hood/runtime-bridge-and-transport.md
@@ -1032,6 +1038,7 @@ nav:
     - Hub Layering: contribute/hub-layering.md
     - Rich Imports: contribute/rich-imports.md
     - Actions Allowlist: contribute/actions-allowlist.md
+    - Dependency Ranges: contribute/dependency-ranges.md
     - Log-Call Guard: contribute/log-calls.md
     - Test Duration Map: contribute/test-duration-map.md
     - Registration Surface: contribute/registration-surface.md

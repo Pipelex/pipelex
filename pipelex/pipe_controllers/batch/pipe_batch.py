@@ -17,12 +17,15 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
 from pipelex.interpreter_hub import get_concept_library, get_pipe_router, get_required_pipe
-from pipelex.pipe_controllers.batch.batch_contract import listed_item_refusal
+from pipelex.pipe_controllers.batch.batch_contract import batched_pipe_refusal
 from pipelex.pipe_controllers.batch.branch_file_constraints import BranchFileConstraints
+from pipelex.pipe_controllers.batch.item_failure import refuse_tolerated_item_failure, tolerated_failures_in
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.returned_multiplicity import is_list_of_values, raise_undeclared_multiplicity
+from pipelex.pipe_run.copied_values import count_copied_values
 from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipe_run.pipe_job_factory import PipeJobFactory
+from pipelex.pipe_run.pipe_run_budget import get_copied_values_tally
 from pipelex.pipe_run.pipe_run_params import BatchParams, PipeRunParams
 from pipelex.system.invocation_path import item_segment
 from pipelex.system.job_metadata import JobMetadata
@@ -31,7 +34,7 @@ from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 from pipelex.validation_error_types import PipeValidationErrorType
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Iterator, Sequence
 
     from pipelex.core.concepts.concept import Concept
     from pipelex.core.stuffs.stuff import Stuff
@@ -52,6 +55,19 @@ def names_read_by_branch(*, branch_pipe: "PipeAbstract", input_item_stuff_name: 
     read_names.update(get_root_from_dotted_path(variable) for variable in branch_pipe.required_variables())
     read_names.discard(input_item_stuff_name)
     return read_names
+
+
+def _count_branch_values(*, shared_values: int, items: "Sequence[StuffContent]") -> "Iterator[int]":
+    """How many values each branch starts with a copy of: the shared inputs' and its own item's.
+
+    Each branch copies its item apart from the others, so a part several items hold counts in each. An item the list
+    holds several times is counted once and stated for each.
+    """
+    item_values_by_id: dict[int, int] = {}
+    for item in items:
+        if id(item) not in item_values_by_id:
+            item_values_by_id[id(item)] = count_copied_values(value=item)
+        yield shared_values + item_values_by_id[id(item)]
 
 
 class PipeBatch(PipeController):
@@ -93,9 +109,9 @@ class PipeBatch(PipeController):
         if self.batch_params.input_item_stuff_name not in branch_pipe.inputs.variables:
             msg = f"Input item name '{self.batch_params.input_item_stuff_name}' not found in inputs of branch pipe '{self.branch_pipe_code}'"
             raise PipeValidationError(message=msg, domain_code=self.domain_code, pipe_code=self.code).with_error_code(CoreCode.METHOD_WIRING_INVALID)
-        item_refusal = listed_item_refusal(calling_pipe=self, batch_label="the batch", batched_pipe=branch_pipe, batch_params=self.batch_params)
-        if item_refusal is not None:
-            raise item_refusal
+        batch_refusal = batched_pipe_refusal(calling_pipe=self, batch_label="the batch", batched_pipe=branch_pipe, batch_params=self.batch_params)
+        if batch_refusal is not None:
+            raise batch_refusal
         self._refuse_unreadable_list(branch_pipe=branch_pipe)
 
     def _refuse_unreadable_list(self, *, branch_pipe: "PipeAbstract") -> None:
@@ -259,13 +275,21 @@ class PipeBatch(PipeController):
         item_concept = self.inputs.get_required_stuff_spec(input_list_stuff_name).concept
         # Worked out once for the whole batch: every branch runs the same pipe, so every branch reads the same names.
         branch_read_names = names_read_by_branch(branch_pipe=sub_pipe, input_item_stuff_name=input_item_stuff_name)
+        shared_contents = [stuff.content for name in branch_read_names if (stuff := working_memory.get_optional_stuff(name)) is not None]
         # Worked out once as well: a branch that looked for its own among the constraints on every item's file would make
         # a batch's start cost the square of its width.
         branch_file_constraints = BranchFileConstraints.make(
             constraints=job_metadata.fetched_file_constraints,
             items=input_content.items,
-            shared_contents=[stuff.content for name in branch_read_names if (stuff := working_memory.get_optional_stuff(name)) is not None],
+            shared_contents=shared_contents,
         )
+        shared_values = count_copied_values(value=shared_contents)
+        copied_values_tally = get_copied_values_tally()
+        if item_count > 0:
+            # Before the first branch's job is built, since its memory is the first of the copies.
+            copied_values_tally.ask_to_fan_out(
+                branch_count=item_count, copied_values=_count_branch_values(shared_values=shared_values, items=input_content.items)
+            )
 
         def _branch_input_item_code(*, branch_index: int) -> str:
             return f"{input_stuff.stuff_code}-branch-{branch_index}"
@@ -327,16 +351,19 @@ class PipeBatch(PipeController):
         # very job the first branch then dispatches. An empty list starts nothing, so it has nothing to judge.
         first_branch_job: PipeJob | None = None
         if item_count > 0:
-            first_branch_job = _make_branch_job(branch_index=0)
-            # Before the fan-out is recorded and before any branch starts: a batch the router refuses records no width and
-            # bills no item. In-process routers answer yes without looking; a durable router may refuse a batch whose
-            # branches would pass what its run's history can hold.
-            get_pipe_router().check_batch_fits(
-                pipe_code=self.code,
-                input_list_label=batch_params.input_list_label,
-                item_count=item_count,
-                first_branch_job=first_branch_job,
-            )
+            # Counted as at work while it is built and judged, so that its copies too are asked about before they are made.
+            first_branch_values = shared_values + count_copied_values(value=input_content.items[0])
+            with copied_values_tally.live_branch(copied_values=first_branch_values):
+                first_branch_job = _make_branch_job(branch_index=0)
+                # Before the fan-out is recorded and before any branch starts: a batch the router refuses records no width and
+                # bills no item. In-process routers answer yes without looking; a durable router may refuse a batch whose
+                # branches would pass what its run's history can hold.
+                get_pipe_router().check_batch_fits(
+                    pipe_code=self.code,
+                    input_list_label=batch_params.input_list_label,
+                    item_count=item_count,
+                    first_branch_job=first_branch_job,
+                )
 
         # The batch records its width the moment it knows it fits, before it starts any item.
         self._register_fan_out(job_metadata=job_metadata, item_count=item_count, branch_pipe=sub_pipe)
@@ -349,6 +376,10 @@ class PipeBatch(PipeController):
         if pipe_run_params.run_mode.is_live:
             get_pipe_router().advise_on_batch(pipe_code=self.code, item_count=item_count, max_concurrency=max_concurrency)
 
+        # An item's result may be absent because of a failure tolerated before the batch started, in a value every item reads.
+        # That failure is no item's own, so the items it leaves absent are left out of the list like any other absence.
+        failures_before_batch = tolerated_failures_in(working_memory=working_memory)
+
         async def _run_branch(*, branch_index: int) -> "Stuff | AbsenceRecord":
             """Run branch ``branch_index`` and keep only what the batch aggregates: its main stuff or its recorded absence.
 
@@ -356,19 +387,30 @@ class PipeBatch(PipeController):
             ends, so a batch holds one result per finished branch rather than one memory per branch until it aggregates.
             """
             nonlocal first_branch_job
-            pipe_job: PipeJob
-            if branch_index == 0 and first_branch_job is not None:
-                # Handed over and released: the batch keeps no reference to the first branch's memory while it runs.
-                pipe_job = first_branch_job
-                first_branch_job = None
+            live_values = shared_values + count_copied_values(value=input_content.items[branch_index])
+            with copied_values_tally.live_branch(copied_values=live_values):
+                pipe_job: PipeJob
+                if branch_index == 0 and first_branch_job is not None:
+                    # Handed over and released: the batch keeps no reference to the first branch's memory while it runs.
+                    pipe_job = first_branch_job
+                    first_branch_job = None
+                else:
+                    pipe_job = _make_branch_job(branch_index=branch_index)
+                # `run_batch_branch`, not `run`: this is the one dispatch in the pipe tree whose
+                # semantics are "a per-item fan-out branch". In-process routers treat it as a plain
+                # run (the protocol's default body); a distributed router may isolate it.
+                branch_output = await get_pipe_router().run_batch_branch(pipe_job=pipe_job)
+                branch_result = branch_output.working_memory.resolve_main_stuff()
+            if isinstance(branch_result, AbsenceRecord):
+                refuse_tolerated_item_failure(
+                    absence=branch_result,
+                    failures_before_batch=failures_before_batch,
+                    batched_pipe_code=sub_pipe.code,
+                    item_number=branch_index + 1,
+                    list_label=batch_params.input_list_label,
+                    pipe_run_params=pipe_run_params,
+                )
             else:
-                pipe_job = _make_branch_job(branch_index=branch_index)
-            # `run_batch_branch`, not `run`: this is the one dispatch in the pipe tree whose
-            # semantics are "a per-item fan-out branch". In-process routers treat it as a plain
-            # run (the protocol's default body); a distributed router may isolate it.
-            branch_output = await get_pipe_router().run_batch_branch(pipe_job=pipe_job)
-            branch_result = branch_output.working_memory.resolve_main_stuff()
-            if not isinstance(branch_result, AbsenceRecord):
                 # Checked as the branch ends, so that a refused result starts no further branch, as any failure of one does.
                 self._refuse_undeclared_multiplicity(
                     branch_stuff=branch_result,

@@ -12,7 +12,8 @@ reading it. One function for both builders (the in-process `GraphTracer` and the
 `GraphSpecAssembler`) so the two cannot drift.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -104,25 +105,36 @@ def _rekey_stuff_data(*, stuff_data: dict[str, IOData], renames: dict[str, str])
     return rekeyed
 
 
-class _TypingScope(BaseModel):
-    """A typed condition's place in the containment tree, and the typing it gives."""
+class _TypingScope(NamedTuple):
+    """A typed condition's place in the containment tree, and the typing it gives. The lowest rank is the outermost condition."""
 
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-    condition_node_id: str
-    condition_ancestors: frozenset[str]
     rank: tuple[int, int]
+    condition_node_id: str
     typing: ConditionOutputTyping
 
 
 class _SharedTypings:
-    """Which typed condition, if any, covers an io item, read off the finished graph's containment tree."""
+    """Which typed condition, if any, covers an io item, read off the finished graph's containment tree.
 
-    def __init__(self, *, parents: dict[str, str], conditions_by_digest: dict[str, set[str]], scopes_by_digest: dict[str, list[_TypingScope]]):
+    Every item of the graph is asked about, so what each answer needs of the typed conditions of a stuff is worked out once
+    for the stuff: the outermost of them, and the outermost of those each enclosing node holds.
+    """
+
+    def __init__(
+        self,
+        *,
+        parents: dict[str, str],
+        conditions_by_digest: dict[str, set[str]],
+        outermost_typings: dict[str, ConditionOutputTyping],
+        enclosing_typings: dict[str, dict[str, ConditionOutputTyping]],
+    ):
         self._parents = parents
         # Every condition merged onto a stuff, typed or not, bounds the outcomes its typing does not reach into.
         self._conditions_by_digest = conditions_by_digest
-        self._scopes_by_digest = scopes_by_digest
+        # By stuff, the typing of the outermost typed condition merged onto it.
+        self._outermost_typings = outermost_typings
+        # By stuff, then by node, the typing of the outermost typed condition that is the node or that the node encloses.
+        self._enclosing_typings = enclosing_typings
 
     @classmethod
     def build(cls, *, graph: GraphSpec, merges: Sequence[ConditionOutputMerge], renames: dict[str, str]) -> "_SharedTypings":
@@ -137,16 +149,31 @@ class _SharedTypings:
             conditions_by_digest.setdefault(digest, set()).add(merge.condition_node_id)
             if merge.shared_typing is None:
                 continue
-            condition_ancestors = _ancestors(node_id=merge.condition_node_id, parents=parents)
+            nb_ancestors = sum(1 for _ in _iter_ancestors(node_id=merge.condition_node_id, parents=parents))
             scopes_by_digest.setdefault(digest, []).append(
                 _TypingScope(
+                    rank=(nb_ancestors, node_order.get(merge.condition_node_id, len(node_order))),
                     condition_node_id=merge.condition_node_id,
-                    condition_ancestors=frozenset(condition_ancestors),
-                    rank=(len(condition_ancestors), node_order.get(merge.condition_node_id, len(node_order))),
                     typing=merge.shared_typing,
                 )
             )
-        return cls(parents=parents, conditions_by_digest=conditions_by_digest, scopes_by_digest=scopes_by_digest)
+        outermost_typings: dict[str, ConditionOutputTyping] = {}
+        enclosing_typings: dict[str, dict[str, ConditionOutputTyping]] = {}
+        for digest, scopes in scopes_by_digest.items():
+            # The outermost first, and the earlier recorded of two at the same place, as the sort keeps their order.
+            ranked_scopes = sorted(scopes, key=lambda scope: scope.rank)
+            outermost_typings[digest] = ranked_scopes[0].typing
+            typings_by_node: dict[str, ConditionOutputTyping] = {}
+            for scope in ranked_scopes:
+                for node_id in (scope.condition_node_id, *_iter_ancestors(node_id=scope.condition_node_id, parents=parents)):
+                    if node_id in typings_by_node:
+                        # An outer condition gave this node its typing, and every node enclosing it too.
+                        break
+                    typings_by_node[node_id] = scope.typing
+            enclosing_typings[digest] = typings_by_node
+        return cls(
+            parents=parents, conditions_by_digest=conditions_by_digest, outermost_typings=outermost_typings, enclosing_typings=enclosing_typings
+        )
 
     def typing_for(self, *, node_id: str, digest: str | None) -> ConditionOutputTyping | None:
         """The typing of the outermost typed condition covering `node_id`'s item on `digest`, if any.
@@ -156,29 +183,22 @@ class _SharedTypings:
         only when it is the typed condition or encloses it, as an outcome sequence ending on a nested
         condition does: a sibling outcome writes its own value, which no typing describes better.
         """
-        if digest is None or digest not in self._scopes_by_digest:
+        if digest is None or digest not in self._outermost_typings:
             return None
-        node_ancestors = set(_ancestors(node_id=node_id, parents=self._parents))
-        inside_an_outcome = not node_ancestors.isdisjoint(self._conditions_by_digest[digest])
-        covering = [
-            scope
-            for scope in self._scopes_by_digest[digest]
-            if scope.condition_node_id not in node_ancestors
-            and (not inside_an_outcome or scope.condition_node_id == node_id or node_id in scope.condition_ancestors)
-        ]
-        if not covering:
-            return None
-        return min(covering, key=lambda scope: scope.rank).typing
+        conditions = self._conditions_by_digest[digest]
+        if any(ancestor in conditions for ancestor in _iter_ancestors(node_id=node_id, parents=self._parents)):
+            return self._enclosing_typings[digest].get(node_id)
+        return self._outermost_typings[digest]
 
 
-def _ancestors(*, node_id: str, parents: dict[str, str]) -> list[str]:
+def _iter_ancestors(*, node_id: str, parents: dict[str, str]) -> Iterator[str]:
     """The controllers containing `node_id`, innermost first, stopping on a cycle."""
-    ancestors: list[str] = []
+    seen = {node_id}
     current = parents.get(node_id)
-    while current is not None and current != node_id and current not in ancestors:
-        ancestors.append(current)
+    while current is not None and current not in seen:
+        seen.add(current)
+        yield current
         current = parents.get(current)
-    return ancestors
 
 
 def _resolve_digest(*, digest: str | None, renames: dict[str, str]) -> str | None:

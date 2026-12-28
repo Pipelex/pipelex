@@ -128,3 +128,22 @@ class TestGenerateOutputCore:
             asyncio.run(_generate_output_core(pipe_code="my_pipe", bundle_path=tmp_path / "demo.mthds"))
 
         assert exc_info.value.exit_code == expected_exit_code
+
+    @pytest.mark.usefixtures("core_mocks")
+    def test_a_default_file_linked_out_of_the_folder_is_refused_and_an_explicit_one_written(self, tmp_path: Path) -> None:
+        notes = tmp_path / "notes.txt"
+        notes.write_text("my notes", encoding="utf-8")
+        method_dir = tmp_path / "method"
+        method_dir.mkdir()
+        linked = method_dir / "output.json"
+        linked.symlink_to(notes)
+
+        with pytest.raises(typer.Exit) as exc_info:
+            asyncio.run(_generate_output_core(pipe_code="my_pipe", bundle_path=method_dir / "demo.mthds"))
+
+        assert exc_info.value.exit_code == 1
+        assert notes.read_text(encoding="utf-8") == "my notes"
+
+        asyncio.run(_generate_output_core(pipe_code="my_pipe", bundle_path=method_dir / "demo.mthds", output_path=linked))
+
+        assert notes.read_text(encoding="utf-8") == '{"answer": 42}'

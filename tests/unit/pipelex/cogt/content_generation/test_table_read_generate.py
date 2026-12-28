@@ -21,6 +21,7 @@ from pipelex.cogt.doc_gen.sheet_range import SheetRange
 from pipelex.errors.problem import ProblemView
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.work_policy import WorkPlace
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.tabular.exceptions import (
     CsvColumnError,
@@ -32,6 +33,7 @@ from pipelex.tools.tabular.exceptions import (
 from pipelex.tools.tabular.table_reading_config import TableReadingConfig
 from pipelex.tools.tabular.table_records import TableFormat, TableRecords
 from pipelex.tools.tabular.table_selector import TableSelector
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.helpers.xlsx_workbooks import sheet_workbook, single_table_workbook
 
 _MODULE = "pipelex.cogt.content_generation.table_read_generate"
@@ -80,6 +82,17 @@ class TestTableReadGenerate:
         assert [record.plain_values() for record in table_records.records] == [{"item": "Paper", "amount": 2.5}, {"item": "Ink", "amount": 3}]
         assert [record.position for record in table_records.records] == [1, 2]
 
+    async def test_the_work_policy_is_told_whom_the_workbook_is_read_for(self, mocker: MockerFixture) -> None:
+        key = f"{STORAGE_SCOPE}/assets/budget.bin"
+        await _stored(mocker=mocker, key=key, data=single_table_workbook(header=["Item", "Amount"], rows=[["Paper", 2.5]]))
+
+        with recording_work_policy() as policy:
+            await read_table_of_document(table_read_assignment=_assignment(key=key, mime_type="application/octet-stream", file_name=None))
+
+        assert {(request.place, request.caller_identity.user_id if request.caller_identity else None) for request in policy.requests} == {
+            (WorkPlace.ARCHIVE_ENTRIES, "u")
+        }
+
     async def test_a_csv_file_in_storage_is_read_by_its_declared_type(self, mocker: MockerFixture) -> None:
         key = f"{STORAGE_SCOPE}/assets/budget"
         await _stored(mocker=mocker, key=key, data=b"Item,Amount,Comment\nPaper,2.5,x\n")
@@ -116,6 +129,24 @@ class TestTableReadGenerate:
 
         assert len(reading_threads) == 1
         assert reading_threads[0] != threading.get_ident()
+
+    async def test_the_file_s_format_is_told_off_the_event_loop_thread(self, mocker: MockerFixture) -> None:
+        """Telling a workbook from another zip opens its archive, so it runs on a worker thread as the parsing does."""
+        key = f"{STORAGE_SCOPE}/assets/budget.csv"
+        await _stored(mocker=mocker, key=key, data=b"Item\nPaper\n")
+        judging_threads: list[int] = []
+        real_judge = table_read_generate.table_format_key_of
+
+        def _spy(**kwargs: Any) -> str | None:
+            judging_threads.append(threading.get_ident())
+            return real_judge(**kwargs)
+
+        mocker.patch(f"{_MODULE}.table_format_key_of", side_effect=_spy)
+
+        await read_table_of_document(table_read_assignment=_assignment(key=key, mime_type="text/csv", file_name=None))
+
+        assert len(judging_threads) == 1
+        assert judging_threads[0] != threading.get_ident()
 
     async def test_a_workbook_past_the_limits_is_refused_as_too_large_naming_the_input(self, mocker: MockerFixture) -> None:
         key = f"{STORAGE_SCOPE}/assets/budget.xlsx"

@@ -14,11 +14,12 @@ description: "A dry run of the method would build more mock items than this runt
 | [Domain](https://mthds.ai/latest/spec/protocol/#domain-who-must-act) | `method`: the method's author acts, by changing the method |
 | [Retry](https://mthds.ai/latest/spec/protocol/#retry) | `no`: repeating the operation fails the same way |
 | HTTP status | `422` |
+| [Tolerated by `??`](https://mthds.ai/latest/language/optionality/#tolerating-a-failure) | no: the run fails, whatever the pipe's output declares |
 | Raised as | a problem document, sent as the body of an HTTP response or kept in a run's record |
 
 ## What it means
 
-A validation dry-runs the method, building one mock item for every item a slot holds. Each slot is bounded by the maximum declared item count, and their sum by a budget: many inputs each declaring the maximum, or a batch over a list whose every branch builds another list, multiply what one dry run builds. The method is valid, but this runtime refuses to finish its dry run once the mock items it built would pass the budget. The budget covers one in-process validation or dry run, its mock inputs and its pipes together; a distributed dry run counts each of its worker activities against a budget of its own.
+A validation dry-runs the method, building one mock item for every item a slot holds. Each slot is bounded by the maximum declared item count, and their sum by a budget: many inputs each declaring the maximum, or a batch over a list whose every branch builds another list, multiply what one dry run builds. An object with many fields counts as several items. The method is valid, but this runtime refuses to finish its dry run once the mock items it built would pass the budget. The budget covers one in-process validation or dry run, its mock inputs and its pipes together; a distributed dry run counts each of its worker activities against a budget of its own.
 
 ## What to do
 

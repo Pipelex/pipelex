@@ -5,6 +5,7 @@ from mthds.protocol.problem.registry import CoreCode
 from typing_extensions import override
 
 from pipelex.base_exceptions import PipelexConfigError, PipelexError
+from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.errors.error_code_declaration import ErrorCodeSet
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
@@ -18,6 +19,31 @@ class PromptContentError(PipelexError):
     """
 
     error_code = ErrorCodeSet(default=CoreCode.RUNTIME_UNEXPECTED, others=(CoreCode.METHOD_WIRING_INVALID,))
+
+
+class UndeclaredPromptFileError(PipelexError):
+    """A prompt would print, as text, an image or a document that an input declared `Dynamic` holds in this run.
+
+    ``method.input_concept_mismatch``, the method's to fix: a file reaches a model as a file only through an input
+    declared as one, and `Dynamic` declares nothing, so the model would read the file's URL and answer about it. Raised
+    while the prompt is rendered, before any model is called. ``expected`` is the concept the input is to be declared
+    as, left out when the run does not tell which one, or when none would send the file. The message quotes the names
+    the method gives its inputs and fields, never the file's URL.
+    """
+
+    error_code = CoreCode.METHOD_INPUT_CONCEPT_MISMATCH
+
+    def __init__(self, message: str, *, input_name: str, expected: str | None):
+        self.input_name = input_name
+        self.expected = expected
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        params: dict[str, Any] = {"input": self.input_name, "declared": NativeConceptCode.DYNAMIC.concept_ref}
+        if self.expected is not None:
+            params["expected"] = [self.expected]
+        return params
 
 
 class JudgmentOutputFieldsError(PipelexError):

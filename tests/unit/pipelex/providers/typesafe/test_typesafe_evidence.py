@@ -205,6 +205,14 @@ class TestTypesafeEvidence:
 
         assert len(evidence.assets) == 1
 
+    def test_a_jpeg_with_several_exif_segments_is_sent_as_it_came(self) -> None:
+        jpeg = encode_test_image(width=400, height=300, image_format="JPEG")
+        image = jpeg[:2] + b"\xff\xe1\x00\x0aExif\0\0MM" * 3 + jpeg[2:]
+
+        evidence = to_typesafe_evidence(questions=QUESTIONS, text="[Image 1]", images=[_image(image)], model_name=MODEL_NAME)
+
+        assert list(evidence.assets.values()) == [image]
+
     @pytest.mark.parametrize(
         ("image", "error_code", "named_limit"),
         [
@@ -212,6 +220,7 @@ class TestTypesafeEvidence:
                 encode_test_image(width=400, height=300, image_format="WEBP"), CoreCode.INPUT_FILE_TYPE_UNSUPPORTED, "PNG or JPEG", id="webp"
             ),
             pytest.param(encode_test_image(width=400, height=300, image_format="GIF"), CoreCode.INPUT_FILE_TYPE_UNSUPPORTED, "PNG or JPEG", id="gif"),
+            pytest.param(encode_test_image(width=400, height=300, image_format="ICO"), CoreCode.INPUT_FILE_UNREADABLE, "PNG or JPEG", id="ico"),
             pytest.param(encode_animated_png(width=400, height=300), CoreCode.INPUT_FILE_TYPE_UNSUPPORTED, "still", id="animated_png"),
             pytest.param(b"\x89PNG\r\n\x1a\n not a picture", CoreCode.INPUT_FILE_UNREADABLE, "PNG", id="damaged_png"),
             pytest.param(_good_png()[: len(_good_png()) // 2], CoreCode.INPUT_FILE_UNREADABLE, "undamaged", id="truncated_png"),

@@ -92,7 +92,7 @@ class TestConceptValidationCrossPackageLibrary:
         library.validate_concept_library_with_libraries()
 
     def test_validate_concept_library_skips_unloaded_dependency(self):
-        """validate_concept_library_with_libraries skips validation for unloaded dependencies."""
+        """An unloaded dependency is let through here: a crate carries none, and a load that resolves them refuses it earlier."""
         library = LibraryFactory.make_empty()
         # No child library registered for "unknown_dep"
 
@@ -103,5 +103,5 @@ class TestConceptValidationCrossPackageLibrary:
         )
         library.concept_library.add_new_concept(concept)
 
-        # Should not raise — skips validation for unloaded deps
+        # Should not raise
         library.validate_concept_library_with_libraries()

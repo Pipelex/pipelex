@@ -5,15 +5,12 @@ to determine which variables reference images (directly or nested) and how they
 should be extracted at runtime.
 """
 
-from typing import Any
-
 from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
-from pipelex.core.stuffs.image_field_search import NestedImageSearch, field_member_types, structure_class_of
-from pipelex.core.stuffs.stuff_content import StuffContent
+from pipelex.core.stuffs.image_field_search import NestedImageSearch, structure_class_of, types_reached
 from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_required_concept
 from pipelex.kernel.prompt_references import ImageReference, ImageReferenceKind
 from pipelex.pipe_operators.shared.exceptions import WithImagesFilterError
@@ -196,7 +193,8 @@ class TemplateImageAnalyzer:
         # A dynamic concept gets no static classification: the question here is "is this
         # definitely an image", and Dynamic's universal compatibility answers a different
         # question — `is_compatible` short-circuits to True on it before any structural tier.
-        # It renders as text through the template; an author who wants image attachment
+        # Its text renders through the template, and a file it holds is refused when the prompt
+        # is rendered (`pipelex.kernel.undeclared_prompt_files`): an author who wants image attachment
         # declares Image (or a refining concept).
         if NativeConceptCode.is_dynamic_concept(concept_code=root_concept.code):
             return (False, False, False, None)
@@ -237,7 +235,7 @@ class TemplateImageAnalyzer:
             return None
         field_names = var_path[len(root_var) + 1 :].split(".")
         root_class = get_concept_library().get_structure_class(concept=root_concept)
-        reached_types = _types_reached(content_class=root_class, field_names=field_names)
+        reached_types = types_reached(content_class=root_class, field_names=field_names)
         if any(image_search.is_image_field_type(member_type=reached_type) for reached_type in reached_types):
             return (True, False, False, None)
         reached_classes = [
@@ -247,37 +245,10 @@ class TemplateImageAnalyzer:
             if any(image_search.holds_image(content_class=reached_class) for reached_class in reached_classes):
                 return (False, False, True, None)
             return None
-        sub_paths: list[str] = []
-        for reached_class in reached_classes:
-            for sub_path in image_search.image_paths(content_class=reached_class):
-                if sub_path not in sub_paths:
-                    sub_paths.append(sub_path)
+        # Each path once, in the order the search reached it.
+        sub_paths = list(
+            dict.fromkeys(sub_path for reached_class in reached_classes for sub_path in image_search.image_paths(content_class=reached_class))
+        )
         if sub_paths:
             return (False, False, True, sub_paths)
         return None
-
-
-def _types_reached(*, content_class: type[StuffContent], field_names: list[str]) -> list[Any]:
-    """The types the field at the end of `field_names` may hold, following each field through the structures it nests.
-
-    A union field is followed through each of its members, and a path stops at a list or an image, whose image fields a
-    template reads as a whole: no path continues past one.
-    """
-    current_classes: list[type[StuffContent]] = [content_class]
-    reached_types: list[Any] = []
-    for index_field, field_name in enumerate(field_names):
-        is_last_field = index_field == len(field_names) - 1
-        next_classes: list[type[StuffContent]] = []
-        for current_class in current_classes:
-            field_info = current_class.model_fields.get(field_name)
-            if field_info is None:
-                continue
-            for member_type in field_member_types(field_type=field_info.annotation):
-                if is_last_field:
-                    reached_types.append(member_type)
-                    continue
-                nested_class = structure_class_of(member_type=member_type)
-                if nested_class is not None:
-                    next_classes.append(nested_class)
-        current_classes = next_classes
-    return reached_types

@@ -107,6 +107,15 @@ def _drop_outcome(  # kw-only: ignore
         outcome.exception()
 
 
+# Where a raised error holds the failures it was raised in place of. On the error itself, so they live exactly as long as it does.
+_SIBLING_FAILURES_ATTRIBUTE = "_gather_sibling_failures"
+
+
+def sibling_failures_of(*, error: BaseException) -> tuple[BaseException, ...]:
+    """The other failures of every `gather_bounded` that raised `error`, one inside the other, which it was raised in place of."""
+    return getattr(error, _SIBLING_FAILURES_ATTRIBUTE, ())
+
+
 async def gather_bounded(
     task_factories: Sequence[Callable[[], Awaitable[_T]]],
     *,
@@ -126,7 +135,7 @@ async def gather_bounded(
     Failure semantics are the same whether or not the run is bounded: once an awaitable
     fails, no slot takes another factory, every awaitable already running is awaited to
     its end (drained) — never orphaned or cancelled — and the error of the lowest input
-    index among those that failed is raised. Which factories ran depends only on the order
+    index among those that failed is raised, holding the others (`sibling_failures_of`). Which factories ran depends only on the order
     in which the running awaitables end, so a replay that sees the same order of ends starts
     the same factories in the same order. A cancellation of the caller cancels every
     awaitable in flight.
@@ -192,9 +201,17 @@ async def gather_bounded(
             raise slot_outcome
 
     results: list[_T] = []
+    failures: list[BaseException] = []
     for factory_index in sorted(outcomes):
         outcome = outcomes[factory_index]
         if isinstance(outcome, BaseException):
-            raise outcome
-        results.append(outcome)
+            failures.append(outcome)
+        else:
+            results.append(outcome)
+    if failures:
+        raised, *siblings = failures
+        if siblings:
+            # The same error may have been raised by a gather inside this one, whose siblings it already holds.
+            setattr(raised, _SIBLING_FAILURES_ATTRIBUTE, (*sibling_failures_of(error=raised), *siblings))
+        raise raised
     return results

@@ -36,7 +36,7 @@ Requires: pip install "pipelex[dynamodb]"
 
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
@@ -45,6 +45,7 @@ from typing_extensions import override
 from pipelex import log
 from pipelex.system.exceptions import MissingDependencyError
 from pipelex.system.execution_chain import execution_chain_digest
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, has_work_policy
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.typing.pydantic_utils import format_validation_error_without_input
 from pipelex.tracing.event_log_protocol import EventLogProtocol, deduplicate_and_order_events
@@ -226,11 +227,8 @@ class DynamoDBEventLog(EventLogProtocol):
 
     def _make_fitting_item(self, *, event: TraceEvent, ttl: int, original_bytes: int) -> dict[str, Any]:
         """The item of an event too large for its row, written with its bulky values left out until it fits."""
-
-        def fits(*, event: TraceEvent) -> bool:
-            return dynamodb_item_size(item=self._make_item(event=event, ttl=ttl)) <= EVENTS_TABLE_ITEM_BUDGET_BYTES
-
-        reduction = event.reduced_to_fit(fits=fits)
+        # The item's other attributes keep their size, the event's keys never changing, so the payload loses the excess.
+        reduction = event.reduced_to_fit(excess_bytes=original_bytes - EVENTS_TABLE_ITEM_BUDGET_BYTES)
         item = self._make_item(event=reduction.event, ttl=ttl)
         written_bytes = dynamodb_item_size(item=item)
         # The event's kind and node name it without quoting any traced value.
@@ -254,6 +252,37 @@ class DynamoDBEventLog(EventLogProtocol):
         )
         return item
 
+    def _iter_items(self, *, pipeline_run_id: str) -> Iterator[dict[str, Any]]:
+        """The rows of a run, read one page at a time as they are consumed, the work policy being asked about each page.
+
+        Raises:
+            EventLogReadError: DynamoDB could not be read.
+            WorkRefusedError: The work policy refuses to read as much.
+        """
+        from botocore.exceptions import (  # ruff: ignore[import-outside-top-level] - optional dependency, lazy import
+            BotoCoreError,
+            ClientError,
+        )
+
+        nb_events = 0
+        nb_bytes = 0
+        page_start: dict[str, Any] = {}
+        while True:
+            try:
+                response = self._table.query(KeyConditionExpression=self._key_condition(pipeline_run_id), ScanIndexForward=True, **page_start)
+            except (ClientError, BotoCoreError) as exc:
+                msg = f"Failed to read trace events from DynamoDB for pipeline_run_id={pipeline_run_id}: {type(exc).__name__}"
+                raise EventLogReadError(msg) from exc
+            items: list[dict[str, Any]] = response.get("Items", [])
+            if has_work_policy():
+                nb_events += len(items)
+                nb_bytes += sum(len(str(item.get("payload", "")).encode("utf-8")) for item in items)
+                check_work(place=WorkPlace.TRACE_EVENTS_READ, amounts={WorkMeasure.BYTES: nb_bytes, WorkMeasure.ITEMS: nb_events})
+            yield from items
+            if "LastEvaluatedKey" not in response:
+                return
+            page_start = {"ExclusiveStartKey": response["LastEvaluatedKey"]}
+
     @override
     def read_events(self, pipeline_run_id: str, *, writer_id: str | None = None) -> list[TraceEvent]:
         """Read all events for a pipeline run from DynamoDB, or only those one writer wrote.
@@ -271,35 +300,16 @@ class DynamoDBEventLog(EventLogProtocol):
         ``EventLogReadError`` so best-effort callers (graph assembly) can degrade
         gracefully without catching raw botocore exceptions. Individual
         unparseable items are skipped with a warning rather than failing the read.
+
+        The rows are decoded page by page, so the read holds the events and one
+        page of rows. The work policy is asked about each page before it is
+        decoded and the next one read, and ``WorkRefusedError`` is raised when it
+        refuses.
         """
-        from botocore.exceptions import (  # ruff: ignore[import-outside-top-level] - optional dependency, lazy import
-            BotoCoreError,
-            ClientError,
-        )
-
-        items: list[dict[str, Any]] = []
-        try:
-            response = self._table.query(
-                KeyConditionExpression=self._key_condition(pipeline_run_id),
-                ScanIndexForward=True,
-            )
-            items.extend(response.get("Items", []))
-
-            while "LastEvaluatedKey" in response:
-                response = self._table.query(
-                    KeyConditionExpression=self._key_condition(pipeline_run_id),
-                    ScanIndexForward=True,
-                    ExclusiveStartKey=response["LastEvaluatedKey"],
-                )
-                items.extend(response.get("Items", []))
-        except (ClientError, BotoCoreError) as exc:
-            msg = f"Failed to read trace events from DynamoDB for pipeline_run_id={pipeline_run_id}: {type(exc).__name__}"
-            raise EventLogReadError(msg) from exc
-
         events: list[TraceEvent] = []
         refused_count = 0
         first_refusal: str | None = None
-        for item in items:
+        for item in self._iter_items(pipeline_run_id=pipeline_run_id):
             if writer_id is not None and item.get("writer_id") != writer_id:
                 continue
             payload = item.get("payload")

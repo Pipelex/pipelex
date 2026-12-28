@@ -60,6 +60,10 @@ HOSTED_OPTION_HELP = "Run on the hosted Pipelex API (key in PIPELEX_API_KEY) or 
 BASE_URL_OPTION_HELP = (
     "Origin of the hosted API a hosted run calls, scheme://host[:port]. Overrides PIPELEX_BASE_URL; default https://api.pipelex.com."
 )
+#: The `--graph/--no-graph` help, shared by the run commands.
+GRAPH_OPTION_HELP = "Generate execution graph visualizations (saved alongside output). Default on; refused on a hosted run."
+#: The `--costs/--no-costs` help, shared by the run commands.
+COSTS_OPTION_HELP = "Emit usage (cost) tracing events. Default on; refused on a hosted run."
 #: The exit status of a command interrupted by Ctrl-C, the shell's 128 + SIGINT, which Typer gives one too.
 _INTERRUPTED_EXIT_CODE = 130
 #: The `type` of the warning a hosted run's envelope carries for a stored text of its main output that was not loaded.
@@ -108,9 +112,19 @@ def resolve_agent_run_execution(*, runner: RunExecution | None, hosted: bool | N
     return execution
 
 
-def refuse_local_only_flags(*, dry_run: bool, mock_inputs: bool) -> None:
-    """Refuse the flags that steer this machine's runtime, which a hosted run never boots."""
-    named = [flag for flag, given in (("--dry-run", dry_run), ("--mock-inputs", mock_inputs)) if given]
+def refuse_local_only_flags(*, dry_run: bool, mock_inputs: bool, graph: bool | None, costs: bool | None) -> None:
+    """Refuse the flags that steer this machine's runtime, which a hosted run never boots.
+
+    `graph` and `costs` are `None` when the command line gave neither side of the pair. Either side is refused, `--no-graph`
+    and `--no-costs` included: a hosted run writes no graph to disk and leaves the hosted API to account for its usage.
+    """
+    given_flags = (
+        ("--dry-run", dry_run),
+        ("--mock-inputs", mock_inputs),
+        ("--graph/--no-graph", graph is not None),
+        ("--costs/--no-costs", costs is not None),
+    )
+    named = [flag for flag, given in given_flags if given]
     if named:
         agent_argument_error(
             f"{' and '.join(named)} only apply to a run on this machine, and this run executes on the hosted API. "

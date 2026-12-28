@@ -1,8 +1,7 @@
+import hashlib
 import re
 import string
 import sys
-import threading
-from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from typing import Any, NamedTuple, Protocol, TypeVar
@@ -42,12 +41,14 @@ from pipelex.tools.jinja2.jinja2_environment import (
     shared_jinja2_env,
 )
 from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
-from pipelex.tools.jinja2.jinja2_parsing import parse_jinja2_template
+from pipelex.tools.jinja2.jinja2_parsing import parse_jinja2_template, template_node_count
 from pipelex.tools.jinja2.jinja2_render_budget import RenderBudgetExceededError
 from pipelex.tools.jinja2.jinja2_sandbox import PipelexTemplateEnvironment
 from pipelex.tools.jinja2.template_category import TemplateCategory
+from pipelex.tools.jinja2.template_limits import COMPILED_TEMPLATES_CACHE_BYTES, COMPILED_TEMPLATES_CACHE_ENTRY_BYTES
 from pipelex.tools.jinja2.template_owner import TemplateOwner
 from pipelex.tools.misc.async_utils import WorkerThreads
+from pipelex.tools.misc.byte_budget_cache import ByteBudgetCache
 from pipelex.tools.templating.templating_style import TemplatingStyle
 
 _TemplateError = TypeVar("_TemplateError", bound=PipelexError)
@@ -87,15 +88,28 @@ class _Jinja2Template(Protocol):
     def render_async(self, **kwargs: Any) -> Awaitable[str]: ...
 
 
-def _compile_with_env(*, jinja2_env: PipelexTemplateEnvironment, template_source: str) -> _Jinja2Template:
+class _CompiledTemplate(NamedTuple):
+    template: _Jinja2Template
+
+    weight: int
+    """About the bytes the compiled template holds: its static text, and the code of its nodes."""
+
+
+# About the most memory the compiled code of one node of a template holds, a macro's: most nodes hold a few hundred bytes.
+_COMPILED_NODE_BYTES = 1024
+
+
+def _compile_with_env(*, jinja2_env: PipelexTemplateEnvironment, template_source: str) -> _CompiledTemplate:
     # Parsed through the bounded parse, so that a template nested too deeply is refused before Jinja2 compiles it.
-    return jinja2_env.from_string(parse_jinja2_template(jinja2_env=jinja2_env, template_source=template_source))
+    parsed_template = parse_jinja2_template(jinja2_env=jinja2_env, template_source=template_source)
+    weight = sys.getsizeof(template_source) + template_node_count(parsed_template=parsed_template) * _COMPILED_NODE_BYTES
+    return _CompiledTemplate(template=jinja2_env.from_string(parsed_template), weight=weight)
 
 
 class _CompiledTemplateKey(NamedTuple):
-    """What decides the template compiled from a source: the source, the settings of its environment and the node limit."""
+    """What decides the template compiled from a source: a digest of the source, the settings of its environment and the node limit."""
 
-    template_source: str
+    source_digest: bytes
     template_category: TemplateCategory
     use_registry: bool
     enable_async: bool
@@ -103,45 +117,16 @@ class _CompiledTemplateKey(NamedTuple):
     max_template_nodes: int
 
 
-class _CompiledTemplates:
-    """The templates compiled in a shared environment (`shared_jinja2_env`), the least recently used released first.
-
-    A compiled template holds no state of a render, so every render of the same source with the same settings reuses
-    it, concurrently and from any thread. Only a template that compiled is kept: one that fails raises again each time.
-    """
-
-    def __init__(self, *, max_entries: int) -> None:
-        self.max_entries = max_entries
-        self._templates: OrderedDict[_CompiledTemplateKey, _Jinja2Template] = OrderedDict()
-        self._lock = threading.Lock()
-
-    def get(self, *, key: _CompiledTemplateKey) -> _Jinja2Template | None:
-        with self._lock:
-            template = self._templates.get(key)
-            if template is not None:
-                self._templates.move_to_end(key)
-            return template
-
-    def put(self, *, key: _CompiledTemplateKey, template: _Jinja2Template) -> None:
-        with self._lock:
-            self._templates[key] = template
-            self._templates.move_to_end(key)
-            while len(self._templates) > self.max_entries:
-                self._templates.popitem(last=False)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._templates.clear()
-
-    def __len__(self) -> int:
-        return len(self._templates)
-
-
 # How many compiled templates a process keeps: far more than the distinct templates of the methods it runs at once.
 _COMPILED_TEMPLATES_KEPT = 512
 
-# The templates compiled without a caller's `finalize`, keyed by `_CompiledTemplateKey`, for the life of the process.
-_COMPILED_TEMPLATES = _CompiledTemplates(max_entries=_COMPILED_TEMPLATES_KEPT)
+# The templates compiled in a shared environment (`shared_jinja2_env`), without a caller's `finalize`, for the life of the
+# process and within a byte budget (`template_limits.py`). A compiled template holds no state of a render, so every render
+# of the same source with the same settings reuses it, concurrently and from any thread. Only a template that compiled is
+# kept: one that fails raises again each time.
+_COMPILED_TEMPLATES: ByteBudgetCache[_CompiledTemplateKey, _Jinja2Template] = ByteBudgetCache(
+    budget_bytes=COMPILED_TEMPLATES_CACHE_BYTES, entry_bytes=COMPILED_TEMPLATES_CACHE_ENTRY_BYTES, max_entries=_COMPILED_TEMPLATES_KEPT
+)
 
 
 def _compiled_template_key(
@@ -153,7 +138,7 @@ def _compiled_template_key(
     is_undefined_strict: bool,
 ) -> _CompiledTemplateKey:
     return _CompiledTemplateKey(
-        template_source=template_source,
+        source_digest=hashlib.sha256(template_source.encode("utf-8", "surrogatepass")).digest(),
         template_category=template_category,
         use_registry=use_registry,
         enable_async=enable_async,
@@ -175,8 +160,8 @@ def _compile_jinja2_template(
     """Compile a template, or reuse the one compiled before from the same source with the same settings.
 
     Without a caller's `finalize`, the template compiles in the environment shared by its settings
-    (`shared_jinja2_env`) and is kept in `_COMPILED_TEMPLATES`, keyed by its source, those settings and the node limit
-    in force (`_CompiledTemplateKey`), until it is the least recently used of `_COMPILED_TEMPLATES_KEPT`. A template
+    (`shared_jinja2_env`) and is kept in `_COMPILED_TEMPLATES`, keyed by a digest of its source, those settings and the
+    node limit in force (`_CompiledTemplateKey`), until it is the least recently used of a full cache. A template
     rendered with a caller's `finalize` compiles afresh in an environment of its own, the `finalize` being the render's,
     such as one holding the render's images.
     """
@@ -197,8 +182,9 @@ def _compile_jinja2_template(
                     enable_async=enable_async,
                     is_undefined_strict=is_undefined_strict,
                 )
-                template = _compile_with_env(jinja2_env=jinja2_env, template_source=template_source)
-                _COMPILED_TEMPLATES.put(key=key, template=template)
+                compiled = _compile_with_env(jinja2_env=jinja2_env, template_source=template_source)
+                template = compiled.template
+                _COMPILED_TEMPLATES.keep(key=key, value=template, weight=compiled.weight)
             return template
         if use_registry:
             jinja2_env = make_jinja2_env_from_registry(
@@ -214,7 +200,7 @@ def _compile_jinja2_template(
                 finalize=finalize,
                 is_undefined_strict=is_undefined_strict,
             )
-        return _compile_with_env(jinja2_env=jinja2_env, template_source=template_source)
+        return _compile_with_env(jinja2_env=jinja2_env, template_source=template_source).template
     except TemplateNestingError as exc:
         raise Jinja2TemplateInvalidError.make_for_owner(fault=TEMPLATE_NESTING_FAULT, template_owner=template_owner) from exc
     except TemplateSizeError as exc:

@@ -1,11 +1,13 @@
 import base64
 import hashlib
+from collections.abc import Hashable
 
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex import log
 from pipelex.cogt.content_generation.exceptions import NeitherUrlNorDataError
-from pipelex.cogt.extract.extract_output import ExtractOutput
+from pipelex.cogt.extract.extract_output import ExtractedImageFromPage, ExtractOutput
+from pipelex.cogt.extract.extracted_images_tally import ExtractedImagesTally
 from pipelex.cogt.image.generated_image import GeneratedImageRawDetails
 from pipelex.cogt.speech_gen.speech_gen_models import GeneratedSpeech
 from pipelex.config import get_config
@@ -26,6 +28,18 @@ from pipelex.tools.misc.filetype_utils import UNKNOWN_FILE_TYPE, mime_type_to_ex
 from pipelex.tools.misc.image_utils import ImageFormat
 from pipelex.tools.network.exceptions import SsrfBlockedError
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
+
+
+def _source_of(*, extracted_image: ExtractedImageFromPage) -> Hashable:
+    """What an extracted image is read from and stored as: two images equal in it are one image shown in two places."""
+    return (
+        extracted_image.actual_url,
+        extracted_image.base64_str,
+        extracted_image.actual_url_or_prefixed_base64,
+        extracted_image.actual_bytes,
+        extracted_image.mime_type,
+        extracted_image.image_format,
+    )
 
 
 class GeneratedContentFactory:
@@ -229,7 +243,19 @@ class GeneratedContentFactory:
         storage_scope: str,
         *,
         raw_details: GeneratedImageRawDetails,
+        extracted_images: ExtractedImagesTally | None = None,
     ) -> ImageContent:
+        """Store an image a provider or a renderer gave, fetching it first when it gave its URL, and return the content naming it.
+
+        Args:
+            storage_scope: The run's storage scope.
+            raw_details: The image, as its bytes, its base64 text or its URL.
+            extracted_images: The images of the extraction this one belongs to, whose bytes the work policy is asked about
+                before they are stored; None for an image that belongs to none.
+
+        Raises:
+            WorkRefusedError: The work policy refuses the extraction's images with this one.
+        """
         image_format: ImageFormat | None = None
         base64_extracted_mime_type: str | None = None
         if raw_details.image_format:
@@ -290,6 +316,9 @@ class GeneratedContentFactory:
             url = remote_url
             is_remote_url = True
         elif actual_bytes:
+            if extracted_images is not None:
+                extracted_images.ask_for_image(nb_bytes=len(actual_bytes))
+                extracted_images.count_bytes(nb_bytes=len(actual_bytes))
             sha256_hex = hashlib.sha256(actual_bytes).hexdigest()
             storage_key = self._build_storage_key(
                 storage_scope=storage_scope,
@@ -317,6 +346,9 @@ class GeneratedContentFactory:
                 log.warning("A generated image could not be fetched, and its remote URL was kept", fields=error_fields(exc=exc))
                 public_url = url
             else:
+                if extracted_images is not None:
+                    extracted_images.ask_for_image(nb_bytes=len(actual_bytes))
+                    extracted_images.count_bytes(nb_bytes=len(actual_bytes))
                 if not declared_mime_type and fetched_mime_type:
                     mime_type = fetched_mime_type
                 sha256_hex = hashlib.sha256(actual_bytes).hexdigest()
@@ -366,16 +398,38 @@ class GeneratedContentFactory:
         *,
         extract_output: ExtractOutput,
     ) -> list[PageContent]:
+        """Store the images of an extraction, fetching those it names by URL, and return its pages naming what was stored.
+
+        An image that comes up several times is fetched and stored once, and each of its places keeps its own caption and
+        size. The work policy is asked about the images before each one is fetched, and again before it is stored.
+
+        Raises:
+            WorkRefusedError: The work policy refuses the extraction's images.
+        """
+        extracted_images = ExtractedImagesTally(nb_expected_images=sum(len(page.extracted_images) for page in extract_output.pages.values()))
+        stored_images: dict[Hashable, ImageContent] = {}
         page_contents: list[PageContent] = []
         for page_index in sorted(extract_output.pages.keys()):
             page = extract_output.pages[page_index]
             page_images: list[ImageContent] = []
             for extracted_image in page.extracted_images:
+                source = _source_of(extracted_image=extracted_image)
+                stored_image = stored_images.get(source)
+                if stored_image is not None:
+                    size = extracted_image.size
+                    placed = {"width": size.width if size else None, "height": size.height if size else None, "caption": extracted_image.caption}
+                    page_images.append(stored_image.model_copy(update=placed))
+                    extracted_images.count_image()
+                    continue
+                extracted_images.ask_for_image()
                 image_content = await self.make_image_content(
                     storage_scope=storage_scope,
                     raw_details=extracted_image,
+                    extracted_images=extracted_images,
                 )
+                stored_images[source] = image_content
                 page_images.append(image_content)
+                extracted_images.count_image()
             page_contents.append(
                 PageContent(
                     text_and_images=TextAndImagesContent(

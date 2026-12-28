@@ -13,7 +13,7 @@ from pipelex.tools.misc.attribute_utils import AttributePolisher
 from pipelex.tools.typing.validation_exceptions import InputFreeValueError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
     from pydantic_core import ErrorDetails
     from rich.repr import Result as RichReprResult
@@ -276,9 +276,6 @@ _SEQUENCE_SCHEMA_TYPES = frozenset({"list", "set", "frozenset", "generator"})
 #: The schemas whose components are the names of their fields.
 _FIELDS_SCHEMA_TYPES = frozenset({"model-fields", "typed-dict"})
 
-#: What a tagged union's walk finds when no tag of the schema is the location's component.
-_NO_TAG = object()
-
 
 def _schema_node(*, value: object) -> dict[str, Any] | None:
     """A core schema node, or ``None`` when ``value`` is not one, which leaves the walk where the schema stops."""
@@ -334,24 +331,97 @@ def _union_choice(
     return node, label
 
 
-def _unwrapped_schema(*, schema: dict[str, Any] | None, definitions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+class _FieldPaths(NamedTuple):
+    """The location paths of a model's fields, by path, with the schema of each one's value, and the lengths they come in, longest first."""
+
+    value_schemas: dict[tuple[str | int, ...], dict[str, Any] | None]
+    lengths: list[int]
+
+
+class _SchemaReading:
+    """What locating the errors of one ``ValidationError`` reads off its type's schema, read once for all of them.
+
+    A refused list of many items gives errors that all descend through the same few nodes, so what a node says is kept by the
+    node's identity. It is kept for one ``ValidationError`` only: the nodes hold the type they validate, which nothing kept
+    longer may do. ``choice_labels`` alone holds no node, and lives as long as the type (see ``_UNION_CHOICE_LABELS``).
+    """
+
+    def __init__(self, *, choice_labels: dict[int, str | None]) -> None:
+        self.choice_labels = choice_labels
+        self.definitions: dict[str, dict[str, Any]] = {}
+        self._nodes_with_read_definitions: set[int] = set()
+        self._field_paths: dict[int, _FieldPaths] = {}
+        self._tagged_choices: dict[int, dict[str, object]] = {}
+        # By union, the choices whose label was read so far, the first one of a label, and how many of its choices were read.
+        self._labelled_choices: dict[int, tuple[dict[str, dict[str, Any] | None], int]] = {}
+
+    def read_definitions(self, *, node: dict[str, Any]) -> None:
+        """Keep the definitions a ``definitions`` schema holds, by their reference."""
+        if id(node) in self._nodes_with_read_definitions:
+            return
+        self._nodes_with_read_definitions.add(id(node))
+        for definition in _schema_nodes(value=node.get("definitions")):
+            if isinstance(ref := definition.get("ref"), str):
+                self.definitions[ref] = definition
+
+    def field_paths(self, *, node: dict[str, Any]) -> _FieldPaths:
+        """The location paths of the fields a node holds. Of two fields sharing a path, the first one has it."""
+        field_paths = self._field_paths.get(id(node))
+        if field_paths is None:
+            value_schemas: dict[tuple[str | int, ...], dict[str, Any] | None] = {}
+            for path, value_schema in _field_paths(fields=node.get("fields")):
+                if path:
+                    value_schemas.setdefault(path, value_schema)
+            field_paths = _FieldPaths(value_schemas=value_schemas, lengths=sorted({len(path) for path in value_schemas}, reverse=True))
+            self._field_paths[id(node)] = field_paths
+        return field_paths
+
+    def tagged_choices(self, *, node: dict[str, Any]) -> dict[str, object]:
+        """The choices of a tagged union by their tag as a location writes it, the first one of a tag."""
+        known_choices = self._tagged_choices.get(id(node))
+        if known_choices is not None:
+            return known_choices
+        tagged_choices: dict[str, object] = {}
+        raw_choices = node.get("choices")
+        if isinstance(raw_choices, dict):
+            for choice_tag, choice in cast("dict[object, object]", raw_choices).items():
+                tagged_choices.setdefault(str(choice_tag), choice)
+        self._tagged_choices[id(node)] = tagged_choices
+        return tagged_choices
+
+    def union_choice(self, *, node: dict[str, Any], label: str | int) -> tuple[bool, dict[str, Any] | None]:
+        """Whether a choice of the union bears the label, and the first one that does. Labels are read only as far as it."""
+        raw_choices = node.get("choices")
+        choices = cast("list[object]", raw_choices) if isinstance(raw_choices, list) else []
+        labelled_choices: dict[str, dict[str, Any] | None]
+        labelled_choices, nb_choices_read = self._labelled_choices.get(id(node)) or ({}, 0)
+        while label not in labelled_choices and nb_choices_read < len(choices):
+            choice_node, choice_label = _union_choice(choice=choices[nb_choices_read], definitions=self.definitions, choice_labels=self.choice_labels)
+            nb_choices_read += 1
+            if choice_label is not None:
+                labelled_choices.setdefault(choice_label, choice_node)
+        self._labelled_choices[id(node)] = (labelled_choices, nb_choices_read)
+        if isinstance(label, str) and label in labelled_choices:
+            return True, labelled_choices[label]
+        return False, None
+
+
+def _unwrapped_schema(*, schema: dict[str, Any] | None, reading: _SchemaReading) -> dict[str, Any] | None:
     """The schema that names the next component of a location, through every schema that adds none.
 
-    It follows a definition reference, and collects the definitions a ``definitions`` schema holds, into
-    ``definitions``. ``None`` when the schema is unknown, a reference to no definition, or a schema that can hold
-    another under no name of its own, such as a chain of validators.
+    It follows a definition reference, and has ``reading`` keep the definitions a ``definitions`` schema holds. ``None``
+    when the schema is unknown, a reference to no definition, or a schema that can hold another under no name of its
+    own, such as a chain of validators.
     """
     current = schema
     while current is not None:
         schema_type = current.get("type")
         if schema_type == "definitions":
-            for definition in _schema_nodes(value=current.get("definitions")):
-                if isinstance(ref := definition.get("ref"), str):
-                    definitions[ref] = definition
+            reading.read_definitions(node=current)
             current = _schema_node(value=current.get("schema"))
         elif schema_type == "definition-ref":
             schema_ref = current.get("schema_ref")
-            current = definitions.get(schema_ref) if isinstance(schema_ref, str) else None
+            current = reading.definitions.get(schema_ref) if isinstance(schema_ref, str) else None
         elif schema_type == "lax-or-strict":
             current = _schema_node(value=current.get("lax_schema"))
         elif schema_type == "json-or-python":
@@ -391,32 +461,31 @@ def _field_paths(*, fields: object) -> list[tuple[tuple[str | int, ...], dict[st
     return paths
 
 
-def _schema_location_parts(*, schema: dict[str, Any], location: Sequence[str | int], choice_labels: dict[int, str | None]) -> list[str]:
+def _schema_location_parts(*, schema: dict[str, Any], location: Sequence[str | int], reading: _SchemaReading) -> list[str]:
     """The components of a location, each one the schema names written as it is and every other one as the placeholder.
 
     The walk follows the schema the location descends through: a field's name or alias, a position in a sequence, a
     union's choice and a tagged union's tag are the schema's own and are kept. A dict's key, and a key a model does not
     declare, are the caller's and are replaced; so is every component below a point the walk cannot follow, since it
-    cannot tell what that component is. ``choice_labels`` holds the labels of the schema's union choices found so far.
+    cannot tell what that component is. ``reading`` holds what the nodes on the way were found to say so far.
     """
-    definitions: dict[str, dict[str, Any]] = {}
     parts: list[str] = []
     current: dict[str, Any] | None = schema
     index = 0
     while index < len(location):
         component = location[index]
-        current = _unwrapped_schema(schema=current, definitions=definitions)
+        current = _unwrapped_schema(schema=current, reading=reading)
         schema_type = current.get("type") if current is not None else None
         if current is not None and (schema_type in _FIELDS_SCHEMA_TYPES or schema_type == "dataclass-args"):
-            remaining = tuple(location[index:])
-            matches = [
-                (path, value_schema) for path, value_schema in _field_paths(fields=current.get("fields")) if path and remaining[: len(path)] == path
-            ]
-            if matches:
-                path, value_schema = max(matches, key=lambda match: len(match[0]))
-                parts.extend(str(path_component) for path_component in path)
-                current = value_schema
-                index += len(path)
+            field_paths = reading.field_paths(node=current)
+            # The longest path the location goes through, among those of the fields and their aliases.
+            matched_path = next(
+                (path for length in field_paths.lengths if (path := tuple(location[index : index + length])) in field_paths.value_schemas), None
+            )
+            if matched_path is not None:
+                parts.extend(str(path_component) for path_component in matched_path)
+                current = field_paths.value_schemas[matched_path]
+                index += len(matched_path)
                 continue
             # A key the model does not declare: the caller's own text.
             parts.append(PAYLOAD_KEY_PLACEHOLDER)
@@ -440,28 +509,14 @@ def _schema_location_parts(*, schema: dict[str, Any], location: Sequence[str | i
             else:
                 current = _schema_node(value=current.get("values_schema"))
         elif current is not None and schema_type == "union":
-            raw_choices = current.get("choices")
-            choices = cast("list[object]", raw_choices) if isinstance(raw_choices, list) else []
-            matched_choice: dict[str, Any] | None = None
-            is_matched = False
-            for choice in choices:
-                choice_node, choice_label = _union_choice(choice=choice, definitions=definitions, choice_labels=choice_labels)
-                if choice_label is not None and choice_label == component:
-                    matched_choice = choice_node
-                    is_matched = True
-                    break
+            is_matched, matched_choice = reading.union_choice(node=current, label=component)
             parts.append(str(component) if is_matched else PAYLOAD_KEY_PLACEHOLDER)
             current = matched_choice
         elif current is not None and schema_type == "tagged-union":
-            raw_tagged_choices = current.get("choices")
-            tagged_choices = cast("dict[object, object]", raw_tagged_choices) if isinstance(raw_tagged_choices, dict) else {}
-            matched_tag: object = next((choice_tag for choice_tag in tagged_choices if str(choice_tag) == str(component)), _NO_TAG)
-            if matched_tag is _NO_TAG:
-                parts.append(PAYLOAD_KEY_PLACEHOLDER)
-                current = None
-            else:
-                parts.append(str(component))
-                current = _schema_node(value=tagged_choices[matched_tag])
+            tagged_choices = reading.tagged_choices(node=current)
+            is_tag = str(component) in tagged_choices
+            parts.append(str(component) if is_tag else PAYLOAD_KEY_PLACEHOLDER)
+            current = _schema_node(value=tagged_choices[str(component)]) if is_tag else None
         else:
             # A point the schema does not describe: nothing below it can be told apart from the caller's own text.
             parts.append(PAYLOAD_KEY_PLACEHOLDER)
@@ -489,10 +544,12 @@ def _validator_title_and_schema(*, validated_type: ValidatedType) -> tuple[str |
     return getattr(validated_type.__pydantic_validator__, "title", None), cast("dict[str, Any]", validated_type.__pydantic_core_schema__)
 
 
-def located_validation_errors(
+def iter_located_validation_errors(
     *, validation_error: ValidationError, validated_type: ValidatedType | None, is_authored_input: bool = False
-) -> list[LocatedValidationError]:
+) -> Iterator[LocatedValidationError]:
     """Each error of a ``ValidationError``, without its input, with its dotted location as far as it may be written.
+
+    Each error is located as it is asked for, so a reader that needs the first ones alone locates no other.
 
     A location quotes the keys the input holds where it is a dict, or where it adds a key the model does not declare, and
     those keys are the run's data: a dict's key, ``entries.confidential-diagnosis.score``, is written
@@ -500,7 +557,7 @@ def located_validation_errors(
     ``_schema_location_parts``), so a location needs the type the error came from. Without it, or when the error's
     title is not the type's, so that it came from another model, no location is given. An input that is no run's data,
     a method author's own document or a value Pipelex built for itself such as a dry run's mock, is located as pydantic
-    gives it, whatever validated it. Every formatter of a location reads it here, and the errors are read once.
+    gives it, whatever validated it. Every formatter of a location reads it here.
 
     Args:
         validation_error: The error whose errors are wanted.
@@ -508,25 +565,31 @@ def located_validation_errors(
         is_authored_input: Whether the validated input is a method author's own document or a value Pipelex built for
             itself, never a run's data, so that its keys are the author's or Pipelex's own and are written.
 
-    Returns:
+    Yields:
         One entry per error, in the order of its errors, its location ``None`` for an error at the root or when the type
         is not known.
     """
     errors = validation_error.errors(include_url=False, include_input=False)
     if is_authored_input:
-        return [LocatedValidationError(error=error, location=".".join(str(part) for part in error["loc"]) or None) for error in errors]
-    if validated_type is None:
-        return [LocatedValidationError(error=error, location=None) for error in errors]
-    validator_title, schema = _validator_title_and_schema(validated_type=validated_type)
-    if validator_title != validation_error.title:
-        return [LocatedValidationError(error=error, location=None) for error in errors]
-    choice_labels = _UNION_CHOICE_LABELS.setdefault(validated_type, {})
-    return [
-        LocatedValidationError(
-            error=error, location=".".join(_schema_location_parts(schema=schema, location=error["loc"], choice_labels=choice_labels)) or None
-        )
-        for error in errors
-    ]
+        for error in errors:
+            yield LocatedValidationError(error=error, location=".".join(str(part) for part in error["loc"]) or None)
+        return
+    validator_title, schema = _validator_title_and_schema(validated_type=validated_type) if validated_type is not None else (None, None)
+    if validated_type is None or schema is None or validator_title != validation_error.title:
+        for error in errors:
+            yield LocatedValidationError(error=error, location=None)
+        return
+    reading = _SchemaReading(choice_labels=_UNION_CHOICE_LABELS.setdefault(validated_type, {}))
+    for error in errors:
+        parts = _schema_location_parts(schema=schema, location=error["loc"], reading=reading)
+        yield LocatedValidationError(error=error, location=".".join(parts) or None)
+
+
+def located_validation_errors(
+    *, validation_error: ValidationError, validated_type: ValidatedType | None, is_authored_input: bool = False
+) -> list[LocatedValidationError]:
+    """Every error of a ``ValidationError`` with its location, as ``iter_located_validation_errors`` gives them."""
+    return list(iter_located_validation_errors(validation_error=validation_error, validated_type=validated_type, is_authored_input=is_authored_input))
 
 
 def validation_error_locations(
@@ -543,8 +606,15 @@ def validation_error_locations(
     Returns:
         One location per error, ``None`` for an error at the root or when the type is not known.
     """
-    located_errors = located_validation_errors(validation_error=validation_error, validated_type=validated_type, is_authored_input=is_authored_input)
+    located_errors = iter_located_validation_errors(
+        validation_error=validation_error, validated_type=validated_type, is_authored_input=is_authored_input
+    )
     return [located_error.location for located_error in located_errors]
+
+
+#: How many different errors a refusal writes out before it says how many more there are. A reader mends an input from the
+#: first few, while a long list of items that all miss the same fields has as many errors as it has items and fields.
+_MAX_WRITTEN_ERRORS = 1000
 
 
 def format_validation_error_without_input(
@@ -569,14 +639,20 @@ def format_validation_error_without_input(
 
     Returns:
         The errors, ``; ``-separated in the order they come, each written once, or the error's title when it holds none.
+        An input refused for very many reasons has the first ones written, then the number of errors after them.
     """
-    located_errors = located_validation_errors(validation_error=validation_error, validated_type=validated_type, is_authored_input=is_authored_input)
+    located_errors = iter_located_validation_errors(
+        validation_error=validation_error, validated_type=validated_type, is_authored_input=is_authored_input
+    )
     # A dict preserves the order of first appearance, and finds a repeat in constant time: a refused list of many items
     # gives many errors of the same location and reason.
     located_reasons: dict[str, None] = {}
-    for located_error in located_errors:
+    for error_index, located_error in enumerate(located_errors):
         reason = refusal_reason_without_input(error=located_error.error)
-        located_reasons.setdefault(f"{located_error.location}: {reason}" if located_error.location else reason, None)
+        located_reason = f"{located_error.location}: {reason}" if located_error.location else reason
+        if len(located_reasons) == _MAX_WRITTEN_ERRORS and located_reason not in located_reasons:
+            return f"{'; '.join(located_reasons)}; and {validation_error.error_count() - error_index} more"
+        located_reasons.setdefault(located_reason, None)
     return "; ".join(located_reasons) or validation_error.title
 
 

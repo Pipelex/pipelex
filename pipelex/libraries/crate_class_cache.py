@@ -22,11 +22,13 @@ when every class it holds is complete, so the rebuild every load still runs retu
 concept objects are copied on the way in and on the way out, since a library holds its concepts as mutable models.
 
 **Bound and concurrency.** The cache holds at most `[interpreter.crate_class_cache] max_classes` classes over all its
-entries, evicting the least recently used crate first; zero turns it off. Two loads of one crate that miss together
+entries, evicting the least recently used crate first; zero turns it off. A class weighs what its fields do, so a class
+of many fields, inherited ones included, counts as several (`_counted_classes`). Two loads of one crate that miss together
 both build, and the first to finish is kept: the second keeps the classes it built for its own run, and every later
 load gets the first's. Lookups and inserts take one lock, held only for dictionary work.
 """
 
+import math
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
@@ -53,6 +55,20 @@ class _CacheEntry(NamedTuple):
     seed: dict[str, type[Any]]
     field_order: FieldOrder
     built: CrateClasses
+    counted_classes: int
+
+
+#: How many fields a class holds for each class it counts as: a class of an ordinary concept counts as one.
+_FIELDS_PER_COUNTED_CLASS = 20
+
+
+def _counted_classes(*, classes: Mapping[str, type[Any]]) -> int:
+    """How many classes an entry counts as: one for every `_FIELDS_PER_COUNTED_CLASS` fields of each class, or part of them, and one at least."""
+    counted = 0
+    for structure_class in classes.values():
+        field_count = len(structure_class.model_fields) if issubclass(structure_class, BaseModel) else 0
+        counted += max(math.ceil(field_count / _FIELDS_PER_COUNTED_CLASS), 1)
+    return max(counted, 1)
 
 
 def _copied(*, concepts: Sequence[Concept]) -> list[Concept]:
@@ -95,13 +111,14 @@ class CrateClassCache:
             seed: The class registry the load started from, by name.
             field_order: The crate's structured concepts with their fields in declaration order.
             built: The concepts the load made and the classes it registered.
-            max_classes: The most classes the cache holds over all its entries; zero keeps nothing.
+            max_classes: The most classes the cache holds over all its entries, a class of many fields counting as several; zero
+                keeps nothing.
         """
         for structure_class in built.classes.values():
             if issubclass(structure_class, BaseModel) and not structure_class.__pydantic_complete__:
                 log.debug("Kept no classes for a crate with an incomplete structure class", fields={"crate_fingerprint": fingerprint})
                 return
-        size = max(len(built.classes), 1)
+        size = _counted_classes(classes=built.classes)
         if size > max_classes:
             return
         with self._lock:
@@ -115,6 +132,7 @@ class CrateClassCache:
                 seed=dict(seed),
                 field_order=field_order,
                 built=CrateClasses(concepts=_copied(concepts=built.concepts), classes=dict(built.classes)),
+                counted_classes=size,
             )
             self._class_count += size
             while self._class_count > max_classes:
@@ -134,7 +152,7 @@ class CrateClassCache:
 
     def _forget(self, *, fingerprint: str) -> None:
         entry = self._entries.pop(fingerprint)
-        self._class_count -= max(len(entry.built.classes), 1)
+        self._class_count -= entry.counted_classes
 
 
 CRATE_CLASS_CACHE = CrateClassCache()

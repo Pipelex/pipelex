@@ -55,8 +55,12 @@ from pipelex.kernel.exceptions import JudgmentOutputFieldsError
 from pipelex.kernel.judgment_results import JudgmentResult, MultiJudgmentResult, QuestionJudgment
 from pipelex.kernel.memory_ops import store_result
 from pipelex.kernel.prompt_assembly import UserPromptContent, assemble_user_prompt
+from pipelex.kernel.step_texts import StepTexts
+from pipelex.kernel.undeclared_prompt_files import PresentedFiles, UndeclaredFileGuard
 from pipelex.runtime_hub import get_content_generator, get_model_deck
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.system.work_policy import WorkPlace
+from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
 from pipelex.tools.jinja2.jinja2_rendering import locating_template_refusal
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.templating.templating_style import TemplatingStyle
@@ -301,9 +305,9 @@ async def run_multi_judgment(
 
 def _check_questions_are_the_output_fields(*, question_names: list[str], output_class: type[StuffContent]) -> None:
     """Refuse an output class whose fields are not exactly the questions' names, naming every name on either side."""
-    field_names = list(output_class.model_fields)
-    unasked_fields = [field_name for field_name in field_names if field_name not in question_names]
-    homeless_questions = [question_name for question_name in question_names if question_name not in field_names]
+    asked_names = set(question_names)
+    unasked_fields = [field_name for field_name in output_class.model_fields if field_name not in asked_names]
+    homeless_questions = [question_name for question_name in question_names if question_name not in output_class.model_fields]
     if not unasked_fields and not homeless_questions:
         return
     complaints: list[str] = []
@@ -333,6 +337,9 @@ async def _ask_judgment(
 
     ``question_fields`` names, by the key of each question, the field of the step its template is written in, such as
     ``question`` or ``questions.urgent.question``, which a refusal of the template sandbox is located on.
+
+    Raises:
+        WorkRefusedError: The work policy refuses the number of questions, or what their rendered texts hold together.
     """
     with job_metadata.log_context():
         with locating_template_refusal(template_field="prompt"):
@@ -347,15 +354,25 @@ async def _ask_judgment(
         )
         judgment_prompt = JudgmentPrompt(text=assembled_prompt.text, images=assembled_prompt.images, documents=readable_documents)
         context = memory.generate_context()
+        # A question presents no file, so one held by an input declared `Dynamic` is refused there as in the evidence.
+        undeclared_file_guard = UndeclaredFileGuard.make_for_inputs(
+            context=context, dynamic_input_names=prompt_content.dynamic_input_names, presented_files=PresentedFiles.NONE
+        )
+        if undeclared_file_guard is not None:
+            context[Jinja2ContextKey.PRINT_GUARD] = undeclared_file_guard
         asked_questions: dict[str, JudgmentQuestion] = {}
+        question_texts = StepTexts(place=WorkPlace.JUDGMENT_QUESTIONS)
         for question_key, question in questions.items():
+            await question_texts.start_text()
             with locating_template_refusal(template_field=question_fields[question_key]):
                 rendered_question = await render_template(
                     template=question.instructions,
                     category=TemplateCategory.BASIC,
                     context=context,
                     templating_style=templating_style,
+                    finalize=undeclared_file_guard.make_finalize(next_finalize=None) if undeclared_file_guard is not None else None,
                 )
+            question_texts.keep_text(text=rendered_question)
             asked_questions[question_key] = question.model_copy(update={"instructions": rendered_question})
         judgment_assignment = JudgmentAssignment(
             job_metadata=job_metadata,

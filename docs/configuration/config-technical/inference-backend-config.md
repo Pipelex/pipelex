@@ -99,7 +99,7 @@ cp .env.example .env
 # Edit .env and add your provider API keys
 ```
 
-> **Note:** Pipelex automatically loads environment variables from `.env` files using python-dotenv. No need to manually source or export them.
+> **Note:** Pipelex automatically loads environment variables from `.env` files using python-dotenv: the one in your home configuration directory, and the one in the working directory once you [trust it](../project-trust.md). No need to manually source or export them.
 
 The `.env.example` file contains all available providers with helpful comments:
 
@@ -176,6 +176,10 @@ An enabled backend must declare at least one model in its file under `backends/`
 The `pipelex_gateway` backend that releases up to v0.72 shipped is gone. A configuration those releases set up, with it enabled, a routing profile such as `all_pipelex_gateway` active, or a `model_specs_section` key left behind, is refused with one error naming [`pipelex migrate`](../../tools/cli/migrate.md#a-configuration-a-former-release-set-up), which removes what they left, keeps a copy of each file it changes, and makes `all_enabled_backends` the active profile. The `pipelex_manifold` backend is not retired: what those releases left for it, a table they shipped disabled, its file under `backends/` and the `all_pipelex_manifold` profile, stays as it is.
 
 Judgment models are served by their own backend alone, so the default routing profile sends them to their own backend through an optional route (`"jev-*" = "typesafe"`), which applies only while that backend is enabled. With a `TYPESAFE_API_KEY` set, `@default-judgment` works under the default profile with no routing edit.
+
+#### An Anthropic-compatible endpoint
+
+A backend whose models use the `anthropic` SDK calls Anthropic unless it declares an `endpoint`, such as a vendor's or a gateway's that speaks the Anthropic protocol. A backend that declares an `endpoint` must carry its own `api_key`: given none, the Anthropic SDK would send the environment's `ANTHROPIC_API_KEY` to that endpoint, so such a backend is refused with `AnthropicFactoryError` when its client is built. For a server that asks for no key, set `api_key` to any placeholder. A backend with no `endpoint` and no `api_key` uses `ANTHROPIC_API_KEY`.
 
 #### Reaching Mistral through a gateway
 
@@ -296,7 +300,7 @@ One method keeps a behaviour of its own on the `anthropic` and `bedrock_anthropi
 
 On the `mistral` SDK, a reasoning setting on a structured output needs `instructor/mistral_tools`: a reasoning reply carries its answer beside a thinking chunk, which `instructor/mistral_structured_outputs` cannot parse, so that method refuses one.
 
-The `google` backend uses `instructor/genai_structured_outputs`, Gemini's native JSON output. `instructor/genai_tools` works on it too: Gemini returns the function-call arguments as plain values, so pipelex validates them in pydantic's lax mode, where a string reaches an enum field as its member.
+The `google` backend uses `instructor/genai_structured_outputs`, Gemini's native JSON output. `instructor/genai_tools` works on it too: Gemini returns the function-call arguments as plain values, so pipelex validates them in pydantic's lax mode, where a string reaches an enum field as its member. Both fill a field holding a mapping, such as a `dict[str, str]`, and a `JSON` output.
 
 #### Temperature constraints
 

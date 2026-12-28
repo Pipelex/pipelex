@@ -1,0 +1,8 @@
+[package]
+name = "invoicing"
+address = "github.com/mthds/invoicing-lib"
+version = "1.0.0"
+description = "An invented invoicing library, named by its address in cross-package tests"
+
+[exports.pkg_test_invoicing]
+pipes = ["pkg_test_make_invoice"]

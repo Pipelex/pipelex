@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any
 
-import click
 import pytest
 import typer
 from rich.traceback import Traceback
@@ -21,6 +20,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 from pipelex.cli.commands.run._run_core import _execute_run  # pyright: ignore[reportPrivateUsage]
+from pipelex.cli.error_handlers import set_traceback_requested
 from pipelex.pipeline.exceptions import PipelineExecutionError
 from pipelex.system.pipe_run_mode import PipeRunMode
 
@@ -63,31 +63,30 @@ class TestTracebackFlagInExecuteRunInnerExcepts:
         mock_config.interpreter.pipeline_execution.with_execution_overrides.return_value = mocker.MagicMock()
         mocker.patch("pipelex.cli.commands.run._run_core.get_config", return_value=mock_config)
 
-        ctx = click.Context(click.Command("run"), obj={"traceback": True})
-        with ctx:
-            try:
-                raise exc
-            except PipelineExecutionError:
-                # Now call _execute_run which will re-raise via the runner mock
-                with pytest.raises(typer.Exit):
-                    _run_async(
-                        _execute_run(
-                            pipe_code="test-pipe",
-                            bundle_path=None,
-                            inputs=None,
-                            save_working_memory=False,
-                            working_memory_path=None,
-                            save_main_stuff=False,
-                            no_pretty_print=True,
-                            graph=None,
-                            graph_full_data=None,
-                            output_dir=OUTPUT_DIR,
-                            dry_run=False,
-                            mock_usage=False,
-                            mock_inputs=False,
-                            library_dir=None,
-                        )
+        set_traceback_requested(value=True)
+        try:
+            raise exc
+        except PipelineExecutionError:
+            # Now call _execute_run which will re-raise via the runner mock
+            with pytest.raises(typer.Exit):
+                _run_async(
+                    _execute_run(
+                        pipe_code="test-pipe",
+                        bundle_path=None,
+                        inputs=None,
+                        save_working_memory=False,
+                        working_memory_path=None,
+                        save_main_stuff=False,
+                        no_pretty_print=True,
+                        graph=None,
+                        graph_full_data=None,
+                        output_dir=OUTPUT_DIR,
+                        dry_run=False,
+                        mock_usage=False,
+                        mock_inputs=False,
+                        library_dir=None,
                     )
+                )
 
         # print_traceback_if_requested should have called console.print with a Traceback
         traceback_calls = [call for call in mock_console.print.call_args_list if call[0] and isinstance(call[0][0], Traceback)]
@@ -111,8 +110,8 @@ class TestTracebackFlagInExecuteRunInnerExcepts:
         mock_console = mocker.MagicMock()
         mocker.patch("pipelex.cli.commands.run._run_core.get_error_console", return_value=mock_console)
 
-        ctx = click.Context(click.Command("run"), obj={"traceback": True})
-        with ctx, pytest.raises(typer.Exit):
+        set_traceback_requested(value=True)
+        with pytest.raises(typer.Exit):
             _run_async(
                 _execute_run(
                     pipe_code=pipe_code,
@@ -140,8 +139,8 @@ class TestTracebackFlagInExecuteRunInnerExcepts:
         mock_console = mocker.MagicMock()
         mocker.patch("pipelex.cli.commands.run._run_core.get_error_console", return_value=mock_console)
 
-        ctx = click.Context(click.Command("run"), obj={"traceback": False})
-        with ctx, pytest.raises(typer.Exit):
+        set_traceback_requested(value=False)
+        with pytest.raises(typer.Exit):
             _run_async(
                 _execute_run(
                     pipe_code=None,

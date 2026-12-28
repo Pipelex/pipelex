@@ -10,6 +10,8 @@ the kernel may not import.
 
 from pydantic import BaseModel, ConfigDict
 
+from pipelex.core.concepts.concept_factory import ConceptFactory
+from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
 from pipelex.kernel.prompt_references import DocumentReference, ImageReference
 from pipelex.pipe_operators.shared.template_document_analyzer import TemplateDocumentAnalyzer
@@ -68,6 +70,22 @@ def analyze_template_file_references(
             for document_reference in document_references
         ],
     )
+
+
+def find_dynamic_input_names(*, input_specs: dict[str, str], domain_code: str) -> list[str]:
+    """The inputs declared `Dynamic`, a single value or a list.
+
+    The analysis above makes no reference for them, since nothing says what they hold before the run, so the shared
+    assembly is handed their names and refuses to print a file one of them turns out to hold.
+    """
+    dynamic_input_names: list[str] = []
+    for input_name, input_spec in input_specs.items():
+        concept_code = ConceptFactory.make_domain_and_concept_code_from_concept_ref_or_code(
+            domain_code=domain_code, concept_ref_or_code=parse_concept_with_multiplicity(input_spec).concept_ref_or_code
+        ).concept_code
+        if NativeConceptCode.is_dynamic_concept(concept_code=concept_code):
+            dynamic_input_names.append(input_name)
+    return dynamic_input_names
 
 
 def _is_root_input_optional(*, variable_path: str, input_specs: dict[str, str]) -> bool:

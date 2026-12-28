@@ -37,6 +37,7 @@ class TestOtelFactory:
                 kind=AbsenceKind.SKIPPED,
                 reason="skipped because input 'analysis' is absent",
                 producing_pipe="summarize",
+                upstream=AbsenceRecord(variable_name="analysis", kind=AbsenceKind.NOT_PROVIDED, reason="the caller left out 'analysis'"),
             )
         )
         pipe_output = PipeOutput(working_memory=memory, pipeline_run_id="run-absent")
@@ -44,7 +45,7 @@ class TestOtelFactory:
         output_json = OtelFactory.make_output_json(pipe_output=pipe_output, max_length=None)
 
         payload = json.loads(output_json)
-        assert payload["absent"] is True
+        assert payload["_absent"] is True
         assert payload["variable_name"] == "summary"
         assert payload["kind"] == "skipped"
         assert payload["reason"] == "skipped because input 'analysis' is absent"
@@ -68,7 +69,7 @@ class TestOtelFactory:
 
         payload = json.loads(inputs_json)
         assert payload["topic"]["content"] == {"text": "penalties"}
-        assert payload["clause"]["absent"] is True
+        assert payload["clause"]["_absent"] is True
         assert payload["clause"]["kind"] == "not_provided"
 
     def test_make_inputs_json_neither_value_nor_record_raises(self) -> None:

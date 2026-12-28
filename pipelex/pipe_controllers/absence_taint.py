@@ -28,7 +28,7 @@ from pydantic.dataclasses import dataclass
 
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker, VariableMultiplicity
+from pipelex.core.pipes.variable_multiplicity import AuthoredPresence, VariableMultiplicity
 from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo
 from pipelex.pipe_machinery.memory_writes import SlotTaint
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -174,15 +174,11 @@ def asked_single_output_taint(
         if absence is not None and absence.source == _optional_input_taint(pipe=called_pipe, input_name=input_name).source:
             # The absence is the caller's, so it is told from where it started there rather than from the called pipe's input.
             # Both ways may go through the same pipes, whose steps are told once.
-            return SlotTaint(
-                source=caller_taint.source,
-                origin_slot_name=caller_taint.origin_slot_name,
-                chain=tuple(dict.fromkeys((*caller_taint.chain, *absence.chain, nothing_given))),
-            )
+            return caller_taint.carried_through(inner_absence=absence, step=nothing_given)
     own_absence = called_pipe.single_output_absence(absent_input_name=None, visited_pipes=visited_pipes)
     if own_absence is None:
         return None
-    return SlotTaint(source=own_absence.source, origin_slot_name=own_absence.origin_slot_name, chain=(*own_absence.chain, nothing_given))
+    return own_absence.carried_on(step=nothing_given)
 
 
 def scan_taint_triggers(
@@ -209,20 +205,20 @@ def scan_taint_triggers(
     for variable_name, needed_stuff_spec in needed_inputs.root.items():
         incoming_taint = slot_taints.get(variable_name)
         match effective_consumption_presence(pipe=pipe, variable_name=variable_name, needed_stuff_spec=needed_stuff_spec):
-            case PresenceMarker.PLAIN:
+            case AuthoredPresence.PLAIN:
                 if incoming_taint is not None:
                     trigger_names.append(variable_name)
                     if trigger_taint is None:
                         trigger_taint = incoming_taint
-            case PresenceMarker.FORCE:
+            case AuthoredPresence.FORCE:
                 if incoming_taint is not None:
                     asserting_force_names.append(variable_name)
                 else:
                     redundant_force_names.append(variable_name)
-            case PresenceMarker.OPTIONAL:
+            case AuthoredPresence.OPTIONAL | AuthoredPresence.TOLERANT:
                 continue
     if memo is not None and trigger_taint is not None:
-        memo.count_lookups(nb_lookups=len(trigger_taint.chain))
+        memo.count_lookups(nb_lookups=trigger_taint.chain_length)
     return TaintTriggerScan(
         trigger_names=tuple(trigger_names),
         trigger_taint=trigger_taint,
@@ -252,7 +248,7 @@ def is_plural_step_result(
     ).is_multiple_outputs_enabled
 
 
-def effective_consumption_presence(*, pipe: PipeAbstract, variable_name: str, needed_stuff_spec: StuffSpec) -> PresenceMarker:
+def effective_consumption_presence(*, pipe: PipeAbstract, variable_name: str, needed_stuff_spec: StuffSpec) -> AuthoredPresence:
     """The presence marker governing how `pipe` consumes the given needed input.
 
     The pipe's OWN input declaration wins when it exists — that is the boundary contract

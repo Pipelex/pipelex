@@ -1769,12 +1769,13 @@ wheels = [
 
 [[package]]
 name = "instructor"
-version = "1.17.0"
+version = "1.18.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
     { name = "click" },
     { name = "docstring-parser" },
+    { name = "httpx" },
     { name = "idna" },
     { name = "jinja2" },
     { name = "jiter" },
@@ -1785,12 +1786,13 @@ dependencies = [
     { name = "requests" },
     { name = "rich" },
     { name = "tenacity" },
+    { name = "tqdm" },
     { name = "typer" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/80/cc/d9b8e4e0684033388c9a88df56c47f639758e4ac946e9eb3789d1b4d13d4/instructor-1.17.0.tar.gz", hash = "sha256:aeab1e7f21f5214deedf60e8e264951408057ce21d9589743f533580dc0d6bfb", size = 70240472, upload-time = "2026-09-09T02:26:00.614Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cb/90/d37b2782b95b5b3c62b50fc950ba191deaf9b5a2b7f680091eead4ce81e2/instructor-1.18.0.tar.gz", hash = "sha256:6940682f49441e1d842132164ede9bec3bf5e03a7fbf6ecf15ac8322bf6cffa5", size = 226504, upload-time = "2026-11-26T21:23:38.875Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/42/22/429e950b50569cb56eb324cc62992c0a458121e5d5a43acec295a127ade7/instructor-1.17.0-py3-none-any.whl", hash = "sha256:f6b1832d178e899ee0a6a3f247e221f19580fa525c815211c02447691d761217", size = 269394, upload-time = "2026-09-09T02:25:54.888Z" },
+    { url = "https://files.pythonhosted.org/packages/5f/1d/5d0d46b1115d712b9f9c61a6410e4df806c86856599b3a67f947d06194ef/instructor-1.18.0-py3-none-any.whl", hash = "sha256:3e45e2ea7ab39b23655d22e80fe76140aa57898eff99779f0460a947ee305a29", size = 315381, upload-time = "2026-11-26T21:23:37.502Z" },
 ]
 
 [package.optional-dependencies]
@@ -2680,7 +2682,7 @@ wheels = [
 
 [[package]]
 name = "mthds"
-version = "0.34.0"
+version = "0.35.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -2689,9 +2691,9 @@ dependencies = [
     { name = "tomlkit" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e8/f2/6b3433bbb41cd5b3812a5a3a5f2ad422092820321ebd3cc233bac7f6b2c3/mthds-0.34.0.tar.gz", hash = "sha256:3c68cfa67786eba74c621df55a399f640dfaf3fa06e9d91fd244948056103b62", size = 594933, upload-time = "2026-12-25T21:12:44.39Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8e/be/2584a8689e721909eb3046f38e42af1137726eb26b9eadce01f6401eeb2f/mthds-0.35.0.tar.gz", hash = "sha256:2a0ae043ec271a78157a931eff52e4e4d6458d094fa8870641f74cbec7076760", size = 606791, upload-time = "2026-12-27T23:59:33.128Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/57/73/753037d130be844cb7ef1787463ab7d9995e031a556831cf13ec4c4da697/mthds-0.34.0-py3-none-any.whl", hash = "sha256:1aa21ec3e6dd06a0de1653ba9000a03e9129145da05ee0d7d82718d28a7b9b94", size = 233966, upload-time = "2026-12-25T21:12:43.025Z" },
+    { url = "https://files.pythonhosted.org/packages/a4/03/71b0b0d7c0a2725ef7e5838e7a64800e4d691607719425525f35619ceea3/mthds-0.35.0-py3-none-any.whl", hash = "sha256:9adc3221973853aa6e59b537a9c91a359b51067429d4b1c60e94265ca54a1b78", size = 239901, upload-time = "2026-12-27T23:59:31.593Z" },
 ]
 
 [[package]]
@@ -3489,7 +3491,7 @@ wheels = [
 
 [[package]]
 name = "pipelex"
-version = "0.148.1"
+version = "0.149.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
@@ -3623,6 +3625,7 @@ s3 = [
     { name = "boto3" },
 ]
 tabular = [
+    { name = "defusedxml" },
     { name = "openpyxl" },
 ]
 typesafe = [
@@ -3644,6 +3647,7 @@ requires-dist = [
     { name = "cryptography", marker = "extra == 'gcp-storage'", specifier = ">=46.0.7" },
     { name = "cryptography", marker = "extra == 'google'", specifier = ">=46.0.7" },
     { name = "cryptography", marker = "extra == 'google-genai'", specifier = ">=46.0.7" },
+    { name = "defusedxml", marker = "extra == 'tabular'", specifier = ">=0.7.1" },
     { name = "docling", marker = "extra == 'docling'", specifier = ">=2.142.0" },
     { name = "fal-client", marker = "extra == 'fal'", specifier = ">=0.4.1" },
     { name = "filetype", specifier = ">=1.2.0" },
@@ -3657,7 +3661,7 @@ requires-dist = [
     { name = "huggingface-hub", marker = "extra == 'huggingface'", specifier = ">=1.5.0,<2.6.0" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.140.3" },
     { name = "idna", specifier = ">=3.15" },
-    { name = "instructor", specifier = ">=1.17.0,<2.0.0" },
+    { name = "instructor", specifier = ">=1.18.0,<2.0.0" },
     { name = "instructor", extras = ["google-genai"], marker = "extra == 'google-genai'" },
     { name = "jinja2", specifier = ">=3.1.6,<3.2" },
     { name = "json2html", specifier = ">=1.3.0" },
@@ -3675,7 +3679,7 @@ requires-dist = [
     { name = "mkdocs-meta-manager", marker = "extra == 'docs'", specifier = ">=1.1.0" },
     { name = "mkdocs-redirects", marker = "extra == 'docs'", specifier = "==1.2.2" },
     { name = "moto", extras = ["dynamodb", "s3"], marker = "extra == 'dev'", specifier = ">=5.0.0" },
-    { name = "mthds", specifier = "==0.34.0" },
+    { name = "mthds", specifier = "==0.35.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==1.19.1" },
     { name = "networkx", specifier = ">=3.4.2" },
     { name = "openai", specifier = ">=2.0.0,<3.0.0" },
@@ -3686,7 +3690,7 @@ requires-dist = [
     { name = "opentelemetry-semantic-conventions", specifier = ">=0.59b0" },
     { name = "packaging", specifier = ">=24.0" },
     { name = "pillow", specifier = ">=13.0.0" },
-    { name = "pipelex-sdk", specifier = "==0.94.0" },
+    { name = "pipelex-sdk", specifier = "==0.97.0" },
     { name = "pipelex-tools", marker = "extra == 'dev'", specifier = ">=0.15.2" },
     { name = "pipelex-tools-py", specifier = ">=0.8.4" },
     { name = "polyfactory", specifier = ">=2.21.0" },
@@ -3717,7 +3721,7 @@ requires-dist = [
     { name = "shortuuid", specifier = ">=1.0.13" },
     { name = "tomli", specifier = ">=2.3.0" },
     { name = "tomlkit", specifier = ">=0.13.2" },
-    { name = "typer", specifier = ">=0.16.0,<0.27" },
+    { name = "typer", specifier = ">=0.26.0,<0.27" },
     { name = "types-aiobotocore", extras = ["bedrock", "bedrock-runtime"], marker = "extra == 'dev'", specifier = ">=3.0.0" },
     { name = "types-aiofiles", marker = "extra == 'dev'", specifier = ">=24.1.0.20240626" },
     { name = "types-jsonschema", marker = "extra == 'dev'", specifier = ">=4.20.0" },
@@ -3804,7 +3808,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "pipelex-sdk"
-version = "0.94.0"
+version = "0.97.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -3812,9 +3816,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b8/b9/a3389722ab3bc92b305cf324dd4997c2b56f490b68899d2a9d91fcd43e11/pipelex_sdk-0.94.0.tar.gz", hash = "sha256:5f3d37275037481c1108c2171dbede70f677dc2bda0c2e240d7b338a8185ca1e", size = 1035206, upload-time = "2026-12-25T21:41:09.393Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/af/a2/5ad882cfde01a64a13d75a13ab7fb8a03c68c23f7c98b68925fc19e63ab9/pipelex_sdk-0.97.0.tar.gz", hash = "sha256:bd254ac798529f33652a2ff28d3ad304b2d756205c0d89787070e36cb17e2e9f", size = 1060492, upload-time = "2026-12-28T00:48:04.984Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a4/e5/8164d519835bf81b4050a0c932dda9b37d68a431fb4e84eb5fe1c2b3c85f/pipelex_sdk-0.94.0-py3-none-any.whl", hash = "sha256:37287cbc00acf35b9314f665ea71e3ce16d47b81163ae7cfe91fc475a81dd4a9", size = 396709, upload-time = "2026-12-25T21:41:07.638Z" },
+    { url = "https://files.pythonhosted.org/packages/8d/f9/43821f6b362c22421bcb1b5a84ef3010437496325e4e3836e78a30c92a26/pipelex_sdk-0.97.0-py3-none-any.whl", hash = "sha256:21c08fe695f7e26112248dc7578d9e91edbd9389d22939b95680a093934e8dfe", size = 409059, upload-time = "2026-12-28T00:48:03.451Z" },
 ]
 
 [[package]]
@@ -5655,17 +5659,17 @@ wheels = [
 
 [[package]]
 name = "typer"
-version = "0.21.2"
+version = "0.26.8"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
-    { name = "click" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
     { name = "rich" },
     { name = "shellingham" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f2/1e/a27cc02a0cd715118c71fa2aef2c687fdefc3c28d90fd0dd789c5118154c/typer-0.21.2.tar.gz", hash = "sha256:1abd95a3b675e17ff61b0838ac637fe9478d446d62ad17fa4bb81ea57cc54028", size = 120426, upload-time = "2026-02-10T19:33:46.182Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7c/f7/68adc395201b20b872d68e975386832e8005ffeacedd43a1d837a32815be/typer-0.26.8.tar.gz", hash = "sha256:c244a6bd558886fe3f8780efb6bdd28bb9aff005a94eedebaa5cb32926fe2f7e", size = 202097, upload-time = "2026-06-26T09:22:45.705Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b8/cc/d59f893fbdfb5f58770c05febfc4086a46875f1084453621c35605cec946/typer-0.21.2-py3-none-any.whl", hash = "sha256:c3d8de54d00347ef90b82131ca946274f017cffb46683ae3883c360fa958f55c", size = 56728, upload-time = "2026-02-10T19:33:48.01Z" },
+    { url = "https://files.pythonhosted.org/packages/80/87/b9fd69c92c6102a066e1b86a35243f53e70bd4c709f2a26d9f4fee4f4dc0/typer-0.26.8-py3-none-any.whl", hash = "sha256:3512ca79ac5c11113414b36e80281b872884477722440691c89d1112e321a49c", size = 122564, upload-time = "2026-06-26T09:22:44.72Z" },
 ]
 
 [[package]]

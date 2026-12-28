@@ -1,9 +1,11 @@
 """The pool of worker threads that derivations over a loaded method run in, off the event loop.
 
 Some work reads a method already loaded and derives something from it, and a large method makes it long: the I/O
-artifacts, input forms and report projections a validation derives from its open library, and the walk run setup makes
-from the entry pipe to find which steps read a run's file inputs (`pipelex.pipeline.file_input_consumers`). It fetches
-nothing and loads nothing, but on the event loop it would hold up every other request or activity the loop serves.
+artifacts, input forms and report projections a validation derives from its open library, the walk run setup makes from
+the entry pipe to find which steps read a run's file inputs (`pipelex.pipeline.file_input_consumers`), the problem of
+an invalid method, whose items each offer the close matches of the name they miss, and the library typing a run's data
+from its concepts alone (`pipelex.libraries.concepts_libraries`). It fetches nothing and reads no method's files, but on
+the event loop it would hold up every other request or activity the loop serves.
 
 It runs here rather than in the method-load pool (`pipelex.libraries.method_load_threads`), whose loads can each hold a
 thread for seconds while a package is fetched on a miss or a sandbox judges a method's requirements: sharing those few

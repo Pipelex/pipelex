@@ -59,6 +59,10 @@ class LlmPromptContent(BaseModel):
     user_document_references: list[DocumentReference] | None = None
     system_image_references: list[ImageReference] | None = None
     system_document_references: list[DocumentReference] | None = None
+    dynamic_input_names: list[str] = Field(
+        default_factory=list,
+        description="The step's inputs declared `Dynamic`, whose images and documents neither template may print.",
+    )
     read_paths: frozenset[str] = Field(
         default_factory=frozenset,
         description=(
@@ -145,13 +149,16 @@ async def render_llm_prompt(
         storage_provider: The storage provider that resolves a storage URI, required when the memory holds one.
 
     Raises:
+        WorkRefusedError: The work policy refuses the files the prompt references, or a text a value is written as. It is
+            told the ambient caller, which a leaf running with no pipe around it makes current first.
         UriReadRefusedError: A stored value's URL is outside the run's read scope.
         StorageNotConfiguredError: A stored value is a storage URI and no storage provider is given.
         Jinja2TemplateInvalidError: A template cannot render as written, located on its prompt field.
+        UndeclaredPromptFileError: A template prints a file an input declared `Dynamic` holds.
     """
     # The memory is typed again where the leaf runs: the operator's own in-process, and otherwise from its transport form,
     # in a library holding the run's concepts, current while the templates render.
-    with get_memory_transport().unpacked(transported_memory=unrendered_prompt.context) as memory:
+    async with get_memory_transport().unpacked(transported_memory=unrendered_prompt.context) as memory:
         # Keyed by the names the templates read the stuffs by, an alias included, so a read path through an alias matches.
         read_contents: dict[str, Any] = {stuff_name: stuff.content for stuff_name, stuff in memory.root.items()}
         for alias, target in memory.aliases.items():
@@ -210,6 +217,7 @@ def _register_prompt_files(*, prompt_content: LlmPromptContent, context_provider
         context_provider=context_provider,
         image_references=[*(prompt_content.system_image_references or []), *(prompt_content.user_image_references or [])],
         document_references=[*(prompt_content.system_document_references or []), *(prompt_content.user_document_references or [])],
+        dynamic_input_names=prompt_content.dynamic_input_names,
     )
 
 

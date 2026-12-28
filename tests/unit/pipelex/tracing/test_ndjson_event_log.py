@@ -7,10 +7,13 @@ from pathlib import Path
 
 import pytest
 
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.execution_chain import ExecutionAttempt, execution_chain_digest
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tracing.exceptions import EventLogSchemaMismatchError
 from pipelex.tracing.ndjson_event_log import NdjsonEventLog
 from pipelex.tracing.trace_events import EdgeEvent, PipeStartEvent
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.unit.pipelex.tracing.conftest import make_edge_event, make_trace_event
 
 
@@ -35,6 +38,18 @@ def _only_run_file(run_dir: Path) -> Path:
 
 class TestNdjsonEventLog:
     """Tests for the NDJSON file-based event log backend."""
+
+    def test_the_size_of_the_files_is_asked_about_before_they_are_read(self, tmp_path: Path) -> None:
+        event_log = NdjsonEventLog(traces_dir=str(tmp_path))
+        event_log.emit(make_trace_event(sequence=0))
+        nb_bytes = _only_run_file(tmp_path / "run_001").stat().st_size
+
+        with recording_work_policy(limits={WorkPlace.TRACE_EVENTS_READ: nb_bytes}) as policy:
+            assert len(event_log.read_events("run_001")) == 1
+        with recording_work_policy(limits={WorkPlace.TRACE_EVENTS_READ: nb_bytes - 1}), pytest.raises(WorkRefusedError):
+            event_log.read_events("run_001")
+
+        assert policy.amounts_at(place=WorkPlace.TRACE_EVENTS_READ, measure=WorkMeasure.BYTES) == [nb_bytes]
 
     def test_emit_and_read_back(self, tmp_path: Path) -> None:
         """Events survive an emit/read cycle with correct order and content."""

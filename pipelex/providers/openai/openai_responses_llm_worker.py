@@ -38,6 +38,8 @@ from pipelex.providers.openai.openai_strict_schema import openai_strict_schema_c
 from pipelex.system.telemetry.otel_constants import InferenceOutputType
 
 if TYPE_CHECKING:
+    from instructor import AsyncInstructor
+    from instructor import Mode as InstructorMode
     from instructor.core.client import AsyncResponse
     from openai.types.chat import ChatCompletionMessageParam
 
@@ -53,6 +55,41 @@ if TYPE_CHECKING:
 # The OpenAI SDK's own errors, a call the API refused or that failed in transport: caught as they are,
 # and told apart from a failure to parse the model's answer when one of them ends instructor's loop.
 _SDK_ERRORS = (openai.APIStatusError, openai.APIConnectionError)
+
+
+def _relax_text_format(*_: Any, **request_kwargs: Any) -> None:
+    """Make the `text.format` of a request about to be sent not strict, in place.
+
+    An instructor `completion:kwargs` handler: the `text` it is given is the very one instructor sends.
+    """
+    text_config = request_kwargs.get("text")
+    if isinstance(text_config, dict):
+        text_format = cast("dict[str, Any]", text_config).get("format")
+        if isinstance(text_format, dict):
+            text_format["strict"] = False
+
+
+def make_responses_instructor(*, sdk_client: openai.AsyncOpenAI, mode: InstructorMode | None) -> AsyncInstructor:
+    """The instructor client of the Responses worker, whose requests hold a `text.format` that is not strict.
+
+    instructor's RESPONSES_TOOLS mode sends the output schema twice: in the function tool it forces the model to call, and
+    in `text.format`, always strict, with no option to change it. OpenAI refuses a strict `text.format` for most classes
+    holding a mapping, such as a `dict[str, str]`, and with it the whole request. The answer comes through the tool, which
+    is sent with no `strict` of its own: OpenAI makes it strict when the schema allows it, whatever `text.format` says. So
+    a class with no mapping is still generated under a strict schema.
+
+    The second copy is billed as input tokens and still kept: without it, some models give a value to an optional field
+    the document leaves empty, instead of null (`docs/features/llm-integration.md`).
+
+    Args:
+        sdk_client: The OpenAI client the requests go through.
+        mode: The instructor mode of the model's structure method, or None for instructor's default.
+    """
+    from instructor import from_openai  # ruff: ignore[import-outside-top-level]
+
+    instructor_client = from_openai(client=sdk_client, mode=mode) if mode else from_openai(client=sdk_client)
+    instructor_client.on(hook_name="completion:kwargs", handler=_relax_text_format)
+    return instructor_client
 
 
 class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
@@ -71,12 +108,8 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
 
         self.openai_client_for_responses: openai.AsyncOpenAI = sdk_instance
         self.openai_responses_factory = openai_responses_factory
-        from instructor import from_openai  # ruff: ignore[import-outside-top-level]
-
-        if instructor_mode := self.inference_model.get_instructor_mode():
-            self.instructor_for_objects = from_openai(client=sdk_instance, mode=instructor_mode)
-        else:
-            self.instructor_for_objects = from_openai(client=sdk_instance)
+        # The dump handlers are registered after the client is made, so they show the request as it is sent
+        self.instructor_for_objects = make_responses_instructor(sdk_client=sdk_instance, mode=self.inference_model.get_instructor_mode())
 
         instructor_config = get_config().inference.llm.instructor
         if instructor_config.is_dump_kwargs_enabled:
@@ -276,9 +309,9 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
         # `max_retries` refuses the AsyncRetrying below; the cast is for mypy alone
         responses_helper = cast("AsyncResponse", self.instructor_for_objects.responses)  # pyright: ignore[reportUnnecessaryCast]
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens, read_stop=self._read_answer_stop)
-        # instructor's RESPONSES_TOOLS mode sends the schema strict, and OpenAI refuses some keywords there, such as the
-        # `uri` format or a `Decimal`'s pattern: the class handed over writes its schema without them, while its
-        # validators still check the value written.
+        # OpenAI makes the function tool strict only when it takes every keyword of its schema, and drops the strictness
+        # without a word for one it does not, such as the `uri` format or a `Decimal`'s pattern: the class handed over
+        # writes its schema without them, while its validators still check the value written.
         sent_schema = provider_schema_class(schema=openai_strict_schema_class(schema=schema))
         try:
             result_object, completion = await responses_helper.create_with_completion(
@@ -322,7 +355,7 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
                 api_name="OpenAI Responses", schema=schema, instructor_exc=instructor_exc
             ) from instructor_exc
         except IncompleteOutputException as incomplete_exc:
-            # From 1.18 instructor finds an answer whose status is `incomplete` itself, one a content filter stopped included
+            # instructor finds an answer whose status is `incomplete` itself, one a content filter stopped included
             self._check_structured_stop(llm_job=llm_job, attempts=attempts, max_tokens=job_params.max_tokens)
             raise self._incomplete_output_error(
                 llm_job=llm_job,

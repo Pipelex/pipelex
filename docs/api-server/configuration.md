@@ -114,8 +114,9 @@ PIPELEX_ENV=dev
 # ── Running a method by address (`method_ref`) ────────────────────────────
 # See pipe-run.md → "Running a method by address". All read at startup.
 #
-# The per-instance clone cache (one entry per resolved commit SHA), which the
-# worker processes of one instance may share:
+# The per-instance clone cache (one entry per resolved commit SHA and package,
+# holding that package's files alone), which the worker processes of one
+# instance may share:
 # METHOD_CACHE_DIR=/var/cache/pipelex-api-methods  # default: under the OS temp dir
 #   The default directory is created readable and writable by the server's user
 #   alone; the server refuses to use it (500 runtime.misconfigured naming
@@ -137,7 +138,7 @@ PIPELEX_ENV=dev
 # PIPELEX_METHOD_FETCH_TOKENS={"acme": "github_pat_..."}
 # MAX_METHOD_CACHE_CLONES=64          # cached clones kept before oldest-first eviction
 # MAX_METHOD_CACHE_TOTAL_KIB=524288   # total bytes across cached clones (default 512 MiB);
-#                                     # a repository larger than this once cloned is refused
+#                                     # a clone larger than this is stopped and refused
 # MAX_METHOD_CACHE_AGE_HOURS=24       # a clone unused this long is evicted
 #
 # The fetches themselves, which run a few at a time in each process:
@@ -165,8 +166,10 @@ PIPELEX_ENV=dev
 # ~/.mthds/methods/, where `mthds install` puts packages, but never writes there:
 # PIPELEX_MAX_FETCHES_PER_LOAD=32             # packages one load fetches; a load needing more fetches none
 # PIPELEX_LOAD_FETCH_SECONDS=300              # time after a load's first fetch past which it starts no other
-# PIPELEX_MAX_CONCURRENT_FETCHES=2            # fetches running at once in the process
-# PIPELEX_FAILED_FETCH_RETRY_SECONDS=60       # a failed fetch is answered with its failure this long
+# PIPELEX_MAX_CONCURRENT_FETCHES=2            # fetches running at once in the process, shared out between the callers waiting
+# PIPELEX_FAILED_FETCH_RETRY_SECONDS=60       # a failed fetch is answered with its failure this long, and so are the
+#                                             # other packages of a repository that could not be fetched at that tag,
+#                                             # or at any tag when it did not answer
 # PIPELEX_TAG_CHECK_SECONDS=60                # how long a pinned tag's commit is relied on before its repository is asked again
 # PIPELEX_TAG_CHECK_TIMEOUT_SECONDS=10        # how long a load waits to check a tag whose copy the server holds, which it then uses
 # PIPELEX_MAX_KEPT_FETCHED_PACKAGES=256       # fetched copies kept in the server's store, least recently used leave first
@@ -224,14 +227,14 @@ The Pipelex runtime loads `.toml` config files in a layered, deep-merged order. 
 
 1. Package defaults (shipped inside the `pipelex` Python library)
 2. Global config — `~/.pipelex/pipelex.toml`
-3. Project config — `{cwd}/.pipelex/pipelex.toml` (if present and different from global)
+3. Project config — `{cwd}/.pipelex/pipelex.toml` (if present and different from global, and its folder is [trusted](../configuration/project-trust.md))
 4. `pipelex_local.toml`
 5. `pipelex_{PIPELEX_ENV}.toml` — picked from the `PIPELEX_ENV` env var (e.g. `pipelex_dev.toml`, `pipelex_prod.toml`)
 6. `pipelex_{run_mode}.toml`
 7. `pipelex_override.toml` — your final override
 8. `pipelex_temporary_override.toml` — ephemeral, safe for tools to write/delete
 
-In the official Docker image, the server's `.pipelex/` directory (`api/.pipelex/` in the pipelex repository) is copied to `/root/.pipelex` at build time, and the image holds no project-level `.pipelex/`. That means **`/root/.pipelex/` is the single config dir the runtime reads from**, and any file you mount there participates in the layering above. To override anything, you only need to provide the keys you want to change — the layering does the rest.
+In the official Docker image, the server's `.pipelex/` directory (`api/.pipelex/` in the pipelex repository) is copied to `/root/.pipelex` at build time, and the image holds no project-level `.pipelex/`. That means **`/root/.pipelex/` is the single config dir the image provides**, and any file you mount there participates in the layering above. The image also sets `PIPELEX_TRUSTED_FOLDERS=/app`, so a `.pipelex/` or a `.env` you add to its working directory, `/app`, applies as the project config. To override anything, you only need to provide the keys you want to change — the layering does the rest.
 
 **The inference tree the image ships is the defaults of the `pipelex` it runs.** The image is released together with `pipelex`, under the same version, and every file under `inference/backends/`, the routing profiles and the numbered model deck files are that release's defaults, unchanged, so the models an own-key backend offers are the ones that `pipelex` lists: read `api/.pipelex/inference/backends/<backend>.toml` in the pipelex repository at the image's tag to see them. Only two things are this image's own choice: the `enabled` switches in `inference/backends.toml`, which leave `openai` and the software-only `internal` backend on and every other backend off, and the `x_custom_*` deck overrides. A copy of `inference/backends.toml` you mount yourself therefore keeps the backend list of the release you took it from, so take it again when you move to a newer image. The numbered deck points its default language-model and image-generation tiers at OpenAI models. `azure_openai` serves the general, large-context and small language tiers and the small image tier too, but the premium language tiers and `best-gpt` name GPT-6.2 models and most image tiers GPT Image 2.6, which only `openai` serves, so a deployment on `azure_openai` alone repoints those, and a deployment on any other provider repoints every default alias, in `x_custom_*` deck overrides of its own.
 

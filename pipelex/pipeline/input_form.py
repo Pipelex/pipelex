@@ -120,6 +120,8 @@ from pipelex.libraries.library_crate_factory import LibraryCrateFactory
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_machinery.pipe_blueprint import InputSlotBlueprint
 from pipelex.system.registries.class_registry_access import get_class_registry
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
+from pipelex.tools.misc.json_size import NO_JSON, JsonSize, json_size_of
 from pipelex.tools.misc.path_scoped_memo import PathScopedMemo
 
 __all__ = [
@@ -192,6 +194,9 @@ def build_input_form(pipes: Sequence[PipeAbstract], *, qualified_crate: Qualifie
 
     Returns:
         `pipe_ref` → `PipeInputFormDescriptor` for every given pipe.
+
+    Raises:
+        WorkRefusedError: The work policy refuses the descriptors the pipes call for.
     """
     qualified = qualified_crate if qualified_crate is not None else qualify_current_library_crate()
     deriver = InputFormDeriver(
@@ -200,6 +205,7 @@ def build_input_form(pipes: Sequence[PipeAbstract], *, qualified_crate: Qualifie
         node_budget=_shape_description_node_budget(),
         held_concept_of=get_concept_library().get_optional_concept,
     )
+    form_work = _FormWork()
     input_form: InputForm = {}
     for pipe in pipes:
         # Slot hints come from the qualified blueprint, beside the concepts the derivation reads from
@@ -218,6 +224,7 @@ def build_input_form(pipes: Sequence[PipeAbstract], *, qualified_crate: Qualifie
                     slot=slot_value if isinstance(slot_value, InputSlotBlueprint) else None,
                 )
             )
+        form_work.before_keeping(nodes=fields)
         input_form[pipe.pipe_ref] = PipeInputFormDescriptor(fields=fields)
     return input_form
 
@@ -259,6 +266,9 @@ def build_output_form(pipes: Sequence[PipeAbstract], *, qualified_crate: Qualifi
 
     Returns:
         `pipe_ref` → `PipeOutputFormDescriptor` for every given pipe.
+
+    Raises:
+        WorkRefusedError: The work policy refuses the descriptors the pipes call for.
     """
     qualified = qualified_crate if qualified_crate is not None else qualify_current_library_crate()
     deriver = InputFormDeriver(
@@ -267,6 +277,7 @@ def build_output_form(pipes: Sequence[PipeAbstract], *, qualified_crate: Qualifi
         node_budget=_shape_description_node_budget(),
         held_concept_of=get_concept_library().get_optional_concept,
     )
+    form_work = _FormWork()
     output_form: OutputForm = {}
     for pipe in pipes:
         node = deriver.derive_concept(name=_OUTPUT_NODE_NAME, concept_ref=pipe.output.concept.concept_ref)
@@ -281,8 +292,49 @@ def build_output_form(pipes: Sequence[PipeAbstract], *, qualified_crate: Qualifi
                 item=_as_list_item(node=node),
                 item_count=fixed_item_count(multiplicity=pipe.output.multiplicity),
             )
+        form_work.before_keeping(nodes=[node])
         output_form[pipe.pipe_ref] = PipeOutputFormDescriptor(field=node)
     return output_form
+
+
+class _FormWork:
+    """What the descriptors of a method's pipes come to once written out, stated to the work policy.
+
+    In memory, the pipes reaching one concept share its node. A descriptor is a tree, though, so its JSON writes the node
+    and its texts again at every place holding it, which the deriver's node budget bounds only in nodes. The pipes'
+    descriptors are therefore asked about while they are shared, before anything writes them.
+    """
+
+    def __init__(self) -> None:
+        self._size = NO_JSON
+        # By `id`, the size of each measured node with every node below it, beside the node, which keeps its `id` from being
+        # reused while the pipes are described.
+        self._node_sizes: dict[int, tuple[JsonSize, InputFormItemBase]] = {}
+
+    def before_keeping(self, *, nodes: Sequence[InputFormItemBase]) -> None:
+        """Say that a pipe's descriptor holds these nodes.
+
+        Raises:
+            WorkRefusedError: The work policy refuses what the pipes' descriptors write in all, these nodes included.
+        """
+        if not nodes or not is_work_policy_askable():
+            return
+        for node in nodes:
+            self._size = self._size.plus(other=self._size_of(node=node))
+        check_work(place=WorkPlace.PIPE_FORMS, amounts={WorkMeasure.ITEMS: self._size.values, WorkMeasure.CHARACTERS: self._size.characters})
+
+    def _size_of(self, *, node: InputFormItemBase) -> JsonSize:
+        measured = self._node_sizes.get(id(node))
+        if measured is not None:
+            return measured[0]
+        size = json_size_of(value=node.model_dump(mode="json", exclude={"fields", "item"}, exclude_none=True))
+        if isinstance(node, ObjectItem):
+            for field in node.fields:
+                size = size.plus(other=self._size_of(node=field))
+        elif isinstance(node, ListItem):
+            size = size.plus(other=self._size_of(node=node.item))
+        self._node_sizes[id(node)] = (size, node)
+        return size
 
 
 def qualify_current_library_crate() -> QualifiedCrateContent:
@@ -472,7 +524,7 @@ class InputFormDeriver:
         presence = stuff_spec.presence
         required = not presence.is_optional
         gating = required and not (isinstance(node, ListField) and node.item_count is None)
-        return node.model_copy(update={"presence": presence, "required": required, "gating": gating})
+        return node.model_copy(update={"presence": presence.as_input_presence(), "required": required, "gating": gating})
 
     # ---- Concept nodes ----------------------------------------------------------------------------
 

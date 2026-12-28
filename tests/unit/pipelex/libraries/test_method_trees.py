@@ -111,6 +111,7 @@ class TestMethodTrees:
         assert caller.params is not None
         assert caller.params.as_wire() == {"reason": MethodPackageReason.TOO_MANY_FILES, "limit": 1}
 
+    @pytest.mark.usefixtures("every_folder_trusted")
     @pytest.mark.parametrize("is_past_the_limit", [True, False])
     def test_the_match_step_setting_of_a_project_bounds_its_listings(
         self, tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, is_past_the_limit: bool

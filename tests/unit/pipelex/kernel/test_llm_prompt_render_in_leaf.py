@@ -23,12 +23,16 @@ from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
 from pipelex.kernel.llm_prompt_content import LlmPromptContent, assemble_llm_prompt, prepare_llm_prompt, render_llm_prompt
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateSecurityError
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.jinja2.template_owner import TemplateOwner
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.templating.templating_style import TagStyle, TemplatingStyle
 from pipelex.tools.templating.text_format import TextFormat
+from tests.helpers.recording_work_policy import recording_work_policy
 
 if TYPE_CHECKING:
     from pipelex.core.stuffs.stuff_content import StuffContent
@@ -59,6 +63,11 @@ class _Inner(StructuredContent):
 
 class _Doc(StructuredContent):
     a: _Inner
+
+
+class _Folder(StructuredContent):
+    form: DocumentContent
+    annexes: list[DocumentContent]
 
 
 def _template(source: str) -> TemplateBlueprint:
@@ -151,6 +160,36 @@ class TestLlmPromptRenderInLeaf:
             _ANNEX_SECOND,
         ]
 
+    async def test_the_leaf_prints_the_tokens_of_documents_held_in_fields(self) -> None:
+        """The registrations carry a field's path, and the leaf finds the document there in the memory it was handed.
+
+        The documents are replaced on the way, as the ones converted to PDF are, so the token cannot be found by URL.
+        """
+        folder = _Folder(form=DocumentContent(url=_CLAIM), annexes=[DocumentContent(url=_ANNEX_FIRST), DocumentContent(url=_ANNEX_SECOND)])
+        anything = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.ANYTHING)
+        memory = WorkingMemoryFactory.make_from_multiple_stuffs(stuff_list=[StuffFactory.make_stuff(concept=anything, content=folder, name="folder")])
+        unrendered_prompt = prepare_llm_prompt(
+            prompt_content=LlmPromptContent(
+                user_template=_template("Form: $folder.form Annexes: $folder.annexes"),
+                user_document_references=[
+                    DocumentReference(variable_path="folder.form", kind=DocumentReferenceKind.DIRECT),
+                    DocumentReference(variable_path="folder.annexes", kind=DocumentReferenceKind.DIRECT_LIST),
+                ],
+            ),
+            memory=memory,
+            templating_style=_STYLE,
+        )
+        crossed_files = PromptFileRegistrations.model_validate_json(unrendered_prompt.files.model_dump_json())
+        converted_uris = [f"pipelex-storage://org/converted-{index}.pdf" for index in range(3)]
+        converted_files = crossed_files.with_documents(documents=[PromptDocumentUri(uri=uri) for uri in converted_uris])
+
+        rendered = await render_llm_prompt(
+            unrendered_prompt=unrendered_prompt.model_copy(update={"files": converted_files}), read_scope=None, storage_provider=None
+        )
+
+        assert rendered.user_text == "Form: [Document 1] Annexes: [Document 2]\n[Document 3]"
+        assert [document.uri for document in rendered.user_documents if isinstance(document, PromptDocumentUri)] == converted_uris
+
     async def test_the_registrations_are_taken_before_anything_renders(self) -> None:
         """The figure a filter reaches is registered by the leaf's render, never by the operator's preparation."""
         unrendered_prompt = prepare_llm_prompt(prompt_content=_every_kind_of_reference(), memory=_every_kind_of_file(), templating_style=_STYLE)
@@ -217,3 +256,40 @@ class TestLlmPromptRenderInLeaf:
 
         assert exc_info.value.template_field == expected_field, topic
         assert exc_info.value.to_problem(view=ProblemView.CALLER).code == expected_code, topic
+
+    async def test_the_leaf_asks_the_work_policy_about_the_files_of_the_prompt(self) -> None:
+        """The leaf states every file referenced, for the run's caller, then the images a filter found once rendered."""
+        memory = _every_kind_of_file()
+        caller = CallerIdentity(user_id="user_1", extras={})
+        unrendered_prompt = prepare_llm_prompt(memory=memory, prompt_content=_every_kind_of_reference(), templating_style=_STYLE)
+        with recording_work_policy() as policy, scoped_caller_identity(caller_identity=caller):
+            await render_llm_prompt(unrendered_prompt=unrendered_prompt, read_scope=None, storage_provider=None)
+        amounts = policy.amounts_at(place=WorkPlace.PROMPT_FILES, measure=WorkMeasure.ITEMS)
+        assert amounts[0] == 7
+        assert amounts[-1] == 8
+        assert all(request.caller_identity == caller for request in policy.requests)
+
+    async def test_the_leaf_counts_a_file_both_templates_reference_at_each(self) -> None:
+        """The leaf states what the operator counted, though the registrations hold the file's path once."""
+        photo = [ImageReference(variable_path="photo", kind=ImageReferenceKind.DIRECT)]
+        claim = [DocumentReference(variable_path="claim", kind=DocumentReferenceKind.DIRECT)]
+        prompt_content = LlmPromptContent(
+            system_template=_template("You read $photo and $claim."),
+            user_template=_template("Compare $photo with $claim."),
+            system_image_references=photo,
+            user_image_references=photo,
+            system_document_references=claim,
+            user_document_references=claim,
+        )
+        unrendered_prompt = prepare_llm_prompt(memory=_every_kind_of_file(), prompt_content=prompt_content, templating_style=_STYLE)
+        with recording_work_policy() as policy:
+            await render_llm_prompt(unrendered_prompt=unrendered_prompt, read_scope=None, storage_provider=None)
+        assert policy.amounts_at(place=WorkPlace.PROMPT_FILES, measure=WorkMeasure.ITEMS) == [4]
+
+    async def test_a_refused_number_of_files_stops_the_render(self) -> None:
+        memory = _every_kind_of_file()
+        unrendered_prompt = prepare_llm_prompt(memory=memory, prompt_content=_every_kind_of_reference(), templating_style=_STYLE)
+        with recording_work_policy(limits={WorkPlace.PROMPT_FILES: 3}), pytest.raises(WorkRefusedError):
+            await render_llm_prompt(unrendered_prompt=unrendered_prompt, read_scope=None, storage_provider=None)
+        with recording_work_policy(limits={WorkPlace.PROMPT_FILES: 3}), pytest.raises(WorkRefusedError):
+            prepare_llm_prompt(memory=memory, prompt_content=_every_kind_of_reference(), templating_style=_STYLE)

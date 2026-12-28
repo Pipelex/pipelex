@@ -44,12 +44,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from mthds.protocol.problem.registry import CoreCode, ProblemDomain
 from pipelex import log
-from pipelex.base_exceptions import ErrorDomain, PipelexError, iter_traceback_chain
+from pipelex.base_exceptions import ErrorDomain, PipelexError, iter_pipelex_cause_chain, iter_traceback_chain
 from pipelex.cogt.exceptions import find_inference_error_category_in_chain
 from pipelex.errors.code_location import traceback_locations
 from pipelex.errors.problem import PipelexProblem, ProblemDiagnostics, ProblemView
 from pipelex.errors.security_event import emit_security_event
 from pipelex.errors.unexpected_failure import make_unexpected_failure
+from pipelex.libraries.method_derivation_threads import run_method_derivation
+from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.plugins.registrar import HttpErrorMapperFn
 from pipelex.system.error_tracking.error_report import operator_problem_of as build_reported_problem
 from pipelex.system.error_tracking.error_tracking import has_error_trackers, reaches_error_trackers, report_exception, report_problem
@@ -65,6 +67,7 @@ from pipelex_api.middleware import request_id_of
 from pipelex_api.problem_document import problem_json_response, problem_status
 from pipelex_api.problem_view import problem_view_of
 from pipelex_api.request_refusals import callback_url_refusal_in, refused_request_error
+from pipelex_api.run_extras_binding import bound_run_extras
 
 if TYPE_CHECKING:
     from pipelex_api.security import RequestUser
@@ -132,17 +135,6 @@ def _pipeline_run_id_of(request: Request) -> str | None:
     backend frame having to forward it.
     """
     return getattr(request.state, "pipeline_run_id", None)
-
-
-def _run_extras_of(request: Request) -> dict[str, str] | None:
-    """Return the labels the request's body named, its `analytics_groups`, when they were bound on the request.
-
-    The opaque labels a host attaches to a request, which the hosted plane fills with the organization. They ride
-    the security event a refusal answered here logs, so a refusal before any run exists still names whose
-    request it was. Bound as soon as a JSON body is parsed (`pipelex_api.run_extras_binding`); `None` for a request
-    with no JSON body, or a body naming no labels or labels that did not validate.
-    """
-    return getattr(request.state, "run_extras", None)
 
 
 def _request_fields(request: Request) -> dict[str, Any]:
@@ -402,12 +394,19 @@ async def handle_pipelex_error(request: Request, exc: Exception) -> Response:
     # one refused before any run exists, or by a route around the runner, is reported here. The request id is
     # the log context's, which `RequestIdMiddleware` binds for the whole request. No run id: the one a body names
     # is the caller's claim, and no run the runtime assigned one to exists yet.
-    emit_security_event(error=error, extras=_run_extras_of(request))
+    # The opaque labels the host attached to the request, which the hosted plane fills with the organization: a refusal
+    # answered before any run exists still names whose request it was.
+    emit_security_event(error=error, extras=bound_run_extras(request))
     # A refusal may keep a status its code does not declare, as a caller past its own share of a capacity is answered 429.
     status = error.answered_status if isinstance(error, RunnerRequestError) else None
-    return problem_response(
-        operator_problem_of(error, request=request), error=error, request=request, headers=_challenge_headers(error), status=status
-    )
+    problem: PipelexProblem
+    if any(isinstance(cause, ValidateBundleError) for cause in iter_pipelex_cause_chain(error)):
+        # An invalid method's problem has an item per fault, each with the close matches of the name it misses, which takes
+        # long to build for a method of many: a thread of the method-derivation pool builds it, never the event loop.
+        problem = await run_method_derivation(operator_problem_of, error, request=request)
+    else:
+        problem = operator_problem_of(error, request=request)
+    return problem_response(problem, error=error, request=request, headers=_challenge_headers(error), status=status)
 
 
 def _challenge_headers(error: PipelexError) -> dict[str, str] | None:

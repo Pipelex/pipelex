@@ -3,7 +3,7 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker
+from pipelex.core.pipes.variable_multiplicity import AuthoredPresence
 
 
 def _text_concept() -> Concept:
@@ -18,8 +18,8 @@ class TestInputStuffSpecsPresence:
         return InputStuffSpecs(
             root={
                 "plain_var": StuffSpec(concept=concept),
-                "optional_var": StuffSpec(concept=concept, presence=PresenceMarker.OPTIONAL),
-                "forced_var": StuffSpec(concept=concept, presence=PresenceMarker.FORCE),
+                "optional_var": StuffSpec(concept=concept, presence=AuthoredPresence.OPTIONAL),
+                "forced_var": StuffSpec(concept=concept, presence=AuthoredPresence.FORCE),
             },
         )
 
@@ -40,12 +40,12 @@ class TestInputStuffSpecsPresence:
         specs = self._make_specs()
         presence_by_name = {named.variable_name: named.presence for named in specs.named_stuff_specs}
         assert presence_by_name == {
-            "plain_var": PresenceMarker.PLAIN,
-            "optional_var": PresenceMarker.OPTIONAL,
-            "forced_var": PresenceMarker.FORCE,
+            "plain_var": AuthoredPresence.PLAIN,
+            "optional_var": AuthoredPresence.OPTIONAL,
+            "forced_var": AuthoredPresence.FORCE,
         }
 
     def test_add_stuff_spec_carries_presence(self):
         specs = InputStuffSpecs(root={})
-        specs.add_stuff_spec(variable_name="maybe_var", concept=_text_concept(), presence=PresenceMarker.OPTIONAL)
-        assert specs.root["maybe_var"].presence == PresenceMarker.OPTIONAL
+        specs.add_stuff_spec(variable_name="maybe_var", concept=_text_concept(), presence=AuthoredPresence.OPTIONAL)
+        assert specs.root["maybe_var"].presence == AuthoredPresence.OPTIONAL

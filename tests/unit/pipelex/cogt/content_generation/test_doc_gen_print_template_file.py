@@ -5,6 +5,8 @@ renders an HTML one through the interpreter's template file stage, and hands an 
 """
 
 import base64
+import threading
+from typing import Any
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
@@ -19,13 +21,16 @@ from pipelex.cogt.doc_gen.document_composition import ComposedTemplateFile, Docu
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, DocGenTemplateInputFormatError, DocGenTemplateInputTooLargeError
 from pipelex.cogt.doc_gen.table_fill import TableFill
 from pipelex.core.method_trees.tree_bundle import MethodFileRef
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.work_policy import WorkPlace
 from pipelex.tools.misc.exceptions import RemoteFileSizeBound, RemoteFileTooLargeError
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.uri import uri_bytes
 from pipelex.tools.uri.exceptions import UriReadRefusedError
 from tests.helpers.office_files import docx_bytes, office_package_bytes, xlsx_bytes
+from tests.helpers.recording_work_policy import recording_work_policy
 
 _FILE = MethodFileRef(tree_digest="sha256:" + "1" * 64, tree_path="templates/invoice.html")
 
@@ -124,6 +129,19 @@ class TestDocGenPrintTemplateFile:
         assert read_template.html is None
         stage_getter.assert_not_called()
 
+    async def test_the_work_policy_is_asked_about_the_archive_of_an_office_template_of_the_method(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(doc_gen_generate, "read_method_file", new=mocker.AsyncMock(return_value=docx_bytes()))
+        composition = DocumentComposition(
+            format=DocGenFormat.DOCX,
+            source=DocGenSource.TEMPLATE_FILE,
+            filename="invoice.docx",
+            title="Invoice",
+            template_file=ComposedTemplateFile(file=_FILE, name="invoice.docx", pipe_ref="invoicing.print_invoice"),
+        )
+
+        with recording_work_policy(limits={WorkPlace.ARCHIVE_ENTRIES: 1}), pytest.raises(WorkRefusedError):
+            await doc_gen_generate.read_template_file(render_assignment=_assignment(composition=composition), storage_provider=mocker.MagicMock())
+
     async def test_an_html_template_file_that_is_not_utf8_fails_the_print_naming_it(self, mocker: MockerFixture) -> None:
         mocker.patch.object(doc_gen_generate, "read_method_file", new=mocker.AsyncMock(return_value="<p>émise</p>".encode("latin-1")))
         composition = DocumentComposition(
@@ -156,6 +174,25 @@ class TestDocGenPrintTemplateFile:
         assert read_template.template == xlsx_bytes()
         assert read_template.html is None
         method_file_read.assert_not_awaited()
+
+    async def test_the_format_of_a_template_input_is_told_off_the_event_loop_thread(self, mocker: MockerFixture) -> None:
+        storage = InMemoryStorageProvider()
+        url = await storage.store(data=xlsx_bytes(), key="acme/runs/run_1/inputs/expenses.xlsx")
+        judging_threads: list[int] = []
+        real_judge = doc_gen_template_input.judge_file_format
+
+        def _spy(**kwargs: Any) -> str | None:
+            judging_threads.append(threading.get_ident())
+            return real_judge(**kwargs)
+
+        mocker.patch.object(doc_gen_template_input, "judge_file_format", side_effect=_spy)
+
+        await doc_gen_generate.read_template_file(
+            render_assignment=_input_template_assignment(composition=_input_template_composition(url=url)), storage_provider=storage
+        )
+
+        assert len(judging_threads) == 1
+        assert judging_threads[0] != threading.get_ident()
 
     @pytest.mark.parametrize(
         ("data", "filename", "expected_format", "expected_words"),

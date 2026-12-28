@@ -2816,6 +2816,10 @@ rationale = "Verb-object: removes the stuff named; single operand."
 param = "name"
 rationale = "Entity-keyed getter on working memory."
 
+["pipelex/core/memory/working_memory.py::WorkingMemory.restore_snapshot"]
+param = "snapshot"
+rationale = "the snapshot is the one subject of the call, as in take_snapshot's counterpart"
+
 ["pipelex/core/memory/working_memory.py::WorkingMemory.set_alias"]
 param = "alias"
 rationale = "Verb-object: the alias being set; its target stays keyword."
@@ -3651,10 +3655,6 @@ rationale = "Query keyed by the domain code it lists; single operand."
 ["pipelex/libraries/concept/concept_library_abstract.py::ConceptLibraryAbstract.remove_concepts_by_concept_refs"]
 param = "concept_refs"
 rationale = "Verb-object: the refs naming the removed concepts; single operand."
-
-["pipelex/libraries/concept_reference_validation.py::_split_concept_ref_context"]
-param = "context"
-rationale = "Transforms the context string; single operand."
 
 ["pipelex/libraries/concept_reference_validation.py::validate_concept_references_in_blueprints"]
 param = "blueprints"
@@ -4732,6 +4732,10 @@ rationale = "Registers the factory callable as the sole operand."
 param = "factory"
 rationale = "Registers the factory callable as the sole operand."
 
+["pipelex/plugins/registrar.py::PluginRegistrar.claim_work_policy"]
+param = "factory"
+rationale = "Registers the factory callable as the sole operand."
+
 ["pipelex/plugins/registrar.py::PluginRegistrar.claim_workflow_execution_probe"]
 param = "factory"
 rationale = "Registers the factory callable as the sole operand."
@@ -5496,6 +5500,10 @@ rationale = "Predicate inspecting the pytest request; single operand."
 param = "parser"
 rationale = "Framework-owned pytest hook signature; pluggy binds by parameter name."
 
+["pipelex/tools/jinja2/document_tokens.py::DocumentTokens.make_finalize.finalize"]
+param = "value"
+rationale = "Positional-Callable jinja2 finalize hook: value is the single operand jinja passes."
+
 ["pipelex/tools/jinja2/image_registry.py::ImageRegistry.get_image_placeholder"]
 param = "image"
 rationale = "Extracts/derives from the image; single operand."
@@ -5580,6 +5588,14 @@ rationale = "Positional-Callable walk callback: the walk passes each container p
 param = "value"
 rationale = "Positional-Callable walk callback: the walk passes each container positionally."
 
+["pipelex/tools/jinja2/jinja2_render_budget.py::_data_indents"]
+param = "container"
+rationale = "A walk callback: _walk calls it with the one container whose elements it indents."
+
+["pipelex/tools/jinja2/jinja2_render_budget.py::_data_leaf_lines"]
+param = "value"
+rationale = "A walk callback: _walk calls it with the one leaf whose lines it counts."
+
 ["pipelex/tools/jinja2/jinja2_render_budget.py::_data_leaf_units"]
 param = "value"
 rationale = "Positional-Callable walk callback: the walk passes each element positionally."
@@ -5587,6 +5603,18 @@ rationale = "Positional-Callable walk callback: the walk passes each element pos
 ["pipelex/tools/jinja2/jinja2_render_budget.py::_no_units"]
 param = "value"
 rationale = "Positional-Callable walk callback: the walk passes each element positionally."
+
+["pipelex/tools/jinja2/jinja2_render_budget.py::_one_line"]
+param = "value"
+rationale = "a leaf callback of _walk, which calls it with the leaf alone"
+
+["pipelex/tools/jinja2/jinja2_render_budget.py::_printed_indents"]
+param = "container"
+rationale = "A walk callback: _walk calls it with the one container whose elements it indents."
+
+["pipelex/tools/jinja2/jinja2_render_budget.py::_printed_lines"]
+param = "value"
+rationale = "A walk callback: _walk calls it with the one leaf whose lines it counts."
 
 ["pipelex/tools/jinja2/jinja2_render_budget.py::_repr_container_size"]
 param = "value"
@@ -5616,13 +5644,25 @@ rationale = "Measures the text it is given."
 param = "value"
 rationale = "Predicate on the value it is given."
 
+["pipelex/tools/jinja2/jinja2_render_budget.py::json_indentation_units"]
+param = "value"
+rationale = "the value whose dump is measured, as key_indentation_units beside it"
+
 ["pipelex/tools/jinja2/jinja2_render_budget.py::json_string_length"]
 param = "text"
 rationale = "Measures the text it is given."
 
+["pipelex/tools/jinja2/jinja2_render_budget.py::key_indentation_units"]
+param = "value"
+rationale = "Reads as a measure of its one operand, like text_size(value)."
+
 ["pipelex/tools/jinja2/jinja2_render_budget.py::produced_size"]
 param = "value"
 rationale = "Measures the value an operation produced."
+
+["pipelex/tools/jinja2/jinja2_render_budget.py::repr_size"]
+param = "value"
+rationale = "Reads as a measure of its one operand, like text_size(value)."
 
 ["pipelex/tools/jinja2/jinja2_render_budget.py::size_of"]
 param = "value"
@@ -5639,6 +5679,10 @@ rationale = "Reads the budget off the render context it is given."
 ["pipelex/tools/jinja2/jinja2_render_costs.py::escaped_text_size"]
 param = "value"
 rationale = "Estimates the escaped length of the value, also passed as a positional measure; the limit stays keyword."
+
+["pipelex/tools/jinja2/jinja2_render_costs.py::hash_units"]
+param = "value"
+rationale = "Reads as a measure of its one operand, like compare_weight(value)."
 
 ["pipelex/tools/jinja2/jinja2_render_rewrite.py::_RenderBudgetRewriter._rewrite_callable_body"]
 param = "node"
@@ -5675,6 +5719,10 @@ rationale = "Jinja NodeVisitor dispatch: visit() calls the visitor get_visitor r
 ["pipelex/tools/jinja2/jinja2_render_rewrite.py::_RenderBudgetRewriter._rewrite_output"]
 param = "node"
 rationale = "Jinja NodeVisitor dispatch: visit() calls the visitor get_visitor returns with the node positionally."
+
+["pipelex/tools/jinja2/jinja2_render_rewrite.py::_RenderBudgetRewriter._rewrite_pair"]
+param = "node"
+rationale = "A NodeTransformer visitor: jinja2 calls it with the one node it rewrites."
 
 ["pipelex/tools/jinja2/jinja2_render_rewrite.py::rewrite_for_render_budget"]
 param = "template"
@@ -5755,6 +5803,10 @@ rationale = "Predicate on the key; single operand."
 ["pipelex/tools/jinja2/jinja2_with_images_filter.py::_render_sequence_with_images"]
 param = "sequence"
 rationale = "Jinja op on the sequence; single operand (context keyword-only)."
+
+["pipelex/tools/jinja2/print_guard.py::PrintGuard.make_finalize.finalize"]
+param = "value"
+rationale = "Jinja2 calls finalize with the printed value positionally"
 
 ["pipelex/tools/jinja2/template_surface.py::get_template_surface"]
 param = "obj"
@@ -6336,6 +6388,14 @@ rationale = "Transforms the snake_str; single operand."
 param = "snake_str"
 rationale = "Transforms the snake_str; single operand."
 
+["pipelex/tools/misc/structured_text.py::indented_json"]
+param = "data"
+rationale = "The call reads as writing the data given, the one operand, as json.dumps(data) does."
+
+["pipelex/tools/misc/structured_text.py::indented_json_or_compact"]
+param = "data"
+rationale = "The call reads as writing the data given, the one operand, as json.dumps(data) does."
+
 ["pipelex/tools/misc/tenacity_utils.py::log_retry"]
 param = "retry_state"
 rationale = "Operates on the retry_state; single operand (qualifiers keyword-only)."
@@ -6397,10 +6457,6 @@ param = "host"
 rationale = "Parses/reads the host; single operand."
 
 ["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer._extract_embedded_images_from_pdf_sync"]
-param = "pdf_input"
-rationale = "Extracts/derives from the pdf_input; single operand."
-
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer._extract_text_from_pdf_pages_sync"]
 param = "pdf_input"
 rationale = "Extracts/derives from the pdf_input; single operand."
 

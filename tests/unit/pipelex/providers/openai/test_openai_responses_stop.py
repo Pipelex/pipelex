@@ -55,7 +55,7 @@ def _response(
         incomplete_details=IncompleteDetails(reason=incomplete_reason) if incomplete_reason else None,
         usage=ResponseUsage(
             input_tokens=40,
-            input_tokens_details=InputTokensDetails(cached_tokens=0),
+            input_tokens_details=InputTokensDetails.model_validate({"cached_tokens": 0, "cache_write_tokens": 0}),
             output_tokens=512,
             output_tokens_details=OutputTokensDetails(reasoning_tokens=0),
             total_tokens=552,

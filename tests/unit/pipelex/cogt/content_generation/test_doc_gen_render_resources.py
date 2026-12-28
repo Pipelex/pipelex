@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -18,9 +19,14 @@ from pipelex.cogt.doc_gen.render_job import METHOD_FILE_URL_PREFIX, LoadedResour
 from pipelex.config import DOC_GEN_LIMITS_FALLBACK, fetch_max_bytes
 from pipelex.core.method_trees.method_file_store import HeldFile, LocalMethodFileStore
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, StorageProviderAbstract, StoredData
-from pipelex.tools.uri.exceptions import UriReadRefusedError
+from pipelex.system.caller_identity import CallerIdentity
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
+from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
+from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, CappedStoredData, StorageProviderAbstract, StoredData
+from pipelex.tools.uri.exceptions import UriContentTooLargeError, UriReadRefusedError
 from pipelex.tools.uri.uri_bytes import UriBytes
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.unit.pipelex.providers.reportlab.reportlab_test_helpers import png_bytes
 
 _METHOD_FILES = {
@@ -266,7 +272,9 @@ class TestRunRenderResources:
         """An engine reading from its worker thread gets the file's bytes and the media type its source gave them."""
         storage_uri = f"{PIPELEX_STORAGE_SCHEME}scope/assets/theme"
         storage_provider = mocker.MagicMock(spec=StorageProviderAbstract)
-        storage_provider.load_with_metadata = mocker.AsyncMock(return_value=StoredData(data=b"body {}", mime_type="text/css; charset=utf-8"))
+        storage_provider.load_with_metadata_capped = mocker.AsyncMock(
+            return_value=CappedStoredData(stored=StoredData(data=b"body {}", mime_type="text/css; charset=utf-8"), size=7)
+        )
         resources = RunRenderResources(storage_provider=storage_provider, read_scope=None, loop=asyncio.get_running_loop())
 
         loaded = await asyncio.to_thread(resources.load, uri=storage_uri, position="stylesheet 1 of the document")
@@ -287,6 +295,15 @@ class TestRunRenderResources:
         loaded = await asyncio.to_thread(resources.load, uri="https://example.com/photo", position="image 1 of the document")
 
         assert loaded == LoadedResource(data=b"\x89PNG", mime_type=None)
+
+    async def test_a_stored_file_past_the_fetch_cap_is_refused(self, mocker: MockerFixture) -> None:
+        """A file an engine asks for from its thread is held to the cap of the images read before the print."""
+        mocker.patch.object(doc_gen_generate, "fetch_max_bytes", return_value=10)
+        storage_provider = InMemoryStorageProvider({"scope/assets/theme.css": b"body { color: navy; }"})
+        resources = RunRenderResources(storage_provider=storage_provider, read_scope=None, loop=asyncio.get_running_loop())
+
+        with pytest.raises(UriContentTooLargeError):
+            await asyncio.to_thread(resources.load, uri=f"{PIPELEX_STORAGE_SCHEME}scope/assets/theme.css", position="stylesheet 1 of the document")
 
     async def test_a_read_outside_the_scope_is_refused_before_loading(self, mocker: MockerFixture) -> None:
         loader = mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", new_callable=mocker.AsyncMock)
@@ -340,6 +357,23 @@ class TestRunRenderResources:
         assert loaded.data == b"\x89PNG chart"
         loader.assert_awaited_once()
 
+    async def test_an_engine_is_handed_a_jpeg_with_its_first_exif_alone(self, mocker: MockerFixture) -> None:
+        exif = b"\xff\xe1\x00\x0aExif\0\0MM"
+        mocker.patch.object(
+            doc_gen_generate,
+            "load_bytes_and_mime_type_from_any_uri",
+            new_callable=mocker.AsyncMock,
+            return_value=UriBytes(data=b"\xff\xd8" + exif * 3 + b"\xff\xd9", mime_type="image/jpeg"),
+        )
+        resources = RunRenderResources(
+            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract), read_scope=None, loop=asyncio.get_running_loop()
+        )
+
+        await resources.preload_images(layout=LayoutDocument(title="Report", blocks=[ImageBlock(url="https://example.com/photo.jpg")]))
+        loaded = await asyncio.to_thread(resources.load, uri="https://example.com/photo.jpg", position="image 1 of the document")
+
+        assert loaded == LoadedResource(data=b"\xff\xd8" + exif + b"\xff\xd9", mime_type="image/jpeg")
+
     async def test_the_reads_of_a_print_end_at_its_deadline_even_when_each_read_is_within_its_own_limit(self, mocker: MockerFixture) -> None:
         """Images that each arrive within the per-read limit still fail the print once their reads pass the print's limit."""
 
@@ -361,6 +395,32 @@ class TestRunRenderResources:
 
         assert exc_info.value.resolve_error_code() == PipelexErrorCode.DOCGEN_PRINT_TIMEOUT
         assert exc_info.value.given_params == {"limit": 0.15}
+
+    async def test_reading_the_header_of_an_image_ends_with_the_reads_of_the_print(self, mocker: MockerFixture) -> None:
+        """The threads that read headers may all be busy, which holds up a print no longer than its reads may take."""
+        released = threading.Event()
+
+        def _wait_for_the_release(*, data: bytes, position: str) -> None:  # ruff: ignore[unused-function-argument]
+            released.wait(5)
+
+        mocker.patch.object(
+            doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", new_callable=mocker.AsyncMock, return_value=UriBytes(data=b"\x89PNG photo")
+        )
+        mocker.patch.object(doc_gen_generate, "declared_image_size", _wait_for_the_release)
+        resources = RunRenderResources(
+            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract),
+            read_scope=None,
+            loop=asyncio.get_running_loop(),
+            reads_timeout_seconds=0.05,
+        )
+
+        try:
+            with pytest.raises(DocGenRenderError, match="the reads of a print may take") as exc_info:
+                await resources.preload_images(layout=LayoutDocument(title="Album", blocks=[ImageBlock(url="https://example.com/photo.png")]))
+        finally:
+            released.set()
+
+        assert exc_info.value.resolve_error_code() == PipelexErrorCode.DOCGEN_PRINT_TIMEOUT
 
     async def test_an_engine_read_after_the_deadline_is_refused_without_reading(self, mocker: MockerFixture) -> None:
         loader = mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", new_callable=mocker.AsyncMock)
@@ -431,3 +491,28 @@ class TestRunRenderResources:
             await resources.preload_images(layout=layout)
 
         assert exc_info.value.given_params == {"limit": 0.05}
+
+    async def test_the_work_policy_is_asked_about_the_files_of_the_layout_and_of_the_engine_together(self, mocker: MockerFixture) -> None:
+        """The engine reads from a thread of its own, and the policy is still told whom the print is for."""
+        chart = png_bytes(width=20, height=10)
+        mocker.patch.object(
+            doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", new_callable=mocker.AsyncMock, return_value=UriBytes(data=chart)
+        )
+        caller_identity = CallerIdentity(user_id="alice")
+        resources = RunRenderResources(
+            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract),
+            read_scope=None,
+            loop=asyncio.get_running_loop(),
+            caller_identity=caller_identity,
+        )
+        layout = LayoutDocument(title="Report", blocks=[ImageBlock(url="https://example.com/1.png"), ImageBlock(url="https://example.com/1.png")])
+
+        with recording_work_policy(limits={WorkPlace.PRINT_FILES: 2 * len(chart)}, limited_measure=WorkMeasure.BYTES) as policy:
+            await resources.preload_images(layout=layout)
+            await asyncio.get_running_loop().run_in_executor(None, lambda: resources.load(uri="https://example.com/2.png", position="image 2"))
+            with pytest.raises(WorkRefusedError):
+                await asyncio.to_thread(resources.load, uri="https://example.com/3.png", position="image 3")
+
+        assert policy.amounts_at(place=WorkPlace.PRINT_FILES, measure=WorkMeasure.ITEMS) == [1, 1, 2, 2, 3, 3]
+        assert policy.amounts_at(place=WorkPlace.PRINT_FILES, measure=WorkMeasure.BYTES) == [total * len(chart) for total in (0, 1, 1, 2, 2, 3)]
+        assert all(request.caller_identity == caller_identity for request in policy.requests)

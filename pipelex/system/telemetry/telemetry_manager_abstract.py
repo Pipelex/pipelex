@@ -7,6 +7,7 @@ from typing_extensions import override
 from pipelex.system.registries.singleton import ABCSingletonMeta, MetaSingleton
 from pipelex.system.runtime import IntegrationMode
 from pipelex.system.telemetry.events import EventName, EventProperty
+from pipelex.system.telemetry.span_content import SpanContentCapture
 
 if TYPE_CHECKING:
     # Deferred import: avoid pulling heavy SDK at module-load time
@@ -130,6 +131,19 @@ class TelemetryManagerAbstract(metaclass=ABCSingletonMeta):
         if instance is None:
             return False
         return instance.is_langfuse_enabled
+
+    @classmethod
+    def get_span_content_capture(cls) -> SpanContentCapture:
+        """What the configured span destinations take of a prompt or a completion, whole when no telemetry manager says."""
+        instance = cls.get_instance()
+        if instance is None:
+            return SpanContentCapture(is_captured=True)
+        return instance.span_content_capture
+
+    @property
+    def span_content_capture(self) -> SpanContentCapture:
+        """What this manager's span destinations take of a content. Whole, unless the manager knows its destinations take less."""
+        return SpanContentCapture(is_captured=True)
 
     @classmethod
     def is_join_host_trace_enabled(cls) -> bool:

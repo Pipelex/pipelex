@@ -268,13 +268,58 @@ def _scalar_kind(annotation: type) -> InputShapeKind:
     return InputShapeKind.ANY
 
 
-def shape_of_input(*, content_class: type[BaseModel] | None, is_list: bool, node_budget: int) -> InputShape:
+class ShapeSize(NamedTuple):
+    """What a shape holds once written out, a part held in several places counted at each."""
+
+    nodes: int
+    characters: int
+    """The names, titles and descriptions of its fields."""
+
+
+class ShapeMeter:
+    """Measures shapes that may share their parts, each distinct part read once."""
+
+    def __init__(self) -> None:
+        # By `id`, beside the shape, which keeps its `id` from being reused while the meter lives.
+        self._sizes: dict[int, tuple[ShapeSize, InputShape]] = {}
+
+    def size_of(self, *, shape: InputShape) -> ShapeSize:
+        measured = self._sizes.get(id(shape))
+        if measured is not None:
+            return measured[0]
+        nodes = 1
+        characters = len(shape.title or "") + len(shape.description or "")
+        for field_name, field_shape in shape.fields.items():
+            field_size = self.size_of(shape=field_shape)
+            nodes += field_size.nodes
+            characters += len(field_name) + field_size.characters
+        if shape.item is not None:
+            item_size = self.size_of(shape=shape.item)
+            nodes += item_size.nodes
+            characters += item_size.characters
+        size = ShapeSize(nodes=nodes, characters=characters)
+        self._sizes[id(shape)] = (size, shape)
+        return size
+
+
+def shape_of_input(
+    *, content_class: type[BaseModel] | None, is_list: bool, node_budget: int, described: dict[type[BaseModel], InputShape] | None = None
+) -> InputShape:
     """The plain-data shape of one declared input: its content class's, or a list of it for a list input.
 
     An input whose concept declares no content class, `Anything`, has a shape that is not declared. The shape holds at
-    most `node_budget` nodes (`shape_of_class`).
+    most `node_budget` nodes (`shape_of_class`). `described` holds the shapes of the classes the step's other inputs are
+    of, under the same `node_budget`: a class it holds is not described again, and one it does not is added.
     """
-    shape = shape_of_class(content_class, node_budget=node_budget) if content_class is not None else _leaf(InputShapeKind.ANY)
+    shape: InputShape
+    if content_class is None:
+        shape = _leaf(InputShapeKind.ANY)
+    elif described is not None and content_class in described:
+        shape = described[content_class]
+    else:
+        shape = shape_of_class(content_class, node_budget=node_budget)
+        if described is not None:
+            described[content_class] = shape
     if is_list:
         return InputShape(kind=InputShapeKind.LIST, item=shape)
     return shape

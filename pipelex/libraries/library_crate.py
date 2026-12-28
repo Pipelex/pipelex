@@ -1,5 +1,7 @@
 import hashlib
 import json
+from operator import itemgetter
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -7,6 +9,9 @@ from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
 from pipelex.core.domains.domain_blueprint import DomainBlueprint
 from pipelex.core.method_trees.tree_bundle import TreeBundleRef
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import ElaborationMetadata, PipeBlueprintUnion
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 
 class SignatureSlotFileFormats(BaseModel):
@@ -190,18 +195,34 @@ class LibraryCrate(BaseModel):
         string / bool / integer payload a crate contains; full JCS number canonicalization is the
         forward contract for the rare float default value.
         """
-        concepts_json: dict[str, object] = {}
-        for ref, value in sorted(concepts.items()):
-            concepts_json[ref] = value if isinstance(value, str) else _strip_source(value.model_dump(mode="json"))
-        pipes_json = {ref: _strip_source(blueprint.model_dump(mode="json")) for ref, blueprint in sorted(pipes.items())}
-        domains_json = {code: _strip_source(domain.model_dump(mode="json")) for code, domain in sorted(domains.items())}
-        payload = {"concepts": concepts_json, "pipes": pipes_json, "domains": domains_json}
-        serialized = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-        return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+        # Hashed one declaration at a time, in the order the whole payload's sorted keys give, so the text of the payload,
+        # which writes a refined concept's fields once per concept refining it, is never held whole.
+        digest = hashlib.sha256()
+        members: list[tuple[str, Iterable[tuple[str, ConceptBlueprint | str | PipeBlueprintUnion | DomainBlueprint]]]] = [
+            ("concepts", concepts.items()),
+            ("domains", domains.items()),
+            ("pipes", pipes.items()),
+        ]
+        member_opening = "{"
+        for member_name, declarations in members:
+            digest.update(f'{member_opening}"{member_name}":{{'.encode())
+            separator = ""
+            for ref, declaration in sorted(declarations, key=itemgetter(0)):
+                value = declaration if isinstance(declaration, str) else _strip_source(declaration.model_dump(mode="json"))
+                digest.update(f"{separator}{_canonical_json(value=ref)}:{_canonical_json(value=value)}".encode())
+                separator = ","
+            digest.update(b"}")
+            member_opening = ","
+        digest.update(b"}")
+        return digest.hexdigest()
 
     def compute_normalized(self) -> str:
         """Compute the normalized (D2-scope) fingerprint from this crate's concepts, pipes, and domains."""
         return self.compute_normalized_fingerprint(concepts=self.concepts, pipes=self.pipes, domains=self.domains)
+
+
+def _canonical_json(*, value: object) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
 def _strip_source(dumped: dict[str, object]) -> dict[str, object]:

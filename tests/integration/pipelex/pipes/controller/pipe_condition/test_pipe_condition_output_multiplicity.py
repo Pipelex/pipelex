@@ -361,7 +361,8 @@ class TestPipeConditionOutputMultiplicity:
         refusal, _ = await refusal_of(bundle=_condition(output=declared, outcomes=["many_notes", "one_letter"], default_outcome="continue"))
 
         assert refusal.error_type == PipeValidationErrorType.OPTIONAL_OUTPUT_REQUIRED
-        assert refusal.message.endswith(advice)
+        assert advice in refusal.message
+        assert refusal.message.endswith("A '??' in place of the '?' also leaves the output absent when the condition fails.")
 
     async def test_the_condition_is_refused_before_the_sequence_ending_with_it(self, load_empty_library: Callable[[], str]) -> None:
         """The sequence, right to declare a list, would otherwise be told, with a fix applied without asking, to declare one value."""

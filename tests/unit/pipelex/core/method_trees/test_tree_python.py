@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from mthds.method_tree.digest import digest_of_contents, tree_files_from_contents
 from mthds.method_tree.lister import list_method_tree
 from mthds.method_tree.models import MethodTree
 from mthds.protocol.problem.registry import CoreCode, MethodNameConflictConflict
@@ -14,11 +15,14 @@ from pipelex.core.method_trees.exceptions import TreeModuleExcludedError, TreeMo
 from pipelex.core.method_trees.tree_python import (
     TREE_PYTHON_HOLD,
     check_tree_module_names,
+    check_tree_modules,
     import_held_tree_module,
-    sharing_module_name_checks,
+    read_tree_module,
+    sharing_tree_python_checks,
 )
 from pipelex.errors.problem import ProblemView
 from pipelex.tools.typing.module_inspector import import_module_from_file
+from tests.helpers.cached_bytecode import write_unchecked_cached_module
 
 _LABEL = "the method tree holding probe.mthds"
 
@@ -76,6 +80,19 @@ class TestTreePython:
         assert "tree_probe_alpha.totals" not in sys.modules
         assert "tree_probe_alpha" not in sys.modules
         assert str(identity.root) not in sys.path
+
+    def test_a_module_runs_from_its_source_whatever_its_cached_file_holds(self, tmp_path: Path) -> None:
+        """The tree's digest does not see a `__pycache__`, so what it holds must not run in place of a member."""
+        root = tmp_path / "alpha"
+        files = {"alpha.mthds": 'domain = "alpha"\n', "tree_probe_cached/__init__.py": "", "tree_probe_cached/rates.py": 'ORIGIN = "source"\n'}
+        digest = _write_tree(root=root, files=files).digest
+        write_unchecked_cached_module(source_path=root / "tree_probe_cached" / "rates.py", cached_source='ORIGIN = "cached"\n')
+        tree = list_method_tree(root)
+
+        identity = TREE_PYTHON_HOLD.acquire(tree=tree, holder="run-alpha", label=_LABEL)
+
+        assert tree.digest == digest
+        assert import_held_tree_module(identity=identity, module_name="tree_probe_cached.rates").ORIGIN == "source"
 
     def test_another_tree_is_refused_while_one_is_held_naming_both(self, tmp_path: Path) -> None:
         first = _write_tree(root=tmp_path / "first", files={"first.mthds": 'domain = "first"\n', "tree_probe_first.py": "X = 1\n"})
@@ -150,7 +167,7 @@ class TestTreePython:
         first = _helper_tree(root=tmp_path / "first", value="first")
         second = _helper_tree(root=tmp_path / "second", value="second")
         # A library load imports a structure module by its file, its directory first on the import path, and the module
-        # imports its sibling helper with Python's own loader, under the helper's top-level name.
+        # imports its sibling helper through Python's own path search, under the helper's top-level name.
         import_module_from_file((tmp_path / "first" / "tree_probe_shapes.py").resolve())
         assert sys.modules["tree_probe_helpers"].VALUE == "first"
         first_identity = TREE_PYTHON_HOLD.acquire(tree=first, holder="run-first", label=_LABEL)
@@ -244,13 +261,38 @@ class TestTreePython:
         judged_spy = mocker.spy(tree_python, "_module_outside_tree")
         top_level_modules = {"tree_probe_first": "tree_probe_first.py", "tree_probe_second": "tree_probe_second/rates.py"}
 
-        with sharing_module_name_checks():
+        with sharing_tree_python_checks():
             for _step in range(3):
                 check_tree_module_names(top_level_modules=top_level_modules, tree_label=_LABEL, root=tmp_path, checks_this_process=True)
         assert judged_spy.call_count == len(top_level_modules)
 
         check_tree_module_names(top_level_modules=top_level_modules, tree_label=_LABEL, root=tmp_path, checks_this_process=True)
         assert judged_spy.call_count == 2 * len(top_level_modules)
+
+    def test_a_load_lists_a_tree_and_reads_each_module_once_for_all_its_steps(self, mocker: MockerFixture) -> None:
+        """The steps of a load calling functions of one module read it once, and a change of the tree is another tree."""
+        listed_spy = mocker.spy(tree_python, "top_level_module_names")
+        contents = {"tree_probe_first.py": b"RATE = 1\n", "tree_probe_second/rates.py": b"RATE = 2\n"}
+        tree = MethodTree(files=tree_files_from_contents(contents), digest=digest_of_contents(contents))
+        changed_contents = {**contents, "tree_probe_first.py": b"RATE = 3\n"}
+        changed_tree = MethodTree(files=tree_files_from_contents(changed_contents), digest=digest_of_contents(changed_contents))
+        read_paths: list[str] = []
+
+        def read_first(files: dict[str, bytes]) -> bytes:
+            read_paths.append("tree_probe_first.py")
+            return files["tree_probe_first.py"]
+
+        with sharing_tree_python_checks():
+            for _step in range(3):
+                check_tree_modules(tree=tree, tree_label=_LABEL, root=None, checks_this_process=False)
+                assert read_tree_module(tree=tree, tree_path="tree_probe_first.py", read=lambda: read_first(contents)) == b"RATE = 1\n"
+            assert listed_spy.call_count == 1
+            assert len(read_paths) == 1
+            changed_reading = read_tree_module(tree=changed_tree, tree_path="tree_probe_first.py", read=lambda: read_first(changed_contents))
+            assert changed_reading == b"RATE = 3\n"
+
+        read_tree_module(tree=tree, tree_path="tree_probe_first.py", read=lambda: read_first(contents))
+        assert len(read_paths) == 3
 
     def test_a_module_resolving_outside_the_tree_is_a_name_conflict_naming_it(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """A module of that name imported before the tree's Python loaded hides the tree's own: the conflict names the module."""

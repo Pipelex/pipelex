@@ -192,6 +192,44 @@ Combine the information from all these documents into a single coherent summary:
 """
 ```
 
+### Documents Inside a Structured Input
+
+A document held in a field of a structured input is sent the same way: write the dotted path to the field, at any depth, for a single document or a list of them.
+
+```toml
+[concept.Claim]
+description = "An insurance claim"
+
+[concept.Claim.structure]
+summary = { type = "text", description = "What happened", required = true }
+form = { type = "concept", concept_ref = "native.Document", description = "The signed claim form", required = true }
+annexes = { type = "list", item_type = "concept", item_concept_ref = "native.Document", description = "The annexes" }
+
+[pipe.review_claim]
+type = "PipeLLM"
+description = "Check a claim against its files"
+inputs = { claim = "Claim" }
+output = "Text"
+prompt = """
+Does the claim "$claim.summary" agree with its form, $claim.form?
+
+{% if claim.annexes %}
+Its annexes: $claim.annexes
+{% endif %}
+"""
+```
+
+A document field is sent where the prompt prints the field itself. These reads print something else, so they send nothing:
+
+- a field of the document, such as `$claim.form.title`, which is text;
+- a check that the field is there (`{% if claim.annexes %}`), a comparison or a count (`{{ claim.annexes|length }}`);
+- a filter that makes another value of the field, such as `{{ claim.annexes|map(attribute="title")|join(", ") }}`, or one item taken out of a list (`{{ claim.annexes[0] }}`);
+- a loop over a list field, whose body reads each document as text: `{% for annex in claim.annexes %}{{ annex.title }}: {{ annex.url }}{% endfor %}` lists the annexes, while `$claim.annexes` sends every one of them. In a prompt that also prints the list, a loop that prints the item itself prints the number it is sent under, such as `[Document 2]`.
+
+A field that holds no document sends nothing either, so guard an optional field with an `{% if %}` as above to leave the words around it out. The template's other conditions do not decide what is sent: a document field printed under one, as in `{% if claim.summary %}$claim.form{% endif %}`, is sent whatever the condition gives, as a `Document` input is.
+
+**The sources of a search are printed, never sent.** The `sources` of a `SearchResult` cite the web pages a [`PipeSearch`](PipeSearch.md) found, and no model reads a web page as a file, so `$search.sources` writes them as text. This holds for a `SearchResult` held in a field of a structure (`$report.search.sources`) and for a concept refining it. Loop over the sources to choose how each is written: `{% for source in search.sources %}{{ source.title }}: {{ source.url }}{% endfor %}`.
+
 ### Combining Text, Images, and Documents
 
 You can mix text, image, and document inputs in the same pipe:
@@ -215,13 +253,38 @@ Analyze the document and explain how it relates to the context: $reference_doc
 """
 ```
 
-## Dynamic Inputs Render as Text
+## Files Held by a Dynamic Input
 
-A `native.Dynamic` input referenced in a prompt renders as text through the template, exactly as it does in a `PipeCompose` template. `Dynamic` is compatible with every concept by design, but compatibility is not identity: the prompt analyzers only attach a variable as an image or document when it is *definitely* one, and a dynamic concept's shape is unknowable statically. If you want image or document attachment, declare `Image` / `Document` (or a concept refining them) instead. Consequently, `| with_images` on a `Dynamic` variable is refused — statically unknowable nested images are refused, not guessed.
+An input declared `Dynamic` says nothing of the kind of value it will hold, so a prompt renders it as text, as it renders any input that is no file. **A file is the exception: when a `Dynamic` input turns out, at run time, to hold an image or a document, a prompt that prints it is refused**, and the step fails before any model is called. An image or a document reaches a model as a file only when its input is declared as one, so the prompt would otherwise carry the file's URL, and the model would answer about that URL without ever seeing the file.
 
-This holds even when the value you supply at run time *is* an image. A `Dynamic` slot does not force `DynamicContent`: the input shaper hands the raw value to the bottom-up factory, so passing an `ImageContent` (or an explicit `{"concept": "native.Image", ...}` form) into a `Dynamic` slot produces a `native.Image` stuff. That image is still **not** attached to the prompt, because attachment is decided from the declared concept, not from what the caller happened to pass. Declare the slot `Image` when you want the image to reach the model.
+The step fails with the code `method.input_concept_mismatch`, and the message names the input and what to declare it as:
 
-The same rule governs `PipeImgGen` prompts (positive and negative), which use the same prompt analyzer.
+```text
+The input 'evidence' is declared `Dynamic` and holds an image in this run, which the prompt would write as text instead of sending it to the model as a file: declare 'evidence' as `Image`, or as a concept refining `Image`.
+```
+
+What to do depends on what the input holds:
+
+| The `Dynamic` input holds | What sends the file |
+| --- | --- |
+| an image or a document | declare the input `Image` or `Document`, or a concept refining one |
+| a list of images, or a list of documents | declare it `Image[]` or `Document[]`, or a list of a concept refining one |
+| a list mixing files with other values | give the files an input of their own, declared `Image[]` or `Document[]` |
+| a structure whose field holds the file, or a list of files | declare it as the concept of that structure, and print the field itself (`$claim.form`) |
+| a list of structures, each holding a file | run a pipe on each item, with a [`PipeBatch`](../pipe-controllers/PipeBatch.md), its input declared as the concept of one item |
+
+Only a prompt that prints the file is refused. These reads work whatever the input holds:
+
+- a check that the input is there (`{% if evidence %}`) or a count (`{{ evidence|length }}`);
+- a text field of the file, such as `$evidence.caption` or `{{ evidence.url }}`;
+- a file printed in a branch of the template that the run does not take;
+- a structure printed whole (`@claim`), which is written as text whatever its input is declared as, and the `sources` of a `SearchResult`, which cite web pages.
+
+A template that turns the value into another text itself, with a filter such as `{{ evidence|join(", ") }}` or `{{ evidence|trim }}`, or with `~`, is not checked: it writes the file's URL. The `format` and `tag` filters, which `$evidence` and `@evidence` stand for, are checked wherever they are written, a condition included.
+
+`| with_images` on a `Dynamic` variable is refused when the method loads, since nothing says the value holds images.
+
+The same rule governs the prompt and the negative prompt of a [`PipeImgGen`](PipeImgGen.md), and the prompt and the questions of a [`PipeJudge`](PipeJudge.md). A [`PipeCompose`](PipeCompose.md) template writes text and calls no model, so it renders whatever a `Dynamic` input holds.
 
 ## Configuration
 

@@ -60,6 +60,10 @@ class Pet(BaseModel):
     name: str
 
 
+class Translations(BaseModel):
+    translations: dict[str, str] = Field(description="The French translation of each word, keyed by the English word")
+
+
 class ImageDescription(BaseModel):
     title: str = Field(description="A short title for the image")
     description: str = Field(description="A detailed description of what is shown in the image")
@@ -186,6 +190,7 @@ How tall do you think he was when he was 12? and at 15?
         ("Betty Draper, 51", Person(name="Betty Draper", age=51)),
         ("Whiskers, the cat", Pet(species=PetSpecies.CAT, name="Whiskers")),
         ("Whiskers, the dog", Pet(species=PetSpecies.DOG, name="Whiskers")),
+        ("'red' translates to 'rouge' and 'blue' translates to 'bleu'", Translations(translations={"red": "rouge", "blue": "bleu"})),
     ]
     MULTIPLE_OBJECTS: ClassVar[list[list[tuple[str, BaseModel]]]] = [
         [

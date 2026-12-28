@@ -110,10 +110,10 @@ Naming a private pipe by hand, as the pipe to run at the command line or in an A
 
 ## Cross-Package References
 
-Pipelex can resolve cross-package references when the required packages are available to the runtime. The reference form is:
+A bundle refers to a pipe or a concept of another package by the package's address:
 
 ```text
-alias->domain.code
+github.com/owner/repository/package->domain.code
 ```
 
 Example:
@@ -123,15 +123,21 @@ Example:
 type = "PipeSequence"
 description = "Analyze an item using another package"
 steps = [
-    { pipe = "scoring_lib->scoring.compute_weighted_score" },
+    { pipe = "github.com/acme/scoring-lib/scoring->scoring.compute_weighted_score" },
 ]
+
+[concept.DetailedScore]
+description = "A score computed with a detailed analysis"
+refines = "github.com/acme/scoring-lib/scoring->scoring.WeightedScore"
 ```
+
+A package is loaded when a pipe calls one of its pipes, when a concept refines one of its concepts (see [Cross-Package Refinement](concepts/refining-concepts.md#cross-package-refinement)), and when a field of a concept's structure holds one, through `concept_ref` or `item_concept_ref`. A pipe's `inputs` and `output` take no address: to type them by a package's concept, refine it in your bundle.
 
 This runtime-level capability exists separately from the current public `mthds package` CLI workflow documented on this page. If you rely on cross-package references, validate them against the specific runtime setup you are using.
 
 ### Include by Address: Fetch-on-Miss
 
-The alias can also be a **full package address**, so a bundle can reference a method from a public GitHub repository directly — the same reference grammar as [running a method by address](../tools/cli/run-by-address.md):
+The part before `->` is the package's **full address**, so a bundle can reference a method from a public GitHub repository directly — the same reference grammar as [running a method by address](../tools/cli/run-by-address.md):
 
 ```toml
 [pipe.summarize_report]
@@ -154,7 +160,7 @@ A few behaviors worth knowing:
 - **A fetched package is checked against the calling method's `methods.lock`.** When the method calling a package by address carries a `methods.lock` at the root of its tree, beside its `METHODS.toml`, and Pipelex resolves that package from a copy it fetched itself, whether for this load or by an earlier fetch whose copy carries a `.provenance.json` sidecar, the tree digest of that copy is compared with the digest the lock records for the package's address (matched without regard to case, any `@<tag>` stripped). A different digest refuses the load with `security.integrity_mismatch`, whose message names the address, the digest and version the lock records, and the version and digest that were fetched. The digest is compared whatever version the lock names: the version is part of the tree, in `METHODS.toml`, so a lock recording another version than the one fetched refuses the load too, and the message says to pin the reference to the locked version or to lock the method again. A bundle loaded in a later batch of the same library, such as the contents a run submits beside its library directories, is checked against the tree an earlier batch fetched and loaded for the same reference, since it runs that tree. Pipelex never fetches the locked version in place of the reference, since a lock verifies what was fetched and never chooses it. A lock that does not name the address, or no lock at all, checks nothing. A lock records one digest for each address, so a method carrying one cannot call a package at two tags whose files differ. A package shipped with the method (under `.mthds/methods/<name>/` or in a request's `dependencies`) is not checked, as it travels with the lock from the same author, and neither is a copy another installer wrote without a provenance sidecar, such as `mthds install`, which checks the lock itself. The lock is read only when a dependency the method calls resolves to a copy Pipelex fetched, for this load or an earlier one; a load whose dependencies are all shipped, or installed otherwise, never reads it. A lock Pipelex then cannot read, including one written before tree digests that records a `hash`, one whose bytes cannot be read, and one that changed since the method's tree was listed, refuses the load with `method.package_invalid`, reason `lock_invalid`, path `methods.lock`.
 - **A package can travel with the method.** A method sent over HTTP to a Pipelex API server as `files` can carry the packages it calls in `dependencies`, each a map of file entries keyed by its address, and one sent as a `bundle_b64` archive under `.mthds/methods/<name>/` at its root, each with its `METHODS.toml`. The server searches them before its installed copies and before fetch-on-miss, for that request alone, so a shipped package wins over an installed copy and runs where fetching is disabled; see [Sending the method packages the method calls](../api-server/pipe-run.md#sending-the-method-packages-the-method-calls). On disk, the `.mthds/methods/<name>/` layout beside the bundle is one of the local stores above.
 - **A package bundle that does not parse refuses the load.** When a bundle of a referenced package does not parse, the bundle calling it is refused with the parser's items, each naming the file as `<address>/<path inside the package>`, never by its path on the machine, whether the package was shipped with the bundle, installed or fetched.
-- **A miss that cannot be bridged refuses the bundle, never a silent pass.** Fetch disabled, an address this runtime cannot fetch, or a failed fetch (a repository that does not exist, a `@tag` that is not a tag, a repository holding no package at that address) refuses the load with one `unresolved_package_dependency` item per package, located on the first pipe that calls it, with the reference as written in `missing_pipe_code` and the reason and the remedy in its message. It is the same invalid verdict as any other mistake in the bundle: `pipelex validate` reports it, `POST /v1/validate` answers `200` with `is_valid: false`, and a run is refused with a `422` before any pipe runs. Every package of the bundle is tried before the refusal, so two bad references give two items.
+- **A miss that cannot be bridged refuses the bundle, never a silent pass.** Fetch disabled, an address this runtime cannot fetch, or a failed fetch (a repository that does not exist, a `@tag` that is not a tag, a repository holding no package at that address) refuses the load with one `unresolved_package_dependency` item per package, with the reason and the remedy in its message. The item is located on the first reference naming the package, each bundle's pipes read before its concepts: a pipe calling it, the reference as written being in the item's `missing_pipe_code`, or a concept's `refines` or structure field, the reference being in the `concept` of the item's `params`. It is the same invalid verdict as any other mistake in the bundle: `pipelex validate` reports it, `POST /v1/validate` answers `200` with `is_valid: false`, and a run is refused with a `422` before any pipe runs. Every package of the bundle is tried before the refusal, so two bad references give two items.
 - **Hosted parity warning.** A fetched method declaring Python structure classes runs locally but triggers the same warning as a direct CLI fetch: hosted execution accepts MTHDS concepts and sandboxed PipeFuncs, not in-process Python. On a sandbox-hosted deployment the fetch refuses such a package outright, with the same rule-naming error. The refusal is not specific to fetching: a sandbox-hosted deployment refuses every method whose Python declares structure classes, however it arrived (see [Python classes](concepts/python-classes.md)).
 
 To **disable network fetches at load time**, set the switch in your `pipelex.toml` (or use the environment variable, which takes precedence):

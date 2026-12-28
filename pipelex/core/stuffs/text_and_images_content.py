@@ -95,7 +95,6 @@ class TextAndImagesContent(StuffContent):
     def rendered_pretty(self, *, title: str | None = None, depth: int = 0) -> "PrettyPrintable":
         require_rich_for_rendering()
         from rich.console import Group
-        from rich.markdown import Markdown
         from rich.table import Table
         from rich.text import Text
 
@@ -140,7 +139,7 @@ class TextAndImagesContent(StuffContent):
             for idx, image_content in enumerate(self.images):
                 index_text = Text.from_markup(f"[dim]img-[/dim][yellow]{idx}[/yellow]")
                 display_url = f"{image_content.url[:35]}…" if len(image_content.url) > 2500 else image_content.url
-                url_markdown = Markdown(f"[{display_url}]({image_content.url})")
+                url_markdown = pretty_markdown(markdown_text=f"[{display_url}]({image_content.url})")
                 link = image_content.public_url
                 if link is not None:
                     link_text = Text("Display", style=f"cyan link {link}")

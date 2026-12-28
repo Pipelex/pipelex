@@ -30,9 +30,10 @@ description of the class states. A concept backed by such a class refuses the em
 
 from collections.abc import Callable, Iterable, Mapping
 
+from mthds.protocol.pipe_io_contracts import PresenceMarker
+
 from pipelex.base_exceptions import ValidationErrorCategory, ValidationErrorItem
 from pipelex.core.concepts.published_shape import requires_an_excluded_field
-from pipelex.core.pipes.variable_multiplicity import is_force_presence
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.interpreter_hub import get_concept_library
 from pipelex.pipeline.input_form import InputFormField, ObjectField, PipeInputFormDescriptor
@@ -119,7 +120,7 @@ def _message(*, pipe_ref: str, slot: ObjectField, concept_ref: str) -> str:
     Carries no authored free text (no descriptions), so it needs no eliding — unlike the hint lint,
     which interpolates authored content.
     """
-    marker_desc = "declared with a force marker '!'" if is_force_presence(presence=slot.presence) else "declared without '?'"
+    marker_desc = "declared with a force marker '!'" if slot.presence is PresenceMarker.FORCE else "declared without '?'"
     if slot.fields:
         defect = f"concept '{concept_ref}' declares no required field — an empty object satisfies it"
         second_remedy = f"make at least one field of '{concept_ref}' required"

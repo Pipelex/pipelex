@@ -1,0 +1,27 @@
+domain      = "pkg_test_invoicing"
+description = "An invented invoicing library"
+main_pipe   = "pkg_test_make_invoice"
+
+[concept.PkgTestParty]
+description = "A party to an invoice"
+
+[concept.PkgTestParty.structure]
+legal_name = { type = "text", description = "The party's legal name", required = true }
+
+[concept.PkgTestInvoice]
+description = "An invoice"
+
+[concept.PkgTestInvoice.structure]
+total  = { type = "number", description = "The amount to pay", required = true }
+vendor = { type = "text", description = "Who sent the invoice" }
+buyer  = { type = "concept", concept_ref = "PkgTestParty", description = "Who pays the invoice" }
+
+[concept.PkgTestRemark]
+description = "A remark written on an invoice, described only"
+
+[pipe.pkg_test_make_invoice]
+type        = "PipeLLM"
+description = "Write an invoice for an order"
+inputs      = { order = "Text" }
+output      = "PkgTestInvoice"
+prompt      = "Write the invoice for: $order"
