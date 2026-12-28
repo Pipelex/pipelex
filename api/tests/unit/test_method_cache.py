@@ -22,6 +22,8 @@ from pipelex.methods.exceptions import MethodFetchError, MethodPackageTooLargeEr
 from pipelex.methods.fetching import FetchedMethodPackage, fetch_method_package
 from pipelex.methods.method_ref import MethodRef, parse_method_ref
 from pipelex.methods.remote_commit import resolve_remote_commit_sha
+from pipelex.system.caller_identity import CallerIdentity
+from pipelex.system.work_policy import WorkPlace, WorkRefusal, WorkRequest, work_policy_slot
 from pytest_mock import MockerFixture
 
 from pipelex_api.exceptions import RunnerMisconfiguredError
@@ -152,10 +154,77 @@ class TestMethodCloneCache:
         assert first.commit_sha == head_sha
         assert second.commit_sha == head_sha
         assert first.package_dir == second.package_dir
-        assert (tmp_path / "cache" / head_sha).is_dir()
+        assert first.clone_dir == second.clone_dir
+        assert first.clone_dir.parent == tmp_path / "cache"
+        assert first.clone_dir.name.startswith(f"{head_sha}-")
         # Provenance is the honest record: address, tag, and the resolved SHA.
         assert first.provenance.address == "github.com/pipelex/methods/documents"
         assert first.provenance.tag == "v0.1.0"
+
+    def test_two_packages_of_a_commit_are_two_entries(self, origin: tuple[str, Path], tmp_path: Path):
+        """A clone holds the files of the package it was fetched for, so another package of the commit is fetched on its own."""
+        clone_url, repo = origin
+        other_dir = repo / "methods" / "invoices"
+        other_dir.mkdir()
+        (other_dir / "METHODS.toml").write_text(STUB_METHOD_MANIFEST.replace('name = "documents"', 'name = "invoices"'), encoding="utf-8")
+        (other_dir / "invoices.mthds").write_text(VALID_MTHDS, encoding="utf-8")
+        _git("add", "-A", cwd=repo)
+        _git("commit", "-m", "a second package", cwd=repo)
+        cache = MethodCloneCache(root_dir=tmp_path / "cache")
+        # An address is matched without regard to case, so it names the same entry however it is written.
+        refs = [parse_method_ref(f"github.com/pipelex/methods/{name}") for name in ("documents", "invoices", "Documents")]
+
+        packages: list[FetchedMethodPackage] = []
+        for ref in refs:
+            with cache.pinned_package(ref=ref, clone_url=clone_url) as package:
+                packages.append(package)
+                assert sorted(path.name for path in package.package_dir.iterdir()) == ["METHODS.toml", f"{package.package_dir.name}.mthds"]
+
+        documents, invoices, documents_again = packages
+        assert documents.commit_sha == invoices.commit_sha
+        assert documents.clone_dir != invoices.clone_dir
+        assert documents_again.clone_dir == documents.clone_dir
+
+    def test_a_clone_past_the_cache_limit_is_stopped_before_its_package_is_written(
+        self, origin: tuple[str, Path], tmp_path: Path, mocker: MockerFixture
+    ):
+        clone_url, repo = origin
+        # A repository that ignores the filter sends every file with the clone, this one included.
+        (repo / "large.bin").write_bytes(os.urandom(256 * 1024))
+        _git("add", "-A", cwd=repo)
+        _git("commit", "-m", "a large file", cwd=repo)
+        mocker.patch("pipelex_api.method_cache.MAX_METHOD_CACHE_TOTAL_BYTES", 64 * 1024)
+        scan_repository = mocker.patch("pipelex.methods.fetching._scan_repository")
+        cache = MethodCloneCache(root_dir=tmp_path / "cache")
+
+        with pytest.raises(MethodPackageTooLargeError, match="65536-byte limit"), cache.pinned_package(ref=_BARE_REF, clone_url=clone_url):
+            pass
+
+        scan_repository.assert_not_called()
+
+    def test_the_policy_is_told_whom_a_missing_package_is_fetched_for(self, origin: tuple[str, Path], tmp_path: Path):
+        clone_url, _ = origin
+        caller_identity = CallerIdentity(user_id="user_42", extras={"organization": "org_acme"})
+        asked: list[WorkRequest] = []
+
+        def policy(request: WorkRequest, /) -> WorkRefusal | None:
+            asked.append(request)
+            return None
+
+        cache = MethodCloneCache(root_dir=tmp_path / "cache")
+        work_policy_slot.install(policy=policy)
+        try:
+            with cache.pinned_package(ref=_REF, clone_url=clone_url, caller_identity=caller_identity):
+                pass
+            asked_for_the_fetch = list(asked)
+            with cache.pinned_package(ref=_REF, clone_url=clone_url, caller_identity=caller_identity):
+                pass
+        finally:
+            work_policy_slot.reset()
+
+        assert {request.place for request in asked} == {WorkPlace.METHOD_REPOSITORY_CLONE, WorkPlace.METHOD_PACKAGE_FETCH}
+        assert all(request.caller_identity == caller_identity for request in asked)
+        assert asked == asked_for_the_fetch, "a package served from the cache costs no fetch to ask about"
 
     def test_a_moved_tag_resolves_to_a_fresh_clone(self, origin: tuple[str, Path], tmp_path: Path):
         clone_url, repo = origin
@@ -173,8 +242,8 @@ class TestMethodCloneCache:
         with cache.pinned_package(ref=_REF, clone_url=clone_url) as second:
             pass
         assert second.commit_sha != first.commit_sha
-        assert (tmp_path / "cache" / first.commit_sha).is_dir()
-        assert (tmp_path / "cache" / second.commit_sha).is_dir()
+        assert first.clone_dir.is_dir()
+        assert second.clone_dir.is_dir()
 
     def test_age_bound_evicts_stale_entries(self, origin: tuple[str, Path], tmp_path: Path, mocker: MockerFixture):
         clone_url, repo = origin
@@ -183,14 +252,14 @@ class TestMethodCloneCache:
         with cache.pinned_package(ref=_REF, clone_url=clone_url) as first:
             pass
         stale = time.time() - 7200
-        os.utime(tmp_path / "cache" / first.commit_sha, (stale, stale))
+        os.utime(first.clone_dir, (stale, stale))
 
         second_ref = _tag_a_new_version(repo=repo, tag="v0.2.0")
         with cache.pinned_package(ref=second_ref, clone_url=clone_url) as second:
             pass
 
-        assert not (tmp_path / "cache" / first.commit_sha).exists(), "an entry unused past the age bound is evicted"
-        assert (tmp_path / "cache" / second.commit_sha).is_dir()
+        assert not first.clone_dir.exists(), "an entry unused past the age bound is evicted"
+        assert second.clone_dir.is_dir()
 
     def test_an_eviction_spares_a_clone_a_request_is_reading(self, origin: tuple[str, Path], tmp_path: Path, mocker: MockerFixture):
         """A concurrent request's miss installs at once but spares the clone being read, which the bounds evict once it is released."""

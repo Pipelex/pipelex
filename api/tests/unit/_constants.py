@@ -8,6 +8,8 @@ of sync between the `add_api_route` call and the `client.get(...)` call.
 
 from enum import StrEnum
 
+from pipelex.system.caller_identity import CallerIdentity
+
 
 class RoutePath(StrEnum):
     """Route paths registered by the test helper apps.
@@ -24,6 +26,8 @@ class RoutePath(StrEnum):
 # fetched clone in the library-repo layout: `methods/documents/METHODS.toml` declaring this
 # manifest, so the package's full address is `github.com/pipelex/methods/documents`.
 STUB_METHOD_ADDRESS = "github.com/pipelex/methods/documents"
+# The caller a stubbed package is fetched for, when a test calls the fetch itself.
+STUB_CALLER_IDENTITY = CallerIdentity(user_id="stub-caller")
 STUB_METHOD_COMMIT_SHA = "0123456789abcdef0123456789abcdef01234567"
 STUB_METHOD_MANIFEST = """\
 [package]

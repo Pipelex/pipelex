@@ -10,6 +10,7 @@ from pipelex.methods.method_ref import MethodRef
 from pipelex.methods.package_locator import locate_package_in_clone
 from pipelex.pipe_run.caller_webhook_delivery import CALLER_WEBHOOK_SECRET_ENV
 from pipelex.pipelex import Pipelex
+from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.runtime import IntegrationMode
 from pipelex.test_extras.required_params_sweep import assert_problems_carried_required_params, spy_on_problem_warnings
 from pipelex.test_extras.shared_pytest_plugins import needs_inference_in_pipelex
@@ -111,9 +112,17 @@ class _StubCloneCache:
     def __init__(self, *, clone_root: Path, commit_sha: str) -> None:
         self._clone_root = clone_root
         self._commit_sha = commit_sha
+        self.caller_identities: list[CallerIdentity | None] = []
 
     @contextmanager
-    def pinned_package(self, *, ref: MethodRef, clone_url: str | None = None) -> Generator[FetchedMethodPackage, None, None]:  # noqa: ARG002
+    def pinned_package(
+        self,
+        *,
+        ref: MethodRef,
+        clone_url: str | None = None,  # noqa: ARG002
+        caller_identity: CallerIdentity | None = None,
+    ) -> Generator[FetchedMethodPackage, None, None]:
+        self.caller_identities.append(caller_identity)
         located = locate_package_in_clone(clone_root=self._clone_root, requested_address=ref.address)
         ensure_package_within_bounds(package_dir=located.package_dir, package_address=located.full_address)
         yield FetchedMethodPackage(
