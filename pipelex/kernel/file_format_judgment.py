@@ -25,7 +25,6 @@ from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.file_content import FileContent, file_name_of
 from pipelex.language.file_formats import media_type_is_in_formats
 from pipelex.runtime_hub import get_content_generator
-from pipelex.system.entry_file_reads import EntryFileReads
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.misc.filetype_utils import reported_media_type
 from pipelex.tools.uri.data_url_exceptions import DataUrlError
@@ -78,7 +77,7 @@ async def find_files_outside_their_formats(
     with job_metadata.log_context():
         if not judged_files:
             return []
-        entry_file_reads = EntryFileReads(reads=job_metadata.run_metadata.entry_file_reads)
+        entry_file_reads = job_metadata.run_metadata.entry_files
         # A file the caller gave and the run's setup read is judged on the type that read decided, without reading it
         # again: the setup may have relocated it, and its bytes alone could decide another type than the read did, a data
         # URL's header outranking them, so a second judgment could reverse the first.

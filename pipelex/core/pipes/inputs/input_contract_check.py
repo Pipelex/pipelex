@@ -67,8 +67,7 @@ class InputContractCheck(BaseModel):
     """What the ``check_input_contracts`` leaf checks.
 
     Attributes:
-        uri_references: The stored texts to read, as ``load_stored_texts`` reads them, in the order the gate keeps them
-            back on its contents.
+        uri_references: The stored texts to read, as ``load_stored_texts`` reads them, one per URL.
         slots: The constrained slots, by slot name, in the entry pipe's order.
     """
 
@@ -116,7 +115,7 @@ def make_input_contract_check(
     Args:
         roots: The content of each constrained slot the run holds, by slot name.
         constrained_specs: The spec of each slot declaring contract facts or options, by slot name.
-        uri_references: The stored texts under the roots still to read, as the gate keeps them back on its contents.
+        uri_references: The stored texts under the roots still to read, one per URL.
     """
     slots: dict[str, InputContractSlot] = {}
     for input_name, root_content in roots.items():

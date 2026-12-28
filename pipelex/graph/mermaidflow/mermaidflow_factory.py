@@ -150,6 +150,16 @@ class MermaidflowFactory:
                 if digest in stuff_registry:
                     controller_output_stuffs.setdefault(controller_id, {})[digest] = stuff_registry[digest]
 
+            # The stuffs each node reads, and those it is the first producer of, each in the order of the map it comes
+            # from: a leaf finds its own at once, where looking through every stuff would cost the square of a batch's width.
+            digests_by_consumer: dict[str, list[str]] = {}
+            for digest, consumer_node_ids in analysis.stuff_consumers.items():
+                for consumer_node_id in dict.fromkeys(consumer_node_ids):
+                    digests_by_consumer.setdefault(consumer_node_id, []).append(digest)
+            digests_by_first_producer: dict[str, list[str]] = {}
+            for digest, producer_node_ids in analysis.stuff_producers.items():
+                digests_by_first_producer.setdefault(producer_node_ids[0], []).append(digest)
+
             # Render pipe nodes and their produced stuff within controller subgraphs
             lines.append("")
             lines.append("    %% Pipe and stuff nodes within controller subgraphs")
@@ -162,7 +172,8 @@ class MermaidflowFactory:
                     stuff_registry=stuff_registry,
                     stuff_producers=analysis.stuff_producers,
                     shared_stuff_digests=set(analysis.shared_stuff_controllers),
-                    stuff_consumers=analysis.stuff_consumers,
+                    digests_by_consumer=digests_by_consumer,
+                    digests_by_first_producer=digests_by_first_producer,
                     stuff_id_mapping=stuff_id_mapping,
                     subgraph_depths=subgraph_depths,
                     show_stuff_codes=show_stuff_codes,
@@ -499,7 +510,8 @@ class MermaidflowFactory:
         stuff_registry: dict[str, tuple[str, str | None]],
         stuff_producers: dict[str, list[str]],
         shared_stuff_digests: set[str],
-        stuff_consumers: dict[str, list[str]],
+        digests_by_consumer: dict[str, list[str]],
+        digests_by_first_producer: dict[str, list[str]],
         stuff_id_mapping: dict[str, str],
         subgraph_depths: dict[str, int],
         show_stuff_codes: bool,
@@ -524,7 +536,8 @@ class MermaidflowFactory:
             stuff_registry: Map of digest to (name, concept) for all stuffs.
             stuff_producers: Map of digest to its producer node_ids.
             shared_stuff_digests: Digests of the stuffs with several producers that a common controller renders.
-            stuff_consumers: Map of digest to list of consumer node_ids.
+            digests_by_consumer: Map of node_id to the digests of the stuffs it consumes.
+            digests_by_first_producer: Map of node_id to the digests of the stuffs it is the first producer of.
             stuff_id_mapping: Map to store stuff mermaid IDs (mutated).
             subgraph_depths: Map to track subgraph IDs and their depths (mutated).
             show_stuff_codes: Whether to show digest in stuff labels.
@@ -574,7 +587,8 @@ class MermaidflowFactory:
                     stuff_registry=stuff_registry,
                     stuff_producers=stuff_producers,
                     shared_stuff_digests=shared_stuff_digests,
-                    stuff_consumers=stuff_consumers,
+                    digests_by_consumer=digests_by_consumer,
+                    digests_by_first_producer=digests_by_first_producer,
                     stuff_id_mapping=stuff_id_mapping,
                     subgraph_depths=subgraph_depths,
                     show_stuff_codes=show_stuff_codes,
@@ -607,8 +621,8 @@ class MermaidflowFactory:
             # Render batch item stuffs (no producer, with -branch-N suffix) consumed by this node
             # This ensures batch item stuffs are placed inside the batch controller's subgraph
             # rather than appearing as orphan "pipeline inputs" at the top level
-            for digest, consumer_node_ids in stuff_consumers.items():
-                if node_id in consumer_node_ids and digest not in stuff_producers:
+            for digest in digests_by_consumer.get(node_id, []):
+                if digest not in stuff_producers:
                     # Only move stuffs that look like batch items (have -branch- suffix)
                     # Regular pipeline inputs should stay at top level
                     if "-branch-" not in digest:
@@ -629,8 +643,8 @@ class MermaidflowFactory:
 
             # Also render any stuff nodes produced by this pipe. A stuff with several producers is
             # rendered once: by their common controller, or by its first producer when they have none.
-            for digest, producer_node_ids in stuff_producers.items():
-                if producer_node_ids[0] == node_id and digest not in shared_stuff_digests and digest in stuff_registry:
+            for digest in digests_by_first_producer.get(node_id, []):
+                if digest not in shared_stuff_digests and digest in stuff_registry:
                     name, concept = stuff_registry[digest]
                     stuff_line = cls._render_stuff_node(
                         digest=digest,
