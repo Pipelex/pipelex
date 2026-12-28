@@ -44,13 +44,17 @@ Engines run on a thread pool of their own rather than the event loop's default e
 thread waits while the loop reads a file for it, and that read may itself need a default-executor thread (a
 local file read, a DNS lookup, a cloud storage call). Were the engines on the default executor, as many
 concurrent prints as it has threads would hold every one of them, and each read would wait behind them until
-it timed out.
+it timed out. A few prints work at once, and a print whose engine waits for a file slow to come, as an HTML document's
+engine may, leaves its turn to another (`pipelex.cogt.doc_gen.print_turns`).
+
+The work policy is asked how many prints the caller has working or waiting in the process, as each one starts, and about
+the files one print reads, before each is read and once it is, whether the layout or the engine names it.
 """
 
 import asyncio
 import contextvars
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mthds.method_tree.exceptions import MethodTreeRefusedError
@@ -72,6 +76,7 @@ from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, TemplateUrlRefuse
 from pipelex.cogt.doc_gen.layout_image_pixels import LayoutImagePixels, declared_image_size
 from pipelex.cogt.doc_gen.layout_tree import LayoutDocument
 from pipelex.cogt.doc_gen.method_file_urls import RelativeUrlBase, is_relative_url, template_asset_refusal
+from pipelex.cogt.doc_gen.print_turns import PrintTurn, PrintTurns
 from pipelex.cogt.doc_gen.render_job import LoadedResource, RenderedDocument, RenderJob, RenderResources, is_method_file_url
 from pipelex.cogt.doc_gen.sheet_range import SHEET_RANGE_REFUSALS, SheetRangeFill
 from pipelex.cogt.doc_gen.table_fill import CellPolicy, TableFill
@@ -84,6 +89,8 @@ from pipelex.core.pipes.declared_item_count import dry_leaf_limits
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.runtime_hub import get_report_delegate, get_template_file_stage
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, sharing_markdown_allowance
 from pipelex.tools.misc.image_utils import without_repeated_exif
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
@@ -95,9 +102,13 @@ if TYPE_CHECKING:
 
 # How long an engine may wait for one file it reads, such as an image fetched over https.
 _RESOURCE_LOAD_TIMEOUT_SECONDS = 120
-# How many documents print at once; more wait their turn. A print is CPU-bound apart from its reads.
-_MAX_CONCURRENT_PRINTS = 4
-_PRINT_EXECUTOR = ThreadPoolExecutor(max_workers=_MAX_CONCURRENT_PRINTS, thread_name_prefix="pipelex-doc-gen")
+# How many documents print at once; more wait their turn. A print is CPU-bound apart from its reads, and gives its turn up
+# during a slow one. The pool holds the threads of the prints that wait for a file as well.
+_PRINT_TURNS = PrintTurns(max_working=4)
+_MAX_STARTED_PRINTS = 8
+# How long a read may last before the print gives its turn up: one that reads many files quickly keeps its turn throughout.
+_QUICK_READ_SECONDS = 1.0
+_PRINT_EXECUTOR = ThreadPoolExecutor(max_workers=_MAX_STARTED_PRINTS, thread_name_prefix="pipelex-doc-gen")
 
 
 class RunRenderResources(RenderResources):
@@ -122,6 +133,8 @@ class RunRenderResources(RenderResources):
         loop: asyncio.AbstractEventLoop,
         document: DocumentComposition | None = None,
         reads_timeout_seconds: float | None = None,
+        caller_identity: CallerIdentity | None = None,
+        print_turn: PrintTurn | None = None,
     ):
         self._storage_provider = storage_provider
         self._read_scope = read_scope
@@ -130,6 +143,12 @@ class RunRenderResources(RenderResources):
         # Every read of the print ends by this time on the loop's clock, whichever thread asks for it.
         self._reads_timeout_seconds = reads_timeout_seconds or doc_gen_limits().print_reads_timeout_seconds
         self._reads_deadline = loop.time() + self._reads_timeout_seconds
+        # Whom the print is for, since an engine may read from a thread that does not carry the run's context.
+        self._caller_identity = caller_identity
+        self._print_turn = print_turn
+        # The files of the print and what those read hold, counted on the loop, where every read runs.
+        self._nb_files = 0
+        self._nb_file_bytes = 0
         # The files read before the print took its thread, by URI: an image of the layout, read once however often it prints.
         self._preloaded: dict[str, LoadedResource] = {}
         self._source = document.source if document is not None else None
@@ -140,6 +159,26 @@ class RunRenderResources(RenderResources):
         self._tree_listing_lock = asyncio.Lock()
 
     async def _load(self, *, uri: str, position: str, max_bytes: int | None = None) -> LoadedResource:
+        """Read one file of the print, asking the work policy about the print's files before it is read and once it is.
+
+        Raises:
+            WorkRefusedError: The work policy refuses the files read so far with this one.
+        """
+        self._nb_files += 1
+        self._ask_for_files()
+        loaded = await self._load_file(uri=uri, position=position, max_bytes=max_bytes)
+        self._nb_file_bytes += len(loaded.data)
+        self._ask_for_files()
+        return loaded
+
+    def _ask_for_files(self) -> None:
+        check_work(
+            place=WorkPlace.PRINT_FILES,
+            amounts={WorkMeasure.ITEMS: self._nb_files, WorkMeasure.BYTES: self._nb_file_bytes},
+            caller_identity=self._caller_identity,
+        )
+
+    async def _load_file(self, *, uri: str, position: str, max_bytes: int | None) -> LoadedResource:
         if self._prints_html and (is_method_file_url(url=uri) or is_relative_url(url=uri)):
             return await self._load_method_file(uri=uri, position=position)
         if is_method_file_url(url=uri):
@@ -234,6 +273,7 @@ class RunRenderResources(RenderResources):
             UriReadRefusedError: the run's read scope does not allow an image the document names.
             UriContentTooLargeError: an image's file is past the fetch cap.
             RemoteFileTooLargeError: an image's URL serves a body past the fetch cap.
+            WorkRefusedError: the work policy refuses the images read so far with the next one.
         """
         pixels = LayoutImagePixels(limits=doc_gen_limits())
         max_bytes = fetch_max_bytes()
@@ -274,8 +314,25 @@ class RunRenderResources(RenderResources):
             raise RuntimeError(msg)
         timeout = self._read_timeout(position=position)
         future = asyncio.run_coroutine_threadsafe(self._load(uri=uri, position=position, max_bytes=fetch_max_bytes()), self._loop)
+        started_at = self._loop.time()
+        wait([future], timeout=min(timeout, _QUICK_READ_SECONDS))
+        if self._print_turn is None or future.done():
+            return self._loaded_by(future=future, position=position, timeout=timeout, started_at=started_at)
+        read_ended_at = started_at
         try:
-            return future.result(timeout=timeout)
+            with _PRINT_TURNS.reading(turn=self._print_turn):
+                try:
+                    return self._loaded_by(future=future, position=position, timeout=timeout, started_at=started_at)
+                finally:
+                    read_ended_at = self._loop.time()
+        finally:
+            # The wait for the print's next turn is no part of its reads.
+            self._reads_deadline += self._loop.time() - read_ended_at
+
+    def _loaded_by(self, *, future: Future[LoadedResource], position: str, timeout: float, started_at: float) -> LoadedResource:
+        """What the loop's read gives, waited for in the engine's thread until `timeout` seconds after `started_at`."""
+        try:
+            return future.result(timeout=max(0.0, started_at + timeout - self._loop.time()))
         except TimeoutError as exc:
             # Stop the read too, which would otherwise go on running on the loop after the print has failed.
             future.cancel()
@@ -305,6 +362,7 @@ async def render_document_and_store(
         DocGenRenderError: the engine could not print it, or failed in a way it did not report.
         DocGenTemplateInputFormatError: a template a run input supplies is not of the step's format.
         PipeDocGenTemplateInputUnfitError: the engine's checker found errors in a template a run input supplies.
+        WorkRefusedError: the work policy refuses the prints of the run's caller, or the files of this one.
     """
     if render_assignment.cogt_run_params.run_mode.is_dry:
         authorize_assignment_reads(job_metadata=render_assignment.job_metadata, uri_references=render_assignment.referenced_uris())
@@ -312,7 +370,9 @@ async def render_document_and_store(
         # A worker's activity runs this leaf with no scope open: its run's limits come from its job's metadata.
         with dry_leaf_limits(run_max_declared_item_count=render_assignment.job_metadata.run_metadata.max_declared_item_count):
             return dry_render_document(render_assignment)
-    rendered = await _print_document(render_assignment=render_assignment, storage_provider=generated_content_factory.storage_provider)
+    # A worker's activity runs this leaf with no caller current: the work policy is asked for the run's.
+    with scoped_caller_identity(caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=render_assignment.job_metadata.run_metadata)):
+        rendered = await _print_document(render_assignment=render_assignment, storage_provider=generated_content_factory.storage_provider)
     composition = render_assignment.composition
     return await generated_content_factory.make_document_content(
         storage_scope=render_assignment.job_metadata.run_metadata.storage_scope,
@@ -554,6 +614,7 @@ async def _print_document(*, render_assignment: RenderDocumentAssignment, storag
         DocGenRenderError: the engine could not print it, or failed in a way it did not report.
         DocGenTemplateInputFormatError: a template a run input supplies is not of the step's format.
         PipeDocGenTemplateInputUnfitError: the engine's checker found errors in a template a run input supplies.
+        WorkRefusedError: the work policy refuses the prints of the run's caller, or the files of this one.
     """
     composition = render_assignment.composition
     model_handle = render_assignment.doc_gen_setting.model
@@ -581,19 +642,24 @@ async def _print_document(*, render_assignment: RenderDocumentAssignment, storag
             pipe_code=pipe_code,
         )
         served_model = inference_model
+        caller_identity = CallerIdentity.make_from_run_metadata(run_metadata=render_assignment.job_metadata.run_metadata)
         # The print runs under its generation span, which the summary event names as it ends; an engine records no usage
-        with InferenceSpanScope(
-            span=start_inference_span(
-                job_metadata=render_assignment.job_metadata,
-                operation=InferenceOperation.DOC_GEN,
-                inference_model=served_model,
-                request_model=served_model.model_id,
-                output_type=None,
+        with (
+            InferenceSpanScope(
+                span=start_inference_span(
+                    job_metadata=render_assignment.job_metadata,
+                    operation=InferenceOperation.DOC_GEN,
+                    inference_model=served_model,
+                    request_model=served_model.model_id,
+                    output_type=None,
+                ),
+                call_summary=call_summary.ends_here(),
+                read_tokens_usage=None,
+                read_response_model=lambda: served_model.model_id,
             ),
-            call_summary=call_summary.ends_here(),
-            read_tokens_usage=None,
-            read_response_model=lambda: served_model.model_id,
+            _PRINT_TURNS.asked_for(caller_id=caller_identity.user_id) as print_turn,
         ):
+            check_work(place=WorkPlace.DOCUMENT_PRINTS, amounts={WorkMeasure.ITEMS: print_turn.caller_print_count}, caller_identity=caller_identity)
             engine_name = inference_model.name
             worker = DocGenWorkerFactory.make_doc_gen_worker(inference_model=inference_model, reporting_delegate=get_report_delegate())
             read_template = await read_template_file(render_assignment=render_assignment, storage_provider=storage_provider)
@@ -618,6 +684,8 @@ async def _print_document(*, render_assignment: RenderDocumentAssignment, storag
                 read_scope=render_assignment.job_metadata.run_metadata.read_scope,
                 loop=asyncio.get_running_loop(),
                 document=composition,
+                caller_identity=caller_identity,
+                print_turn=print_turn,
             )
             if render_job.layout is not None:
                 # Read on the loop, so the print's thread does only the engine's own work.
@@ -631,10 +699,12 @@ async def _print_document(*, render_assignment: RenderDocumentAssignment, storag
                 run_context = contextvars.copy_context()
 
             def _render() -> RenderedDocument:
-                return run_context.run(worker.render, job=render_job, resources=resources)
+                with _PRINT_TURNS.working(turn=print_turn):
+                    return run_context.run(worker.render, job=render_job, resources=resources)
 
+            print_turn.thread_future = thread_future = _PRINT_EXECUTOR.submit(_render)
             try:
-                return await asyncio.get_running_loop().run_in_executor(_PRINT_EXECUTOR, _render)
+                return await asyncio.wrap_future(thread_future)
             except PipelexError:
                 # Already classified: a refused read, or a failure the engine reported as a `DocGenRenderError`.
                 raise

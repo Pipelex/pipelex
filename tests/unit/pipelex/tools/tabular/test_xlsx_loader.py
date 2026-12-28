@@ -3,26 +3,32 @@
 import io
 import re
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
 import openpyxl
 import pytest
 from mthds.protocol.problem.registry import InputTooLargeUnit
-from openpyxl.formula.translate import Translator
+from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.styles import stylesheet
 from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format, is_timedelta_format
 from openpyxl.worksheet.worksheet import Worksheet
 from pytest_mock import MockerFixture
 
 from pipelex.cogt.doc_gen.sheet_range import SheetRange
+from pipelex.cogt.doc_gen.template_input_format import office_format_of_zip
 from pipelex.config import TABLE_READING_FALLBACK
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.tabular.exceptions import CsvReadError, TableTooLargeError
+from pipelex.tools.tabular.filled_formula import FilledFormula
 from pipelex.tools.tabular.table_reading_config import TableReadingConfig
 from pipelex.tools.tabular.table_records import RawTable, TableBinding
 from pipelex.tools.tabular.table_selector import TableSelector
-from pipelex.tools.tabular.xlsx_codec import read_xlsx_raw_table
+from pipelex.tools.tabular.xlsx_codec import is_xlsx_archive, read_xlsx_raw_table
 from pipelex.tools.tabular.xlsx_loader import load_bounded_workbook
+from tests.helpers.recorded_work_policy import amounts_asked, recorded_work_policy
 from tests.helpers.xlsx_workbooks import sheet_workbook, single_table_workbook, with_part_rewritten
 from tests.unit.pipelex.tools.tabular.test_formula_operands import FORMULAS
 from tests.unit.pipelex.tools.tabular.test_xlsx_ordinary_workbooks import SUBJECT, decorated_workbook
@@ -47,6 +53,26 @@ NUMBER_FORMATS = [
     "0;yyyy",
     "[[Red]d",
     "",
+]
+
+MOVED_REFERENCES = [
+    "B2",
+    "$B2",
+    "B$2",
+    "$B$2",
+    "b2",
+    "2:4",
+    "$2:4",
+    "B:D",
+    "$B:D",
+    "B2:C$9",
+    "B2:C3:D4",
+    "Sales!B2",
+    "'Sales in %'!B:D",
+    "'It''s Q1'!$B2",
+    "[1]Sheet1!B2",
+    "Total",
+    "Sales!Total",
 ]
 
 
@@ -130,6 +156,52 @@ class TestXlsxLoader:
 
         assert moved.data_type == "f"
         assert moved.value == cast("Any", Translator(formula, origin="G20")).translate_formula("G22")
+
+    @pytest.mark.parametrize("reference", MOVED_REFERENCES)
+    @pytest.mark.parametrize(("row_offset", "column_offset"), [(0, 0), (4, 0), (0, 27), (3, 2), (-1, 0), (0, -1), (0, 16_383)])
+    def test_a_reference_is_moved_as_openpyxl_moves_it(self, reference: str, row_offset: int, column_offset: int) -> None:
+        def moved_or_refused(move: Callable[[], str]) -> str:
+            try:
+                return move()
+            except TranslatorError:
+                return "out of the sheet"
+
+        filled_formula = FilledFormula(formula=f"=1+{reference}")
+        # Written for another cell first, as a formula filled across several is.
+        assert filled_formula.moved(row_offset=1, column_offset=1).startswith("=1+")
+        assert moved_or_refused(lambda: filled_formula.moved(row_offset=row_offset, column_offset=column_offset)) == moved_or_refused(
+            lambda: f"=1+{Translator.translate_range(reference, row_offset, column_offset)}"  # pyright: ignore[reportUnknownMemberType]
+        )
+
+    def test_the_work_policy_is_asked_as_a_formula_is_filled(self) -> None:
+        formula = "SUM(" + ",".join(f"B{row}" for row in range(1, 2_001)) + ")"
+        raw_bytes = _with_filled_formula(raw_bytes=sheet_workbook(cells={"A1": "item"}), formula=formula, nb_cells=100)
+
+        with recorded_work_policy(limits={(WorkPlace.FILLED_FORMULAS, WorkMeasure.BYTES): 500_000}) as requests:
+            _load(raw_bytes=_with_filled_formula(raw_bytes=sheet_workbook(cells={"A1": "item"}), formula=formula, nb_cells=3), data_only=False)
+            assert amounts_asked(requests=requests, place=WorkPlace.FILLED_FORMULAS, measure=WorkMeasure.BYTES) == [len(formula) + 1]
+            with pytest.raises(WorkRefusedError, match="At most 500000 bytes here"):
+                _load(raw_bytes=raw_bytes, data_only=False)
+
+        amounts = amounts_asked(requests=requests, place=WorkPlace.FILLED_FORMULAS, measure=WorkMeasure.BYTES)[1:]
+        assert amounts == sorted(amounts)
+        assert 500_000 < amounts[-1] < 500_000 + 200_000
+
+    def test_the_work_policy_is_asked_about_the_entries_of_an_archive_before_it_is_opened(self, mocker: MockerFixture) -> None:
+        raw_bytes = single_table_workbook(header=["item"], rows=[["Rent"]])
+        nb_entries = len(zipfile.ZipFile(io.BytesIO(raw_bytes)).namelist())
+        open_archive = mocker.spy(zipfile, "ZipFile")
+
+        with recorded_work_policy(limits={(WorkPlace.ARCHIVE_ENTRIES, WorkMeasure.ITEMS): nb_entries - 1}) as requests:
+            with pytest.raises(WorkRefusedError):
+                is_xlsx_archive(raw_bytes=raw_bytes)
+            with pytest.raises(WorkRefusedError):
+                _read(raw_bytes=raw_bytes, limits=TABLE_READING_FALLBACK)
+            with pytest.raises(WorkRefusedError):
+                office_format_of_zip(data=raw_bytes)
+
+        open_archive.assert_not_called()
+        assert amounts_asked(requests=requests, place=WorkPlace.ARCHIVE_ENTRIES, measure=WorkMeasure.ITEMS) == [nb_entries] * 3
 
     def test_a_filled_formula_can_be_left_unwritten(self) -> None:
         raw_bytes = _with_filled_formula(raw_bytes=sheet_workbook(cells={"A1": "item"}), formula="A1+1", nb_cells=3)

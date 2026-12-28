@@ -19,10 +19,14 @@ from pipelex.cogt.doc_gen.render_job import METHOD_FILE_URL_PREFIX, LoadedResour
 from pipelex.config import DOC_GEN_LIMITS_FALLBACK, fetch_max_bytes
 from pipelex.core.method_trees.method_file_store import HeldFile, LocalMethodFileStore
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
+from pipelex.system.caller_identity import CallerIdentity
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, CappedStoredData, StorageProviderAbstract, StoredData
 from pipelex.tools.uri.exceptions import UriContentTooLargeError, UriReadRefusedError
 from pipelex.tools.uri.uri_bytes import UriBytes
+from tests.helpers.recorded_work_policy import amounts_asked, recorded_work_policy
 from tests.unit.pipelex.providers.reportlab.reportlab_test_helpers import png_bytes
 
 _METHOD_FILES = {
@@ -487,3 +491,30 @@ class TestRunRenderResources:
             await resources.preload_images(layout=layout)
 
         assert exc_info.value.given_params == {"limit": 0.05}
+
+    async def test_the_work_policy_is_asked_about_the_files_of_the_layout_and_of_the_engine_together(self, mocker: MockerFixture) -> None:
+        """The engine reads from a thread of its own, and the policy is still told whom the print is for."""
+        chart = png_bytes(width=20, height=10)
+        mocker.patch.object(
+            doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", new_callable=mocker.AsyncMock, return_value=UriBytes(data=chart)
+        )
+        caller_identity = CallerIdentity(user_id="alice")
+        resources = RunRenderResources(
+            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract),
+            read_scope=None,
+            loop=asyncio.get_running_loop(),
+            caller_identity=caller_identity,
+        )
+        layout = LayoutDocument(title="Report", blocks=[ImageBlock(url="https://example.com/1.png"), ImageBlock(url="https://example.com/1.png")])
+
+        with recorded_work_policy(limits={(WorkPlace.PRINT_FILES, WorkMeasure.BYTES): 2 * len(chart)}) as requests:
+            await resources.preload_images(layout=layout)
+            await asyncio.get_running_loop().run_in_executor(None, lambda: resources.load(uri="https://example.com/2.png", position="image 2"))
+            with pytest.raises(WorkRefusedError):
+                await asyncio.to_thread(resources.load, uri="https://example.com/3.png", position="image 3")
+
+        assert amounts_asked(requests=requests, place=WorkPlace.PRINT_FILES, measure=WorkMeasure.ITEMS) == [1, 1, 2, 2, 3, 3]
+        assert amounts_asked(requests=requests, place=WorkPlace.PRINT_FILES, measure=WorkMeasure.BYTES) == [
+            total * len(chart) for total in (0, 1, 1, 2, 2, 3)
+        ]
+        assert all(request.caller_identity == caller_identity for request in requests)

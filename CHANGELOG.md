@@ -6,6 +6,7 @@
 
 - **A plugin can answer before costly work is done**: a plugin may claim the new work policy with `registrar.claim_work_policy(...)`. The runtime asks it, with what the work is about to spend and for whom, and it lets the work pass or refuses it with a reason and advice, which the caller receives as `pipelex.deployment.work_refused`, HTTP 422. A runtime without such a plugin behaves as before. This adds the question alone: each place that asks it has its own entry when it starts asking. See `docs/under-the-hood/work-policy-plugins.md`.
 - **Fetching a method package asks the work policy**: a plugin holding the work policy is asked while git downloads the repository (`method_repository_clone`), before the package's files are downloaded and again before they are written (`method_package_fetch`), and before a package missing while a method loads waits for its turn (`method_fetch_queue`). On the API server it is told the request's caller. `docs/under-the-hood/work-policy-plugins.md` lists the places and what they state.
+- **Reading and printing documents ask the work policy**: a plugin holding the work policy is asked before the built-in extraction reads each page's text (`pdf_text`), before an extraction keeps each image (`extracted_images`), before each file a printed document names is read (`print_files`), before a document is printed (`document_prints`), before the directory of a spreadsheet's or an Office template's archive is read (`archive_entries`), and as a formula is written in the cells it fills (`filled_formulas`). An amount may now be a time, `seconds`. `docs/under-the-hood/work-policy-plugins.md` says what each place states.
 
 ### Changed
 
@@ -84,6 +85,10 @@
 - **The address of an image shows within the Markdown conversion limit**: the pretty view of an `Image`, a `TextAndImages` or a `Page` formatted the address as Markdown outside `[runtime.markdown_conversion]`, with memory growing with the square of a long address's length.
 - **A JPEG 2000 image in a PDF is counted at the size it decodes into**: `pypdfium2-extract-pdf` counted it at the size the PDF declares, which the image may exceed, against `max_embedded_image_pixels` and `max_embedded_images_pixels`. An image whose size cannot be read is left out.
 - **A PDF whose page does not load is closed before its error is reported**: `pypdfium2-extract-pdf` left the document open when it read text only, to be closed later, possibly while another PDF was being read.
+- **An image shown in several places of a document is extracted once**: with the built-in PDF extraction, or an extraction model that gives its images by URL, the image is held, fetched and stored once, and each place still lists it with its own caption and size. Each place used to hold, fetch and store a copy.
+- **Reading the text of a long PDF no longer holds up the other PDF work of a process**: the built-in extraction reads the text one page at a time, and another document's pages may be read or drawn in between.
+- **A document waiting for a slow file no longer holds up the others**: when the engine printing a document waits more than a second for an image or a stylesheet, another document prints meanwhile. Four documents still print at once.
+- **A formula filled across many cells is read faster**: a workbook's formula is read once and written in each of its cells from that reading. The formulas read are the same.
 
 ## [v0.148.1] - 2026-12-27
 

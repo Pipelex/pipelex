@@ -18,7 +18,7 @@ The `PageContent` object has the following structure:
 
 -   `text_and_images`: Contains the main extracted content.
     -   `text`: The recognized text from the page as a `TextContent`.
-    -   `images`: A list of any images found embedded within the page.
+    -   `images`: A list of any images found embedded within the page. An image the document shows in several places is stored once, and each place lists it with its own caption and size.
 -   `page_view`: An `ImageContent` object representing a full visual rendering of the page.
 
 ## Configuration

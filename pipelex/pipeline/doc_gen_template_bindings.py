@@ -108,7 +108,8 @@ async def _check_bound_file(
             pipe_ref=pipe_ref, sha256=bound_file.sha256, verdict=TemplateBindingVerdict.UNAVAILABLE, finding=read_file.message
         )
     doc_gen_format = pipe_doc_gen.doc_gen_format
-    file_format = judge_file_format(data=read_file, mime_type=None, file_name=None)
+    # The check opens the file's archive, which costs its number of entries, so it runs on a worker thread.
+    file_format = await asyncio.to_thread(judge_file_format, data=read_file, mime_type=None, file_name=None)
     if file_format != doc_gen_format.suffix:
         file_desc = describe_file_format(format_key=file_format, mime_type=None) if file_format is not None else "a file of no known format"
         expected_desc = describe_file_format(format_key=doc_gen_format.suffix, mime_type=None)

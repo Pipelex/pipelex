@@ -4,18 +4,25 @@ import asyncio
 import base64
 import math
 import pathlib
+import time
 from typing import TYPE_CHECKING, TypeVar, cast
 
 import pypdfium2 as pdfium
 from pypdfium2 import PdfImage
-from pypdfium2.raw import FPDF_PAGEOBJ_IMAGE, FPDFBitmap_BGRA
+from pypdfium2.raw import (
+    FPDF_PAGEOBJ_IMAGE,
+    FPDFBitmap_BGRA,
+    FPDFImageObj_GetImageDataDecoded,  # pyright: ignore[reportUnknownVariableType]
+)
 
 from pipelex import log
 from pipelex.cogt.extract.bounding_box import BoundingBox
 from pipelex.cogt.extract.extract_output import ExtractedImageFromPage
+from pipelex.cogt.extract.extracted_images_tally import ExtractedImagesTally
 from pipelex.cogt.image.image_size import ImageSize
 from pipelex.config import fetch_max_bytes
 from pipelex.runtime_hub import get_storage_provider
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
 from pipelex.tools.misc.async_utils import WorkerThreads
 from pipelex.tools.misc.file_fetch_utils import fetch_file_from_url_httpx
 from pipelex.tools.misc.image_utils import ImageFormat, pil_image_to_bytes
@@ -132,12 +139,41 @@ def _scale_factor_within(*, page_sizes: list[tuple[float, float]], page_scales: 
     return low_factor
 
 
+class _PageTextTally:
+    """The text read from one PDF so far, which the work policy is asked about page by page."""
+
+    def __init__(self, *, nb_pages: int):
+        self._nb_pages = nb_pages
+        self._nb_characters = 0
+        self._seconds = 0.0
+
+    def ask_for_page(self, *, nb_characters: int = 0) -> None:
+        """Ask the work policy whether one more page may be read, of `nb_characters` characters once they are known.
+
+        Raises:
+            WorkRefusedError: The work policy refuses it.
+        """
+        check_work(
+            place=WorkPlace.PDF_TEXT,
+            amounts={
+                WorkMeasure.ITEMS: self._nb_pages,
+                WorkMeasure.CHARACTERS: self._nb_characters + nb_characters,
+                WorkMeasure.SECONDS: int(self._seconds),
+            },
+        )
+
+    def count_page(self, *, nb_characters: int, seconds: float) -> None:
+        self._nb_characters += nb_characters
+        self._seconds += seconds
+
+
 class _EmbeddedImageBudget:
     """What a PDF extraction may still decode from one document's embedded images, and how many images it still keeps.
 
     Counted once per document, in page order: an image past `max_embedded_image_pixels`, or past what is left of
     `max_embedded_images_pixels`, is left out without being decoded, and extraction stops once `max_nb_images` images
-    are kept.
+    are kept. An image the pages draw several times is held once, its places sharing the bytes, and the work policy is
+    asked about the images as they are kept.
     """
 
     def __init__(self, *, limits: PdfReadingConfig, max_nb_images: int | None):
@@ -145,6 +181,8 @@ class _EmbeddedImageBudget:
         self.pixels_left = limits.max_embedded_images_pixels
         self.images_left = max_nb_images
         self.skipped_image_count = 0
+        self._tally = ExtractedImagesTally()
+        self._held_images: dict[bytes, bytes] = {}
 
     @property
     def is_full(self) -> bool:
@@ -164,7 +202,24 @@ class _EmbeddedImageBudget:
     def leave_out(self) -> None:
         self.skipped_image_count += 1
 
+    def ask_for_image(self, *, nb_bytes: int = 0) -> None:
+        """Ask the work policy whether one more image, of `nb_bytes` bytes when they are known, may be kept.
+
+        Raises:
+            WorkRefusedError: The work policy refuses it.
+        """
+        self._tally.ask_for_image(nb_bytes=nb_bytes)
+
+    def hold(self, *, image_bytes: bytes) -> bytes:
+        """The bytes to keep for an image: those already held when it is the same image as an earlier one."""
+        held_bytes = self._held_images.get(image_bytes)
+        if held_bytes is None:
+            self._tally.count_bytes(nb_bytes=len(image_bytes))
+            held_bytes = self._held_images[image_bytes] = image_bytes
+        return held_bytes
+
     def count_kept(self) -> None:
+        self._tally.count_image()
         if self.images_left is not None:
             self.images_left -= 1
 
@@ -207,11 +262,14 @@ def _extract_image_from_pdf_object(
         image_obj: A PdfImage object from pypdfium2
         output_format: Desired output format (PNG, JPEG, WEBP), or None to preserve
             the original format when possible (JPEG) or default to PNG
-        budget: The pixels the document's images may still be decoded into
+        budget: The pixels the document's images may still be decoded into, and the images kept so far
 
     Returns:
         ExtractedImageFromPage with the extracted image data and page coordinates, or None when the image would
         decode into more pixels than `budget` allows, or is a JPEG 2000 one with no size to read, which leaves it out
+
+    Raises:
+        WorkRefusedError: The work policy refuses the images kept so far and this one.
     """
     # Get image dimensions directly from the PDF object
     width, height = image_obj.get_size()
@@ -243,7 +301,8 @@ def _extract_image_from_pdf_object(
     if is_plain_jpeg and wants_jpeg:
         # Direct extraction: get the compressed JPEG bytes without decompressing
         # get_data returns a ctypes array (c_ubyte) that can be converted to bytes
-        actual_bytes = bytes(image_obj.get_data(decode_simple=True))  # pyright: ignore[reportUnknownArgumentType]
+        budget.ask_for_image(nb_bytes=cast("int", FPDFImageObj_GetImageDataDecoded(image_obj, None, 0)))
+        actual_bytes = budget.hold(image_bytes=bytes(image_obj.get_data(decode_simple=True)))  # pyright: ignore[reportUnknownArgumentType]
 
         return ExtractedImageFromPage(
             size=ImageSize(width=width, height=height),
@@ -268,11 +327,14 @@ def _extract_image_from_pdf_object(
         pixels = max(pixels, held_pixels)
     if not budget.take_decode(pixels=pixels):
         return None
+    budget.ask_for_image()
     effective_format = output_format or ImageFormat.PNG
     bitmap = image_obj.get_bitmap()
     pil_image: Image.Image = bitmap.to_pil()
-    actual_bytes = pil_image_to_bytes(pil_image=pil_image, image_format=effective_format)
+    encoded_bytes = pil_image_to_bytes(pil_image=pil_image, image_format=effective_format)
     pil_image.close()
+    budget.ask_for_image(nb_bytes=len(encoded_bytes))
+    actual_bytes = budget.hold(image_bytes=encoded_bytes)
 
     return ExtractedImageFromPage(
         size=ImageSize(width=width, height=height),
@@ -287,8 +349,9 @@ class PyPdfium2Renderer:
 
     • All entry into the native PDFium library is protected by a single
       asyncio.Lock, so the enclosing *process* is safe even if other
-      libraries spin up worker threads. Page views take it page by page,
-      so a long document does not hold every other caller's PDF work.
+      libraries spin up worker threads. Page views and text take it page
+      by page, so a long document does not hold every other caller's PDF
+      work.
 
     • Heavy work runs in worker threads, keeping the event-loop responsive
       for the rest of your application; a cancelled call is waited for
@@ -415,27 +478,30 @@ class PyPdfium2Renderer:
         finally:
             pdf_doc.close()
 
-    # TODO: Needs UT
     @staticmethod
-    def _extract_text_from_pdf_pages_sync(pdf_input: PdfInput) -> list[str]:
+    def _open_and_count_pages_sync(*, pdf_input: PdfInput, opened: list[pdfium.PdfDocument]) -> int:
+        """Open the document, adding it to `opened` so that the caller closes it whatever follows, and count its pages."""
         pdf_doc = pdfium.PdfDocument(pdf_input)
-        texts: list[str] = []
-        # Closed here even when a page does not load, so that nothing is left to a finalizer outside the PDFium lock.
+        opened.append(pdf_doc)
+        return len(pdf_doc)
+
+    @staticmethod
+    def _extract_page_text_sync(*, pdf_doc: pdfium.PdfDocument, page_index: int, tally: _PageTextTally) -> str:
+        tally.ask_for_page()
+        started_at = time.monotonic()
+        # Closed here even when the page does not load, so that nothing is left to a finalizer outside the PDFium lock.
+        pdf_page = pdf_doc[page_index]
         try:
-            for index in range(len(pdf_doc)):
-                pdf_page = pdf_doc[index]
-                try:
-                    text_page = pdf_page.get_textpage()
-                    try:
-                        text = text_page.get_text_bounded()  # pyright: ignore[reportUnknownMemberType]
-                    finally:
-                        text_page.close()
-                finally:
-                    pdf_page.close()
-                texts.append(text)  # pyright: ignore[reportUnknownArgumentType]
+            text_page = pdf_page.get_textpage()
+            try:
+                tally.ask_for_page(nb_characters=cast("int", text_page.count_chars()))
+                text: str = text_page.get_text_bounded()  # pyright: ignore[reportUnknownMemberType]
+            finally:
+                text_page.close()
         finally:
-            pdf_doc.close()
-        return texts
+            pdf_page.close()
+        tally.count_page(nb_characters=len(text), seconds=time.monotonic() - started_at)
+        return text
 
     @staticmethod
     def _extract_embedded_images_from_pdf_sync(
@@ -459,6 +525,9 @@ class PyPdfium2Renderer:
         Returns:
             Dictionary mapping page index (1-based) to list of ExtractedImageFromPage, for the pages read before
             extraction stopped
+
+        Raises:
+            WorkRefusedError: The work policy refuses the images kept so far and the next one.
         """
         budget = _EmbeddedImageBudget(limits=limits, max_nb_images=max_nb_images)
         pdf_doc = pdfium.PdfDocument(pdf_input)
@@ -564,9 +633,30 @@ class PyPdfium2Renderer:
             return await PDFIUM_THREADS.run(self._count_pdf_pages_sync, pdf_input=pdf_input)
 
     async def extract_text_from_pdf_pages(self, pdf_input: PdfInput) -> list[str]:
-        """Extract text from all pages of a PDF."""
-        async with self._pdfium_lock:
-            return await PDFIUM_THREADS.run(self._extract_text_from_pdf_pages_sync, pdf_input)
+        """Extract text from all pages of a PDF, one page at a time under the PDFium lock.
+
+        The work policy is asked before each page is read, with the document's pages and the text read so far, and again
+        with the page's own characters before its text is taken.
+
+        Raises:
+            WorkRefusedError: The work policy refuses the document's pages or their text.
+        """
+        # Filled by the worker thread as soon as the document is open, so that it is closed even when counting fails.
+        opened: list[pdfium.PdfDocument] = []
+        try:
+            async with self._pdfium_lock:
+                nb_pages = await PDFIUM_THREADS.run(self._open_and_count_pages_sync, pdf_input=pdf_input, opened=opened)
+            [pdf_doc] = opened
+            tally = _PageTextTally(nb_pages=nb_pages)
+            texts: list[str] = []
+            for page_index in range(nb_pages):
+                async with self._pdfium_lock:
+                    texts.append(await PDFIUM_THREADS.run(self._extract_page_text_sync, pdf_doc=pdf_doc, page_index=page_index, tally=tally))
+            return texts
+        finally:
+            if opened:
+                # Shielded, so that a second cancellation cannot leave the document to a finalizer outside the lock.
+                await asyncio.shield(self._close_document(pdf_doc=opened[0]))
 
     async def render_page_views_from_uri(
         self,
@@ -616,6 +706,9 @@ class PyPdfium2Renderer:
 
         Returns:
             Dictionary mapping page index (1-based) to list of ExtractedImageFromPage
+
+        Raises:
+            WorkRefusedError: The work policy refuses the images kept so far and the next one.
         """
         async with self._pdfium_lock:
             return await PDFIUM_THREADS.run(

@@ -55,7 +55,7 @@ Publish the plugin under the `pipelex.plugins.kernel` entry-point group, since a
 | field | what it says |
 | --- | --- |
 | `place` | The place asking, a `WorkPlace`. |
-| `amounts` | What the work will have spent in all if it goes on, by `WorkMeasure` (`bytes`, `characters`, `items`). It is the total of the piece of work, what it already spent included, so a policy compares it with a limit and keeps no tally. |
+| `amounts` | What the work will have spent in all if it goes on, by `WorkMeasure` (`bytes`, `characters`, `items`, `seconds`). It is the total of the piece of work, what it already spent included, so a policy compares it with a limit and keeps no tally. |
 | `caller_identity` | The `CallerIdentity` the work is done for, its `user_id` and the `extras` the host attached to the run, or `None` when the host stated none. |
 
 Read an amount with `.get()`, since a place states only what it knows before it spends it. Let a place or a measure you do not know pass: a Pipelex release may add one without raising `PLUGIN_API_VERSION`.
@@ -67,6 +67,12 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 | `method_repository_clone` | Before git starts to download from the repository of a method package, and several times a second while it does. `bytes` is what git has downloaded so far, compressed as it was sent, so `0` at first. A refusal stops the download. |
 | `method_package_fetch` | Once the package is found in its repository. First `items`, the files it holds, before any is downloaded; then `items` and `bytes`, their size as written, before any is written. |
 | `method_fetch_queue` | Before a package missing while a method loads waits for its turn to be fetched. `items` is how many such fetches the caller has running or waiting in this process, this one included. |
+| `pdf_text` | Before the built-in extraction reads the text of each page of a PDF, and again once the page's length is known. `items` is the pages of the document, `characters` the text of the pages read with the next one's, and `seconds` the time the pages read so far took. |
+| `extracted_images` | Before an extraction keeps each image: as the built-in extraction reads it from a PDF, and again as it is fetched, when a model's answer names it by URL, and stored. `items` is the images, each place that shows one counted, `bytes` what they hold, the same image counted once, and `seconds` the time taken by the images so far. |
+| `print_files` | Before each file a printed document names is read, and once it is. `items` is the files, this one included, and `bytes` what those read hold. An image the layout shows several times is read and counted once. |
+| `document_prints` | Before a document is printed, ahead of its template and images being read. `items` is how many prints the caller has working or waiting in this process, this one included. |
+| `archive_entries` | Before the directory of a zip archive is read, as a spreadsheet or an Office template is opened. `items` is the entries the directory lists, and may be a few more when the archive holds another one. |
+| `filled_formulas` | As a formula a workbook states once is written in the cells it fills, about every 100,000 bytes. `bytes` is the text written, the next cell's included. |
 
 `method_repository_clone` and `method_package_fetch` are asked by every fetch: a package a method calls by address, a `method_ref` sent to the API server, and a method named by address at the command line. That last one is fetched before Pipelex boots, so no plugin holds the policy yet and the fetch goes on.
 
