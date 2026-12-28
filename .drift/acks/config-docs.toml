@@ -1,7 +1,7 @@
 contract = "config-docs"
-digest = "sha256:dc0a1a87c63a4ed7f3cdf2b0d1abd289075f38bb6e512991394211c83a4c3eac"
+digest = "sha256:c0a86abf75c6f04352964de729b0c3349345371097f6920d38661842bb0c2699"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T00:16:54Z"
+reviewed_at = "2026-12-28T01:28:56Z"
 rationale = "clean-pass: only the comments and docstring of max_dry_run_mock_items and max_dry_run_mock_text_characters changed, no key or default, so no migration is needed; docs/configuration/config-technical/library-config.md describes what they now count"
 
 [trigger_files]
@@ -13,11 +13,12 @@ rationale = "clean-pass: only the comments and docstring of max_dry_run_mock_ite
 "pipelex/pipelex.toml" = "blob:30ce7acfc333c0a9999de860585332fafd3033f5"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
-"pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"
+"pipelex/system/configuration/config_loader.py" = "blob:0aaf2e340a139bfcb98ce9de7e2c5632626f439b"
 "pipelex/system/configuration/config_model.py" = "blob:b7d141d559c0302f0d8c56859ae0a8edeb9bfdf0"
 "pipelex/system/configuration/config_root.py" = "blob:c7d43851270912d17413cfc6a511247d3c7cc160"
 "pipelex/system/configuration/config_surface.py" = "blob:364ebcbad990f0404aa08e390e9b6935bfb597d2"
 "pipelex/system/configuration/configs.py" = "blob:c220b140c6c4db167b9e7bb7b989f2e44bae40d9"
+"pipelex/system/configuration/ignored_project_files.py" = "blob:7a53fa2664436900b5f3d5cfa9cd4bf87219fc49"
 "pipelex/system/configuration/pipe_func_config.py" = "blob:26c2bb71f6d06b041465420e598ea0f0a4553f18"
 "pipelex/system/telemetry/telemetry_config.py" = "blob:332400cc9ecc6c411769545ffcfe73f39c4f8199"
 "pipelex/tools/aws/aws_config.py" = "blob:0a7c9dbf276e61355b1fa79b9db8caf252450a39"

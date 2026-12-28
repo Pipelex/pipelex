@@ -13,6 +13,9 @@ PROJECT_NAME := $(shell grep '^name = ' pyproject.toml | sed -E 's/name = "(.*)"
 PYTHON_VERSION ?= $(or $(UV_PYTHON),$(shell cat .python-version))
 export UV_PYTHON := $(PYTHON_VERSION)
 LINT_PYTHON_VERSION ?=
+# Running this Makefile already runs this checkout's code, so its own `.pipelex/` and `.env`, and the server's in `api/`,
+# apply to the pipelex the targets run (docs/configuration/project-trust.md).
+export PIPELEX_TRUSTED_FOLDERS := $(CURDIR):$(CURDIR)/api$(if $(PIPELEX_TRUSTED_FOLDERS),:$(PIPELEX_TRUSTED_FOLDERS))
 # Note: VENV_* variables include quotes to handle paths with spaces (e.g., "My Projects/pipelex")
 VENV_PYTHON := "$(VIRTUAL_ENV)/bin/python"
 VENV_PYTEST := "$(VIRTUAL_ENV)/bin/pytest"

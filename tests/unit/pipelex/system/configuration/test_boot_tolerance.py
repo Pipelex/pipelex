@@ -59,7 +59,7 @@ if TYPE_CHECKING:
     from pipelex.migration.plan import MigrationPlan
 
 
-pytestmark = pytest.mark.usefixtures("no_pipelex_home")
+pytestmark = pytest.mark.usefixtures("no_pipelex_home", "every_folder_trusted")
 
 
 def old_shape_telemetry_document() -> str:

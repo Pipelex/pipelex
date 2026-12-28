@@ -48,6 +48,8 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 RUN_HOSTED_MODULE = "pipelex.cli.commands.run._run_hosted"
 RUN_CORE_MODULE = "pipelex.cli.commands.run._run_core"
 BUNDLE_CMD_MODULE = "pipelex.cli.commands.run.bundle_cmd"

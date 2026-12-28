@@ -5,6 +5,8 @@ renders an HTML one through the interpreter's template file stage, and hands an 
 """
 
 import base64
+import threading
+from typing import Any
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
@@ -156,6 +158,25 @@ class TestDocGenPrintTemplateFile:
         assert read_template.template == xlsx_bytes()
         assert read_template.html is None
         method_file_read.assert_not_awaited()
+
+    async def test_the_format_of_a_template_input_is_told_off_the_event_loop_thread(self, mocker: MockerFixture) -> None:
+        storage = InMemoryStorageProvider()
+        url = await storage.store(data=xlsx_bytes(), key="acme/runs/run_1/inputs/expenses.xlsx")
+        judging_threads: list[int] = []
+        real_judge = doc_gen_template_input.judge_file_format
+
+        def _spy(**kwargs: Any) -> str | None:
+            judging_threads.append(threading.get_ident())
+            return real_judge(**kwargs)
+
+        mocker.patch.object(doc_gen_template_input, "judge_file_format", side_effect=_spy)
+
+        await doc_gen_generate.read_template_file(
+            render_assignment=_input_template_assignment(composition=_input_template_composition(url=url)), storage_provider=storage
+        )
+
+        assert len(judging_threads) == 1
+        assert judging_threads[0] != threading.get_ident()
 
     @pytest.mark.parametrize(
         ("data", "filename", "expected_format", "expected_words"),

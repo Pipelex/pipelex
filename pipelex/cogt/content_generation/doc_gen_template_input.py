@@ -10,6 +10,8 @@ URL's body as the fetch streams it. A file that is not of the step's format is r
 engine sees it.
 """
 
+import asyncio
+
 from pipelex.cogt.content_generation.read_authorization import authorize_method_uri_read
 from pipelex.cogt.doc_gen.doc_gen_format import DocGenFormat
 from pipelex.cogt.doc_gen.document_composition import TemplateInputFile
@@ -68,7 +70,9 @@ async def read_template_input(
     except UriContentTooLargeError as exc:
         msg = f"The input '{input_file.input_name}' is {exc.size} bytes, past the {max_bytes} bytes a template is read up to."
         raise DocGenTemplateInputTooLargeError(msg, input_name=input_file.input_name, limit=max_bytes, size=exc.size) from exc
-    check_template_input_format(
+    # The check opens the file's archive, which costs its number of entries, so it runs on a worker thread.
+    await asyncio.to_thread(
+        check_template_input_format,
         data=loaded.data,
         mime_type=input_file.mime_type or loaded.mime_type,
         input_file=input_file,
