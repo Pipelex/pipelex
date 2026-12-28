@@ -529,9 +529,13 @@ template = "{{ before.text }}, then {{ after.text }}"
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestListsWithGapsBetweenPipes:
-    async def test_an_alias_of_the_item_follows_a_missing_one_as_one_that_exists(self):
+    @pytest.mark.parametrize("written_name", ["word", "fast"])
+    async def test_an_alias_of_the_item_follows_a_missing_one_as_one_that_exists(self, written_name: str):
+        """A step of the run writes under the name of the item, or under its alias."""
         inputs: dict[str, Any] = {"words": ["one", "bad"], "word": "from before the batch"}
-        response = await PipelexMTHDSProtocol().execute(mthds_contents=[_BUNDLE + _AN_ALIAS_OF_THE_ITEM], inputs=inputs)
+        written = '{ pipe = "write_word", result = "word" }'
+        bundle = _BUNDLE + _AN_ALIAS_OF_THE_ITEM.replace(written, written.replace('result = "word"', f'result = "{written_name}"'))
+        response = await PipelexMTHDSProtocol().execute(mthds_contents=[bundle], inputs=inputs)
 
         assert _describe(_slots(response)) == ["read one, then written over read one", "nothing, then written over nothing"]
 

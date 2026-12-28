@@ -516,8 +516,8 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         if self.is_stuff_code_used(stuff_code=stuff.stuff_code):
             msg = f"Stuff code '{stuff.stuff_code}' is already used by another stuff"
             raise WorkingMemoryConsistencyError(msg)
-        if name in self.root or name in self.aliases:
-            existing_stuff = self.get_stuff(name=name)
+        # An alias of an absent name holds nothing yet, so it is written like a new name.
+        if existing_stuff := self.get_optional_stuff(name=name):
             if existing_stuff == stuff and name != TEST_DUMMY_NAME:
                 log.debug("A stuff is added under a name it is already bound to, so working memory is unchanged", fields={"stuff_name": name})
                 return
