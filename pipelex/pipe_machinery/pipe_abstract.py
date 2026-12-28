@@ -3,7 +3,7 @@ import traceback
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, NamedTuple, Self, final
+from typing import TYPE_CHECKING, Any, NamedTuple, Self, cast, final
 
 import shortuuid
 from mthds.protocol.problem.registry import CoreCode
@@ -42,6 +42,7 @@ from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
 from pipelex.pipe_machinery.pipe_blueprint import PipeCategory, PipeType, valid_pipe_type_tags
 from pipelex.pipe_machinery.pipe_run_watch import get_pipe_run_watcher
 from pipelex.pipe_machinery.received_file_formats import checking_fetched_files, make_fetched_input_constraints
+from pipelex.pipe_run.missing_item_failure import leave_gaps_out
 from pipelex.pipe_run.pipe_run_budget import scoped_pipe_run_budget, spend_pipe_run
 from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
 from pipelex.pipe_run.tolerable_failure import declares_tolerance, is_tolerable_failure, mark_request_refusal
@@ -1010,16 +1011,51 @@ class PipeAbstract(ABC, BaseModel):
                 scoped_span_content_tally(),
             ):
                 spend_pipe_run(tally=pipe_run_tally, pipe_code=self.code, budget=pipe_run_params.max_pipe_runs)
-                return await self._run_pipe_traced(
-                    job_metadata=job_metadata,
-                    working_memory=working_memory,
-                    pipe_run_params=pipe_run_params,
-                    output_name=output_name,
-                    library_crate=library_crate,
-                    is_dry_loop_back=is_dry_loop_back,
-                )
+                # A list declared `X[]` is read without its gaps, by this pipe and by every pipe it runs, and the stored one
+                # gets them back once the pipe has run, for the pipes that run later.
+                kept_lists = working_memory.hand_over_without_gaps(names=self._names_of_lists_read_without_gaps())
+                memory_after_run = working_memory
+                try:
+                    pipe_output = await self._run_pipe_traced(
+                        job_metadata=job_metadata,
+                        working_memory=working_memory,
+                        pipe_run_params=pipe_run_params,
+                        output_name=output_name,
+                        library_crate=library_crate,
+                        is_dry_loop_back=is_dry_loop_back,
+                    )
+                    memory_after_run = pipe_output.working_memory
+                    return pipe_output
+                finally:
+                    memory_after_run.take_back_with_gaps(kept_lists=kept_lists)
         finally:
             pipe_run_params.pop_pipe_from_stack(pipe_code=self.code)
+
+    def _names_of_lists_read_without_gaps(self) -> list[str]:
+        """The inputs this pipe declares as lists with no `?` before the brackets, whose missing items it does not see."""
+        return [input_name for input_name, stuff_spec in self.inputs.root.items() if stuff_spec.is_multiple() and not stuff_spec.optional_items]
+
+    def _give_list_as_declared(self, *, pipe_output: PipeOutput, pipe_run_params: PipeRunParams) -> None:
+        """Leave the gaps out of a list this pipe gives as `X[]`, whose reader could not see them, and fail on one due to a failure.
+
+        The declaration alone decides: the batch built for a step's or a branch's `batch_over` declares no list, so the list
+        it gathers keeps its gaps, as does one given by a pipe declaring one `Anything`.
+
+        Raises:
+            PipeRouterError: The problem of the first gap of the list that is due to a failure.
+        """
+        if not self.output.is_multiple() or self.output.optional_items:
+            return
+        produced = pipe_output.working_memory.get_optional_main_stuff()
+        if produced is None or not produced.is_list:
+            return
+        content = cast("ListContent[StuffContent]", produced.content)
+        if not content.has_gaps:
+            return
+        given_content = leave_gaps_out(
+            content=content, list_label=f"the output of pipe '{self.code}'", giving_pipe_code=self.code, pipe_run_params=pipe_run_params
+        )
+        pipe_output.working_memory.replace_main_content(given_content)
 
     @final
     async def _run_pipe_traced(
@@ -1521,6 +1557,7 @@ class PipeAbstract(ABC, BaseModel):
                             output_name=output_name,
                             library_crate=library_crate,
                         )
+                    self._give_list_as_declared(pipe_output=pipe_output, pipe_run_params=pipe_run_params)
                     self._ensure_output_repeats_within_limits(pipe_output=pipe_output)
                 except BaseException as exc:
                     # Broad catch is intentional: the OTel span must be closed with ERROR status
@@ -1580,13 +1617,15 @@ class PipeAbstract(ABC, BaseModel):
         # A dry run opens no span, so `otel_context` is cleared, and explicitly, which is the point of
         # that parameter being required: inheriting the parent's would attach a dry step to a live span.
         child_metadata = job_metadata.copy_with_update(otel_context=None, pipe_code=self.code, pipe_id=None)
-        return await self._dry_run_pipe(
+        pipe_output = await self._dry_run_pipe(
             job_metadata=child_metadata,
             working_memory=working_memory,
             pipe_run_params=pipe_run_params,
             output_name=output_name,
             library_crate=library_crate,
         )
+        self._give_list_as_declared(pipe_output=pipe_output, pipe_run_params=pipe_run_params)
+        return pipe_output
 
     async def dry_run_loop_back(
         self,

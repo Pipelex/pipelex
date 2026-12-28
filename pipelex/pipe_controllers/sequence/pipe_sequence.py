@@ -37,11 +37,12 @@ from pipelex.pipe_controllers.absence_taint import (
     optional_input_taints,
     scan_taint_triggers,
 )
-from pipelex.pipe_controllers.batch.batch_contract import batched_pipe_refusal
+from pipelex.pipe_controllers.batch.batch_contract import batched_pipe_refusal, failed_items_source
 from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivation
 from pipelex.pipe_controllers.binding.binding_step import BindingOutcome, BindingStep
 from pipelex.pipe_controllers.binding.exceptions import BindingStepRunError
 from pipelex.pipe_controllers.controller_walk_memo import copy_of_needed_inputs, current_library_state, memo_for_walk
+from pipelex.pipe_controllers.failed_items_refusal import make_failed_items_refusal
 from pipelex.pipe_controllers.one_item_list import OneItemListWrap, drop_request_already_met
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.returned_multiplicity import refuse_unhonoured_request
@@ -56,6 +57,7 @@ from pipelex.pipe_controllers.sequence.sequence_typed_flow import (
     authored_step_numbers,
     build_sequence_typed_flow,
     derive_binding_spec,
+    may_batch_over_failed_items,
     step_memory_writes,
 )
 from pipelex.pipe_controllers.sub_pipe import SubPipe
@@ -247,6 +249,7 @@ class PipeSequence(PipeController):
                                 concept=declared_root_spec.concept,
                                 multiplicity=declared_root_spec.multiplicity,
                                 presence=declared_root_spec.presence,
+                                optional_items=declared_root_spec.optional_items,
                             )
                         else:
                             needed_inputs.add_stuff_spec(
@@ -285,12 +288,17 @@ class PipeSequence(PipeController):
                             concept=stuff_spec.concept,
                             multiplicity=stuff_spec.multiplicity,
                             presence=stuff_spec.presence,
+                            optional_items=stuff_spec.optional_items,
                         )
             else:
                 for input_name, stuff_spec in sub_pipe_needed_inputs.items:
                     if input_name not in generated_outputs:
                         needed_inputs.add_stuff_spec(
-                            variable_name=input_name, concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, presence=stuff_spec.presence
+                            variable_name=input_name,
+                            concept=stuff_spec.concept,
+                            multiplicity=stuff_spec.multiplicity,
+                            presence=stuff_spec.presence,
+                            optional_items=stuff_spec.optional_items,
                         )
 
             # What the step stores on every run, besides its result, and its result.
@@ -517,9 +525,8 @@ class PipeSequence(PipeController):
 
     def _render_spec(self, *, stuff_spec: StuffSpec, domain_code: str | None = None) -> str:
         """A spec's concept and multiplicity as an author writes them in this sequence's domain, or in another given, its presence aside."""
-        return StuffSpec(concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity).to_bundle_representation(
-            relative_to_domain=domain_code or self.domain_code
-        )
+        rendered_spec = StuffSpec(concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, optional_items=stuff_spec.optional_items)
+        return rendered_spec.to_bundle_representation(relative_to_domain=domain_code or self.domain_code)
 
     def _producer_label(self, *, producer_step_index: int) -> str:
         """How a message names the pipe step that stored a value, e.g. "step 2 (pipe 'weigh_parcel')"."""
@@ -776,7 +783,12 @@ class PipeSequence(PipeController):
             # What the step stores under its result, resolved exactly the way the run path and the typed flow resolve it
             # (`SubPipe.result_spec`): the pipe's declared multiplicity with the step's `nb_output` or `multiple_output`
             # override, or, for a batched step, the variable list of its branches' results, whatever count it asks for.
-            last_step_result_spec = last_step.result_spec(step_pipe=last_step_pipe)
+            last_step_index = len(self.sequential_sub_pipes) - 1
+            last_step_slots = self.build_typed_flow().slots_by_pipe_step.get(last_step_index, {}) if last_step.batch_params is not None else {}
+            last_step_result_spec = last_step.result_spec(
+                step_pipe=last_step_pipe,
+                may_batch_over_failed_items=may_batch_over_failed_items(step=last_step, slots=last_step_slots),
+            )
             is_last_step_output_optional = last_step_result_spec.presence.is_optional
             effective_last_step_output_multiplicity = last_step_result_spec.multiplicity
         is_plural_last_step_output = is_multiple_multiplicity(multiplicity=effective_last_step_output_multiplicity)
@@ -796,10 +808,13 @@ class PipeSequence(PipeController):
         ):
             # A declared `??` is kept: it says the same of the value, and more of the sequence's failures.
             expected_output_presence = self.output.presence if self.output.presence.is_optional else AuthoredPresence.OPTIONAL
+        # A declared `X?[]` is kept too, since any open list may be given as one.
+        has_optional_items = effective_last_step_output_multiplicity is True and (last_step_result_spec.optional_items or self.output.optional_items)
         expected_output_ref = StuffSpec(
             concept=last_step_concept,
             multiplicity=effective_last_step_output_multiplicity,
             presence=expected_output_presence,
+            optional_items=has_optional_items,
         ).to_bundle_representation(relative_to_domain=self.domain_code)
 
         # Check concept compatibility
@@ -851,7 +866,34 @@ class PipeSequence(PipeController):
                 expected=multiplicity_kind(multiplicity=effective_last_step_output_multiplicity),
             )
 
+        if last_step_result_spec.optional_items and not self.output.optional_items:
+            raise make_failed_items_refusal(
+                controller=self,
+                source=self._failed_items_source(last_step=last_step),
+                input_name=self._last_step_result_name(last_step=last_step),
+                site=MethodOptionalUnhandledSite.SEQUENCE_STEP,
+                other_remedy="A later step declaring its input as a plain list reads the items that exist.",
+            )
+
         self._refuse_escaping_absence(taint_analysis=taint_analysis)
+
+    def _failed_items_source(self, *, last_step: SequenceStep) -> str:
+        """Why the list the last step gives may hold failed items, for the refusal of an output that does not say so."""
+        step_label = f"step {self._step_number(step_index=len(self.sequential_sub_pipes) - 1)}"
+        if isinstance(last_step, BindingStep):
+            return f"the {last_step.label} binds a list that may have gaps, under a bare name, which keeps them"
+        last_pipe = get_required_pipe(pipe_code=last_step.pipe_code, referring_pipe_code=self.code)
+        if last_step.batch_params is not None:
+            return failed_items_source(batched_pipe=last_pipe, batch_label=step_label)
+        given_ref = last_pipe.output.to_bundle_representation(relative_to_domain=last_pipe.domain_code)
+        return f"{step_label} runs pipe '{last_pipe.code}', which declares its output '{given_ref}'"
+
+    @staticmethod
+    def _last_step_result_name(*, last_step: SequenceStep) -> str:
+        """The name the last step stores its result under, or the pipe it runs when it stores it under none."""
+        if isinstance(last_step, BindingStep):
+            return last_step.output_name
+        return last_step.output_name or last_step.pipe_code
 
     def _refuse_escaping_absence(self, *, taint_analysis: SequenceTaintAnalysis) -> None:
         """The absence-taint boundary check (D6): a maybe-absent slot ending the sequence must be matched by an optional
@@ -1131,6 +1173,7 @@ class PipeSequence(PipeController):
                     concept=declared_spec.concept,
                     multiplicity=declared_spec.multiplicity,
                     presence=walked_needs.root[input_name].presence,
+                    optional_items=declared_spec.optional_items,
                 )
         memo.needed_inputs = copy_of_needed_inputs(needed_inputs=walked_needs)
         return walked_needs
@@ -1195,7 +1238,7 @@ class PipeSequence(PipeController):
                 wrap = OneItemListWrap.make_if_owed(
                     controller=self,
                     giving_pipe=last_pipe,
-                    given_spec=sub_pipe.result_spec(step_pipe=last_pipe),
+                    given_spec=sub_pipe.result_spec(step_pipe=last_pipe, may_batch_over_failed_items=False),
                     pipe_run_params=pipe_run_params,
                 )
                 sub_pipe_run_params = wrap.giving_run_params() if wrap else pipe_run_params

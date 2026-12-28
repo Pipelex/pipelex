@@ -252,6 +252,7 @@ def _entries_lines(*, registry: ErrorRegistryDocument) -> list[str]:
         "        retry: Whether repeating the operation can succeed: ``no``, ``yes`` or ``outcome_unknown``.",
         "        status: The HTTP status of an answer the code is the body of, ``None`` for a code raised otherwise.",
         "        tolerable: Whether the output marker ``??`` turns a failure with the code into an absence.",
+        "        stops_batch: Whether a batch starts no other item once one failed with the code.",
         "        detail: The template of the sentence that states one occurrence, naming parameters as ``{name}``.",
         "        actor_step: The kind of the step aimed at the domain's actor.",
         "        actor_step_detail: The template of the sentence of the step aimed at the domain's actor.",
@@ -264,6 +265,7 @@ def _entries_lines(*, registry: ErrorRegistryDocument) -> list[str]:
         "    retry: str",
         "    status: int | None",
         "    tolerable: bool",
+        "    stops_batch: bool",
         "    detail: str",
         "    actor_step: str",
         "    actor_step_detail: str",
@@ -285,6 +287,7 @@ def _entries_lines(*, registry: ErrorRegistryDocument) -> list[str]:
                 f"{argument_indent}retry={json.dumps(str(entry.retry))},",
                 f"{argument_indent}status={entry.status},",
                 f"{argument_indent}tolerable={entry.is_tolerable},",
+                f"{argument_indent}stops_batch={entry.is_batch_stopping},",
             ]
         )
         lines.extend(_string_argument_lines(name="detail", text=entry.detail, indent=argument_indent))

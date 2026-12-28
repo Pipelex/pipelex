@@ -23,6 +23,10 @@
 # for a mistake in the method, a refusal made for security, a fault of the configuration or of the runtime
 # itself, and the end of the run. A code no step of a run can fail with leaves it out as well.
 #
+# `stops_batch: true` says that a batch starts no other item once an item failed with the code, by the standard's
+# rule: something the items share ran out and does not come back during a run, such as a credit that is spent. Only
+# a tolerable code may state it, and it is left out otherwise.
+#
 # Strings are double-quoted, and "no" and "yes" must be, since YAML would otherwise read them as
 # booleans. A template names a parameter as {name}.
 
@@ -77,6 +81,7 @@ codes:
     raised_as: problem
     status: 402
     tolerable: true
+    stops_batch: true
     detail: "The organization has no credit left, so the operation was refused."
     steps:
       actor: {kind: check_account, detail: "Add credit to the organization, or move it to a plan that includes more, then try again."}

@@ -84,6 +84,14 @@ class WorkingMemorySnapshot(NamedTuple):
     absences: dict[str, AbsenceRecord]
 
 
+class KeptList(NamedTuple):
+    """A list with gaps set aside while a pipe reads it without them: its name, and the target the name was an alias of, if any."""
+
+    name: str
+    stuff: Stuff
+    alias_target: str | None
+
+
 class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     root: StuffDict = Field(default_factory=dict)
     aliases: dict[str, str] = Field(default_factory=dict)
@@ -161,7 +169,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     def make_deep_copy(self) -> Self:
         return self.model_copy(deep=True)
 
-    def make_deep_copy_of(self, *, names: Iterable[str]) -> Self:
+    def make_deep_copy_of(self, *, names: Iterable[str], absent_names: Mapping[str, AbsenceRecord] | None = None) -> Self:
         """A deep copy of the part of this memory the given names reach, and of nothing else.
 
         Each name brings the stuff stored under it, or, for an alias, the alias with the stuff it targets, and the absence
@@ -169,8 +177,14 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         proportion to what the names reach, not to the whole memory: a `PipeBatch` branch starts with a copy of only what its
         branch pipe reads, never with one of the whole batched list.
 
+        The absences the copy holds are written in the order of the failures they start with, those starting with none first, so
+        that a copy dumped and read back finds the same failure to be the latest as this one does. Only the places of those
+        failures come with them: a batch of many items that fail would otherwise carry every item's failure into each later item.
+
         Args:
             names: The names to carry into the copy.
+            absent_names: Names to hold an absence in the copy, whatever this memory holds there, such as the item of a batch
+                whose slot in the batched list is a gap. Written after the others, so the failure of one is met last.
 
         Returns:
             A new working memory holding its own deep copy of what the names reach.
@@ -178,7 +192,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         root: StuffDict = {}
         aliases: dict[str, str] = {}
         absences: dict[str, AbsenceRecord] = {}
-        for name in names:
+        for name in sorted(names):
             named_stuff = self.root.get(name)
             if named_stuff is not None:
                 root[name] = named_stuff
@@ -195,7 +209,21 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
                 absences[target] = target_record
         # A shallow copy holding only the parent's own objects for those names, built without validation, then deep-copied as
         # one: the copy is the caller's alone, and a stuff reached under two names stays one object in it, as it was here.
-        return self.model_copy(update={"root": root, "aliases": aliases, "absences": absences}).model_copy(deep=True)
+        partial_copy = self.model_copy(update={"root": root, "aliases": aliases, "absences": {}})
+        # Replaced before the deep copy, which would copy every place this memory holds.
+        partial_copy._failure_places = {}  # ruff: ignore[private-member-access] - the copy is this class's own
+        memory_copy = partial_copy.model_copy(deep=True)
+        # A record never changes, so the copy shares it.
+        for name, record in sorted(absences.items(), key=lambda named_record: self._place_of_failure(record=named_record[1])):
+            memory_copy.write_absence(name=name, record=record)
+        for name, record in (absent_names or {}).items():
+            memory_copy.write_absence(name=name, record=record)
+        return memory_copy
+
+    def _place_of_failure(self, *, record: AbsenceRecord) -> int:
+        """The place of the failure the record starts with among those this memory met, 0 when it starts with none."""
+        origin = record.origin()
+        return self._failure_places[_failure_key(origin=origin)] if origin.problem is not None else 0
 
     def with_file_paths(self, *, file_paths: Mapping[str, Path]) -> Self:
         """This memory as one function call sees it: the same stuffs, aliases and absences, with the call's files beside them.
@@ -375,7 +403,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         records = [record for name in names if (record := self.get_optional_absence(name)) is not None and record.origin().problem is not None]
         if not records:
             return None
-        return max(records, key=lambda record: self._failure_places[_failure_key(origin=record.origin())])
+        return max(records, key=lambda record: self._place_of_failure(record=record))
 
     def record_resolved_absence(self, record: AbsenceRecord) -> None:
         """Record an absence as the slot's RESOLUTION: a stale value (or alias) under the same
@@ -499,6 +527,53 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         else:
             self.remove_alias_to_main_stuff()
             self.set_stuff(name=MAIN_STUFF_NAME, stuff=stuff)
+
+    def replace_main_content(self, content: StuffContent) -> None:
+        """Give the main stuff another content, under the name it is stored under and with its code.
+
+        The stuff itself is replaced rather than changed, so the same stuff stored under another name keeps its content.
+        """
+        stored_name = MAIN_STUFF_NAME if MAIN_STUFF_NAME in self.root else self.aliases.get(MAIN_STUFF_NAME, MAIN_STUFF_NAME)
+        main_stuff = self.get_main_stuff()
+        self.root[stored_name] = main_stuff.model_copy(update={"content": content})
+
+    def hand_over_without_gaps(self, *, names: Iterable[str]) -> list[KeptList]:
+        """Put, under each of these names holding a list with gaps, the list of the items that exist, for one pipe to read.
+
+        Args:
+            names: The inputs the pipe declares `X[]`, a list whose missing items it does not see.
+
+        Returns:
+            What was taken out, for `take_back_with_gaps` to put back once the pipe has run.
+        """
+        kept_lists: list[KeptList] = []
+        for name in names:
+            stuff = self.get_optional_stuff(name)
+            if stuff is None or not stuff.is_list:
+                continue
+            content = cast("ListContent[StuffContent]", stuff.content)
+            if not content.has_gaps:
+                continue
+            # The one name is given the shorter list: an alias stops being one meanwhile, so its target keeps its gaps.
+            alias_target = None if name in self.root else self.aliases.pop(name)
+            kept_lists.append(KeptList(name=name, stuff=stuff, alias_target=alias_target))
+            self.root[name] = stuff.model_copy(update={"content": content.without_gaps()})
+        return kept_lists
+
+    def take_back_with_gaps(self, *, kept_lists: Iterable[KeptList]) -> None:
+        """Put back the lists `hand_over_without_gaps` took out, except under a name that the pipe wrote anew.
+
+        The memory may be another object than the one they were taken from, as the one a pipe run elsewhere came back with.
+        """
+        for kept_list in kept_lists:
+            held_stuff = self.root.get(kept_list.name)
+            if held_stuff is None or held_stuff.stuff_code != kept_list.stuff.stuff_code:
+                continue
+            if kept_list.alias_target is not None and kept_list.alias_target in self.root:
+                self.remove_stuff(name=kept_list.name)
+                self.set_alias(kept_list.name, target=kept_list.alias_target)
+            else:
+                self.root[kept_list.name] = kept_list.stuff
 
     def set_alias(self, alias: str, *, target: str) -> None:
         """Add an alias pointing to a target name."""

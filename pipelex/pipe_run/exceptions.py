@@ -259,6 +259,27 @@ class PipeRouterError(PipelexError):
         )
 
 
+class MissingItemFailureError(PipelexError):
+    """The failure behind a missing item of a list, raised again where the list can no longer show that the item is missing.
+
+    A pipe declared ``??`` turned the failure into an absence, which became a gap of a list. The failure comes back when the list
+    is given as ``X[]``, when it feeds a field of a structure, and when every item of a batch failed.
+
+    It stands for the failure the absence recorded: it carries the recorded problem, and its own class's code is never the one
+    reported (``PipelexError.recovered_problem``).
+    """
+
+    error_code = CoreCode.RUNTIME_UNEXPECTED
+
+    def __init__(self, message: str, *, problem: PipelexProblem):
+        super().__init__(message)
+        self.problem = problem
+
+    @override
+    def recovered_problem(self) -> PipelexProblem | None:
+        return self.problem
+
+
 def find_failure_location(*, error: BaseException) -> PipeRouterError | None:
     """Return the innermost `PipeRouterError` on `error`'s cause chain, `error` itself included.
 

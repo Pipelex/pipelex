@@ -8,7 +8,7 @@ from pipelex.core.concepts.validation import validate_concept_ref_or_code
 from pipelex.core.pipes.inputs.exceptions import InputStuffSpecsFactoryError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs, PipeInputsRoot
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
-from pipelex.core.pipes.variable_multiplicity import multiplicity_from_bracket_content, presence_from_symbol
+from pipelex.core.pipes.variable_multiplicity import OPTIONAL_ITEMS_SUFFIX, multiplicity_from_bracket_content, presence_from_symbol
 
 if TYPE_CHECKING:
     from pipelex.core.pipes.variable_multiplicity import VariableMultiplicity
@@ -56,6 +56,7 @@ class InputStuffSpecsFactory:
         - "domain.ConceptCode" -> multiplicity = None (single item, default)
         - "ConceptCode[5]" -> multiplicity = 5 (resolved with domain)
         - "ConceptCode[1]" -> multiplicity = None (a count of one IS the single form)
+        - "ConceptCode?[]" -> multiplicity = True, with `optional_items`: a list whose items may be missing
 
         Args:
             concept_provider: Resolves the parsed concept ref. Injected rather than looked up so this
@@ -73,6 +74,10 @@ class InputStuffSpecsFactory:
         # Group 1: concept string (everything before brackets)
         # Group 2: content inside brackets (empty string for [], digits for [5])
         # Group 3: presence marker symbol (None, "?", "??", or "!")
+        # `X?[]`, a list whose items may be missing, is the one form putting a marker before brackets.
+        has_optional_items = stuff_spec_str.endswith(OPTIONAL_ITEMS_SUFFIX)
+        if has_optional_items:
+            stuff_spec_str = f"{stuff_spec_str.removesuffix(OPTIONAL_ITEMS_SUFFIX)}[]"
         pattern = r"^(.+?)(?:\[(\d*)\])?(\?\??|!)?$"
         match = re.match(pattern, stuff_spec_str)
 
@@ -101,4 +106,6 @@ class InputStuffSpecsFactory:
         multiplicity: VariableMultiplicity | None = multiplicity_from_bracket_content(bracket_content=multiplicity_str)
 
         concept = concept_provider.get_required_concept(concept_ref=concept_ref_with_domain)
-        return StuffSpec(concept=concept, multiplicity=multiplicity, presence=presence_from_symbol(symbol=marker_symbol))
+        return StuffSpec(
+            concept=concept, multiplicity=multiplicity, presence=presence_from_symbol(symbol=marker_symbol), optional_items=has_optional_items
+        )

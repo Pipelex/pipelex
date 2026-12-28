@@ -156,7 +156,11 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
         needed_inputs = InputStuffSpecsFactory.make_empty()
         for input_name, stuff_spec in self.inputs.root.items():
             needed_inputs.add_stuff_spec(
-                variable_name=input_name, concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, presence=stuff_spec.presence
+                variable_name=input_name,
+                concept=stuff_spec.concept,
+                multiplicity=stuff_spec.multiplicity,
+                presence=stuff_spec.presence,
+                optional_items=stuff_spec.optional_items,
             )
         return needed_inputs
 

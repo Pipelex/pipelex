@@ -12,6 +12,7 @@ from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.pipes.variable_multiplicity import AuthoredPresence, VariableMultiplicity
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.interpreter_hub import get_pipe_router, get_required_pipe
+from pipelex.pipe_controllers.batch.batch_contract import batch_result_spec
 from pipelex.pipe_controllers.batch.pipe_batch import PipeBatch
 from pipelex.pipe_controllers.condition.pipe_condition import PipeCondition
 from pipelex.pipe_controllers.returned_multiplicity import refuse_unhonoured_request
@@ -45,18 +46,21 @@ class SubPipe(BaseModel):
             raise ValueError(msg)
         return batch_params
 
-    def result_spec(self, *, step_pipe: PipeAbstract) -> StuffSpec:
+    def result_spec(self, *, step_pipe: PipeAbstract, may_batch_over_failed_items: bool) -> StuffSpec:
         """The spec of what the step stores under its result, `step_pipe` being the pipe it runs, resolved as the run path resolves it.
 
-        A batched step stores one flat list, gathered by a `PipeBatch` wrapping the pipe: the results of its branches, or, when
-        the pipe outputs a list, the items of the branches' lists joined in branch order. It is an `X[]` whatever the pipe
-        outputs and whatever count the step asks for, since its length depends on the branches and an absent branch result is
-        dropped from it, and it is never absent. Any other step stores the pipe's output, its multiplicity overridden by the
+        A batched step stores one flat list, gathered by a `PipeBatch` wrapping the pipe (`batch_result_spec`), whatever count the
+        step asks for. Any other step stores the pipe's output, its multiplicity overridden by the
         step's `nb_output` or `multiple_output`, and a single result keeps the pipe's presence. The run refuses a pipe that gives a
-        list or one value against that override (`refuse_unhonoured_request`).
+        list or one value against that override (`refuse_unhonoured_request`). A pipe declared `X?[]` that a step asks for several
+        items still gives an `X?[]`, whatever count it asks for: a gap in it is no item, so no count of items is promised.
+
+        Args:
+            step_pipe: The pipe the step runs.
+            may_batch_over_failed_items: Whether the list a batched step batches over may hold failed items.
         """
         if self.batch_params is not None:
-            return StuffSpec(concept=step_pipe.output.concept, multiplicity=True)
+            return batch_result_spec(batched_pipe=step_pipe, batch_params=self.batch_params, may_batch_over_failed_items=may_batch_over_failed_items)
         multiplicity_resolution = output_multiplicity_to_apply(
             base_multiplicity=step_pipe.output.multiplicity,
             override_multiplicity=self.output_multiplicity,
@@ -68,6 +72,8 @@ class SubPipe(BaseModel):
             multiplicity = multiplicity_resolution.specific_output_count
         else:
             multiplicity = True
+        if multiplicity is not None and step_pipe.output.optional_items:
+            return StuffSpec(concept=step_pipe.output.concept, multiplicity=True, optional_items=True)
         presence = step_pipe.output.presence if multiplicity is None else AuthoredPresence.PLAIN
         return StuffSpec(concept=step_pipe.output.concept, multiplicity=multiplicity, presence=presence)
 
