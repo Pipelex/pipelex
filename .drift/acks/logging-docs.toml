@@ -1,10 +1,10 @@
 contract = "logging-docs"
-digest = "sha256:4ea6881a04e5f739130ae6bcfb0e498686c640ac796b0de722f62b20f3a576f7"
+digest = "sha256:1fae6637fbcf9a43a6951c38496a2e5baf5fdd85c5181db5384cf8084822b649"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-25T19:53:26Z"
-rationale = "clean-pass: pydantic_utils.py only serializes a tuple as it does a list for a content's Markdown; no log module calls it, and neither logging.md nor log-sink-plugins.md covers content rendering"
+reviewed_at = "2026-12-28T00:35:41Z"
+rationale = "real-catch: a refused input with very many different errors now has the first 1,000 written and the rest counted, which docs/tools/logging.md now says of a logged ValidationError; log-sink-plugins.md restates none of it"
 
 [trigger_files]
 "pipelex/tools/log/console_fields.py" = "blob:10c4516405dfdfe889590ef0d8e1914f56600a2f"
 "pipelex/tools/log/error_fields.py" = "blob:76a1e4c88aa57427a11e7550c1144644494d56f3"
-"pipelex/tools/typing/pydantic_utils.py" = "blob:f117bcfc506e6f7519c93f7a914630b6cd65f797"
+"pipelex/tools/typing/pydantic_utils.py" = "blob:eb9b50fa8c093463541a9f530387121b221f4528"

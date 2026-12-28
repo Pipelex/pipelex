@@ -1,4 +1,6 @@
+import itertools
 import json
+import random
 
 import pytest
 
@@ -8,7 +10,7 @@ from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.page_content import PageContent
 from pipelex.core.stuffs.stored_value_loader import load_stored_value, load_stored_values
-from pipelex.core.stuffs.stored_value_walker import find_unloaded_stored_values
+from pipelex.core.stuffs.stored_value_walker import ReadPathTree, find_unloaded_stored_values
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.text_and_images_content import TextAndImagesContent
 from pipelex.core.stuffs.text_content import TextContent
@@ -121,3 +123,14 @@ class TestStoredValueWalker:
         found = find_unloaded_stored_values(roots={"main_stuff": stored_text, "note": stored_text}, read_paths=["note"])
 
         assert [stored_value.path for stored_value in found] == ["note"]
+
+    async def test_a_value_is_read_through_as_a_look_at_every_read_path_tells(self) -> None:
+        """One of the two paths is the other, or the way to it, compared segment by segment."""
+        paths = [".".join(segments) for length in (1, 2, 3) for segments in itertools.product("ab", repeat=length)]
+        generator = random.Random(2)
+        for _ in range(100):
+            read_paths = generator.sample(paths, generator.randrange(4))
+            read_path_tree = ReadPathTree(read_paths=read_paths)
+            for path in paths:
+                expected = any(f"{path}.".startswith(f"{read_path}.") or f"{read_path}.".startswith(f"{path}.") for read_path in read_paths)
+                assert read_path_tree.reads(segments=path.split(".")) is expected, (path, read_paths)
