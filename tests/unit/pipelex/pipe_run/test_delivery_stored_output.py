@@ -12,9 +12,12 @@ from typing import Any, cast
 import pytest
 from pytest_mock import MockerFixture, MockType
 
+from pipelex.core.stuffs.stored_value_output import OutputLoad
 from pipelex.pipe_run import delivery_executor as delivery_executor_module
 from pipelex.pipe_run.delivery_executor import DeliveryExecutor
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
+from tests.helpers.recording_work_policy import REFUSAL, recording_work_policy
 
 READ_SCOPE = "org_a"
 STORED_KEY = "org_a/mt_x/run_1/generated/0123456789abcdef/value.txt"
@@ -157,7 +160,7 @@ class TestDeliveryStoredOutput:
     async def test_a_render_meeting_a_value_never_loaded_is_logged_as_an_error(self, mocker: MockerFixture) -> None:
         """A render that still meets a value never loaded is a fault of the delivery's, logged as an error with the error, never a quiet warning."""
         _patch_storage(mocker, holds_the_text=True)
-        mocker.patch.object(delivery_executor_module, "load_stored_values_of_output", new=mocker.AsyncMock(return_value=True))
+        mocker.patch.object(delivery_executor_module, "load_stored_values_of_output", new=mocker.AsyncMock(return_value=OutputLoad(is_loaded=True)))
         error_spy = mocker.spy(delivery_executor_module.log, "error")
 
         files = await DeliveryExecutor().generate_result_files(_raw_output(mocker, raw_main_stuff=_text_main_stuff()), read_scope=READ_SCOPE)
@@ -166,3 +169,21 @@ class TestDeliveryStoredOutput:
         assert error_spy.call_count == 3
         for call in error_spy.call_args_list:
             assert call.kwargs["fields"]["error.type"] == "StoredValueNotLoadedError"
+
+    async def test_an_output_naming_a_stored_text_many_times_is_described_when_the_policy_refuses_it(self, mocker: MockerFixture) -> None:
+        """The work policy is asked with the text counted at each place, and its refusal is what the reader of the files finds."""
+        _patch_storage(mocker, holds_the_text=True)
+        nb_pages = 5
+        page = _pages_main_stuff()["content"][0]
+        raw_main_stuff = {**_pages_main_stuff(), "content": [page] * nb_pages}
+
+        with recording_work_policy(limits={WorkPlace.STORED_OUTPUT_RENDERING: 2 * len(STORED_TEXT)}) as policy:
+            files = await DeliveryExecutor().generate_result_files(_raw_output(mocker, raw_main_stuff=raw_main_stuff), read_scope=READ_SCOPE)
+
+        assert policy.amounts_at(place=WorkPlace.STORED_OUTPUT_RENDERING, measure=WorkMeasure.CHARACTERS) == [nb_pages * len(STORED_TEXT)]
+        assert len(_references_in(json.loads(_text_of(files, "main_stuff.json")))) == nb_pages
+        for file_name in ("main_stuff.md", "main_stuff.html", "main_stuff_viewer.html"):
+            rendered = _text_of(files, file_name)
+            assert REFUSAL.reason in rendered, file_name
+            assert REFUSAL.advice in rendered, file_name
+            assert STORED_TEXT.strip() not in rendered, file_name

@@ -12,6 +12,7 @@ are never checked (`PipeOperator._dry_run_pipe`), the one path on which a produc
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.core.concepts.file_format_sites import FileFormatSites
 from pipelex.core.stuffs.file_content import iter_file_contents
+from pipelex.core.stuffs.repeated_values import ensure_repeats_within_limits
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.kernel.file_format_judgment import JudgedFile, find_files_outside_their_formats
 from pipelex.pipe_operators.exceptions import PipeOutputFileFormatError
@@ -38,6 +39,7 @@ async def ensure_produced_files_in_formats(
         cogt_run_params: The run's execution mode.
 
     Raises:
+        RepeatedValuesOverLimitError: Writing the output out would repeat more of its shared parts than the limits allow.
         UriReadRefusedError: A produced file's URL is a storage key outside the run's read scope, or a local path, on a
             scoped run, refused before anything is read.
         SsrfBlockedError: A produced file's address, or one of its redirects, is not a globally routable destination.
@@ -46,10 +48,15 @@ async def ensure_produced_files_in_formats(
     """
     if sites.is_empty:
         return
+    # Before the walk below, which meets a shared part again at every place that holds it.
+    ensure_repeats_within_limits(value=content, slot=f"the output of the pipe '{pipe_code}'")
     judged_files: list[JudgedFile] = []
+    # A file held in several places of one site meets the same verdict there, so it is judged once.
+    judged_sites: set[tuple[int, str]] = set()
     for path, file_content in iter_file_contents(value=content, path=()):
         site = sites.site_at(path=path)
-        if site.formats is not None:
+        if site.formats is not None and (id(file_content), site.mime_type_path) not in judged_sites:
+            judged_sites.add((id(file_content), site.mime_type_path))
             judged_files.append(
                 JudgedFile(
                     content=file_content,

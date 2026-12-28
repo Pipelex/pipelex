@@ -14,7 +14,7 @@ from pipelex.cogt.usage.token_category import TokenCategory
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.graph.graphspec import GraphSpecMode
 from pipelex.pipe_run.tracing_assembly import TracingAssembly, assemble_tracing, assemble_tracing_on_output
-from pipelex.system.exceptions import MissingDependencyError
+from pipelex.system.exceptions import MissingDependencyError, WorkRefusedError
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.log.log_context import PIPELINE_RUN_ID_FIELD, REQUEST_ID_FIELD, get_log_context
@@ -185,6 +185,12 @@ class TestTracingAssembly:
         [
             pytest.param("read_events", OSError("file vanished"), True, id="read_os_error"),
             pytest.param("read_events", EventLogReadError("DynamoDB read failed"), True, id="read_error"),
+            pytest.param(
+                "read_events",
+                WorkRefusedError("The trace is too large.", place="trace_events_read", reason="The trace is too large.", advice="Run fewer steps."),
+                True,
+                id="work_refused",
+            ),
             pytest.param("make_event_log", EventLogSetupError("DynamoDB client construction failed"), True, id="setup_error"),
             pytest.param("make_event_log", PipelexConfigError("ndjson section missing"), False, id="config_error"),
             pytest.param("make_event_log", MissingDependencyError(dependency_name="boto3", extra_name="aws"), True, id="missing_dependency"),

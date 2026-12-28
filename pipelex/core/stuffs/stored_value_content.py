@@ -271,6 +271,10 @@ class StoredValueContent(StuffContent):
         super().__setattr__("preview", preview)
         self._loaded_value = value
 
+    def release_loaded_value(self) -> None:
+        """Drop the value loaded from storage, keeping the reference, so the content renders as one never loaded."""
+        self._loaded_value = None
+
     def hold_value_inline(self) -> None:
         """Turn this content into its inline form, holding its value, inline or loaded, and dropping any reference.
 

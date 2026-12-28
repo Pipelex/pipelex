@@ -55,10 +55,28 @@ Publish the plugin under the `pipelex.plugins.kernel` entry-point group, since a
 | field | what it says |
 | --- | --- |
 | `place` | The place asking, a `WorkPlace`. |
-| `amounts` | What the work will have spent in all if it goes on, by `WorkMeasure` (`bytes`, `characters`, `items`). It is the total of the piece of work, what it already spent included, so a policy compares it with a limit and keeps no tally. |
+| `amounts` | What the work will have spent in all if it goes on, by `WorkMeasure` (`bytes`, `characters`, `items`, `values`). It is the total of the piece of work, what it already spent included, so a policy compares it with a limit and keeps no tally. |
 | `caller_identity` | The `CallerIdentity` the work is done for, its `user_id` and the `extras` the host attached to the run, or `None` when the host stated none. |
 
 Read an amount with `.get()`, since a place states only what it knows before it spends it. Let a place or a measure you do not know pass: a Pipelex release may add one without raising `PLUGIN_API_VERSION`.
+
+### The places that ask
+
+Each place states the totals below, for the run unless its row says otherwise. A run spread over several processes is counted in each of them on its own.
+
+| place | asked before | what the amounts count |
+| --- | --- | --- |
+| `value_binding` | A `PipeSequence` binding step copies the value it binds. | `values`: the values the run's bindings copied in all. |
+| `branch_fan_out` | A `PipeBatch` or a `PipeParallel` makes its first branch. | `items`: the branches the run started in all. `values`: the values copied for them in all. |
+| `live_branches` | One branch starts beside those at work. | `items`: the run's branches at work at once. `values`: the values they started with a copy of. |
+| `stored_json_parse` | A stored JSON text is parsed into a value, and while its values are counted. | `values`: the JSON values, an object's keys left out, of every tree the run parsed. |
+| `input_contract_check` | A run's input is checked against the options, patterns and bounds its method declares. | `items`: the values checked for the run's inputs. `characters`: the texts they hold. |
+| `stored_output_rendering` | A run's output is written as Markdown and HTML. | `characters`: the texts of its stored values, counted at each place that holds one. |
+| `trace_events_read` | The trace events of a run are read back, and before each further page of them. | `bytes`: the size of the events read. `items`: how many, when that is known before they are decoded. |
+| `function_response_read` | The answer of a function run in another process is read, one answer at a time. | `values`: the values of the memory it returned. `bytes`: the size of the report of its failure. A question states one of the two. |
+| `span_content` | A prompt, an answer, or a pipe's inputs or output is recorded on a trace span. | `characters`: the texts the run's spans recorded in all. |
+
+A value, in `values`, is each object, list, mapping, mapping key and scalar of a tree, which is what copying the tree costs.
 
 ### What a policy must hold to
 
@@ -93,6 +111,10 @@ check_work(
 The caller is read from the ambient `CallerIdentity`, which is current during a pipe run, a run's setup and a validation, and which follows the work into `asyncio.to_thread`, a task and the method-load pool. A bare executor or thread does not copy the context, and a distributed leaf runs with no pipe around it: a place reached that way passes `caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata)`, or its host opens `scoped_caller_identity` around it.
 
 **A new place adds its member to `WorkPlace` in the change that makes it ask**, with a comment saying what each amount counts, and a new unit is a member of `WorkMeasure`. A place never decides by itself: it states amounts and lets the refusal through.
+
+**A place that only adds a reading of a result the run already has writes the refusal where the reader looks**, rather than fail a run that succeeded. `stored_output_rendering` puts the reason and the advice in the Markdown and HTML files, whose JSON keeps the references. `trace_events_read` reports them as the graph's and the usage's assembly error. `span_content` records them on the span in place of the content.
+
+**A place reached both from a process that runs a pipe and from workflow code**, such as a pipe controller, guards its count and its question with `is_work_policy_askable()`, which is false when nobody answers and in workflow code. A distributed host then bounds that work with its orchestrator's own limits.
 
 ---
 

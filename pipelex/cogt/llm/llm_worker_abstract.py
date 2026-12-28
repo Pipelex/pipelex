@@ -29,6 +29,7 @@ from pipelex.cogt.llm.completion_stop import AnswerStop, raise_for_completion_st
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.constraints import ListedConstraint, ValuedConstraint
 from pipelex.cogt.usage.token_category import TokenCategory
+from pipelex.core.stuffs.held_values import count_text_characters
 from pipelex.system.exceptions import JobMetadataError
 from pipelex.system.job_metadata import UnitJobId
 from pipelex.system.telemetry.current_span import pipelex_span_active
@@ -38,11 +39,12 @@ from pipelex.system.telemetry.otel_constants import (
     OTelAttributeValue,
 )
 from pipelex.system.telemetry.otel_factory import OtelFactory
+from pipelex.system.telemetry.span_content import make_span_content
 from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
 from pipelex.tools.uri.prompt_media_budget import scoped_prompt_media_budget
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from opentelemetry.trace import Span
     from pydantic import BaseModel
@@ -252,9 +254,10 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
             request_attributes=request_attributes,
         )
 
-        # Always capture full prompt content - exporters handle redaction as needed - on a span that records it: one the
-        # sampler dropped, in a run the host sampled out, would discard it, and serializing the prompt is the costly part.
-        if span is None or not span.is_recording():
+        # Capture the prompt when a destination takes it, on a span that records it: one the sampler dropped, in a run the
+        # host sampled out, would discard it, and serializing the prompt is the costly part.
+        capture = TelemetryManagerAbstract.get_span_content_capture()
+        if span is None or not span.is_recording() or not capture.is_captured:
             return span
         messages: list[dict[str, Any]] = []
         if llm_job.llm_prompt.system_text:
@@ -283,10 +286,15 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
             }
             messages.append(user_dict)
 
-        messages_json = OtelFactory.stringify_json(json_conent=messages)
-        span.set_attribute(GenAISpanAttr.PROMPT_CONTENT, messages_json)
-        if TelemetryManagerAbstract.get_langfuse_enabled():
-            span.set_attribute(LangfuseSpanAttr.OBSERVATION_INPUT, messages_json)
+        messages_json = make_span_content(
+            capture=capture,
+            measure=lambda: count_text_characters(value=messages),
+            write=lambda: OtelFactory.stringify_json(json_conent=messages),
+        )
+        if messages_json is not None:
+            span.set_attribute(GenAISpanAttr.PROMPT_CONTENT, messages_json)
+            if TelemetryManagerAbstract.get_langfuse_enabled():
+                span.set_attribute(LangfuseSpanAttr.OBSERVATION_INPUT, messages_json)
 
         return span
 
@@ -300,16 +308,24 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
             response_model=self._get_response_model_name(),
         )
 
+    @classmethod
+    def _record_completion(cls, *, span: Span, measure: Callable[[], int], write: Callable[[], str]) -> None:
+        """Record what the model answered on a span that records it, when a destination takes it."""
+        if not span.is_recording():
+            return
+        completion_content = make_span_content(capture=TelemetryManagerAbstract.get_span_content_capture(), measure=measure, write=write)
+        if completion_content is None:
+            return
+        span.set_attribute(GenAISpanAttr.COMPLETION_CONTENT, completion_content)
+        if TelemetryManagerAbstract.get_langfuse_enabled():
+            span.set_attribute(LangfuseSpanAttr.OBSERVATION_OUTPUT, completion_content)
+
     def _end_otel_span_with_completion_text(self, span: Span | None, *, llm_job: LLMJob, completion_text: str) -> None:
         """End the OTel span, recording usage and status. Safe to call if span is None."""
         if span is None:
             return
 
-        # Always capture full completion content - exporters handle redaction as needed
-        span.set_attribute(GenAISpanAttr.COMPLETION_CONTENT, completion_text)
-        if TelemetryManagerAbstract.get_langfuse_enabled():
-            span.set_attribute(LangfuseSpanAttr.OBSERVATION_OUTPUT, completion_text)
-
+        self._record_completion(span=span, measure=lambda: len(completion_text), write=lambda: completion_text)
         self._end_otel_span_ok(span=span, llm_job=llm_job)
 
     def _end_otel_span_with_completion_object(self, span: Span | None, *, llm_job: LLMJob, completion_object: BaseModel) -> None:
@@ -317,13 +333,11 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
         if span is None:
             return
 
-        # Always capture full completion content - exporters handle redaction as needed - on a span that records it
-        if span.is_recording():
-            completion_object_json = OtelFactory.stringify_json(json_conent=completion_object.model_dump(serialize_as_any=True))
-            span.set_attribute(GenAISpanAttr.COMPLETION_CONTENT, completion_object_json)
-            if TelemetryManagerAbstract.get_langfuse_enabled():
-                span.set_attribute(LangfuseSpanAttr.OBSERVATION_OUTPUT, completion_object_json)
-
+        self._record_completion(
+            span=span,
+            measure=lambda: count_text_characters(value=completion_object),
+            write=lambda: OtelFactory.stringify_json(json_conent=completion_object.model_dump(serialize_as_any=True)),
+        )
         self._end_otel_span_ok(span=span, llm_job=llm_job)
 
     def _end_otel_span_with_error(self, span: Span | None, *, llm_job: LLMJob, error: BaseException) -> None:

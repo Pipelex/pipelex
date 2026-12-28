@@ -27,6 +27,7 @@ from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs, NamedSt
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.pipes.stuff_spec.stuff_spec import STUFF_SPEC_GRAPH_CONTEXT, StuffSpec
 from pipelex.core.pipes.variable_multiplicity import PresenceMarker
+from pipelex.core.stuffs.held_values import count_text_characters
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.repeated_values import ensure_repeats_within_limits
 from pipelex.core.stuffs.stuff import Stuff
@@ -60,6 +61,7 @@ from pipelex.system.telemetry.otel_constants import (
 from pipelex.system.telemetry.otel_factory import OtelFactory
 from pipelex.system.telemetry.pipe_identity import make_pipe_id_for_run, make_run_method_span_attributes
 from pipelex.system.telemetry.replay_safe_spans import opening_pipe_span, pipe_span_start_time_ns, resolve_pipe_span_end
+from pipelex.system.telemetry.span_content import SpanContentCapture, make_span_content, scoped_span_content_tally
 from pipelex.system.telemetry.telemetry_identity import make_run_identity_span_attributes
 from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
 from pipelex.tools.log.console_layouts import LogLayout
@@ -975,6 +977,8 @@ class PipeAbstract(ABC, BaseModel):
                 # One budget of pipe runs for this process's share of the run: the outermost pipe run opens it, every pipe
                 # below it, a batch's or a parallel's concurrent branches included, adds itself to it before it starts.
                 scoped_pipe_run_budget() as pipe_run_tally,
+                # One count of what the run's spans record, which the work policy is asked about.
+                scoped_span_content_tally(),
             ):
                 spend_pipe_run(tally=pipe_run_tally, pipe_code=self.code, budget=pipe_run_params.max_pipe_runs)
                 return await self._run_pipe_traced(
@@ -1662,14 +1666,16 @@ class PipeAbstract(ABC, BaseModel):
         # host sampled out, would discard it, and serializing the inputs is the costly part of starting a span.
         if is_langfuse_enabled and span.is_recording():
             needed_input_names = set(self.needed_inputs().declared_names)
-            inputs_json = OtelFactory.make_inputs_json(
-                working_memory=working_memory,
-                needed_input_names=needed_input_names,
-                max_length=None,  # No truncation for Langfuse
+            needed_contents = [stuff.content for name in needed_input_names if (stuff := working_memory.get_optional_stuff(name)) is not None]
+            inputs_json = make_span_content(
+                capture=SpanContentCapture(is_captured=True),  # No truncation for Langfuse
+                measure=lambda: count_text_characters(value=needed_contents),
+                write=lambda: OtelFactory.make_inputs_json(working_memory=working_memory, needed_input_names=needed_input_names, max_length=None),
             )
-            span.set_attribute(LangfuseSpanAttr.OBSERVATION_INPUT, inputs_json)
-            if is_root_span:
-                span.set_attribute(LangfuseSpanAttr.TRACE_INPUT, inputs_json)
+            if inputs_json is not None:
+                span.set_attribute(LangfuseSpanAttr.OBSERVATION_INPUT, inputs_json)
+                if is_root_span:
+                    span.set_attribute(LangfuseSpanAttr.TRACE_INPUT, inputs_json)
 
         return PipeSpanStart(span=span, is_root_span=is_root_span, is_opened_in_workflow_code=start_time_ns is not None)
 
@@ -1692,15 +1698,18 @@ class PipeAbstract(ABC, BaseModel):
 
         # Always capture full output content for Langfuse, on a span that records it
         if TelemetryManagerAbstract.get_langfuse_enabled() and span.is_recording():
-            output_json = OtelFactory.make_output_json(
-                pipe_output=pipe_output,
-                max_length=None,  # No truncation for Langfuse
+            produced = pipe_output.working_memory.get_optional_main_stuff()
+            output_json = make_span_content(
+                capture=SpanContentCapture(is_captured=True),  # No truncation for Langfuse
+                measure=lambda: count_text_characters(value=produced.content) if produced is not None else 0,
+                write=lambda: OtelFactory.make_output_json(pipe_output=pipe_output, max_length=None),
             )
-            span.set_attribute(LangfuseSpanAttr.OBSERVATION_OUTPUT, output_json)
+            if output_json is not None:
+                span.set_attribute(LangfuseSpanAttr.OBSERVATION_OUTPUT, output_json)
 
-            # For root span, also set trace-level output
-            if is_root_span:
-                span.set_attribute(LangfuseSpanAttr.TRACE_OUTPUT, output_json)
+                # For root span, also set trace-level output
+                if is_root_span:
+                    span.set_attribute(LangfuseSpanAttr.TRACE_OUTPUT, output_json)
 
         span.set_attribute(PipelexSpanAttr.OUTCOME, SpanOutcome.SUCCESS)
         span.set_status(Status(StatusCode.OK))

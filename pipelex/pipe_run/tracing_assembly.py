@@ -22,7 +22,7 @@ from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.graph.graphspec import GraphSpec, PipelineRef
 from pipelex.reporting.reporting_types import AnyTokensUsage
 from pipelex.runtime_hub import get_event_log_override
-from pipelex.system.exceptions import MissingDependencyError
+from pipelex.system.exceptions import MissingDependencyError, WorkRefusedError
 from pipelex.system.job_metadata import RunMetadata
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.typing.pydantic_utils import describe_exception_without_input
@@ -118,6 +118,8 @@ def read_run_trace_events(*, pipeline_run_id: str, writer_id: str | None = None)
     # inside ``DynamoDBEventLog.read_events`` — so the assembly layer catches the EventLogError base and
     # never imports boto3 itself; NDJSON read failures surface as OSError. Both backends refuse a log holding an
     # event the current models do not accept with EventLogSchemaMismatchError, which drops the graph and the usage.
+    # The work policy may refuse to read a trace (WorkRefusedError): the run it observes ended already and keeps its
+    # outcome, so the refusal, its reason and its advice, is recorded where the missing graph and usage are explained.
     try:
         if event_log_override is not None:
             # The scope owner keeps the instance's lifecycle: read without close().
@@ -128,7 +130,15 @@ def read_run_trace_events(*, pipeline_run_id: str, writer_id: str | None = None)
                 events = event_log.read_events(pipeline_run_id, writer_id=writer_id)
             finally:
                 event_log.close()
-    except (OSError, json.JSONDecodeError, ValidationError, PipelexConfigError, MissingDependencyError, EventLogError) as read_error:
+    except (
+        OSError,
+        json.JSONDecodeError,
+        ValidationError,
+        PipelexConfigError,
+        MissingDependencyError,
+        WorkRefusedError,
+        EventLogError,
+    ) as read_error:
         log.warning("The trace events of a run could not be read for its tracing assembly", fields=error_fields(exc=read_error))
         # A ValidationError is written by its reasons, never the traced values it quotes, which are the run's data.
         read_failure = describe_exception_without_input(exc=read_error)
