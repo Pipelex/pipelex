@@ -16,6 +16,8 @@ from pipelex.cli.agent_cli.commands.agent_output import (
     agent_argument_error,
     agent_error,
     agent_success_formatted,
+    print_agent_cli_note,
+    set_agent_cli_note,
     use_agent_cli_error_format,
 )
 from pipelex.cli.agent_cli.commands.run._output_helpers import format_run_markdown
@@ -33,7 +35,7 @@ from pipelex.cli.agent_cli.commands.run._run_hosted import (
 from pipelex.cli.agent_cli.commands.run.stdin_resolver import parse_cli_inputs
 from pipelex.cli.commands.run._hosted_sources import WORKSPACE_OPTION_HELP, hosted_pipe_library_contents
 from pipelex.cli.exceptions import ExportedPipeAmbiguousError
-from pipelex.cli.method_resolver import resolve_pipe_from_exports
+from pipelex.cli.method_resolver import describe_answering_method, resolve_pipe_from_exports
 from pipelex.hosted.exceptions import HostedRunSourceError
 from pipelex.hosted.hosted_run import HostedRunRequest
 from pipelex.hosted.run_config import RunExecution  # ruff: ignore[typing-only-first-party-import] - typer reads the --runner annotation at runtime
@@ -131,19 +133,17 @@ def run_pipe_cmd(
     if mock_inputs and not dry_run:
         agent_argument_error("--mock-inputs requires --dry-run", argument="--mock-inputs", reason="requires --dry-run")
 
-    # Check installed methods' exports for additional library dirs
+    # The caller's own library answers first; an installed method exporting the pipe answers only when it does not.
     try:
-        export_dirs = resolve_pipe_from_exports(pipe_code)
+        answering_method = resolve_pipe_from_exports(pipe_code, library_dirs=library_dir)
     except ExportedPipeAmbiguousError as exc:
         agent_error(
             f"Ambiguous pipe code '{pipe_code}': {exc}",
             cause=exc,
         )
-    if export_dirs:
-        if library_dir is None:
-            library_dir = export_dirs
-        else:
-            library_dir = [*export_dirs, *library_dir]
+    if answering_method:
+        set_agent_cli_note(note=describe_answering_method(pipe_code=pipe_code, method=answering_method))
+        library_dir = [str(answering_method.path), *(library_dir or [])]
 
     # The flags are refused before the inputs are read: reading stdin waits for its caller to close it.
     execution = resolve_agent_run_execution(runner=runner, hosted=hosted, base_url=base_url, workspace=workspace)
@@ -171,6 +171,7 @@ def run_pipe_cmd(
             workspace_id=workspace,
         )
         run_hosted_for_agent(request=request, base_url=base_url, with_memory=with_memory, output_format=output_format)
+        print_agent_cli_note()
         return
 
     make_pipelex_for_agent_cli(needs_inference=not dry_run)
@@ -192,6 +193,7 @@ def run_pipe_cmd(
         agent_success_formatted(
             result, markdown_renderer=functools.partial(format_run_markdown, with_memory=with_memory), output_format=output_format
         )
+        print_agent_cli_note()
 
     except PipelineExecutionError as exc:
         agent_error(exc.message, cause=exc)
