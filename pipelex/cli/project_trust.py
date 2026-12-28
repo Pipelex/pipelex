@@ -1,15 +1,17 @@
 """What the CLIs do about project trust: print what was ignored, and decide when `init` and `update` may touch a project."""
 
 import os
-import shlex
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 import typer
+from pydantic import BaseModel
 
 from pipelex.system.configuration.config_loader import config_manager
 from pipelex.system.configuration.ignored_project_files import find_ignored_project_files, note_ignored_project_files_reported
 from pipelex.system.environment import CONFIG_DIR_NAME
-from pipelex.system.folder_trust import is_folder_trusted, record_trusted_folder
+from pipelex.system.folder_trust import is_folder_trusted, record_trusted_folder, render_trust_command
 
 
 def print_ignored_project_files() -> None:
@@ -23,12 +25,16 @@ def print_ignored_project_files() -> None:
 
 def trust_command(*, folder: Path) -> str:
     """The exact command that trusts a folder."""
-    return shlex.join(["pipelex", "trust", str(folder)])
+    return render_trust_command(folders=[folder])
 
 
 def _holds_home_config(*, project_folder: Path) -> bool:
-    """Whether the folder's `.pipelex` is the home configuration directory, which `PIPELEX_HOME` may put in a project."""
-    return (project_folder / CONFIG_DIR_NAME).resolve() == config_manager.global_config_dir.resolve()
+    """Whether the folder's `.pipelex` is the home configuration directory, which `PIPELEX_HOME` may put in a project.
+
+    A link to that directory is not: a command that writes to the project would write to the person's home through it.
+    """
+    config_dir = project_folder / CONFIG_DIR_NAME
+    return not config_dir.is_symlink() and config_dir.resolve() == config_manager.global_config_dir.resolve()
 
 
 def holds_untrusted_config(*, project_folder: Path) -> bool:
@@ -38,27 +44,43 @@ def holds_untrusted_config(*, project_folder: Path) -> bool:
     return not is_folder_trusted(folder=project_folder, home_dir=config_manager.global_config_dir)
 
 
-def trust_folder_being_initialized(*, project_folder: Path) -> bool:
-    """Record trust in a project folder whose `.pipelex/` is about to be created by the person's own `init`.
+class CreatedConfigTrust(BaseModel):
+    """What became of the trust in a project folder whose `.pipelex/` an `init` created."""
 
-    Creating the configuration there is what trusts it, so this is called once the person confirmed and before anything
-    is written. A `.env` the folder already holds was not written by `init`, and it would start to apply with the
-    rest: that folder is left for the person to trust by name.
+    #: Why the configuration does not apply yet; `None` when it does.
+    untrusted_because: str | None = None
+
+
+@contextmanager
+def trust_created_config(*, project_folder: Path | None) -> Generator[CreatedConfigTrust, None, None]:
+    """Trust the project folder in which the body creates a `.pipelex/`, since the person's own `init` wrote it.
+
+    The trust is recorded once the `.pipelex/` is there, and also when the body then fails, so that the person can run
+    `init` again. A `.env` the folder already holds was not written by `init`, and it would start to apply with the
+    rest: that folder is left for the person to trust by name. So is one whose trust cannot be recorded.
 
     Args:
-        project_folder: The folder that will hold the `.pipelex/`, in which `holds_untrusted_config` found none.
-
-    Returns:
-        Whether the folder is trusted now.
+        project_folder: The folder that will hold the `.pipelex/`, or `None` for the home configuration.
 
     Raises:
-        OSError: When the decision cannot be written.
-        ValueError: When the record of the trusted folders is malformed.
+        FileExistsError: Before the body runs, when the folder holds a `.pipelex` that is not trusted.
     """
+    outcome = CreatedConfigTrust()
     home_dir = config_manager.global_config_dir
-    if _holds_home_config(project_folder=project_folder) or is_folder_trusted(folder=project_folder, home_dir=home_dir):
-        return True
-    if os.path.lexists(project_folder / ".env"):
-        return False
-    record_trusted_folder(folder=project_folder, home_dir=home_dir)
-    return True
+    if project_folder is None or _holds_home_config(project_folder=project_folder) or is_folder_trusted(folder=project_folder, home_dir=home_dir):
+        yield outcome
+        return
+    if holds_untrusted_config(project_folder=project_folder):
+        msg = f"{project_folder} holds a .pipelex that is not trusted"
+        raise FileExistsError(msg)
+    try:
+        yield outcome
+    finally:
+        if os.path.lexists(project_folder / CONFIG_DIR_NAME):
+            if os.path.lexists(project_folder / ".env"):
+                outcome.untrusted_because = "the folder also holds a .env, which would apply with it and has to be read first"
+            else:
+                try:
+                    record_trusted_folder(folder=project_folder, home_dir=home_dir)
+                except (OSError, ValueError) as exc:
+                    outcome.untrusted_because = f"the trust in its folder could not be recorded ({exc})"

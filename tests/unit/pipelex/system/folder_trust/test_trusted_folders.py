@@ -4,12 +4,14 @@ import os
 from pathlib import Path
 
 import pytest
+from pytest_mock import MockerFixture
 
 from pipelex.system.folder_trust import (
     TRUSTED_FOLDERS_ENV_KEY,
     is_folder_trusted,
     read_recorded_trust,
     record_trusted_folder,
+    render_trust_command,
     trusted_folders_file_path,
 )
 
@@ -39,6 +41,31 @@ class TestTrustedFolders:
 
         assert read_recorded_trust(home_dir=home_dir).folders == [project_dir.resolve()]
         assert is_folder_trusted(folder=project_dir, home_dir=home_dir)
+
+    def test_a_link_in_the_place_of_a_trusted_folder_is_not_trusted(self, home_dir: Path, project_dir: Path, tmp_path: Path) -> None:
+        trusted = tmp_path / "trusted"
+        trusted.mkdir()
+        record_trusted_folder(folder=trusted, home_dir=home_dir)
+        trusted.rename(tmp_path / "moved")
+        trusted.symlink_to(project_dir)
+
+        assert not is_folder_trusted(folder=project_dir, home_dir=home_dir)
+        assert not is_folder_trusted(folder=trusted, home_dir=home_dir)
+
+    def test_an_entry_that_is_no_path_trusts_nothing(self, home_dir: Path, project_dir: Path) -> None:
+        home_dir.mkdir()
+        trusted_folders_file_path(home_dir=home_dir).write_text('folders = ["/a\\u0000b"]\n', encoding="utf-8")
+
+        assert not is_folder_trusted(folder=project_dir, home_dir=home_dir)
+
+    @pytest.mark.parametrize(("os_name", "expected"), [("posix", "pipelex trust '/my projects/one'"), ("nt", 'pipelex trust "/my projects/one"')])
+    def test_the_command_is_quoted_for_the_system_s_shell(self, mocker: MockerFixture, os_name: str, expected: str) -> None:
+        folder = Path("/my projects/one")
+        mocker.patch("pipelex.system.folder_trust.os.name", os_name)
+        command = render_trust_command(folders=[folder])
+        mocker.stopall()
+
+        assert command == expected
 
     def test_recording_keeps_the_file_s_other_lines_and_adds_no_duplicate(self, home_dir: Path, project_dir: Path, tmp_path: Path) -> None:
         home_dir.mkdir()

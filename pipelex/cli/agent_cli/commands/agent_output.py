@@ -111,7 +111,7 @@ def use_agent_cli_error_format(*, error_format: CliOutputFormat | None, output_f
 # -------------------------------------------------------------------------------------------------
 
 # What this invocation has yet to say it ignored. It waits for the outcome, because the error stream holds one problem and
-# nothing else: a failure carries it as a member of that problem, and a success is followed by one warning on stderr.
+# nothing else: a failure carries it as a member of that problem, and any other end is followed by one warning on stderr.
 _held_ignored_project_files: ContextVar[IgnoredProjectFiles | None] = ContextVar("agent_cli_ignored_project_files", default=None)
 
 
@@ -138,7 +138,7 @@ def _take_ignored_project_files() -> dict[str, Any]:
 
 
 def warn_of_ignored_project_files() -> None:
-    """After a command that succeeded, warn on stderr of the project files it ignored, in the error stream's form."""
+    """After a command that printed no problem, warn on stderr of the project files it ignored, in the error stream's form."""
     member = _take_ignored_project_files()
     if not member:
         return

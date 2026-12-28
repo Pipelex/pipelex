@@ -12,6 +12,8 @@ it imports nothing of pipelex but the atomic write, which is standard library on
 """
 
 import os
+import shlex
+import subprocess  # ruff: ignore[suspicious-subprocess-import]
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
@@ -44,6 +46,12 @@ class RecordedTrust(NamedTuple):
     folders: list[Path]
     #: Why the file could not be read, in which case it trusts nothing; `None` when it was read or does not exist.
     problem: str | None
+
+
+def render_trust_command(*, folders: list[Path]) -> str:
+    """The exact command that trusts these folders, quoted for this system's shell."""
+    command = ["pipelex", "trust", *(str(folder) for folder in folders)]
+    return subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
 
 
 def trusted_folders_file_path(*, home_dir: Path) -> Path:
@@ -89,8 +97,20 @@ def _is_same_folder(*, folder: Path, trusted: Path) -> bool:
             return True
         # A file system that ignores case, macOS's by default, keeps the case each path was typed in.
         return str(resolved).casefold() == str(folder).casefold() and resolved.samefile(folder)
-    except (OSError, RuntimeError):
-        # A path that cannot be looked at, or a loop of links, which Python before 3.13 raises as RuntimeError.
+    except (OSError, RuntimeError, ValueError):
+        # A path that cannot be looked at, a loop of links, which Python before 3.13 raises as RuntimeError, or no path.
+        return False
+
+
+def _is_recorded_folder(*, folder: Path, recorded: Path) -> bool:
+    """Whether a recorded entry names this resolved folder.
+
+    An entry was written with its links resolved. One that now goes through a link names another folder than the person
+    trusted, so it trusts nothing.
+    """
+    try:
+        return recorded.resolve() == recorded and _is_same_folder(folder=folder, trusted=recorded)
+    except (OSError, RuntimeError, ValueError):
         return False
 
 
@@ -104,7 +124,7 @@ def is_folder_trusted(*, folder: Path, home_dir: Path) -> bool:
     resolved = folder.resolve()
     if any(_is_same_folder(folder=resolved, trusted=trusted) for trusted in _folders_trusted_by_environment()):
         return True
-    return any(_is_same_folder(folder=resolved, trusted=trusted) for trusted in read_recorded_trust(home_dir=home_dir).folders)
+    return any(_is_recorded_folder(folder=resolved, recorded=recorded) for recorded in read_recorded_trust(home_dir=home_dir).folders)
 
 
 def record_trusted_folder(*, folder: Path, home_dir: Path) -> None:
@@ -123,7 +143,7 @@ def record_trusted_folder(*, folder: Path, home_dir: Path) -> None:
     recorded = read_recorded_trust(home_dir=home_dir)
     if recorded.problem is not None:
         raise ValueError(recorded.problem)
-    if any(_is_same_folder(folder=resolved, trusted=trusted) for trusted in recorded.folders):
+    if any(_is_recorded_folder(folder=resolved, recorded=entry) for entry in recorded.folders):
         return
     file_path = trusted_folders_file_path(home_dir=home_dir)
     text = file_path.read_text(encoding="utf-8") if file_path.is_file() else _NEW_FILE_TEXT

@@ -1,6 +1,5 @@
 """Says which project files were ignored because their folder is not trusted, and the command that trusts it."""
 
-import shlex
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -8,7 +7,7 @@ from pydantic import BaseModel, ConfigDict
 from pipelex import log
 from pipelex.system.configuration.config_loader import config_manager
 from pipelex.system.environment import get_ignored_dotenv
-from pipelex.system.folder_trust import TRUSTED_FOLDERS_ENV_KEY, read_recorded_trust
+from pipelex.system.folder_trust import TRUSTED_FOLDERS_ENV_KEY, read_recorded_trust, render_trust_command
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
 
 
@@ -29,7 +28,7 @@ class IgnoredProjectFiles(BaseModel):
     @property
     def trust_command(self) -> str:
         """The exact command that trusts them."""
-        return shlex.join(["pipelex", "trust", *(str(folder) for folder in self.folders)])
+        return render_trust_command(folders=self.folders)
 
     @property
     def remedy(self) -> str:

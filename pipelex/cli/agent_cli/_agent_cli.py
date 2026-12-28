@@ -49,7 +49,8 @@ class PipelexAgentCLI(PipelexRootGroup):
     ) -> Any:
         """Run the command between the start and the end of its usage statistics (`pipelex.cli.usage_stats_cli`).
 
-        A command that succeeds then warns of the project files it ignored; a failure carries them in its problem.
+        A failure carries the project files it ignored in its problem. Any other end warns of them, an exit code that
+        only reports a verdict included.
         """
         try:
             result = run_with_usage_stats(
@@ -66,9 +67,9 @@ class PipelexAgentCLI(PipelexRootGroup):
                     **extra,
                 ),
             )
-        except SystemExit as exc:
-            if not exc.code:
-                warn_of_ignored_project_files()
+        except SystemExit:
+            # Says nothing when a problem already said it.
+            warn_of_ignored_project_files()
             raise
         warn_of_ignored_project_files()
         return result

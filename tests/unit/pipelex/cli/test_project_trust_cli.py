@@ -18,10 +18,12 @@ from pipelex.cli.commands.login.api_key_store import find_base_url_env_file, fin
 from pipelex.cli.commands.update_cmd import update_cmd
 from pipelex.system.configuration.config_loader import config_manager
 from pipelex.system.environment import PIPELEX_HOME_ENV_KEY
-from pipelex.system.folder_trust import TRUSTED_FOLDERS_ENV_KEY, is_folder_trusted, record_trusted_folder
+from pipelex.system.folder_trust import TRUSTED_FOLDERS_ENV_KEY, is_folder_trusted, record_trusted_folder, trusted_folders_file_path
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from pytest_mock import MockerFixture
 
 
 @pytest.fixture
@@ -91,6 +93,17 @@ class TestProjectTrustCli:
         assert problem["code"] == "client.argument_invalid"
         assert problem["ignored_project_files"]["trust_command"] == f"pipelex trust {untrusted_config_dir.parent}"
 
+    def test_the_agent_cli_warns_when_a_verdict_exits_1(self, home_dir: Path, untrusted_config_dir: Path) -> None:
+        """The report of a file `migrate` cannot repair is an answer on stdout, with no problem to carry the notice."""
+        home_dir.mkdir()
+        (home_dir / "pipelex.toml").write_text("[runtime", encoding="utf-8")
+
+        result = _agent("--error-format", "json", "migrate", "--dry-run", "--format", "json")
+
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["needs_attention"] is True
+        assert json.loads(result.stderr)["ignored_project_files"]["paths"] == [str(untrusted_config_dir)]
+
     def test_an_init_that_creates_the_configuration_trusts_it(self, home_dir: Path, project_dir: Path) -> None:
         result = _agent("init", "--format", "json", "--config", '{"execution": "hosted"}')
 
@@ -107,6 +120,35 @@ class TestProjectTrustCli:
         assert result.exit_code == 0, result.output
         assert f"pipelex trust {project_dir}" in json.loads(result.stdout)["warnings"][0]
         assert not is_folder_trusted(folder=project_dir, home_dir=home_dir)
+
+    def test_an_init_whose_trust_cannot_be_recorded_still_creates(self, home_dir: Path, project_dir: Path) -> None:
+        home_dir.mkdir()
+        trusted_folders_file_path(home_dir=home_dir).write_text("folders = [", encoding="utf-8")
+
+        result = _agent("init", "--format", "json", "--config", '{"execution": "hosted"}')
+
+        assert result.exit_code == 0, result.output
+        assert (project_dir / ".pipelex" / "pipelex.toml").is_file()
+        assert "could not be recorded" in json.loads(result.stdout)["warnings"][0]
+
+    def test_an_init_that_creates_nothing_trusts_nothing(self, home_dir: Path, project_dir: Path, mocker: MockerFixture) -> None:
+        mocker.patch("pipelex.cli.agent_cli.commands.init_cmd.init_config", side_effect=PermissionError("read-only"))
+
+        assert _agent("init").exit_code == 1
+        assert not is_folder_trusted(folder=project_dir, home_dir=home_dir)
+
+    def test_an_init_can_be_run_again_after_a_refused_backend(self, home_dir: Path, project_dir: Path) -> None:
+        """The first run wrote the `.pipelex/` before it failed, so it is the person's own."""
+        assert _agent("init", "--config", '{"backends": ["no_such_backend"]}').exit_code == 1
+        assert _agent("init", "--config", '{"execution": "hosted"}').exit_code == 0
+        assert is_folder_trusted(folder=project_dir, home_dir=home_dir)
+
+    def test_an_init_does_not_write_to_the_home_through_a_link(self, home_dir: Path, project_dir: Path) -> None:
+        home_dir.mkdir()
+        (project_dir / ".pipelex").symlink_to(home_dir)
+
+        assert _agent("init", "--config", '{"execution": "hosted"}').exit_code == 1
+        assert not list(home_dir.iterdir())
 
     def test_init_and_update_leave_an_untrusted_configuration_alone(self, untrusted_config_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(typer.Exit) as init_exit:

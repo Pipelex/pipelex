@@ -28,7 +28,7 @@ It takes one folder or several, and always the folder's own path. Until then, co
 Each interface says it in its own way:
 
 - `pipelex` prints the notice on stderr, before the command's own output.
-- `pipelex-agent` adds an `ignored_project_files` member to the problem it reports when a command fails, and prints one warning on stderr when it succeeds. It has no command that trusts a folder: an agent shows you the command, and the decision is yours.
+- `pipelex-agent` adds an `ignored_project_files` member to the problem it reports when a command fails, and otherwise prints one warning on stderr. It has no command that trusts a folder: an agent shows you the command, and the decision is yours.
 - The library logs a warning when Pipelex starts.
 
 ## What Trust Covers
@@ -38,13 +38,14 @@ Trust covers one folder: the `.pipelex/` and the `.env` that stand directly in i
 - **The `.pipelex/`** is the one of the project around the working directory. It can stand in a parent folder, and that parent is then the folder to trust.
 - **The `.env`** is the one of the working directory. When you run a command from a subfolder that has a `.env` of its own, the notice names both folders.
 
-A `.pipelex/` that is your home configuration directory needs no trust.
+A `.pipelex/` that is your home configuration directory needs no trust. When it is only a link to that directory, Pipelex reads it, but `pipelex init --local` and `pipelex update --local` write through it only once you trust the project.
 
 ## Projects You Create
 
-`pipelex init --local` and `pipelex-agent init` trust the folder in which they create a `.pipelex/`. There are two exceptions:
+`pipelex init --local` and `pipelex-agent init` trust the folder in which they create a `.pipelex/`. There are three exceptions:
 
 - When the folder already holds a `.env`, they create the configuration and leave the trust to you, since trusting the folder would apply that `.env` too. They print the command to run.
+- When they cannot write in your home configuration directory, such as a read-only one, they create the configuration and say that it does not apply yet.
 - When the folder already holds a `.pipelex/` you have not trusted, they stop without changing anything, and so does `pipelex update --local`.
 
 A `.pipelex/` or a `.env` you write by hand needs `pipelex trust`, once.
@@ -90,7 +91,7 @@ folders = [
 ]
 ```
 
-Paths are absolute, with symbolic links resolved. **To withdraw your trust, delete the line.** A folder you move or rename has to be trusted again at its new path.
+Paths are absolute, with symbolic links resolved. **To withdraw your trust, delete the line.** A folder you move or rename has to be trusted again at its new path, and a link put in its former place is not trusted.
 
 When the file cannot be read, or is not valid, no folder in it is trusted. The notice then says what is wrong with the file, and Pipelex never overwrites it.
 

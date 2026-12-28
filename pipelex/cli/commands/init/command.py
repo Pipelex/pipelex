@@ -48,7 +48,7 @@ from pipelex.cli.commands.init.ui.setup_path_ui import prompt_setup_path
 from pipelex.cli.commands.init.ui.types import InitFocus
 from pipelex.cli.commands.login.command import LOGIN_PASTE_COMMAND
 from pipelex.cli.commands.migrate_cmd import apply_former_release_cleanup
-from pipelex.cli.project_trust import holds_untrusted_config, trust_command, trust_folder_being_initialized
+from pipelex.cli.project_trust import holds_untrusted_config, trust_command, trust_created_config
 from pipelex.cogt.models.deck_manifest import stamp_kit_manifests
 from pipelex.core.validation import MIGRATE_COMMAND
 from pipelex.hosted.run_config import RunExecution
@@ -645,12 +645,12 @@ def init_cmd(
 
     try:
         choices = choose_initialization(console=console, inspection=inspection, skip_confirmation=skip_confirmation)
-        is_trusted = project_folder is None or trust_folder_being_initialized(project_folder=project_folder)
-        execute_initialization(console=console, inspection=inspection, choices=choices)
-        if project_folder is not None and not is_trusted:
+        with trust_created_config(project_folder=project_folder) as created_trust:
+            execute_initialization(console=console, inspection=inspection, choices=choices)
+        if project_folder is not None and created_trust.untrusted_because is not None:
             console.print(
-                f"[yellow]⚠ This configuration does not apply yet: the folder already held a .env, which would apply with it. "
-                f"Read that file, then run:[/yellow] [cyan]{escape(trust_command(folder=project_folder))}[/cyan]",
+                f"[yellow]⚠ This configuration does not apply yet: {escape(created_trust.untrusted_because)}. "
+                f"To apply it, run:[/yellow] [cyan]{escape(trust_command(folder=project_folder))}[/cyan]",
                 soft_wrap=True,
             )
 
