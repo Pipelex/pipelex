@@ -44,7 +44,7 @@ from pipelex.pipe_machinery.pipe_run_watch import get_pipe_run_watcher
 from pipelex.pipe_machinery.received_file_formats import checking_fetched_files, make_fetched_input_constraints
 from pipelex.pipe_run.pipe_run_budget import scoped_pipe_run_budget, spend_pipe_run
 from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
-from pipelex.pipe_run.tolerable_failure import declares_tolerance, is_tolerable_failure, mark_request_refusal
+from pipelex.pipe_run.tolerable_failure import declares_tolerance, forbid_tolerance, is_tolerable_failure
 from pipelex.pipe_signature.exceptions import PipeSignatureNotExecutableError
 from pipelex.pipeline.pipeline_factory import PipelineFactory
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
@@ -670,7 +670,7 @@ class PipeAbstract(ABC, BaseModel):
             # Observes and re-raises. The run's entry pipe reads what the caller sent, so what is refused here is the request,
             # before any pipe starts: no output tolerates it, the main pipe's own declared `??` included.
             if len(pipe_run_params.pipe_stack) <= 1:
-                mark_request_refusal(error=gate_exc)
+                forbid_tolerance(error=gate_exc)
             raise
 
         # The pipe is about to be lifted (skipped): its own validation is moot, on inputs it will never consume.
