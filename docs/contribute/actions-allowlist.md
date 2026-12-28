@@ -7,7 +7,7 @@ description: "Why every action a workflow of this repository uses must be on the
 
 The Pipelex organization allows only some GitHub Actions to run, under a policy its enterprise enforces: actions created by GitHub, actions owned by the enterprise's organizations, and actions matching a list of patterns. GitHub applies that policy when it creates a run, and a workflow using an action the policy refuses does not run at all. GitHub ends it in `startup_failure`, with a message such as "The action … is not allowed in Pipelex/pipelex because all actions must be from a repository owned by your enterprise, created by GitHub, or match one of the patterns: …", before any of its jobs starts.
 
-Most workflows would show such a refusal on the pull request that introduced the action. The release workflows do not: `publish-pypi.yml` fires only when a release pull request closes into `main`, and `publish-docker-hub.yml` runs only from it or by hand, so pull-request CI never loads them. An action the policy refuses there surfaces only when a release is cut, as a release that publishes nothing. This is how a Docker Hub overview step once stopped a release.
+Most workflows would show such a refusal on the pull request that introduced the action. The release workflows do not: `publish-pypi.yml` fires only when a release pull request is merged into `main`, and `publish-docker-hub.yml` runs only from it or by hand, so pull-request CI never loads them. An action the policy refuses there surfaces only when a release is cut, as a release that publishes nothing. This is how a Docker Hub overview step once stopped a release.
 
 ## The mirror: `.github/actions-allowlist.toml`
 
