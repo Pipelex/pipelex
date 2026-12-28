@@ -18,6 +18,8 @@ from pipelex.system.configuration.config_surface import PIPELEX_CONFIG_SURFACE_I
 from pipelex.system.configuration.configs import PipelexConfig
 from pipelex.tools.misc.toml_utils import load_toml_from_content
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 ENTRY_ID = "pipelex-config@7"
 
 FILE_SETTING_MARKUP = """\

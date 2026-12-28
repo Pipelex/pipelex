@@ -59,7 +59,7 @@ def describe_off_by(*, token: UsageStatsOffBy) -> str:
         case UsageStatsOffBy.LEGACY_MTHDS_CHOICE:
             return "the telemetry setting of the mthds CLI in ~/.mthds/config"
         case UsageStatsOffBy.PROJECT_SETTING:
-            return "this project's .pipelex/pipelex.toml ([usage_stats] enabled = false, or a file that cannot be read)"
+            return "this project's .pipelex/pipelex.toml ([usage_stats] enabled = false, a file that cannot be read, or a folder not trusted)"
         case UsageStatsOffBy.PACKAGED_DEFAULT:
             return "the configuration pipelex was packaged with"
         case UsageStatsOffBy.INTEGRATION_MODE:

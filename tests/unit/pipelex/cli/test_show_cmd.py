@@ -26,6 +26,8 @@ from pipelex.tools.misc.exceptions import TomlError
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 
 def _make_backend(
     name: str,
