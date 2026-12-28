@@ -7,7 +7,7 @@
 - **A refusal finds the nearest names faster**: comparing a name that matched nothing with each declared one takes a fraction of the time it took when the names are long and alike, and the names offered, and their order, are the same.
 - **Each concept a bundle's inputs refer to is read once**: when several pipes declare an input whose concept refines others, the parser reads each of these concepts once for all the pipes, whether or not they have a structure. A refusal that names what a concept refines names the first and the last of a long line of concepts, with the number in between, and up to ten one by one as before.
 - **The file formats of nested lists are checked in one reading**: when a method batches over a list held by the items of another, one reading of these lists says which steps run with each file.
-- **A module of `PipeFunc` functions takes less memory once validated**: a process keeps the names of the module's functions and what is wrong with each, writes the message about a function when a step names it, and releases the modules read longest ago once those it keeps fill 16 MiB.
+- **A module of `PipeFunc` functions takes less memory once validated**: a process keeps the names of the module's functions and what is wrong with each, writes the message about a function when a step names it, and keeps none of its source and releases the modules read longest ago once what it keeps fills 16 MiB.
 
 ## [v0.150.0] - 2026-12-28
 

@@ -10,6 +10,7 @@ calling convention, which needs the annotations resolved, is checked once the mo
 """
 
 import ast
+import hashlib
 import sys
 from collections.abc import Mapping
 from enum import StrEnum
@@ -46,10 +47,10 @@ class ModuleIndex(NamedTuple):
 # About what a name of an index takes beside its characters: its entry in the index's dictionaries.
 _INDEXED_NAME_BYTES = 100
 
-# The modules read lately, by label and source: the steps calling functions of one module, and every validation of a method
-# loaded again, read the same source, which is parsed and walked once, however many steps call its functions. The sources
-# are kept as the keys, so an entry weighs its source and its index.
-_MODULE_INDEXES: ByteBudgetCache[tuple[str, str], ModuleIndex | str] = ByteBudgetCache(
+# The modules read lately, by a digest of their label and source: the steps calling functions of one module, and every
+# validation of a method loaded again, read the same source, which is parsed and walked once, however many steps call its
+# functions. An entry weighs its index, and holds nothing of the source.
+_MODULE_INDEXES: ByteBudgetCache[bytes, ModuleIndex | str] = ByteBudgetCache(
     budget_bytes=16 * 1024 * 1024, entry_bytes=4 * 1024 * 1024, max_entries=64
 )
 
@@ -69,13 +70,21 @@ def _parsed_module(*, source: str, module_label: str) -> ast.Module | str:
 
 def module_index_of(*, source: str, module_label: str) -> ModuleIndex | str:
     """The index of the module's top level, or the message refusing a source that does not parse."""
-    module_key = (module_label, source)
+    module_key = _module_key(source=source, module_label=module_label)
     module_index = _MODULE_INDEXES.get(key=module_key)
     if module_index is None:
         module_index = _read_module_index(source=source, module_label=module_label)
-        weight = sys.getsizeof(source) + sys.getsizeof(module_label) + _index_weight(module_index=module_index)
-        _MODULE_INDEXES.keep(key=module_key, value=module_index, weight=weight)
+        _MODULE_INDEXES.keep(key=module_key, value=module_index, weight=_index_weight(module_index=module_index))
     return module_index
+
+
+def _module_key(*, source: str, module_label: str) -> bytes:
+    digest = hashlib.sha256()
+    for text in (module_label, source):
+        encoded_text = text.encode("utf-8", "surrogatepass")
+        digest.update(len(encoded_text).to_bytes(8, "big"))
+        digest.update(encoded_text)
+    return digest.digest()
 
 
 def _index_weight(*, module_index: ModuleIndex | str) -> int:

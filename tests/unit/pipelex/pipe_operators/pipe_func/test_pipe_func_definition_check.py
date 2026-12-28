@@ -91,7 +91,7 @@ class TestPipeFuncDefinitionCheck:
         assert "defines no top-level function 'compute_none'" in missing
         assert parse_spy.call_count == 1
 
-    def test_what_is_kept_of_a_module_weighs_its_source_and_its_names(self, mocker: MockerFixture) -> None:
+    def test_what_is_kept_of_a_module_is_its_names(self, mocker: MockerFixture) -> None:
         """The index says how each function is marked, and the message about one is written when it is asked about."""
         function_names = [f"weighed_{index}" for index in range(50)]
         source = _HEADER + "".join(f"def {name}{_BODY}\n\n" for name in function_names)
@@ -102,7 +102,8 @@ class TestPipeFuncDefinitionCheck:
         assert not isinstance(module_index, str)
         assert module_index.marker_faults == dict.fromkeys(function_names, MarkerFault.NO_MARKER)
         assert keep_spy.call_count == 1
-        assert keep_spy.call_args.kwargs["weight"] > sys.getsizeof(source) + sum(sys.getsizeof(name) for name in function_names)
+        assert isinstance(keep_spy.call_args.kwargs["key"], bytes)
+        assert keep_spy.call_args.kwargs["weight"] > sum(sys.getsizeof(name) for name in function_names)
 
     def test_a_decorator_of_a_long_dotted_name_is_read(self) -> None:
         """It is no marker, on the function a step calls or on another of its module."""
