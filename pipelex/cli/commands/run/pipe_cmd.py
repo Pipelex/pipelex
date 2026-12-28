@@ -12,7 +12,7 @@ from pipelex.cli.commands.run._run_hosted import execute_hosted_run, refuse_loca
 from pipelex.cli.commands.run._run_output_folder import run_output_label
 from pipelex.cli.error_handlers import handle_pre_boot_config_error
 from pipelex.cli.exceptions import ExportedPipeAmbiguousError
-from pipelex.cli.method_resolver import resolve_pipe_from_exports
+from pipelex.cli.method_resolver import describe_answering_method, resolve_pipe_from_exports
 from pipelex.hosted.exceptions import HostedRunSourceError
 from pipelex.mthds_parsing.helpers import MTHDS_EXTENSION, is_pipelex_file
 
@@ -148,9 +148,9 @@ def run_pipe_cmd(
 
     validate_run_flag_combination(dry_run=dry_run, mock_usage=mock_usage, mock_inputs=mock_inputs)
 
-    # Check installed methods' exports for additional library dirs
+    # The caller's own library answers first; an installed method exporting the pipe answers only when it does not.
     try:
-        extra_dirs = resolve_pipe_from_exports(pipe_code)
+        answering_method = resolve_pipe_from_exports(pipe_code, library_dirs=library_dir)
     except ExportedPipeAmbiguousError as exc:
         typer.secho(
             f"Ambiguous pipe code '{pipe_code}': {exc}",
@@ -158,11 +158,9 @@ def run_pipe_cmd(
             err=True,
         )
         raise typer.Exit(1) from exc
-    if extra_dirs:
-        if library_dir is None:
-            library_dir = extra_dirs
-        else:
-            library_dir = [*extra_dirs, *library_dir]
+    if answering_method:
+        typer.secho(describe_answering_method(pipe_code=pipe_code, method=answering_method), err=True)
+        library_dir = [str(answering_method.path), *(library_dir or [])]
 
     execution = resolve_cli_run_execution(hosted=hosted, base_url=base_url, workspace=workspace)
     if execution.is_hosted:

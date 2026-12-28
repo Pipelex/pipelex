@@ -43,7 +43,7 @@ class TestAgentValidatePipeDryRunItems:
     ) -> None:
         mocker.patch(f"{_PIPE_CMD_MODULE}.make_pipelex_for_agent_cli")
         mocker.patch(f"{_PIPE_CMD_MODULE}.Pipelex.teardown_if_needed")
-        mocker.patch(f"{_PIPE_CMD_MODULE}.resolve_pipe_from_exports", return_value=[])
+        mocker.patch(f"{_PIPE_CMD_MODULE}.resolve_pipe_from_exports", return_value=None)
         try:
             with pytest.raises(typer.Exit) as exc_info:
                 agent_validate_pipe_cmd(

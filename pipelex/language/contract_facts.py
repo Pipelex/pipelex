@@ -532,10 +532,18 @@ half a gigabyte for a second before any value is read, and each copy of a charac
 form or a record means comes near this bound, which also keeps a pattern within the counts RE2-based validators accept.
 """
 
-_QUANTIFIER_COUNT = re.compile(r"\{(\d+)(?:,\d*)?\}")
-_VERBOSE_QUANTIFIER_COUNT = re.compile(r"(\d+)(?:,\d*)?")
+# The digits of a count are ASCII, as both engines read them: braces around any other digit are characters.
+_QUANTIFIER_COUNT = re.compile(r"\{([0-9]+)(?:,[0-9]*)?\}")
+_VERBOSE_QUANTIFIER_COUNT = re.compile(r"([0-9]+)(?:,[0-9]*)?")
 _COUNT_CHARACTERS = frozenset("0123456789,")
 _MAX_COUNT_DIGITS = 7
+
+# What the braces of a fuzzy constraint hold as the `regex` engine reads one, such as `e<=0` or `0<=i<1,2i+1d<4`: bounds on
+# the errors (`e`) of a match, or on its substitutions (`s`), insertions (`i`) or deletions (`d`), and equations.
+_FUZZY_CHARACTERS = frozenset("0123456789deis<=+,")
+_FUZZY_BOUND = re.compile(r"([deis])(?:(<=?)([0-9]+))?|([0-9]+)(<=?)([deis])(<=?)([0-9]+)")
+_FUZZY_EQUATION = re.compile(r"[0-9]*[dis](?:\+[0-9]*[dis])*<=?[0-9]+")
+_FUZZY_TEST = re.compile(r"\\(?:N\{[^}]*\}|.)[0-9A-Fa-f]*|[^\\\[]", re.DOTALL)
 
 # A group's inline flags: those it turns on, those it turns off, and whether they hold for its contents (`:`) or for the
 # rest of the pattern (`)`), as in `(?x)`, `(?i-x:…)`.
@@ -641,6 +649,66 @@ def _count_at(*, pattern: str, start: int, is_verbose: bool) -> tuple[str, int] 
     return None
 
 
+def _next_character(*, pattern: str, start: int, is_verbose: bool) -> int:
+    """The index of the first character at or after `start` that is part of the pattern, which in verbose mode whitespace
+    and `#` comments are not, or the pattern's length when there is none.
+    """
+    index = start
+    while is_verbose and index < len(pattern):
+        if pattern[index].isspace():
+            index += 1
+        elif pattern[index] == "#":
+            line_end = pattern.find("\n", index)
+            index = len(pattern) if line_end < 0 else line_end + 1
+        else:
+            break
+    return index
+
+
+def _allows_no_error(*, constraint: str) -> bool:
+    """Whether what a fuzzy constraint's braces hold is one allowing no error at all, such as `e<=0` or `s<1,i<1,d<1`."""
+    is_zero_by_kind: dict[str, bool] = {}
+    for item in constraint.split(","):
+        bound = _FUZZY_BOUND.fullmatch(item)
+        kind = (bound.group(1) or bound.group(6)) if bound is not None else None
+        if bound is not None and kind is not None and kind not in is_zero_by_kind:
+            comparison, most = (bound.group(2), bound.group(3)) if bound.group(1) else (bound.group(7), bound.group(8))
+            least = bound.group(4) or ""
+            is_most_zero = most is not None and most.lstrip("0") == ("" if comparison == "<=" else "1")
+            is_zero_by_kind[kind] = is_most_zero and not least.lstrip("0")
+        elif _FUZZY_EQUATION.fullmatch(item) is None:
+            return False
+    return is_zero_by_kind.get("e", False) or all(is_zero_by_kind.get(kind, False) for kind in "sid")
+
+
+def _dropped_fuzzy_constraint_end(*, pattern: str, start: int, is_verbose: bool) -> int | None:
+    """The index just past the fuzzy constraint whose `{` is at `start` when it allows no error, or `None` for any other braces.
+
+    Python's `re` reads `(ab){e<=0}` as a group followed by characters, while the `regex` engine reads a constraint on the
+    errors of the group's match and drops one allowing none, so a count after it repeats the group. A constraint allowing
+    errors needs no reading: the engine refuses a count after it.
+    """
+    constraint: list[str] = []
+    index = _next_character(pattern=pattern, start=start + 1, is_verbose=is_verbose)
+    while index < len(pattern) and pattern[index] in _FUZZY_CHARACTERS:
+        constraint.append(pattern[index])
+        index = _next_character(pattern=pattern, start=index + 1, is_verbose=is_verbose)
+    if not _allows_no_error(constraint="".join(constraint)):
+        return None
+    if pattern.startswith(":", index):
+        # The characters an error may be made of: one character, one escape or one class.
+        index = _next_character(pattern=pattern, start=index + 1, is_verbose=is_verbose)
+        if pattern.startswith("[", index):
+            index = _class_end(pattern=pattern, start=index)
+        else:
+            tested = _FUZZY_TEST.match(pattern, index)
+            if tested is None:
+                return None
+            index = tested.end()
+        index = _next_character(pattern=pattern, start=index, is_verbose=is_verbose)
+    return index + 1 if pattern.startswith("}", index) else None
+
+
 def _verbose_inside_group(*, pattern: str, start: int, is_verbose: bool) -> tuple[bool, bool]:
     """Whether verbose mode holds inside the group opening at `start`, and whether the group sets it for the whole pattern.
 
@@ -663,7 +731,8 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_posi
     passes `limit`.
 
     One character or one escape weighs `position_weight`, and one character class `class_position_weight` plus
-    `class_character_weight` for each character it is written with, its brackets included; a group weighs its contents;
+    `class_character_weight` for each character it is written with, its brackets included; a group weighs its contents,
+    one position at least, since the engine writes out the copies of a group matching nothing, such as `()`, too;
     a count `{n}`, `{n,}` or `{n,m}` repeats the position or group before it `n` times. Read lexically, of a pattern that
     compiles, with a special group's prefix, such as `?:`, skipped, an inline comment `(?#…)` read as no part of it, and
     read as the `regex` engine reads it in verbose mode (the `x` flag), where whitespace and `#` comments are no part of
@@ -689,17 +758,26 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_posi
             # An inline comment is no part of the pattern: a count after it repeats the atom before it.
             index = _inline_comment_end(pattern=pattern, start=index)
             continue
+        elif character == "{" and (constraint_end := _dropped_fuzzy_constraint_end(pattern=pattern, start=index, is_verbose=is_verbose)):
+            # A constraint the engine drops: a count after it repeats the atom before it.
+            index = constraint_end
+            continue
         elif character == "(":
             is_verbose_inside, is_set_for_the_pattern = _verbose_inside_group(pattern=pattern, start=index, is_verbose=is_verbose)
             if is_set_for_the_pattern:
                 group_verbose_modes = [True] * len(group_verbose_modes)
+            flags_match = _INLINE_FLAGS.match(pattern, index)
+            if flags_match is not None and flags_match.group(3) == ")":
+                # A group of flags alone holds no position: a count after it repeats the atom before it.
+                index = flags_match.end()
+                continue
             group_totals.append(0)
             group_verbose_modes.append(is_verbose_inside)
             last_atom = 0
             index = _group_body_start(pattern=pattern, start=index)
             continue
         elif character == ")" and len(group_totals) > 1:
-            last_atom = group_totals.pop()
+            last_atom = max(group_totals.pop(), position_weight)
             group_verbose_modes.pop()
             group_totals[-1] += last_atom
             index += 1
@@ -750,7 +828,7 @@ def pattern_expanded_positions(*, pattern: str) -> int:
     `MAX_PATTERN_EXPANDED_POSITIONS` as soon as it passes it.
 
     A position is one character or one escape, and a character class holds as many positions as the characters it is
-    written with, its brackets included, so `[a-z]` holds five; a group holds the positions of its contents; a count
+    written with, its brackets included, so `[a-z]` holds five; a group holds the positions of its contents, one at least; a count
     `{n}`, `{n,}` or `{n,m}` repeats the position or group before it `n` times. Read lexically, of a pattern that compiles,
     with a special group's prefix, such as `?:`, skipped, and in verbose mode (the `x` flag) as the `regex` engine reads
     it: whitespace and comments hold no position, and whitespace or a comment inside a count's braces is ignored, so

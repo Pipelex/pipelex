@@ -14,11 +14,13 @@ from pipelex.cli.agent_cli.commands.agent_output import (
     agent_argument_error,
     agent_error,
     agent_file_error,
+    print_agent_cli_note,
+    set_agent_cli_note,
     use_agent_cli_error_format,
 )
 from pipelex.cli.agent_cli.commands.inputs._inputs_core import emit_inputs_result, inputs_core
 from pipelex.cli.exceptions import ExportedPipeAmbiguousError
-from pipelex.cli.method_resolver import resolve_pipe_from_exports
+from pipelex.cli.method_resolver import describe_answering_method, resolve_pipe_from_exports
 from pipelex.core.pipes.exceptions import PipeOperatorModelChoiceError
 from pipelex.mthds_parsing.helpers import MTHDS_EXTENSION, is_pipelex_file
 from pipelex.pipe_machinery.rendering.input_renderer import InputsTemplateFormat
@@ -72,16 +74,14 @@ def inputs_pipe_cmd(
             reason="a path where a pipe code is expected",
         )
 
-    # Check installed methods' exports for additional library dirs
+    # The caller's own library answers first; an installed method exporting the pipe answers only when it does not.
     try:
-        export_dirs = resolve_pipe_from_exports(pipe_code)
+        answering_method = resolve_pipe_from_exports(pipe_code, library_dirs=library_dir)
     except ExportedPipeAmbiguousError as exc:
         agent_error(f"Ambiguous pipe code '{pipe_code}': {exc}", cause=exc)
-    if export_dirs:
-        if library_dir is None:
-            library_dir = export_dirs
-        else:
-            library_dir = [*export_dirs, *library_dir]
+    if answering_method:
+        set_agent_cli_note(note=describe_answering_method(pipe_code=pipe_code, method=answering_method))
+        library_dir = [str(answering_method.path), *(library_dir or [])]
 
     library_dirs = [Path(lib_dir) for lib_dir in library_dir] if library_dir else None
     make_pipelex_for_agent_cli(library_dirs=library_dirs, needs_inference=False)
@@ -89,6 +89,7 @@ def inputs_pipe_cmd(
     try:
         result = asyncio.run(inputs_core(pipe_code=pipe_code, bundle_path=None, library_dirs=library_dirs, explicit=explicit))
         emit_inputs_result(result, template_format=template_format, explicit=explicit)
+        print_agent_cli_note()
 
     except FileNotFoundError as exc:
         agent_file_error(f"File not found: {exc}", path=str(exc.filename or exc), reason="not found", cause=exc)

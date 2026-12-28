@@ -88,6 +88,14 @@ class AnthropicFactory:
                         max_retries=transport_max_retries,
                         default_headers={str(auth_header_config): backend.api_key},
                     )
+                # Given no key, the SDK sends the environment's ANTHROPIC_API_KEY, or its ANTHROPIC_AUTH_TOKEN: right for
+                # Anthropic itself, but a backend that names an endpoint of its own would hand the Anthropic key to that server.
+                if backend.endpoint and backend.endpoint.strip() and not backend.api_key:
+                    msg = (
+                        f"Backend '{backend.name}' declares an endpoint but carries no api_key: the Anthropic SDK would send the "
+                        "environment's ANTHROPIC_API_KEY to that endpoint. Set the backend's api_key to the key that endpoint takes"
+                    )
+                    raise AnthropicFactoryError(msg)
                 return AsyncAnthropic(
                     api_key=backend.api_key,
                     base_url=backend.endpoint,

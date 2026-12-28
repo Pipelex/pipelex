@@ -250,6 +250,7 @@ A local run imports a method's modules under their real names, with the tree's r
 While a run holds a tree, Pipelex serves the imports of every module under the tree's root:
 
 - **A file the tree keeps out cannot be imported**, such as a `.gitignore`d module or a module of a virtual environment inside the folder: the import is refused with the membership rule that excluded it. What runs locally is what a sandbox would receive.
+- **Every module runs from its source**: a `__pycache__` folder the method came with, which its tree digest and `methods.lock` do not cover, is never read, so what runs is the Python you can read. The modules of [structure classes](../../concepts/python-classes.md), and the ones they import from their own folder, are loaded the same way.
 - **No bytecode is written into the tree**: no `__pycache__` folder appears beside your modules, so a method's files, and its tree digest, stay as they were written.
 
 The guard covers imports only. A file your function reads with `open()` is not checked locally: read the files your method ships by their path in the tree, and keep in mind that a sandbox receives no other file of the method's folder.

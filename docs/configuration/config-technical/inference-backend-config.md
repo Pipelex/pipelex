@@ -177,6 +177,10 @@ The `pipelex_gateway` backend that releases up to v0.72 shipped is gone. A confi
 
 Judgment models are served by their own backend alone, so the default routing profile sends them to their own backend through an optional route (`"jev-*" = "typesafe"`), which applies only while that backend is enabled. With a `TYPESAFE_API_KEY` set, `@default-judgment` works under the default profile with no routing edit.
 
+#### An Anthropic-compatible endpoint
+
+A backend whose models use the `anthropic` SDK calls Anthropic unless it declares an `endpoint`, such as a vendor's or a gateway's that speaks the Anthropic protocol. A backend that declares an `endpoint` must carry its own `api_key`: given none, the Anthropic SDK would send the environment's `ANTHROPIC_API_KEY` to that endpoint, so such a backend is refused with `AnthropicFactoryError` when its client is built. For a server that asks for no key, set `api_key` to any placeholder. A backend with no `endpoint` and no `api_key` uses `ANTHROPIC_API_KEY`.
+
 #### Reaching Mistral through a gateway
 
 A `mistral` backend calls `https://api.mistral.ai` unless it declares an `endpoint`, in which case its LLM and OCR calls go there instead. The endpoint is the server root the Mistral SDK appends its routes to (`/v1/chat/completions`, `/v1/ocr`, `/v1/files`), so a gateway that serves the Mistral protocol under a prefix of its own is named by that prefix, without `/v1`. A backend that declares an `endpoint` must carry its own `api_key`: given none, the Mistral SDK would send the environment's `MISTRAL_API_KEY` to that endpoint, so such a backend is refused with `MistralWorkerConfigurationError` when its client is built:
