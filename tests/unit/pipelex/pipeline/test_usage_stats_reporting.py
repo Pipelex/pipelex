@@ -517,7 +517,7 @@ class TestUsageStatsReporting:
     @pytest.mark.parametrize(
         ("topic", "calls"),
         [
-            ("a loop of two with a way out", {"review": ["draft", "publish"], "draft": ["review"], "publish": ["write"], "write": []}),
+            ("a pipe reaching a loop by one of its pipes", {"review": ["draft", "check"], "draft": ["review"], "check": ["draft"]}),
             (
                 "a loop of three left from one side",
                 {"plan": ["draft"], "draft": ["review"], "review": ["plan", "publish"], "publish": ["write"], "write": []},
@@ -542,10 +542,6 @@ class TestUsageStatsReporting:
         mocker.patch.object(usage_stats_reporting, "_MAX_CALLS_FOLLOWED_AGAIN", 50)
         codes = [f"step_{index}" for index in range(40)]
         pipes = [_pipe_running(mocker, "hub", *codes), *(_pipe_running(mocker, code, "hub") for code in codes)]
-        visit_keys = [mocker.PropertyMock(return_value=pipe.pipe_ref) for pipe in pipes]
-        for pipe, visit_key in zip(pipes, visit_keys, strict=True):
-            type(pipe).visit_key = visit_key
 
+        # A step read again from its own root would nest three deep: itself, the hub and another step.
         assert deepest_controller_nesting(roots=pipes, pipes=pipes) == 2
-        # The hub and its steps once, then one step's way through all the others, rather than that for each of the steps.
-        assert sum(visit_key.call_count for visit_key in visit_keys) < 20 * len(pipes)

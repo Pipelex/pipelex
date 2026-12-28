@@ -36,7 +36,7 @@ class AbsenceWay:
             pipes, so each step up to a join is told once, where it first comes.
     """
 
-    __slots__ = ("is_join", "joined", "known_length", "known_steps_of_join", "last_step", "previous")
+    __slots__ = ("is_join", "joined", "known_length", "last_step", "previous", "previous_join", "steps_added_by_join")
 
     def __init__(self, *, last_step: str, previous: "AbsenceWay | None", joined: "AbsenceWay | None" = None, is_join: bool = False) -> None:
         self.last_step = last_step
@@ -45,48 +45,76 @@ class AbsenceWay:
         self.is_join = is_join
         # How many steps the way holds, once they were counted.
         self.known_length: int | None = None
-        # The steps of a join, once they were put together, so that a later join reads them from there.
-        self.known_steps_of_join: tuple[str, ...] | None = None
+        # The steps a join tells after those of the join before it, once they were told, and that join. Every step of the way
+        # would be as many copies of the first ones as the way has joins.
+        self.steps_added_by_join: tuple[str, ...] | None = None
+        self.previous_join: AbsenceWay | None = None
 
     @property
     def steps(self) -> tuple[str, ...]:
         """Every step of the way, the first one first."""
-        if self.is_join:
-            if self.known_steps_of_join is None:
-                self.known_steps_of_join = self._join_steps()
-            return self.known_steps_of_join
         steps_after_join: list[str] = []
         way: AbsenceWay | None = self
         while way is not None and not way.is_join:
             steps_after_join.append(way.last_step)
             way = way.previous
-        steps_before = way.steps if way is not None else ()
-        return (*steps_before, *reversed(steps_after_join))
+        steps_by_join: list[tuple[str, ...]] = []
+        while way is not None:
+            steps_by_join.append(way.steps_told_by_join())
+            way = way.previous_join
+        return (*(step for steps_added in reversed(steps_by_join) for step in steps_added), *reversed(steps_after_join))
 
-    def _join_steps(self) -> tuple[str, ...]:
-        """The steps up to this join, each once, in the order a reader of `previous`, then of `joined`, first meets them.
+    def steps_told_by_join(self) -> tuple[str, ...]:
+        """What this join tells after the join before it: the steps up to it that none before told, in the order a reader of
+        `previous`, then of `joined`, first meets them.
 
-        A way is shared by all that lead on from it, so each is read once here: read again, it would tell nothing new.
+        The joins that led to it are told first, the earliest one first, each from what those before it told.
         """
-        # A dict keeps the order its keys first come in.
-        told_steps: dict[str, None] = {}
-        read_ways: set[int] = set()
-        # Each way to read, with whether the ways before it were read, so that its own step comes after theirs.
-        pending: list[tuple[AbsenceWay, bool]] = [(self, False)]
+        # The joins to tell, the next one last.
+        pending = self.untold_joins()
+        # The steps told up to a join, by the join's identity, until the next one on the same way goes on from them.
+        told_steps_by_join: dict[int, set[str]] = {}
         while pending:
-            way, is_ready = pending.pop()
-            if is_ready:
-                told_steps.setdefault(way.last_step)
+            join = pending[-1]
+            untold_joins_of_joined = join.joined.untold_joins() if join.joined is not None else []
+            if untold_joins_of_joined:
+                pending.extend(untold_joins_of_joined)
                 continue
-            if id(way) in read_ways:
+            pending.pop()
+            if join.steps_added_by_join is not None:
                 continue
-            read_ways.add(id(way))
-            if way.known_steps_of_join is not None:
-                told_steps.update(dict.fromkeys(way.known_steps_of_join))
-                continue
-            pending.append((way, True))
-            pending.extend((earlier_way, False) for earlier_way in (way.joined, way.previous) if earlier_way is not None)
-        return tuple(told_steps)
+            steps_since_join: list[str] = []
+            previous = join.previous
+            while previous is not None and not previous.is_join:
+                steps_since_join.append(previous.last_step)
+                previous = previous.previous
+            told_steps: set[str]
+            if previous is None:
+                told_steps = set()
+            elif id(previous) in told_steps_by_join:
+                told_steps = told_steps_by_join.pop(id(previous))
+            else:
+                told_steps = set(previous.steps)
+            steps_added: list[str] = []
+            for step in (*reversed(steps_since_join), *(join.joined.steps if join.joined is not None else ()), join.last_step):
+                if step not in told_steps:
+                    told_steps.add(step)
+                    steps_added.append(step)
+            join.previous_join = previous
+            join.known_length = len(told_steps)
+            join.steps_added_by_join = tuple(steps_added)
+            told_steps_by_join[id(join)] = told_steps
+        return self.steps_added_by_join or ()
+
+    def untold_joins(self) -> "list[AbsenceWay]":
+        """The joins of the way whose steps were not told yet, the last one first: those before a told one were told with it."""
+        untold_joins: list[AbsenceWay] = []
+        way: AbsenceWay | None = self
+        while way is not None and way.steps_added_by_join is None:
+            if way.is_join:
+                untold_joins.append(way)
+            way = way.previous
+        return untold_joins
 
     def __len__(self) -> int:
         """How many steps `steps` holds, counted from the nearest way before this one whose own count is known."""
@@ -95,7 +123,7 @@ class AbsenceWay:
         way: AbsenceWay | None = self
         while way is not None:
             if way.known_length is None and way.is_join:
-                way.known_length = len(way.steps)
+                way.steps_told_by_join()
             if way.known_length is not None:
                 length = way.known_length
                 break
@@ -231,7 +259,8 @@ def size_of_writes(*, writes: dict[str, MemoryWrite]) -> int:
     the way an absence took to it. That is what a walk carries from the pipe to its caller, and counts.
     """
     size = len(writes)
-    for memory_write in writes.values():
+    # The last ones first: the way an absence took to a name often goes through the names before it, and is told once with theirs.
+    for memory_write in reversed(writes.values()):
         if memory_write.disagreement is not None:
             size += len(memory_write.disagreement.stored_specs)
         if memory_write.absence is not None:

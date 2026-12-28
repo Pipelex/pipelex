@@ -139,6 +139,23 @@ class TestMemoryWrites:
         assert longer_way.previous is way
         assert longer_way.steps == ("first", "second")
 
+    def test_each_join_of_a_way_holds_only_the_steps_it_adds(self) -> None:
+        """However long the way, its joins hold each of its steps once between them, whichever is counted first."""
+        inner_taint = SlotTaint(source="input 'note'", origin_slot_name="note").carried_on(step="inside")
+        taint = SlotTaint(source="step 1", origin_slot_name="note")
+        taints: list[SlotTaint] = []
+        for step_index in range(300):
+            nested_taint = inner_taint.carried_through(inner_absence=inner_taint, step=f"nested {step_index}")
+            taint = taint.carried_on(step=f"step {step_index}").carried_through(inner_absence=nested_taint, step=f"answer {step_index}")
+            taints.append(taint)
+
+        for ordered_taints in (taints[:150], list(reversed(taints))):
+            for counted_taint in ordered_taints:
+                assert counted_taint.chain_length == len(counted_taint.chain)
+        held_steps = [step for each_taint in taints for step in (each_taint.way.steps_added_by_join or () if each_taint.way else ())]
+        assert held_steps == list(taint.chain)
+        assert len(held_steps) == 1 + 300 * 3
+
     def test_an_absence_carried_very_far_is_told_whole(self) -> None:
         taint = SlotTaint(source="step 1", origin_slot_name="note")
         inner_taint = SlotTaint(source="input 'note'", origin_slot_name="note").carried_on(step="inside")
