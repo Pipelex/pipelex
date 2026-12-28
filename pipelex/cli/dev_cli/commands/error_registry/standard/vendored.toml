@@ -15,14 +15,14 @@
 [source]
 repository = "https://github.com/mthds-ai/mthds"
 # The standard's release the files were copied from.
-ref = "v12.0.0"
-commit = "ed16d5161395a90b6b7df958bcd10b1531f7c646"
-standard_version = "12.0.0"
+ref = "v13.0.0"
+commit = "c6ca33ef2cfe24c20f7525aa596ea88b919e1835"
+standard_version = "13.0.0"
 
 [files."mthds-error-registry.schema.json"]
 path = "docs/spec/openapi/mthds-error-registry.schema.json"
-sha256 = "2923af37db081788fdfaf43d8d0e24a39e68be3ebd43f75ef64a04f87480e723"
+sha256 = "140d733b6e30e24dcafadcc4804eb1bca8307b92c1f97c953def699848bba8e4"
 
 [files."mthds-error-registry.json"]
 path = "docs/spec/openapi/mthds-error-registry.json"
-sha256 = "b1edb7c36aff558a192f41115115af6dc054ae5775e618382e852e23e46228ac"
+sha256 = "4ad9f152017f9fb175e20da02e8f15fa12502af263270f7c2d67beee141399b8"

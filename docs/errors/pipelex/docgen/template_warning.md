@@ -14,6 +14,7 @@ description: "The document template may be faulty: what the Pipelex error code p
 | [Domain](https://mthds.ai/latest/spec/protocol/#domain-who-must-act) | `method`: the method's author acts, by changing the method |
 | [Retry](https://mthds.ai/latest/spec/protocol/#retry) | `no`: repeating the operation fails the same way |
 | HTTP status | none (warning) |
+| [Tolerated by `??`](https://mthds.ai/latest/language/optionality/#tolerating-a-failure) | not applicable, since no pipe fails with this code |
 | Raised as | an item of a validate verdict's `warnings`, which never makes a method invalid |
 
 ## What it means

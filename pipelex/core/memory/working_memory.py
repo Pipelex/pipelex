@@ -2,11 +2,12 @@ import tempfile
 from collections.abc import Iterable, Mapping
 from operator import attrgetter
 from pathlib import Path
-from typing import Any, Self, cast
+from typing import Any, NamedTuple, Self, cast
 
+from mthds.protocol.absence import AbsenceDocument
 from mthds.protocol.problem.registry import CoreCode
 from mthds.protocol.working_memory import WorkingMemoryAbstract
-from pydantic import Field, PrivateAttr, model_validator
+from pydantic import Field, PrivateAttr, field_serializer, model_validator
 from typing_extensions import override
 
 from pipelex import log, pretty_print
@@ -69,6 +70,14 @@ def _is_reserved_for_params(*, name: str) -> bool:
     return name.startswith("_") and name != BATCH_ITEM_STUFF_NAME and not name.startswith(PRIVATE_BINDING_NAME_PREFIX)
 
 
+class WorkingMemorySnapshot(NamedTuple):
+    """What a working memory held at one moment: its names and what each was bound to, never copies of the values."""
+
+    root: StuffDict
+    aliases: dict[str, str]
+    absences: dict[str, AbsenceRecord]
+
+
 class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     root: StuffDict = Field(default_factory=dict)
     aliases: dict[str, str] = Field(default_factory=dict)
@@ -84,6 +93,11 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     # The directory where the function this memory is given to writes the files it returns (`new_file_path`). It belongs
     # to one call, as the paths above do, and is None on every other memory.
     _returned_files_directory: Path | None = PrivateAttr(default=None)
+
+    @field_serializer("absences", mode="plain")
+    def write_absences(self, absences: dict[str, AbsenceRecord]) -> dict[str, AbsenceDocument]:
+        """Write each recorded absence as the standard's absence document, the form it has wherever an absence is written."""
+        return {name: AbsenceDocument.model_validate(record.as_document()) for name, record in absences.items()}
 
     @model_validator(mode="after")
     def validate_stuff_names(self) -> Self:
@@ -108,6 +122,22 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             if len(content) > PRETTY_PRINT_MAX_LENGTH:
                 content = content[:PRETTY_PRINT_MAX_LENGTH] + "..."
             pretty_print(content, title=f"{stuff.stuff_name} ({stuff.concept.code})")
+
+    def take_snapshot(self) -> WorkingMemorySnapshot:
+        """What this memory holds now, for `restore_snapshot` to put back."""
+        return WorkingMemorySnapshot(root=dict(self.root), aliases=dict(self.aliases), absences=dict(self.absences))
+
+    def restore_snapshot(self, snapshot: WorkingMemorySnapshot) -> None:
+        """Put back, in place, what this memory held when the snapshot was taken: every name written since is gone or rebound.
+
+        In place, since the memory is shared by the run's controllers, which go on reading this very object.
+        """
+        self.root.clear()
+        self.root.update(snapshot.root)
+        self.aliases.clear()
+        self.aliases.update(snapshot.aliases)
+        self.absences.clear()
+        self.absences.update(snapshot.absences)
 
     def make_deep_copy(self) -> Self:
         return self.model_copy(deep=True)

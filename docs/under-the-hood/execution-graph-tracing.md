@@ -273,7 +273,7 @@ Each builder takes the mode from the run itself, never from a default. The in-pr
 | `BATCH_AGGREGATE` | Batch fan-in: item outputs → aggregated output list, one edge per branch, also when the branch gave a list whose items the output list holds. Also the one value → the list of one item a `PipeCondition` or a `PipeSequence` makes of it |
 | `PARALLEL_COMBINE` | Branch outputs → combined output in PipeParallel |
 
-Every `EdgeSpec` also carries an `optional` boolean (default `false`). On a `DATA` edge it marks that the producer's output is declared optional (`?` presence marker) — the value flowed on this run but may be absent on others. Renderers can use it to draw the edge distinctly (e.g. dashed).
+Every `EdgeSpec` also carries an `optional` boolean (default `false`). On a `DATA` edge it marks that the producer's output is declared optional (`?` or `??` presence marker) — the value flowed on this run but may be absent on others. Renderers can use it to draw the edge distinctly (e.g. dashed).
 
 ### Node Status
 
@@ -282,7 +282,7 @@ Every `EdgeSpec` also carries an `optional` boolean (default `false`). On a `DAT
 | `SCHEDULED` | Not yet started |
 | `RUNNING` | Currently executing |
 | `SUCCEEDED` | Completed successfully |
-| `FAILED` | Execution failed |
+| `FAILED` | Execution failed. The run may still be completed: a failure tolerated by an output declared `??` leaves its node failed |
 | `SKIPPED` | Lifted (skipped) because a plain input resolved absent — a successful outcome, not an error |
 | `CANCELED` | Canceled before completion |
 

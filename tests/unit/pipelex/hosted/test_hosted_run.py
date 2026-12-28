@@ -23,6 +23,7 @@ from pipelex_sdk.errors import (
     StoredTextLoadError,
 )
 from pipelex_sdk.runs import PipelexRunResultStart, RunResults, RunStatus
+from pipelex_sdk.secret_guard import SecretFinding
 from pipelex_sdk.upload import UploadRecord
 from pydantic import ValidationError
 
@@ -502,6 +503,18 @@ class TestHostedRun:
         assert error.uri == HostedStoredTexts.FOREIGN_URL
         assert error.path == "$"
         assert error.reason == "unsupported_url"
+
+    @pytest.mark.asyncio
+    async def test_the_files_the_client_left_home_are_named(self, mocker: MockerFixture) -> None:
+        client = _mocked_client(mocker)
+        withheld = SecretFinding(path=".env", reason="it is named as an environment file")
+        started = PipelexRunResultStart(pipeline_run_id=RUN_ID)
+        started.set_withheld_files((withheld,))
+        client.start.return_value = started
+
+        outcome = await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS))
+
+        assert outcome.withheld_files == (withheld,)
 
     @pytest.mark.asyncio
     async def test_a_blocking_run_loads_its_stored_texts_too(self, mocker: MockerFixture) -> None:

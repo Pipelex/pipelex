@@ -8,7 +8,7 @@ from pipelex.core.concepts.concept_representation_generator import ConceptRepres
 from pipelex.core.concepts.exceptions import ConceptValueError
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker, VariableMultiplicity
+from pipelex.core.pipes.variable_multiplicity import AuthoredPresence, VariableMultiplicity
 from pipelex.core.stuffs.stuff_content import StuffContent
 
 
@@ -66,12 +66,12 @@ class TestStuffSpecToBundleRepresentation:
     @pytest.mark.parametrize(
         ("presence", "expected"),
         [
-            (PresenceMarker.PLAIN, "native.Text"),
-            (PresenceMarker.OPTIONAL, "native.Text?"),
-            (PresenceMarker.FORCE, "native.Text!"),
+            (AuthoredPresence.PLAIN, "native.Text"),
+            (AuthoredPresence.OPTIONAL, "native.Text?"),
+            (AuthoredPresence.FORCE, "native.Text!"),
         ],
     )
-    def test_to_bundle_representation_with_presence(self, presence: PresenceMarker, expected: str):
+    def test_to_bundle_representation_with_presence(self, presence: AuthoredPresence, expected: str):
         """to_bundle_representation renders the presence marker suffix."""
         concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.TEXT)
         stuff_spec = StuffSpec(concept=concept, presence=presence)

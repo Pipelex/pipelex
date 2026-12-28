@@ -51,7 +51,7 @@ class BindingOutcome(BaseModel):
 
     @property
     def is_skipped(self) -> bool:
-        return self.absence is not None and self.absence.kind.is_skipped
+        return self.absence is not None and self.absence.is_skipped
 
 
 def make_private_binding_name(*, path: str, taken_names: set[str]) -> str:

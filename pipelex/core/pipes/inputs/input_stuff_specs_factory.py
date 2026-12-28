@@ -72,8 +72,8 @@ class InputStuffSpecsFactory:
         # Pattern to match concept string, optional multiplicity brackets, and optional presence marker
         # Group 1: concept string (everything before brackets)
         # Group 2: content inside brackets (empty string for [], digits for [5])
-        # Group 3: presence marker symbol (None, "?", or "!")
-        pattern = r"^(.+?)(?:\[(\d*)\])?([?!])?$"
+        # Group 3: presence marker symbol (None, "?", "??", or "!")
+        pattern = r"^(.+?)(?:\[(\d*)\])?(\?\??|!)?$"
         match = re.match(pattern, stuff_spec_str)
 
         if not match:

@@ -22,6 +22,7 @@ from pipelex_sdk.client import PipelexAPIClient
 from pipelex_sdk.errors import ApiResponseError, ApiUnreachableError, MissingMainStuffError, RunFailedError, RunTimeoutError, run_failed_problem
 from pipelex_sdk.problem_items import read_problem_items
 from pipelex_sdk.runs import PipelexRunResultStart, RunResults, RunStatus
+from pipelex_sdk.secret_guard import SecretFinding
 from pydantic import ValidationError
 from rich.console import Console
 from typer.testing import CliRunner
@@ -386,6 +387,29 @@ class TestRunHostedCli:
         run_bundle_cmd(path=str(bundle_dir), hosted=True, output_dir=str(output_dir), no_pretty_print=True)
 
         assert (output_dir / "summarize_output_01" / "main_stuff.md").read_text(encoding="utf-8") == REPORT_TEXT
+
+    def test_an_absent_output_prints_its_reason_and_a_file_left_home_is_named(self, mocker: MockerFixture, bundle_dir: Path, tmp_path: Path) -> None:
+        """The run completed without a value: the reason of the absence it all comes from is what a person reads."""
+        absent = {
+            "_absent": True,
+            "variable_name": "summary",
+            "kind": "skipped",
+            "reason": "skipped because input 'draft' is absent",
+            "upstream": {"variable_name": "draft", "kind": "not_provided", "reason": "the caller left out 'draft'"},
+        }
+        outcome = HostedRunOutcome(
+            results=RunResults(pipeline_run_id="run_8", main_stuff=absent), withheld_files=(SecretFinding(path=".env", reason="it is a key file"),)
+        )
+        mocker.patch(f"{RUN_HOSTED_MODULE}.run_hosted", new=mocker.AsyncMock(return_value=outcome))
+        output = io.StringIO()
+        mocker.patch(f"{RUN_HOSTED_MODULE}.get_console", return_value=Console(file=output, width=250))
+
+        run_bundle_cmd(path=str(bundle_dir), hosted=True, output_dir=str(tmp_path / "results"))
+
+        printed = output.getvalue()
+        assert "resolved absent: the caller left out 'draft'" in printed
+        assert ".env: it is a key file" in printed
+        assert "Hosted run completed successfully" in printed
 
     def test_a_stored_long_text_output_is_shown_and_saved_as_its_text(self, mocker: MockerFixture, bundle_dir: Path, tmp_path: Path) -> None:
         """A long Text output the hosted API answers as a stored text's reference is saved as its text, never as the reference."""

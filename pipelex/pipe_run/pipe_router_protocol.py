@@ -7,6 +7,7 @@ from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.errors.unexpected_failure import make_unexpected_failure
 from pipelex.observer.observer_protocol import ObserverProtocol, PayloadKey, PayloadType
 from pipelex.pipe_run.exceptions import PipeRouterError, find_failure_location
+from pipelex.pipe_run.failure_tolerance import FailureTolerance
 from pipelex.pipe_run.large_batch_advisory import LARGE_BATCH_ADVISORY_THRESHOLD, warn_of_large_batch
 from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.tools.uri.url_text_budget import scoped_run_url_text_budget
@@ -55,7 +56,28 @@ class PipeRouterProtocol(Protocol):
         self,
         pipe_job: PipeJob,
     ) -> PipeOutput:
+        """Run the job's pipe and return its output, a failure included when the pipe's output, declared `??`, tolerates it.
+
+        This is the one place a failure is tolerated: every pipe a run starts goes through here, whichever controller starts it.
+        A tolerated failure is observed as the failure it is, never as a success, and the output returned is an absence that
+        carries its problem.
+
+        Raises:
+            PipelexError: When the pipe fails and its output does not tolerate the failure, located at the pipe that failed.
+        """
         await self._before_run(pipe_job)
+
+        # What tolerating the pipe's failure needs is taken before it runs, since the run writes working memory in place. A
+        # job whose memory is still in its raw form is only handed to a transport here: whoever hydrates it runs the pipe.
+        failure_tolerance: FailureTolerance | None = None
+        if pipe_job.working_memory is not None:
+            failure_tolerance = FailureTolerance.open(
+                pipe=pipe_job.pipe,
+                job_metadata=pipe_job.job_metadata,
+                working_memory=pipe_job.working_memory,
+                pipe_run_params=pipe_job.pipe_run_params,
+                output_name=pipe_job.output_name,
+            )
 
         try:
             # The run spends the budget of mock items its setup opened for the mock inputs, carried on its job, unless a
@@ -66,7 +88,8 @@ class PipeRouterProtocol(Protocol):
                 pipe_output = await self._run_pipe_job(pipe_job)
         except Exception as exc:
             # Case (2), unbounded code: a pipe's run reaches user functions, plugin routers and
-            # provider SDKs. Nothing is swallowed: every failure is re-raised, located.
+            # provider SDKs. Every failure is re-raised, located, but the one the pipe's output, declared `??`,
+            # tolerates: that one becomes the absence the pipe gives, which carries its problem.
             #
             # Direct (non-Temporal) execution is a single pipeline-level attempt — there is no
             # retry here. This handler is error propagation, not retry, and it is where a pipe's
@@ -77,29 +100,42 @@ class PipeRouterProtocol(Protocol):
             # gave it has ended when the batch, the condition or the sequence judges it, so the
             # controller locates it at that pipe itself. Resilience is the Temporal track's job.
             await self._after_failing_run(pipe_job, error=exc)
-            if find_failure_location(error=exc) is not None:
-                # A router below already located it: the innermost location is the one reported.
+            located_failure = self._locate_failure(pipe_job=pipe_job, error=exc)
+            if failure_tolerance is not None and isinstance(located_failure, PipelexError):
+                tolerated_output = failure_tolerance.tolerated_output(error=located_failure, raised=exc)
+                if tolerated_output is not None:
+                    return tolerated_output
+            if located_failure is exc:
                 raise
-            failure = self._as_pipelex_failure(error=exc)
-            if failure is None:
-                raise
-            if find_failure_location(error=failure) is not None:
-                # The host rebuilt the location its transport carried: it is not located again, and the
-                # chain it built down to the recovered report is kept (a `from exc` would cut it off).
-                raise failure from failure.__cause__
-            raise PipeRouterError.make_located(
-                failure=failure,
-                run_mode=pipe_job.pipe_run_params.run_mode,
-                pipe_code=pipe_job.pipe.code,
-                output_name=pipe_job.output_name,
-                # run_pipe() has already popped the failed pipe's own frame; re-append
-                # its code so the reported stack still ends with the pipe that failed.
-                pipe_stack=[*pipe_job.pipe_run_params.pipe_stack, pipe_job.pipe.code],
-            ) from failure
+            raise located_failure from located_failure.__cause__
 
         await self._after_successful_run(pipe_job, pipe_output=pipe_output)
 
         return pipe_output
+
+    def _locate_failure(self, *, pipe_job: PipeJob, error: Exception) -> Exception:
+        """The failure `error` leaves this router as, chained to its cause: `error` itself when it is already located or not ours to locate."""
+        if find_failure_location(error=error) is not None:
+            # A router below already located it: the innermost location is the one reported.
+            return error
+        failure = self._as_pipelex_failure(error=error)
+        if failure is None:
+            return error
+        if find_failure_location(error=failure) is not None:
+            # The host rebuilt the location its transport carried: it is not located again, and the
+            # chain it built down to the recovered report is kept.
+            return failure
+        located_failure = PipeRouterError.make_located(
+            failure=failure,
+            run_mode=pipe_job.pipe_run_params.run_mode,
+            pipe_code=pipe_job.pipe.code,
+            output_name=pipe_job.output_name,
+            # run_pipe() has already popped the failed pipe's own frame; re-append
+            # its code so the reported stack still ends with the pipe that failed.
+            pipe_stack=[*pipe_job.pipe_run_params.pipe_stack, pipe_job.pipe.code],
+        )
+        located_failure.__cause__ = failure
+        return located_failure
 
     def _as_pipelex_failure(self, *, error: Exception) -> PipelexError | None:
         """Return the `PipelexError` this router locates for `error`, or `None` to let `error` through untouched.

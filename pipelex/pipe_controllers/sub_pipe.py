@@ -9,7 +9,7 @@ from pipelex.core.pipes.inputs.exceptions import InputStuffSpecNotFoundError, Pi
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker, VariableMultiplicity
+from pipelex.core.pipes.variable_multiplicity import AuthoredPresence, VariableMultiplicity
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.interpreter_hub import get_pipe_router, get_required_pipe
 from pipelex.pipe_controllers.batch.pipe_batch import PipeBatch
@@ -68,7 +68,7 @@ class SubPipe(BaseModel):
             multiplicity = multiplicity_resolution.specific_output_count
         else:
             multiplicity = True
-        presence = step_pipe.output.presence if multiplicity is None else PresenceMarker.PLAIN
+        presence = step_pipe.output.presence if multiplicity is None else AuthoredPresence.PLAIN
         return StuffSpec(concept=step_pipe.output.concept, multiplicity=multiplicity, presence=presence)
 
     async def run_pipe(

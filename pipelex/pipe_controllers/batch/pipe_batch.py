@@ -17,8 +17,9 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
 from pipelex.interpreter_hub import get_concept_library, get_pipe_router, get_required_pipe
-from pipelex.pipe_controllers.batch.batch_contract import listed_item_refusal
+from pipelex.pipe_controllers.batch.batch_contract import batched_pipe_refusal
 from pipelex.pipe_controllers.batch.branch_file_constraints import BranchFileConstraints
+from pipelex.pipe_controllers.batch.item_failure import refuse_tolerated_item_failure, tolerated_failures_in
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.returned_multiplicity import is_list_of_values, raise_undeclared_multiplicity
 from pipelex.pipe_run.pipe_job import PipeJob
@@ -93,9 +94,9 @@ class PipeBatch(PipeController):
         if self.batch_params.input_item_stuff_name not in branch_pipe.inputs.variables:
             msg = f"Input item name '{self.batch_params.input_item_stuff_name}' not found in inputs of branch pipe '{self.branch_pipe_code}'"
             raise PipeValidationError(message=msg, domain_code=self.domain_code, pipe_code=self.code).with_error_code(CoreCode.METHOD_WIRING_INVALID)
-        item_refusal = listed_item_refusal(calling_pipe=self, batch_label="the batch", batched_pipe=branch_pipe, batch_params=self.batch_params)
-        if item_refusal is not None:
-            raise item_refusal
+        batch_refusal = batched_pipe_refusal(calling_pipe=self, batch_label="the batch", batched_pipe=branch_pipe, batch_params=self.batch_params)
+        if batch_refusal is not None:
+            raise batch_refusal
         self._refuse_unreadable_list(branch_pipe=branch_pipe)
 
     def _refuse_unreadable_list(self, *, branch_pipe: "PipeAbstract") -> None:
@@ -349,6 +350,10 @@ class PipeBatch(PipeController):
         if pipe_run_params.run_mode.is_live:
             get_pipe_router().advise_on_batch(pipe_code=self.code, item_count=item_count, max_concurrency=max_concurrency)
 
+        # An item's result may be absent because of a failure tolerated before the batch started, in a value every item reads.
+        # That failure is no item's own, so the items it leaves absent are left out of the list like any other absence.
+        failures_before_batch = tolerated_failures_in(working_memory=working_memory)
+
         async def _run_branch(*, branch_index: int) -> "Stuff | AbsenceRecord":
             """Run branch ``branch_index`` and keep only what the batch aggregates: its main stuff or its recorded absence.
 
@@ -368,7 +373,16 @@ class PipeBatch(PipeController):
             # run (the protocol's default body); a distributed router may isolate it.
             branch_output = await get_pipe_router().run_batch_branch(pipe_job=pipe_job)
             branch_result = branch_output.working_memory.resolve_main_stuff()
-            if not isinstance(branch_result, AbsenceRecord):
+            if isinstance(branch_result, AbsenceRecord):
+                refuse_tolerated_item_failure(
+                    absence=branch_result,
+                    failures_before_batch=failures_before_batch,
+                    batched_pipe_code=sub_pipe.code,
+                    item_number=branch_index + 1,
+                    list_label=batch_params.input_list_label,
+                    pipe_run_params=pipe_run_params,
+                )
+            else:
                 # Checked as the branch ends, so that a refused result starts no further branch, as any failure of one does.
                 self._refuse_undeclared_multiplicity(
                     branch_stuff=branch_result,

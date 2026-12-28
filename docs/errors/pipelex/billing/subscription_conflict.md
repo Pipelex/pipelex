@@ -14,6 +14,7 @@ description: "The subscription's state does not allow this: what the Pipelex err
 | [Domain](https://mthds.ai/latest/spec/protocol/#domain-who-must-act) | `account`: the account's owner acts |
 | [Retry](https://mthds.ai/latest/spec/protocol/#retry) | `no`: repeating the operation fails the same way |
 | HTTP status | `409` |
+| [Tolerated by `??`](https://mthds.ai/latest/language/optionality/#tolerating-a-failure) | no: the run fails, whatever the pipe's output declares |
 | Raised as | a problem document, sent as the body of an HTTP response or kept in a run's record |
 
 ## What it means

@@ -39,6 +39,7 @@ class ErrorCodeSpec(BaseModel):
         retry: Whether repeating the operation that produced the error can succeed.
         status: The HTTP status of an answer the code is the body of, ``None`` for a code a client
             raises itself or one that only rides a warning.
+        tolerable: Whether a pipe whose output is declared ``??`` turns a failure with the code into an absence.
         detail: The template of the sentence stating one occurrence, naming parameters as ``{name}``.
         actor_step: The kind of the next step for the domain's actor.
         actor_step_detail: The template of the actor's step sentence.
@@ -62,6 +63,7 @@ class ErrorCodeSpec(BaseModel):
     domain: ProblemDomain
     retry: RetryVerdict
     status: int | None
+    tolerable: bool
     detail: str
     actor_step: StepKind
     actor_step_detail: str
@@ -98,6 +100,7 @@ def _build_specs() -> dict[str, ErrorCodeSpec]:
             domain=core_spec.domain,
             retry=core_spec.retry,
             status=core_spec.status,
+            tolerable=core_spec.tolerable,
             detail=core_spec.detail,
             actor_step=core_spec.actor_step.kind,
             actor_step_detail=core_spec.actor_step.detail,
@@ -118,6 +121,7 @@ def _build_specs() -> dict[str, ErrorCodeSpec]:
             domain=ProblemDomain(entry.domain),
             retry=RetryVerdict(entry.retry),
             status=entry.status,
+            tolerable=entry.tolerable,
             detail=entry.detail,
             actor_step=StepKind(entry.actor_step),
             actor_step_detail=entry.actor_step_detail,

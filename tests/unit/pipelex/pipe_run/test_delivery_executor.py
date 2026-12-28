@@ -389,7 +389,7 @@ class TestDeliveryExecutor:
 
         assert "working_memory.json" in files
         json_text = files["main_stuff.json"].data.decode("utf-8")
-        assert '"absent": true' in json_text
+        assert '"_absent": true' in json_text
         assert "no penalty clause found in this contract" in json_text
         assert "check_penalty_clause" in json_text
         md_text = files["main_stuff.md"].data.decode("utf-8")
@@ -411,7 +411,7 @@ class TestDeliveryExecutor:
                     "kind": "skipped",
                     "reason": "skipped because input 'penalty_clause' is absent",
                     "producing_pipe": "summarize_penalty",
-                    "upstream": None,
+                    "upstream": {"variable_name": "penalty_clause", "kind": "not_provided", "reason": "the caller left it out"},
                 },
             },
         }
@@ -420,7 +420,7 @@ class TestDeliveryExecutor:
         files = await DeliveryExecutor().generate_result_files(mock_output, read_scope=None)
 
         json_text = files["main_stuff.json"].data.decode("utf-8")
-        assert '"absent": true' in json_text
+        assert '"_absent": true' in json_text
         assert "skipped because input 'penalty_clause' is absent" in json_text
         md_text = files["main_stuff.md"].data.decode("utf-8")
         assert "summarize_penalty" in md_text

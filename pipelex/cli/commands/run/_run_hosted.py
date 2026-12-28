@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import typer
 from mthds.protocol.exceptions import PipelineRequestError
+from pipelex_sdk.absence import absence_reason, read_absence
 from rich.markup import escape
 
 from pipelex.base_exceptions import PipelexError
@@ -336,7 +337,10 @@ def execute_hosted_run(
     main_text = _main_text(outcome=outcome)
     if not no_pretty_print:
         title = f"Final output of {output_label}"
-        if main_text is not None:
+        absence = read_absence(results.main_stuff)
+        if absence is not None:
+            get_console().print(f"{escape(title)} resolved absent: {escape(absence_reason(absence) or 'no reason was given')}")
+        elif main_text is not None:
             pretty_print_md(main_text, title=title)
         else:
             pretty_print(json.dumps(results.main_stuff, indent=2, ensure_ascii=False), title=title)
@@ -385,5 +389,9 @@ def execute_hosted_run(
             console.print(f"    [green]✓[/green] {escape(saved_name)}")
     if graphspec_path is not None:
         console.print(f"  View the run's graph with: pipelex graph render {escape(str(graphspec_path))}")
+    if outcome.withheld_files:
+        console.print("  [yellow]![/yellow] Files of the method left out of what was sent, since they look like secrets:")
+        for withheld_file in outcome.withheld_files:
+            console.print(f"    {escape(withheld_file.path)}: {escape(withheld_file.reason)}")
     if stored_text_error is not None:
         _print_stored_text_failure(error=stored_text_error, credential_sent=credential_sent)

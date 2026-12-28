@@ -355,7 +355,7 @@ async def _execute_run(
     if is_pretty_printed:
         if isinstance(main_resolved, AbsenceRecord):
             get_console().print(
-                f"Final output of pipe [red]{pipe_code}[/red] resolved absent: {main_resolved.reason}",
+                f"Final output of pipe [red]{pipe_code}[/red] resolved absent: {main_resolved.origin().reason}",
             )
         else:
             title = f"Final output of pipe [red]{pipe_code}[/red]"
@@ -493,7 +493,7 @@ async def _execute_run(
         # The path string and its suffix were already validated up front (fail-fast, before the run).
         if isinstance(main_resolved, AbsenceRecord):
             typer.secho(
-                f"Failed to --save-csv: the main output resolved absent ({main_resolved.reason}). "
+                f"Failed to --save-csv: the main output resolved absent ({main_resolved.origin().reason}). "
                 "CSV output requires the pipe to produce a flat list (e.g. 'PersonSummary[]').",
                 fg=typer.colors.RED,
                 err=True,

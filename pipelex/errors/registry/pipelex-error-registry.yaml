@@ -17,6 +17,12 @@
 # The registry carries no version of its own: its snapshot takes Pipelex's version, from
 # pyproject.toml, so a release publishes the registry under its own number.
 #
+# `tolerable: true` says that a pipe whose output is declared `??` turns a failure with the code into an
+# absence. It is written by the standard's rule: true when the failure belongs to the content of this run,
+# or to a provider or another service that did not serve the request, and left out, which reads as false,
+# for a mistake in the method, a refusal made for security, a fault of the configuration or of the runtime
+# itself, and the end of the run. A code no step of a run can fail with leaves it out as well.
+#
 # Strings are double-quoted, and "no" and "yes" must be, since YAML would otherwise read them as
 # booleans. A template names a parameter as {name}.
 
@@ -70,6 +76,7 @@ codes:
     retry: "no"
     raised_as: problem
     status: 402
+    tolerable: true
     detail: "The organization has no credit left, so the operation was refused."
     steps:
       actor: {kind: check_account, detail: "Add credit to the organization, or move it to a plan that includes more, then try again."}
@@ -385,6 +392,7 @@ codes:
     retry: "no"
     raised_as: problem
     status: 422
+    tolerable: true
     detail: "The model '{model}' reads images of {min_side} to {max_side} pixels a side, and the image of the input '{input}' is {width}×{height} pixels."
     steps:
       actor: {kind: change_input, detail: "Resize the image of the input '{input}' so each side is between {min_side} and {max_side} pixels, or give it to a model that reads it, then send the request again."}
@@ -407,6 +415,7 @@ codes:
     retry: "no"
     raised_as: problem
     status: 422
+    tolerable: true
     detail: "The prompt for the model '{model}', its text and its images together, reaches {size} bytes, past the {limit} bytes the model takes in one request."
     steps:
       actor: {kind: change_input, detail: "Send fewer or lighter images, or a shorter text, then send the request again."}
@@ -428,6 +437,7 @@ codes:
     retry: "no"
     raised_as: problem
     status: 502
+    tolerable: true
     detail: "The provider refused the request made to the model '{model}', for a reason the runtime does not recognize."
     steps:
       actor: {kind: report, detail: "Report this to whoever runs the runtime, who can read the provider's own reason."}
@@ -448,6 +458,7 @@ codes:
     retry: "no"
     raised_as: problem
     status: 422
+    tolerable: true
     detail: "A storage address in the request cannot be parsed."
     steps:
       actor: {kind: change_input, detail: "Send the storage address exactly as storage returned it, then send the request again."}
@@ -510,6 +521,7 @@ codes:
     retry: "yes"
     raised_as: problem
     status: 503
+    tolerable: true
     detail: "The {scheme} storage failed a read or a write."
     steps:
       actor: {kind: retry, detail: "Send the request again after a while."}
@@ -1147,6 +1159,7 @@ codes:
     retry: "no"
     raised_as: problem
     status: 422
+    tolerable: true
     detail: "The run's data holds something the print engine cannot lay out (reason: {reason}, in '{element}')."
     steps:
       actor: {kind: change_input, detail: "Change the input that fills '{element}', then run the method again."}
@@ -1163,6 +1176,7 @@ codes:
     retry: "yes"
     raised_as: problem
     status: 504
+    tolerable: true
     detail: "Printing the document ran past its limit of {limit} seconds and was stopped."
     steps:
       actor: {kind: retry, detail: "Run the method again, since the print may finish within its limit."}
@@ -1195,6 +1209,7 @@ codes:
     retry: "no"
     raised_as: problem
     status: 422
+    tolerable: true
     detail: "The file of the input '{input}' cannot be used as the document's template: {finding}"
     steps:
       actor: {kind: change_input, detail: "Give the input '{input}' a file that fits the step's template, then run the method again."}
@@ -1215,6 +1230,7 @@ codes:
     retry: "yes"
     raised_as: problem
     status: 503
+    tolerable: true
     detail: "The Daytona sandbox that runs the method's code could not be started (backend: {backend}), so the code never ran."
     steps:
       actor: {kind: retry, detail: "Run the method again after a while."}

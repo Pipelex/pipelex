@@ -124,7 +124,15 @@ class RecordingPipe(PipeAbstract):
         self._see(moment="succeeded")
 
     @override
-    def _end_pipe_span_error(self, span: Any, *, error: BaseException, is_root_span: bool = False, is_opened_in_workflow_code: bool) -> None:
+    def _end_pipe_span_error(
+        self,
+        span: Any,
+        *,
+        error: BaseException,
+        is_root_span: bool = False,
+        is_opened_in_workflow_code: bool,
+        is_tolerated: bool = False,
+    ) -> None:
         self._see(moment="failed")
         log.info(f"{self.code} span ends in error")
 

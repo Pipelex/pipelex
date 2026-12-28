@@ -130,6 +130,7 @@ class TestRunCoreExecution:
                 kind=AbsenceKind.SKIPPED,
                 reason="skipped because input 'analysis' is absent",
                 producing_pipe="summarize",
+                upstream=AbsenceRecord(variable_name="analysis", kind=AbsenceKind.NOT_PROVIDED, reason="the caller left out 'analysis'"),
             )
         )
         return SimpleNamespace(graph_spec=None, pipe_io_artifacts=None, method_sources=None, working_memory=memory, result_line=None)
@@ -153,12 +154,12 @@ class TestRunCoreExecution:
         output = console.export_text()
         assert "Pipeline execution completed successfully" in output
         assert "resolved absent" in output
-        assert "skipped because input 'analysis' is absent" in output
+        assert "the caller left out 'analysis'" in " ".join(output.split()), "a person reads why the value is really missing"
 
         output_dirs = list(tmp_path.glob("test_pipe_output*"))
         assert len(output_dirs) == 1
         absence_json = json.loads((output_dirs[0] / "main_stuff.json").read_text(encoding="utf-8"))
-        assert absence_json["absent"] is True
+        assert absence_json["_absent"] is True
         assert absence_json["variable_name"] == "summary"
         assert absence_json["reason"] == "skipped because input 'analysis' is absent"
         assert (output_dirs[0] / "main_stuff.md").exists()

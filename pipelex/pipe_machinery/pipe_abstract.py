@@ -26,11 +26,12 @@ from pipelex.core.pipes.inputs.input_contract_check import InputContractBreak, c
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs, NamedStuffSpec
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.pipes.stuff_spec.stuff_spec import STUFF_SPEC_GRAPH_CONTEXT, StuffSpec
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker
+from pipelex.core.pipes.variable_multiplicity import AuthoredPresence
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.repeated_values import ensure_repeats_within_limits
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.stuff_content import StuffContent
+from pipelex.errors.problem import PipelexProblem
 from pipelex.graph.graph_tracer_manager import GraphTracerManager, IOSpec, NodeKind
 from pipelex.graph.node_problem import make_node_problem
 from pipelex.graph.stuff_io_spec import GraphValuesMeter, make_stuff_io_spec
@@ -42,6 +43,7 @@ from pipelex.pipe_machinery.pipe_run_watch import get_pipe_run_watcher
 from pipelex.pipe_machinery.received_file_formats import checking_fetched_files, make_fetched_input_constraints
 from pipelex.pipe_run.pipe_run_budget import scoped_pipe_run_budget, spend_pipe_run
 from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
+from pipelex.pipe_run.tolerable_failure import declares_tolerance, is_tolerable_failure, mark_request_refusal
 from pipelex.pipe_signature.exceptions import PipeSignatureNotExecutableError
 from pipelex.pipeline.pipeline_factory import PipelineFactory
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
@@ -635,14 +637,14 @@ class PipeAbstract(ABC, BaseModel):
             declared_stuff_spec = self.inputs.root.get(named_stuff_spec.variable_name)
             presence = declared_stuff_spec.presence if declared_stuff_spec else named_stuff_spec.presence
             match presence:
-                case PresenceMarker.OPTIONAL:
+                case AuthoredPresence.OPTIONAL | AuthoredPresence.TOLERANT:
                     continue
-                case PresenceMarker.FORCE:
+                case AuthoredPresence.FORCE:
                     if absence_record:
                         forced_absent.append(AbsentInput(named_stuff_spec=named_stuff_spec, absence_record=absence_record))
                     else:
                         missing_names.append(named_stuff_spec.variable_name)
-                case PresenceMarker.PLAIN:
+                case AuthoredPresence.PLAIN:
                     if absence_record:
                         liftable.append(AbsentInput(named_stuff_spec=named_stuff_spec, absence_record=absence_record))
                     else:
@@ -1071,9 +1073,16 @@ class PipeAbstract(ABC, BaseModel):
                         trace_context=child_trace_context,
                     )
         try:
-            presence_scan = await self.validate_before_run(
-                job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
-            )
+            try:
+                presence_scan = await self.validate_before_run(
+                    job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
+                )
+            except Exception as gate_exc:
+                # Observes and re-raises. The run's entry pipe reads what the caller sent, so what its gate refuses is the
+                # request, before any pipe starts: no output tolerates it, the main pipe's own declared `??` included.
+                if len(pipe_run_params.pipe_stack) <= 1:
+                    mark_request_refusal(error=gate_exc)
+                raise
             if presence_scan.liftable:
                 # Implicit lifting (D3): a plain input fed a recorded absence skips the pipe;
                 # its output is recorded absent with provenance chaining to the input's record.
@@ -1260,44 +1269,96 @@ class PipeAbstract(ABC, BaseModel):
         """
         lifted_input = liftable[0]
         absent_names = [absent.named_stuff_spec.variable_name for absent in liftable]
-        output_slot_name = output_name or MAIN_STUFF_NAME
         log.info("Pipe run skipped for absent inputs", fields={"pipe_type": self.pipe_type, "pipe_code": self.code, "variable_names": absent_names})
 
-        skip_reason = self._make_skip_reason(liftable=liftable)
-        skip_record = AbsenceRecord(
-            variable_name=output_slot_name,
-            kind=AbsenceKind.SKIPPED,
-            reason=skip_reason,
-            producing_pipe=self.code,
-            upstream=lifted_input.absence_record,
-        )
         multiplicity_resolution = output_multiplicity_to_apply(
             base_multiplicity=self.output.multiplicity,
             override_multiplicity=pipe_run_params.output_multiplicity,
         )
-        if multiplicity_resolution.is_multiple_outputs_enabled:
+        self._resolve_outputs_absent(
+            working_memory=working_memory,
+            output_name=output_name,
+            is_plural=multiplicity_resolution.is_multiple_outputs_enabled,
+            absence=AbsenceRecord(
+                variable_name=output_name or MAIN_STUFF_NAME,
+                kind=AbsenceKind.SKIPPED,
+                reason=self._make_skip_reason(liftable=liftable),
+                producing_pipe=self.code,
+                upstream=lifted_input.absence_record,
+            ),
+        )
+        return PipeOutput(working_memory=working_memory, pipeline_run_id=job_metadata.run_metadata.pipeline_run_id)
+
+    @final
+    def make_failed_output(
+        self,
+        *,
+        job_metadata: JobMetadata,
+        working_memory: WorkingMemory,
+        output_name: str | None,
+        problem: PipelexProblem,
+    ) -> PipeOutput:
+        """Record this pipe's output as an absence of the kind `failed`, for a failure its output declared `??` tolerates.
+
+        Only a run asked for a single value tolerates a failure (`pipelex.pipe_run.failure_tolerance`), so the output is a single
+        absence. The companion slots the pipe would also have written (`lifted_companion_slots`) are resolved as a skipped pipe
+        resolves them, since the analyses of its callers count them as stored.
+
+        Args:
+            job_metadata: The run's metadata.
+            working_memory: The working memory as it was before the pipe ran.
+            output_name: The name the pipe's result is stored under.
+            problem: The failure's problem, in the caller's view and without a status.
+        """
+        self._resolve_outputs_absent(
+            working_memory=working_memory,
+            output_name=output_name,
+            is_plural=False,
+            absence=AbsenceRecord(
+                variable_name=output_name or MAIN_STUFF_NAME,
+                kind=AbsenceKind.FAILED,
+                reason=problem.detail or problem.title,
+                producing_pipe=self.code,
+                problem=problem,
+            ),
+        )
+        return PipeOutput(working_memory=working_memory, pipeline_run_id=job_metadata.run_metadata.pipeline_run_id)
+
+    def _resolve_outputs_absent(
+        self,
+        *,
+        working_memory: WorkingMemory,
+        output_name: str | None,
+        is_plural: bool,
+        absence: AbsenceRecord,
+    ) -> None:
+        """Resolve everything this pipe would have stored, its output and its companion slots, as the given absence.
+
+        Args:
+            working_memory: The working memory to write into.
+            output_name: The name the pipe's result is stored under.
+            is_plural: Whether the run asks the pipe for a list, which resolves to an empty one.
+            absence: The absence of the pipe's output, which each companion slot takes under its own name.
+        """
+        if is_plural:
             empty_list_stuff = Stuff(
                 concept=self.output.concept,
                 content=ListContent[StuffContent](items=[]),
-                stuff_name=output_slot_name,
+                stuff_name=absence.variable_name,
                 stuff_code=shortuuid.uuid()[:5],
             )
             working_memory.set_new_main_stuff(empty_list_stuff, name=output_name)
             # Observability note only — the empty list is the value consumers see.
-            working_memory.record_absence(skip_record)
+            working_memory.record_absence(absence)
         else:
-            working_memory.record_new_main_absence(skip_record)
+            working_memory.record_new_main_absence(absence)
 
         for companion_slot in self.lifted_companion_slots():
             if companion_slot.slot_name == output_name:
                 # The pipe's result is stored after what its steps store, so it holds the name, as on a run.
                 continue
-            companion_record = AbsenceRecord(
-                variable_name=companion_slot.slot_name,
-                kind=AbsenceKind.SKIPPED,
-                reason=skip_reason,
-                producing_pipe=companion_slot.producing_pipe_code,
-                upstream=lifted_input.absence_record,
+            companion_record = absence.model_copy(
+                update={"variable_name": companion_slot.slot_name, "producing_pipe": companion_slot.producing_pipe_code}
             )
             if companion_slot.is_plural and companion_slot.concept is not None:
                 empty_companion_stuff = Stuff(
@@ -1310,8 +1371,6 @@ class PipeAbstract(ABC, BaseModel):
                 working_memory.record_absence(companion_record)
             else:
                 working_memory.record_resolved_absence(companion_record)
-
-        return PipeOutput(working_memory=working_memory, pipeline_run_id=job_metadata.run_metadata.pipeline_run_id)
 
     @final
     async def live_run_pipe(
@@ -1430,7 +1489,16 @@ class PipeAbstract(ABC, BaseModel):
                     # Broad catch is intentional: the OTel span must be closed with ERROR status
                     # on any failure, a cancellation included, which is not an Exception.
                     # Observes-and-re-raises — see note on the catch in _run_pipe_traced.
-                    self._end_pipe_span_error(span, error=exc, is_root_span=is_root_span, is_opened_in_workflow_code=is_span_opened_in_workflow_code)
+                    # The pipe failed, whatever its output tolerates, so its span ends in error. The trace is the run's, and a
+                    # run whose main pipe tolerates its failure is completed.
+                    is_tolerated = declares_tolerance(output=self.output, pipe_run_params=pipe_run_params) and is_tolerable_failure(error=exc)
+                    self._end_pipe_span_error(
+                        span,
+                        error=exc,
+                        is_root_span=is_root_span,
+                        is_opened_in_workflow_code=is_span_opened_in_workflow_code,
+                        is_tolerated=is_tolerated,
+                    )
                     raise
 
                 # Handle telemetry ------------------------------------------------------------
@@ -1698,7 +1766,15 @@ class PipeAbstract(ABC, BaseModel):
                 span.set_attribute(LangfuseSpanAttr.TRACE_OUTCOME, SpanOutcome.SUCCESS)
         span.end(end_time=pipe_end.end_time_ns)
 
-    def _end_pipe_span_error(self, span: Span | None, *, error: BaseException, is_root_span: bool = False, is_opened_in_workflow_code: bool) -> None:
+    def _end_pipe_span_error(
+        self,
+        span: Span | None,
+        *,
+        error: BaseException,
+        is_root_span: bool = False,
+        is_opened_in_workflow_code: bool,
+        is_tolerated: bool = False,
+    ) -> None:
         """End the pipe's OTel span with error status. Safe to call if span is None.
 
         Args:
@@ -1706,6 +1782,8 @@ class PipeAbstract(ABC, BaseModel):
             error: The exception that caused the error.
             is_root_span: Whether this is the root span of the trace.
             is_opened_in_workflow_code: Whether the span started on an orchestrator's workflow clock.
+            is_tolerated: Whether the pipe's output, declared `??`, tolerates the failure: the span still ends in error, and the
+                trace it is the root of, which stands for the completed run, in success.
         """
         if span is None:
             return
@@ -1723,5 +1801,5 @@ class PipeAbstract(ABC, BaseModel):
         if TelemetryManagerAbstract.get_langfuse_enabled():
             span.set_attribute(LangfuseSpanAttr.OBSERVATION_OUTCOME, SpanOutcome.FAILURE)
             if is_root_span:
-                span.set_attribute(LangfuseSpanAttr.TRACE_OUTCOME, SpanOutcome.FAILURE)
+                span.set_attribute(LangfuseSpanAttr.TRACE_OUTCOME, SpanOutcome.SUCCESS if is_tolerated else SpanOutcome.FAILURE)
         span.end(end_time=pipe_end.end_time_ns)

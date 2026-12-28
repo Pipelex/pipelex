@@ -54,6 +54,7 @@ from pipelex.pipe_machinery.memory_writes import (
     is_same_value_spec,
     possible_values,
     size_of_writes,
+    writes_after_tolerated_failure,
 )
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.validation_error_types import PipeValidationErrorType
@@ -218,11 +219,15 @@ def step_memory_writes(*, step: SubPipe, step_pipe: PipeAbstract, visited_pipes:
     absence-taint walk of the sequence all read it.
 
     The step's pipe stores its `memory_writes`, unless the step batches: a batched step runs its pipe on a copy of the
-    memory for each item, so only its result comes back.
+    memory for each item, so only its result comes back. A step whose pipe is declared `??` may leave an absence under each
+    single name it always stores, unless the step asks for several items, which tolerates no failure.
     """
     if step.batch_params is not None:
         return {}
-    return step_pipe.memory_writes(visited_pipes=visited_pipes)
+    writes = step_pipe.memory_writes(visited_pipes=visited_pipes)
+    if step.result_spec(step_pipe=step_pipe).presence.is_tolerant:
+        return writes_after_tolerated_failure(pipe_code=step_pipe.code, writes=writes)
+    return writes
 
 
 def _slots_read_by_step(*, step: SubPipe, step_pipe: PipeAbstract, slots: dict[str, FlowSlot]) -> dict[str, FlowSlot]:

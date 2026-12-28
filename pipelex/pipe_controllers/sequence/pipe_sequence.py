@@ -15,7 +15,7 @@ from pipelex.core.pipes.inputs.input_stuff_specs_factory import InputStuffSpecsF
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.pipes.variable_multiplicity import (
-    PresenceMarker,
+    AuthoredPresence,
     VariableMultiplicity,
     is_multiple_multiplicity,
     is_multiplicity_compatible,
@@ -36,7 +36,7 @@ from pipelex.pipe_controllers.absence_taint import (
     optional_input_taints,
     scan_taint_triggers,
 )
-from pipelex.pipe_controllers.batch.batch_contract import listed_item_refusal
+from pipelex.pipe_controllers.batch.batch_contract import batched_pipe_refusal
 from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivation
 from pipelex.pipe_controllers.binding.binding_step import BindingOutcome, BindingStep
 from pipelex.pipe_controllers.binding.exceptions import BindingStepRunError
@@ -339,7 +339,7 @@ class PipeSequence(PipeController):
         """Check every pipe step against the typed flow: each name its pipe reads must hold the concept and multiplicity it reads.
 
         The flow derives every binding step on the way. A step asking a sequence ending with a binding for a count of outputs
-        is checked against what that binding binds first. A batched step's pipe is held to declaring its item as one value here
+        is checked against what that binding binds first. A batched step's pipe is held to what a batch asks of it (`batched_pipe_refusal`) here
         rather than in `_step_input_refusal`, which also says which declared inputs the steps accept, and which a run calls again.
         """
         self._refuse_unhonoured_output_counts()
@@ -349,14 +349,14 @@ class PipeSequence(PipeController):
                 continue
             step_pipe = get_optional_pipe(pipe_code=step.pipe_code)
             if step.batch_params is not None and step_pipe is not None:
-                item_refusal = listed_item_refusal(
+                batch_refusal = batched_pipe_refusal(
                     calling_pipe=self,
                     batch_label=f"step {self._step_number(step_index=step_index)}",
                     batched_pipe=step_pipe,
                     batch_params=step.batch_params,
                 )
-                if item_refusal is not None:
-                    raise item_refusal
+                if batch_refusal is not None:
+                    raise batch_refusal
             refusal = self._step_input_refusal(step_index=step_index, step=step, slots=typed_flow.slots_by_pipe_step.get(step_index, {}))
             if refusal is not None:
                 raise refusal
@@ -786,11 +786,12 @@ class PipeSequence(PipeController):
         # optional when its declaration, last step, or taint propagation says it may be absent.
         # Plural outputs must stay plain because the grammar forbids combining multiplicity with
         # a presence marker and represents an absent plural result as an empty list.
-        expected_output_presence = PresenceMarker.PLAIN
+        expected_output_presence = AuthoredPresence.PLAIN
         if not is_plural_last_step_output and (
             self.output.presence.is_optional or is_last_step_output_optional or taint_analysis.output_taint is not None
         ):
-            expected_output_presence = PresenceMarker.OPTIONAL
+            # A declared `??` is kept: it says the same of the value, and more of the sequence's failures.
+            expected_output_presence = self.output.presence if self.output.presence.is_optional else AuthoredPresence.OPTIONAL
         expected_output_ref = StuffSpec(
             concept=last_step_concept,
             multiplicity=effective_last_step_output_multiplicity,
@@ -858,7 +859,7 @@ class PipeSequence(PipeController):
             # Only a binding whose root the flow cannot type brings a list here, any other last step having its multiplicity compared
             # first. No list can carry `?`, so the refusal is the one of a value that does not fulfil it.
             declared_ref = self.output.to_bundle_representation(relative_to_domain=self.domain_code)
-            single_ref = StuffSpec(concept=self.output.concept, presence=PresenceMarker.OPTIONAL).to_bundle_representation(
+            single_ref = StuffSpec(concept=self.output.concept, presence=AuthoredPresence.OPTIONAL).to_bundle_representation(
                 relative_to_domain=self.domain_code
             )
             msg = (
@@ -882,7 +883,8 @@ class PipeSequence(PipeController):
             msg = (
                 f"PipeSequence '{self.code}' output '{self.output.concept.concept_ref}' may resolve absent at run time, "
                 f"but the output is not declared optional. {taint_analysis.output_taint.describe()} "
-                f"Fix: declare the sequence output optional ('{self.output.concept.concept_ref}?'), absorb the absence "
+                f"Fix: declare the sequence output optional ('{self.output.concept.concept_ref}?', or "
+                f"'{self.output.concept.concept_ref}??' for its failures to leave it absent too), absorb the absence "
                 f"with an optional input ('X?') on a downstream step and guard its use, or assert presence with a "
                 f"force input ('X!')."
             )
@@ -1383,7 +1385,7 @@ class PipeSequence(PipeController):
         bound_ref = StuffSpec(
             concept=bound_spec.concept,
             multiplicity=bound_spec.multiplicity,
-            presence=PresenceMarker.OPTIONAL if derived_binding.derivation.may_find_nothing else PresenceMarker.PLAIN,
+            presence=AuthoredPresence.OPTIONAL if derived_binding.derivation.may_find_nothing else AuthoredPresence.PLAIN,
         ).to_bundle_representation(relative_to_domain=self.domain_code)
         declared_ref = self.output.to_bundle_representation(relative_to_domain=self.domain_code)
         msg = (

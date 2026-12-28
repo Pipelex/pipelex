@@ -29,12 +29,13 @@ from pipelex_sdk.errors import (
 )
 from pipelex_sdk.problem_items import read_problem_items
 from pipelex_sdk.runs import RunResults, RunStatus
+from pipelex_sdk.secret_guard import SecretFinding
 from pipelex_sdk.upload import UploadRecord
 from pydantic import ValidationError
 
 from pipelex.base_exceptions import PipelexConfigError
 from pipelex.cli.agent_cli.commands.agent_output import CliOutputFormat
-from pipelex.cli.agent_cli.commands.run._run_hosted import STORED_TEXT_NOT_LOADED_WARNING
+from pipelex.cli.agent_cli.commands.run._run_hosted import STORED_TEXT_NOT_LOADED_WARNING, WITHHELD_FILE_WARNING
 from pipelex.cli.agent_cli.commands.run.bundle_cmd import run_bundle_cmd
 from pipelex.cli.agent_cli.commands.run.method_cmd import run_method_cmd
 from pipelex.errors.problem import UNKNOWN_CODE_ITEM_DETAIL, ProblemView, make_problem
@@ -137,6 +138,18 @@ class TestRunHostedEnvelope:
         assert "unsupported_url" in warning["message"]
         assert HostedStoredTexts.RUN_ID in warning["message"]
         assert HostedStoredTexts.FOREIGN_URL not in json.dumps(warnings)
+
+    def test_with_memory_warns_of_a_file_that_stayed_home(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
+        outcome = HostedRunOutcome(
+            results=RunResults(pipeline_run_id="run_9", main_stuff=STATS),
+            withheld_files=(SecretFinding(path=".env", reason="it is named as an environment file"),),
+        )
+        mocker.patch("pipelex.cli.agent_cli.commands.run._run_hosted.run_hosted", new=mocker.AsyncMock(return_value=outcome))
+
+        run_method_cmd(name=METHOD_REF, hosted=True, with_memory=True, output_format=CliOutputFormat.JSON)
+
+        (warning,) = json.loads(capsys.readouterr().out)["warnings"]
+        assert (warning["type"], warning["path"], warning["reason"]) == (WITHHELD_FILE_WARNING, ".env", "it is named as an environment file")
 
     @pytest.mark.parametrize("with_memory", [False, True])
     def test_markdown_warns_of_a_stored_text_that_was_not_loaded(

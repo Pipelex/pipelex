@@ -2,7 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- **An output declared `??` tolerates the pipe's failure**: a pipe whose output is written `Text??` turns its own failure into a recorded absence that carries the problem, and the run goes on and completes, where any failure ended the run. It works on a step, a parallel's branch, a condition's outcome and a whole controller. Only a failure about the run's content, or a provider or a service that did not serve, is tolerated: a mistake in the method, a security refusal, a configuration fault, a cancellation and a time limit still end the run. A step asking the pipe for several items gets no tolerance. See `docs/building-methods/pipes/understanding-optionality.md`.
+- **Each error page says whether `??` tolerates the error**: the Pipelex error registry states `tolerable` for its codes, and the index of the error codes shows it.
+
 ### Changed
+
+- **`mthds` and `pipelex-sdk` versions (Breaking)**: the pins move to `mthds==0.35.0`, which holds the types of MTHDS 13.0.0, and `pipelex-sdk==0.97.0`, the release built on it. Everyone downstream inherits those exact versions.
+- **A hosted run never sends a file that looks like a secret (Breaking)**: `pipelex run … --hosted` and `pipelex-agent run … --runner hosted` leave out each file of the method that holds a key or is named as one, such as `.env`, and name it with the reason, in the recap or in the `warnings` of the envelope. A `.mthds` bundle or a `METHODS.toml` that looks like a secret refuses the command before anything is sent.
+- **A hosted run whose output is absent says why**: `pipelex run … --hosted` prints the reason the value is missing instead of the absence document as JSON.
+- **The runtime implements MTHDS 13.0.0 (Breaking)**: a package whose `METHODS.toml` caps `mthds_version` below 13, such as `^12.0.0`, is warned about. Widen the constraint to include 13.0.0.
+- **An absence is written with the key `_absent` (Breaking)**: the document written for a value that is absent, a run's main output included, marked itself `"absent": true`, a key a concept may declare as a field. It now writes `"_absent": true` and leaves out a member with no value instead of writing `null`. The entries of a working memory's `absences` take the same form. A reader that looked for `absent` looks for `_absent`.
+- **An output contract states `presence` (Breaking)**: each output of `pipe_io_contracts` gains the required member `presence`, `plain`, `optional` or `tolerant`. `optional` stays, and is `true` for `?` and `??` alike.
 
 - **`instructor` 1.18 is required (Breaking)**: `pipelex` now requires `instructor` 1.18, where it accepted 1.17. An application that holds an older `instructor` upgrades it to install this version.
 - **`typer` 0.26 is required (Breaking)**: `pipelex` now requires `typer` 0.26, where it accepted 0.16 and later. An application that holds an older `typer` upgrades it to install this version.

@@ -14,6 +14,7 @@ import json
 import pytest
 from mthds.protocol.input_form import PipeInputFormDescriptor, TextField
 from mthds.protocol.output_form import PipeOutputFormDescriptor
+from mthds.protocol.pipe_io_contracts import OutputPresenceMarker, PresenceMarker
 from pydantic import ValidationError
 
 from pipelex.core.pipes.pipe_io_artifacts import (
@@ -23,7 +24,6 @@ from pipelex.core.pipes.pipe_io_artifacts import (
     PipeIOArtifacts,
     render_pipe_io_artifact_files,
 )
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker
 from pipelex.pipeline.pipe_io_contracts import IOMultiplicity, PipeIOContract, PipeOutputContract
 
 _PIPE_REF = "alpha.do_it"
@@ -41,6 +41,7 @@ def _artifacts() -> PipeIOArtifacts:
                     concept_ref="native.Text",
                     multiplicity=IOMultiplicity.SINGLE,
                     item_count=None,
+                    presence=OutputPresenceMarker.PLAIN,
                     optional=False,
                     json_schema={"type": "object", "properties": {"text": {"type": "string"}}},
                 ),

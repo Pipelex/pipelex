@@ -6,7 +6,7 @@ from pipelex.base_exceptions import PipelexUnexpectedError
 from pipelex.core.memory.working_memory import PRIVATE_BINDING_NAME_PREFIX
 from pipelex.core.pipes.exceptions import PipeValidationError, PipeVariableMultiplicityError
 from pipelex.core.pipes.variable_multiplicity import (
-    PresenceMarker,
+    AuthoredPresence,
     VariableMultiplicity,
     fixed_item_count,
     format_concept_with_multiplicity,
@@ -14,7 +14,6 @@ from pipelex.core.pipes.variable_multiplicity import (
     multiplicity_from_bracket_content,
     parse_concept_with_multiplicity,
     presence_from_symbol,
-    presence_symbol,
 )
 from pipelex.tools.misc.string_utils import (
     FIELD_PATH_PATTERN,
@@ -65,9 +64,9 @@ PARALLEL_BRANCH_BATCH_OVER_PATTERN = r"^[^.]*$"
 RESERVED_NAME_PATTERN = f"^{re.escape(PRIVATE_BINDING_NAME_PREFIX)}"
 
 # The marker of an input declaration as `_input_marker` writes it after the concept: an optional multiplicity
-# suffix (`[]` or `[N]`), then an optional presence symbol (`?` or `!`). Group 1 is the bracket content, group 2
+# suffix (`[]` or `[N]`), then an optional presence symbol (`?`, `??` or `!`). Group 1 is the bracket content, group 2
 # the presence symbol.
-_INPUT_MARKER_PATTERN = r"^(?:\[(\d*)\])?([?!])?$"
+_INPUT_MARKER_PATTERN = r"^(?:\[(\d*)\])?(\?\??|!)?$"
 
 
 def is_input_used_by_variables(input_name: str, *, variable_paths: set[str]) -> bool:
@@ -197,7 +196,7 @@ class _InputMarkerParts(NamedTuple):
     """An input marker split into the two parts the old fold let the last declaration under a root set."""
 
     multiplicity: VariableMultiplicity | None
-    presence: PresenceMarker
+    presence: AuthoredPresence
 
     @property
     def multiplicity_suffix(self) -> str:
@@ -206,8 +205,8 @@ class _InputMarkerParts(NamedTuple):
 
     @property
     def presence_suffix(self) -> str:
-        """The presence part as MTHDS writes it: the empty string for plain, else `?` or `!`."""
-        return presence_symbol(presence=self.presence)
+        """The presence part as MTHDS writes it: the empty string for plain, else `?`, `??` or `!`."""
+        return self.presence.symbol
 
 
 def _parse_input_marker(*, input_marker: str) -> _InputMarkerParts:
@@ -219,7 +218,7 @@ def _parse_input_marker(*, input_marker: str) -> _InputMarkerParts:
     """
     marker_match = re.fullmatch(_INPUT_MARKER_PATTERN, input_marker)
     if marker_match is None:
-        msg = f"Invalid input marker '{input_marker}': expected an optional multiplicity suffix (`[]` or `[N]`), then an optional `?` or `!`."
+        msg = f"Invalid input marker '{input_marker}': expected an optional multiplicity suffix (`[]` or `[N]`), then an optional `?`, `??` or `!`."
         raise PipeVariableMultiplicityError(msg)
     return _InputMarkerParts(
         multiplicity=multiplicity_from_bracket_content(bracket_content=marker_match.group(1)),
@@ -253,15 +252,17 @@ def _multiplicity_form(*, multiplicity: VariableMultiplicity | None) -> str:
     return "fixed-count form"
 
 
-def _presence_name(*, presence: PresenceMarker) -> str:
+def _presence_name(*, presence: AuthoredPresence) -> str:
     """The name of a presence marker, as the docs on optionality give it."""
     match presence:
-        case PresenceMarker.PLAIN:
+        case AuthoredPresence.PLAIN:
             return "plain"
-        case PresenceMarker.OPTIONAL:
+        case AuthoredPresence.OPTIONAL:
             return "optional"
-        case PresenceMarker.FORCE:
+        case AuthoredPresence.FORCE:
             return "forced"
+        case AuthoredPresence.TOLERANT:
+            return "tolerant"
 
 
 def _marker_edit(*, root_name: str, root_part: str, key_part: str) -> str:
