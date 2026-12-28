@@ -21,6 +21,7 @@ from pipelex.config import get_config
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
 from pipelex.graph.graphspec import GraphSpec
 from pipelex.interpreter_hub import get_library_manager, scoped_pipe_router
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.observer.observer_protocol import ObserverNoOp
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_run.exceptions import DryRunGraphNotProducedError
@@ -69,7 +70,9 @@ async def best_effort_graph_spec(*, pipe_ref: str | None, library_id: str | None
         # Entry-shaped: `pipe_ref` is either a caller-supplied graph target (a protocol request
         # field) or an already-qualified default, a method tree's entry pipe or a bundle's main_pipe_ref.
         # All are pipes someone pointed at, not in-body references, so a bare code must still resolve.
-        pipe = get_library_manager().get_library(library_id=library_id).pipe_library.get_required_entry_pipe(pipe_code=pipe_ref)
+        # Off the event loop: a ref that names no pipe is compared with every pipe of the library, to offer the nearest ones.
+        pipe_library = get_library_manager().get_library(library_id=library_id).pipe_library
+        pipe = await run_method_derivation(pipe_library.get_required_entry_pipe, pipe_code=pipe_ref)
         return await dry_run_pipe_in_process(pipe=pipe, library_id=library_id)
     except (PipelexError, FactoryException, ValueError) as graph_error:
         # A foreign exception a pipe raised reaches here located as a PipelexError by the router:

@@ -21,6 +21,7 @@ from pipelex.pipeline.usage_stats_reporting import (
     RunInputKinds,
     RunUsageFacts,
     build_run_usage_events,
+    deepest_controller_nesting,
     input_kinds_of,
     reported_model,
     shipped_backend_models,
@@ -473,3 +474,31 @@ class TestUsageStatsReporting:
         with MethodValidationReport(), CodeGenerationReport(artifact=UsageStatsCodegenArtifact.TYPES):
             pass
         record.assert_not_called()
+
+    def test_the_deepest_nesting_is_that_of_the_deepest_pipe(self, mocker: MockerFixture) -> None:
+        """A loop, a pipe the bundle does not hold and a pipe reached from several places each count as one pipe alone would."""
+
+        def pipe_running(code: str, *dependencies: str) -> Any:
+            pipe = mocker.MagicMock()
+            pipe.is_controller = bool(dependencies)
+            pipe.domain_code = "desk"
+            pipe.pipe_ref = pipe.visit_key = f"desk.{code}"
+            pipe.pipe_dependencies.return_value = dependencies
+            return pipe
+
+        write = pipe_running("write")
+        polish = pipe_running("polish", "write", "desk.write", "other->pkg.step")
+        draft = pipe_running("draft", "desk.polish", "write")
+        publish = pipe_running("publish", "draft", "polish")
+        repeat = pipe_running("repeat", "desk.repeat", "polish")
+        pipes = [write, polish, draft, publish, repeat]
+
+        def nesting(*roots: Any) -> int:
+            return deepest_controller_nesting(roots=roots, pipes=pipes)
+
+        assert [nesting(pipe) for pipe in pipes] == [0, 1, 2, 3, 2]
+        assert nesting() == 0
+        for pipe in pipes:
+            pipe.pipe_dependencies.reset_mock()
+        assert nesting(*pipes) == 3
+        assert [pipe.pipe_dependencies.call_count for pipe in pipes] == [0, 1, 1, 1, 1]

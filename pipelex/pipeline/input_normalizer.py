@@ -139,6 +139,15 @@ class IdentifiedFileInput(BaseModel):
         return format_key_from_mime_type(mime_type=self.mime_type)
 
 
+class _BatchedListKey(NamedTuple):
+    """A list a batch iterates over, as one file sees it: the list's path, and which item each of its leading item segments is,
+    `None` for one that stands for any item, as every item segment after them does.
+    """
+
+    list_path: tuple[str, ...]
+    item_positions: tuple[int | None, ...]
+
+
 class _PreparationContext(NamedTuple):
     """What every visited file input is prepared with, shared by the whole walk."""
 
@@ -158,6 +167,8 @@ class _PreparationContext(NamedTuple):
     deciding_media_types: dict[FileInputPath, str | None]
     """The type the read of each file whose bytes were read here decided, by its path, which the run's later judgments of
     the file reuse (`pipelex.system.entry_file_reads`). Written as each file is read."""
+    batched_list_answers: dict[_BatchedListKey, bool]
+    """Whether each batched list asked about so far holds an item, which most files of an input ask of the same lists."""
 
 
 # The field of a file input that holds its reference, named by an `input.invalid` refusal of a blank or malformed one.
@@ -321,6 +332,7 @@ async def prepare_run_file_inputs(
         file_format_receivers=file_format_receivers or {},
         entry_contents={input_name: stuff.content for input_name, stuff in working_memory.root.items()},
         deciding_media_types={},
+        batched_list_answers={},
     )
     named_stuffs = list(working_memory.root.items())
     results = await _gather_cancelling(
@@ -360,7 +372,7 @@ def collect_file_inputs(working_memory: WorkingMemory) -> list[IdentifiedFileInp
     ]
 
 
-def _receiver_reaches_file(*, receiver: FileFormatReceiver, file_input_path: FileInputPath, entry_contents: Mapping[str, Any]) -> bool:
+def _receiver_reaches_file(*, receiver: FileFormatReceiver, file_input_path: FileInputPath, context: _PreparationContext) -> bool:
     """Whether the receiver's step is certain to run with this file: it is in no batch, or every list its batches iterate
     over holds an item along the file's own path.
 
@@ -369,43 +381,58 @@ def _receiver_reaches_file(*, receiver: FileFormatReceiver, file_input_path: Fil
     batch's item is the one of the item holding the file: a file of `cases[1]` reaches a step batched over
     `cases[].files` only when `cases[1].files` holds an item, whatever the other cases hold.
     """
-    return all(
-        _batched_list_holds_an_item(list_path=list_path, receiver=receiver, file_input_path=file_input_path, entry_contents=entry_contents)
-        for list_path in receiver.batched_lists
-    )
+    for list_path in receiver.batched_lists:
+        list_key = _batched_list_key(list_path=list_path, receiver=receiver, file_input_path=file_input_path)
+        if list_key is None:
+            return False
+        holds_an_item = context.batched_list_answers.get(list_key)
+        if holds_an_item is None:
+            holds_an_item = _batched_list_holds_an_item(list_key=list_key, entry_contents=context.entry_contents)
+            context.batched_list_answers[list_key] = holds_an_item
+        if not holds_an_item:
+            return False
+    return True
 
 
-def _batched_list_holds_an_item(
-    *, list_path: tuple[str, ...], receiver: FileFormatReceiver, file_input_path: FileInputPath, entry_contents: Mapping[str, Any]
-) -> bool:
-    """Whether the list a batch iterates over holds an item, for the branch that receives the file at `file_input_path`.
+def _batched_list_key(*, list_path: tuple[str, ...], receiver: FileFormatReceiver, file_input_path: FileInputPath) -> _BatchedListKey | None:
+    """Which list a batch iterates over, for the branch that receives the file at `file_input_path`; `None` when it cannot be told.
 
     The list's path and the receiver's consumed path share the item segments of the batches enclosing both, so where they
     agree, an item segment the consumed path holds stands for the item the file sits in, and the list is the one below
-    that item, at the file's own position. Past where they part, an item segment stands for any item: the list holds an
-    item when any of those lists does. Where two enclosing batches iterate over the same list, which of them an item
-    segment stands for cannot be told, and the step is left to judge its slot when it runs.
+    that item, at the file's own position. Past where they part, an item segment stands for any item. Where two enclosing
+    batches iterate over the same list, which of them an item segment stands for cannot be told, and the step is left to
+    judge its slot when it runs.
     """
     if list_path == UNTRACKED_LIST:
-        return False
-    root_value = entry_contents.get(list_path[0])
+        return None
+    item_positions: list[int | None] = []
+    for index_segment, (list_segment, consumed_segment) in enumerate(zip(list_path, receiver.consumed_path, strict=False)):
+        if list_segment != consumed_segment:
+            break
+        if index_segment == 0 or list_segment != FILE_LIST_ITEM_SEGMENT:
+            continue
+        nb_batches_over_it = receiver.batched_lists.count(list_path[:index_segment])
+        if nb_batches_over_it > 1:
+            return None
+        file_segment = file_input_path[index_segment]
+        item_positions.append(file_segment if nb_batches_over_it == 1 and isinstance(file_segment, int) else None)
+    return _BatchedListKey(list_path=list_path, item_positions=tuple(item_positions))
+
+
+def _batched_list_holds_an_item(*, list_key: _BatchedListKey, entry_contents: Mapping[str, Any]) -> bool:
+    """Whether the list holds an item. An item segment whose position is not known stands for any item: the list holds an item
+    when any of those lists does.
+    """
+    input_name, *segments = list_key.list_path
+    root_value = entry_contents.get(input_name)
     if root_value is None:
         return False
-    consumed_path = receiver.consumed_path
-    is_aligned = consumed_path[:1] == list_path[:1]
+    item_positions = iter(list_key.item_positions)
     values: list[Any] = [root_value]
-    for index_segment, segment in enumerate(list_path[1:], start=1):
-        is_aligned = is_aligned and index_segment < len(consumed_path) and consumed_path[index_segment] == segment
+    for segment in segments:
         next_values: list[Any] = []
         if segment == FILE_LIST_ITEM_SEGMENT:
-            item_position: int | None = None
-            if is_aligned:
-                nb_batches_over_it = receiver.batched_lists.count(list_path[:index_segment])
-                if nb_batches_over_it > 1:
-                    return False
-                file_segment = file_input_path[index_segment]
-                if nb_batches_over_it == 1 and isinstance(file_segment, int):
-                    item_position = file_segment
+            item_position = next(item_positions, None)
             for value in values:
                 items = _list_items(value=value) or []
                 if item_position is None:
@@ -1080,10 +1107,11 @@ def _sites_judging_file(*, path: FileInputPath, context: _PreparationContext) ->
     if (entry_sites := context.file_format_sites.get(input_name)) is not None:
         checked_sites.append((entry_sites.site_at(path=path[1:]), None))
     for receiver in context.file_format_receivers.get(input_name, ()):
-        if not _receiver_reaches_file(receiver=receiver, file_input_path=path, entry_contents=context.entry_contents):
+        # Whether the slot receives the file at all is told by the paths alone, so it is asked before the lists are looked at.
+        receiver_site = receiver.site_for(file_input_path=path)
+        if receiver_site is None or not _receiver_reaches_file(receiver=receiver, file_input_path=path, context=context):
             continue
-        if (receiver_site := receiver.site_for(file_input_path=path)) is not None:
-            checked_sites.append((receiver_site, receiver.pipe_code))
+        checked_sites.append((receiver_site, receiver.pipe_code))
     return [(site, pipe_code) for site, pipe_code in checked_sites if site.formats is not None]
 
 

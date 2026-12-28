@@ -86,10 +86,10 @@ from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipe_run.pipe_router import PipeRouter
 from pipelex.pipe_run.pipe_run import PipeRun
 from pipelex.pipeline.dry_run_coverage import (
+    PipeReachWalk,
     PipeRunSignature,
     get_dry_run_coverage,
     ordered_callers_first,
-    pipes_reached_from,
     scoped_dry_run_coverage,
 )
 from pipelex.pipeline.exceptions import withhold_names_in_text
@@ -666,7 +666,9 @@ class BundleValidator:
             if traces_main_pipe_graph and main_dry_run.output.status.is_success and graph_spec is None:
                 log.warning("The main pipe's dry run produced no graph", fields={"pipe_ref": main_pipe.pipe_ref})
             # What the main pipe reaches: what its controllers name, and whatever its dry run ran.
-            reached_pipe_refs = self._reached_pipe_refs(entry_pipe=main_pipe, candidate_pipes=candidate_pipes)
+            reach_walk = PipeReachWalk(pipes=candidate_pipes)
+            reached_pipe_refs = {pipe.pipe_ref for pipe in reach_walk.newly_reached_from(entry_pipe=main_pipe)}
+            reached_pipe_refs |= self._run_pipe_refs(candidate_pipes=candidate_pipes)
             # The exports the main pipe does not reach are entry points of their own: each is dry-run as its own root, and
             # what it reaches joins what the method reaches.
             unreached_exports = [pipe for pipe in sweepable_pipes if pipe.pipe_ref in exported_pipe_refs and pipe.pipe_ref not in reached_pipe_refs]
@@ -682,7 +684,8 @@ class BundleValidator:
                 outputs[id(exported_pipe)] = (await self._classify_pipe(pipe=exported_pipe, roots=roots, traces_graph=False)).output
                 if coverage is not None:
                     coverage.prove_succeeded_runs()
-                reached_pipe_refs |= self._reached_pipe_refs(entry_pipe=exported_pipe, candidate_pipes=candidate_pipes)
+                reached_pipe_refs.update(pipe.pipe_ref for pipe in reach_walk.newly_reached_from(entry_pipe=exported_pipe))
+            reached_pipe_refs |= self._run_pipe_refs(candidate_pipes=candidate_pipes)
         coverage = get_dry_run_coverage()
         for pipe in ordered_callers_first(sweepable_pipes):
             if id(pipe) in outputs:
@@ -710,16 +713,15 @@ class BundleValidator:
         return DryRunOutput(pipe_code=pipe.code, pipe_ref=pipe.pipe_ref, status=DryRunStatus.SUCCESS, warnings=warnings)
 
     @classmethod
-    def _reached_pipe_refs(cls, *, entry_pipe: PipeAbstract, candidate_pipes: list[PipeAbstract]) -> set[str]:
-        """What an entry point reaches: what its controllers name, and whatever the sweep's dry runs have run so far.
+    def _run_pipe_refs(cls, *, candidate_pipes: list[PipeAbstract]) -> set[str]:
+        """The candidate pipes the sweep's dry runs have run so far, which their entry points reach whether a controller names them or not.
 
         A candidate counts as run only when that very pipe ran (`DryRunCoverage.run_pipe_keys`), never because a dependency
         package's pipe of the same `domain.code` did.
         """
         coverage = get_dry_run_coverage()
         run_pipe_keys = coverage.run_pipe_keys if coverage is not None else set[str]()
-        run_pipe_refs = {pipe.pipe_ref for pipe in candidate_pipes if pipe.visit_key in run_pipe_keys}
-        return {pipe.pipe_ref for pipe in pipes_reached_from(main_pipe=entry_pipe, pipes=candidate_pipes)} | run_pipe_refs
+        return {pipe.pipe_ref for pipe in candidate_pipes if pipe.visit_key in run_pipe_keys}
 
     @classmethod
     def _unused_pipe_output(cls, *, pipe: PipeAbstract, main_pipe: PipeAbstract, has_exports: bool, roots: "_SweepRoots") -> DryRunOutput:

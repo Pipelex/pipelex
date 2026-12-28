@@ -130,35 +130,40 @@ def _resolver_for(*, pipes: Sequence[PipeAbstract]) -> Callable[..., PipeAbstrac
     return resolve
 
 
-def controller_depth(*, pipe: PipeAbstract, pipes: Sequence[PipeAbstract]) -> int:
-    """How deeply controllers nest under `pipe`: 0 for an operator, 1 for a controller of operators, and so on.
+def deepest_controller_nesting(*, roots: Sequence[PipeAbstract], pipes: Sequence[PipeAbstract]) -> int:
+    """How deeply controllers nest under the deepest of `roots`: 0 for an operator, 1 for a controller of operators, and so on.
 
-    A pipe of a dependency package, or one the bundle does not hold, ends the walk, and so does a cycle.
+    A pipe of a dependency package, or one the bundle does not hold, ends the walk, and so does a cycle. How deep a pipe nests
+    does not depend on the root it is reached from, so it is read once for all of them.
     """
     resolve = _resolver_for(pipes=pipes)
     memo: dict[str, int] = {}
+    # The controllers the walk is inside of, which a cycle comes back to.
+    visiting: set[str] = set()
 
-    def depth_of(*, current: PipeAbstract, visiting: frozenset[str]) -> int:
+    def depth_of(*, current: PipeAbstract) -> int:
         visit_key = current.visit_key
         if not current.is_controller or visit_key in visiting:
             return 0
         if visit_key in memo:
             return memo[visit_key]
         deepest_child = 0
+        visiting.add(visit_key)
         for dependency_code in current.pipe_dependencies():
             child = resolve(pipe_code=dependency_code, domain_code=current.domain_code)
             if child is not None:
-                deepest_child = max(deepest_child, depth_of(current=child, visiting=visiting | {visit_key}))
+                deepest_child = max(deepest_child, depth_of(current=child))
+        visiting.discard(visit_key)
         memo[visit_key] = 1 + deepest_child
         return memo[visit_key]
 
-    return depth_of(current=pipe, visiting=frozenset())
+    return max((depth_of(current=root) for root in roots), default=0)
 
 
 def bundle_shape_of(*, pipes: Sequence[PipeAbstract], concepts: Sequence[Concept], main_pipe: PipeAbstract | None) -> BundleShape:
     """The bundle's size and depth: under `main_pipe` for a run, the deepest of all its pipes otherwise."""
     roots = [main_pipe] if main_pipe is not None else list(pipes)
-    depth = max((controller_depth(pipe=root, pipes=pipes) for root in roots), default=0)
+    depth = deepest_controller_nesting(roots=roots, pipes=pipes)
     return BundleShape(
         bundle_pipes=bounded(value=len(pipes), maximum=MAX_BUNDLE_SIZE),
         bundle_concepts=bounded(value=len(concepts), maximum=MAX_BUNDLE_SIZE),

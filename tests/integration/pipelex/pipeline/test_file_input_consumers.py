@@ -21,6 +21,7 @@ from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.interpreter_hub import get_library_manager, get_required_pipe
 from pipelex.kernel.llm_ops import resolve_llm_setting_for_object, resolve_llm_setting_for_text
 from pipelex.mthds_parsing.parser import MthdsParser
+from pipelex.pipe_controllers.sequence.pipe_sequence import PipeSequence
 from pipelex.pipeline import file_input_consumers as file_input_consumers_module
 from pipelex.pipeline.exceptions import FileInputWalkBudgetError
 from pipelex.pipeline.file_input_consumers import FileConsumerKind, FileInputConsumer, collect_file_input_consumers
@@ -621,3 +622,91 @@ class TestFileInputConsumersSharedSteps:
 
         assert exc_info.value.budget == 5
         assert exc_info.value.pipe_ref == "fic_walk_budget.main"
+
+    def test_a_step_repeated_in_a_sequence_is_looked_at_once_while_what_it_reads_stays_the_same(
+        self, load_empty_library: Callable[[], str], mocker: MockerFixture
+    ):
+        """The same step twenty times over the transcript, then again once the transcript stands for the annex."""
+        visit_spy = mocker.spy(file_input_consumers_module, "_visit_sub_pipe")
+        extract_steps = ",\n    ".join(['{ pipe = "extract_pdf", result = "pages" }'] * 20)
+        pipes = f"""
+[pipe.main]
+type = "PipeSequence"
+description = "Extract the transcript many times, then the annex"
+inputs = {{ transcript = "Document", annex = "Document" }}
+output = "Page[]"
+steps = [
+    {extract_steps},
+    {{ from = "annex", result = "transcript" }},
+    {extract_steps}
+]
+"""
+        consumers = _consumers(load_empty_library=load_empty_library, domain="fic_repeated_step", pipes=pipes)
+
+        assert _summary(consumers["transcript"]) == [("extract_pdf", "transcript", False)]
+        assert _summary(consumers["annex"]) == [("extract_pdf", "annex", False)]
+        assert visit_spy.call_count == 2
+
+    def test_the_steps_a_run_may_skip_are_worked_out_once_for_a_shared_sequence(self, load_empty_library: Callable[[], str], mocker: MockerFixture):
+        """A sequence run over several lists is visited for each of them, its analysis made once."""
+        nb_lists = 6
+        inputs = ", ".join(f'transcripts_{index} = "Document[]"' for index in range(nb_lists))
+        steps = ",\n    ".join(
+            f'{{ pipe = "read_one", batch_over = "transcripts_{index}", batch_as = "transcript", result = "texts" }}' for index in range(nb_lists)
+        )
+        pipes = f"""
+[pipe.main]
+type = "PipeSequence"
+description = "Read every transcript of every list"
+inputs = {{ {inputs} }}
+output = "Text[]"
+steps = [
+    {steps}
+]
+
+[pipe.read_one]
+type = "PipeSequence"
+description = "Read one transcript"
+inputs = {{ transcript = "Document" }}
+output = "Text"
+steps = [{{ pipe = "extract_pdf", result = "pages" }}, {{ pipe = "tell", result = "text" }}]
+
+[pipe.tell]
+type = "PipeCompose"
+description = "Tell the pages"
+inputs = {{ pages = "Page[]" }}
+output = "Text"
+template = "$pages"
+"""
+        library_id = load_empty_library()
+        blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=_bundle(domain="fic_shared_sequence", pipes=pipes))
+        get_library_manager().load_from_blueprints(library_id=library_id, blueprints=[blueprint])
+        taint_spy = mocker.spy(PipeSequence, "analyze_taint")
+
+        consumers = collect_file_input_consumers(get_required_pipe(pipe_code="fic_shared_sequence.main"))
+
+        assert {slot_name: _summary(found) for slot_name, found in consumers.items()} == {
+            f"transcripts_{index}": [("extract_pdf", f"transcripts_{index}[]", False)] for index in range(nb_lists)
+        }
+        assert taint_spy.call_count == 2
+
+    def test_the_steps_looked_at_count_in_the_budget_of_the_walk(self, load_empty_library: Callable[[], str], mocker: MockerFixture):
+        """A long sequence naming one pipe makes few visits, and the walk still goes through each of its steps."""
+        steps = ",\n    ".join(['{ pipe = "extract_pdf", result = "pages" }'] * 60)
+        pipes = f"""
+[pipe.main]
+type = "PipeSequence"
+description = "Extract the transcript many times"
+inputs = {{ transcript = "Document" }}
+output = "Page[]"
+steps = [
+    {steps}
+]
+"""
+        mocker.patch.object(get_config().interpreter.method_limits, "max_file_input_walk_visits", 5)
+        consumers = _consumers(load_empty_library=load_empty_library, domain="fic_long_sequence", pipes=pipes)
+        assert _summary(consumers["transcript"]) == [("extract_pdf", "transcript", False)]
+
+        mocker.patch.object(file_input_consumers_module, "_LOOKUPS_PER_VISIT", 10)
+        with pytest.raises(FileInputWalkBudgetError):
+            _consumers(load_empty_library=load_empty_library, domain="fic_long_sequence", pipes=pipes)

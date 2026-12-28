@@ -16,21 +16,142 @@ from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict
 from pydantic.dataclasses import dataclass
+from typing_extensions import override
 
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 
 
-@dataclass(frozen=True)
+class AbsenceWay:
+    """The way an absence took to a slot, step after step: its last step, and the way before it.
+
+    A long sequence leaves an absence on slot after slot, each one step further than the last. So a way holds its own last step
+    alone and shares the way before it, rather than copying every step, and its steps are put together only when a message
+    tells them.
+
+    Attributes:
+        last_step: The last step, as a message tells it.
+        previous: The way before that step, `None` when the step is the first.
+        joined: The second way that led to the step, after `previous`, when it joins two.
+        is_join: Whether the step joins the way of a caller and the way inside the pipe it called. Both may go through the same
+            pipes, so each step up to a join is told once, where it first comes.
+    """
+
+    __slots__ = ("is_join", "joined", "known_length", "known_steps_of_join", "last_step", "previous")
+
+    def __init__(self, *, last_step: str, previous: "AbsenceWay | None", joined: "AbsenceWay | None" = None, is_join: bool = False) -> None:
+        self.last_step = last_step
+        self.previous = previous
+        self.joined = joined
+        self.is_join = is_join
+        # How many steps the way holds, once they were counted.
+        self.known_length: int | None = None
+        # The steps of a join, once they were put together, so that a later join reads them from there.
+        self.known_steps_of_join: tuple[str, ...] | None = None
+
+    @property
+    def steps(self) -> tuple[str, ...]:
+        """Every step of the way, the first one first."""
+        if self.is_join:
+            if self.known_steps_of_join is None:
+                self.known_steps_of_join = self._join_steps()
+            return self.known_steps_of_join
+        steps_after_join: list[str] = []
+        way: AbsenceWay | None = self
+        while way is not None and not way.is_join:
+            steps_after_join.append(way.last_step)
+            way = way.previous
+        steps_before = way.steps if way is not None else ()
+        return (*steps_before, *reversed(steps_after_join))
+
+    def _join_steps(self) -> tuple[str, ...]:
+        """The steps up to this join, each once, in the order a reader of `previous`, then of `joined`, first meets them.
+
+        A way is shared by all that lead on from it, so each is read once here: read again, it would tell nothing new.
+        """
+        # A dict keeps the order its keys first come in.
+        told_steps: dict[str, None] = {}
+        read_ways: set[int] = set()
+        # Each way to read, with whether the ways before it were read, so that its own step comes after theirs.
+        pending: list[tuple[AbsenceWay, bool]] = [(self, False)]
+        while pending:
+            way, is_ready = pending.pop()
+            if is_ready:
+                told_steps.setdefault(way.last_step)
+                continue
+            if id(way) in read_ways:
+                continue
+            read_ways.add(id(way))
+            if way.known_steps_of_join is not None:
+                told_steps.update(dict.fromkeys(way.known_steps_of_join))
+                continue
+            pending.append((way, True))
+            pending.extend((earlier_way, False) for earlier_way in (way.joined, way.previous) if earlier_way is not None)
+        return tuple(told_steps)
+
+    def __len__(self) -> int:
+        """How many steps `steps` holds, counted from the nearest way before this one whose own count is known."""
+        uncounted_ways: list[AbsenceWay] = []
+        length = 0
+        way: AbsenceWay | None = self
+        while way is not None:
+            if way.known_length is None and way.is_join:
+                way.known_length = len(way.steps)
+            if way.known_length is not None:
+                length = way.known_length
+                break
+            uncounted_ways.append(way)
+            way = way.previous
+        for uncounted_way in reversed(uncounted_ways):
+            length += 1
+            uncounted_way.known_length = length
+        return length
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        """Whether both ways tell the same steps, however each was put together."""
+        if not isinstance(other, AbsenceWay):
+            return NotImplemented
+        return self is other or self.steps == other.steps
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self.steps)
+
+
+@dataclass(frozen=True, config=ConfigDict(arbitrary_types_allowed=True))
 class SlotTaint:
     """A maybe-absent slot: where the absence originates and how it propagated here."""
 
     source: str
     origin_slot_name: str
-    chain: tuple[str, ...] = ()
+    # The way the absence took from its origin to the slot, `None` for the slot it originates in.
+    way: AbsenceWay | None = None
+
+    @property
+    def chain(self) -> tuple[str, ...]:
+        """Every step the absence took from its origin to the slot, put together each time it is asked for."""
+        return self.way.steps if self.way is not None else ()
+
+    @property
+    def chain_length(self) -> int:
+        """How many steps `chain` holds."""
+        return len(self.way) if self.way is not None else 0
+
+    def carried_on(self, *, step: str) -> "SlotTaint":
+        """The same absence one step further."""
+        return SlotTaint(source=self.source, origin_slot_name=self.origin_slot_name, way=AbsenceWay(last_step=step, previous=self.way))
+
+    def carried_through(self, *, inner_absence: "SlotTaint", step: str) -> "SlotTaint":
+        """The same absence once it went through a called pipe, the way it took there being `inner_absence`'s, and one step further."""
+        return SlotTaint(
+            source=self.source,
+            origin_slot_name=self.origin_slot_name,
+            way=AbsenceWay(last_step=step, previous=self.way, joined=inner_absence.way, is_join=True),
+        )
 
     def describe(self) -> str:
         description = f"Absence origin: {self.source}."
-        if self.chain:
+        if self.way is not None:
             description += f" Propagation: {' → '.join(self.chain)}."
         return description
 
@@ -114,7 +235,7 @@ def size_of_writes(*, writes: dict[str, MemoryWrite]) -> int:
         if memory_write.disagreement is not None:
             size += len(memory_write.disagreement.stored_specs)
         if memory_write.absence is not None:
-            size += len(memory_write.absence.chain)
+            size += memory_write.absence.chain_length
     return size
 
 
