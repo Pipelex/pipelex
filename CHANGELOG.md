@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **The publish checks name the exact branches a release ships from**: `publish-pypi.yml` and `publish-docker-hub.yml` accept `main` and a `pre-release/v*` branch whose name holds no further slash, such as `pre-release/v1.2.3rc1`.
+
 ## [v0.150.0] - 2026-12-28
 
 ### Added
