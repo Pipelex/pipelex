@@ -40,13 +40,16 @@ WRAP_SERIALIZER_MODELS = [
     ConstructBlueprint,
 ]
 
-# The models pydantic refuses to describe at all: the walk memos, which hold a plain Python object.
+# The models pydantic refuses to describe at all: the walk memos, which hold a plain Python object, and the static analyses
+# of a pipe's memory they keep, which hold the way an absence took as one.
 # They have no wire form: a controller keeps its memo in a private attribute, and a memo is pickled empty.
 # Pinned by name rather than skipped silently: a model that newly stops being describable drops
 # out of the sweep, and this is what makes that visible instead of quietly shrinking the guard.
 MODELS_WITHOUT_A_JSON_SCHEMA: set[str] = {
     "pipelex.pipe_controllers.controller_walk_memo.ControllerWalkMemo",
     "pipelex.pipe_controllers.sequence.sequence_typed_flow.SequenceFlowMemo",
+    "pipelex.pipe_controllers.sequence.sequence_typed_flow.SequenceTypedFlow",
+    "pipelex.pipe_machinery.memory_writes.MemoryWrite",
 }
 
 REMEDY = (
