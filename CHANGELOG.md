@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **The work policy hears of all that a run keeps in memory**: the new place `run_memory` states the values and the characters that the run's steps gave and that it read from stored texts, added up from step to step, in workflow code as well. A host that runs a batch's branch as a workflow of its own calls `ask_to_hold_result` on the output it receives. With no plugin answering, nothing is measured and nothing changes.
 - **The graph files ask the work policy about their indentation**: `graphspec.json` and the graph embedded in `reactflow.html` state the length of their indented text at `structured_text`, like the run's other JSON files. When the policy refuses, the same JSON is written without indentation.
 - **A template with `| with_images` references loads with less memory**: references to the same structure share the list of its image fields.
 - **Dry runs draw the mock texts of some patterns faster**: a repeated part of a `pattern` that adds no character to the text is no longer drawn turn by turn.

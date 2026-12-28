@@ -31,6 +31,7 @@ from pipelex.core.stuffs.exceptions import StoredValuesBudgetError, StoredValueU
 from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.core.stuffs.stored_value_walker import StoredValueAtPath
+from pipelex.system.run_memory_tally import scoped_run_memory_tally
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, StorageProviderAbstract
 from pipelex.tools.uri.json_text_values import ask_to_parse_json, count_json_values
@@ -148,7 +149,7 @@ async def load_stored_values(
         return
     # One scope for the call, so its values count on one tally, the run's when there is one, and naming one URL share one
     # read. Each value keeps its text as soon as it is read, whether or not another read of the call fails.
-    with scoped_run_url_text_budget():
+    with scoped_run_url_text_budget(), scoped_run_memory_tally():
         load_factories: list[Callable[[], Awaitable[None]]] = [
             partial(
                 load_stored_value,

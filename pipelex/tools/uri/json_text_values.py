@@ -41,6 +41,11 @@ def count_json_values(*, text: str, limit: int) -> int:
     return nb_values
 
 
+def count_json_tree_parts(*, text: str) -> int:
+    """How many values and keys the tree of a JSON text holds, which is what it takes in memory, read without parsing it."""
+    return sum(1 for _ in _JSON_VALUE_OR_KEY.finditer(text))
+
+
 async def ask_to_parse_json(*, text: str, tree_count: int, tally: RunUrlTextTally | None) -> None:
     """Ask the work policy before a stored JSON text is parsed, stating the values of every tree the run parsed, these included.
 
