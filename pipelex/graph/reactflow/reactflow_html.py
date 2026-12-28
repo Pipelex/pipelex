@@ -15,6 +15,7 @@ from pipelex.graph.reactflow.standalone_assets import ELKJS, MTHDS_UI_CSS, MTHDS
 from pipelex.tools.jinja2.jinja2_rendering import render_jinja2_async, render_jinja2_sync
 from pipelex.tools.jinja2.jinja2_template_registry import TemplateRegistry
 from pipelex.tools.jinja2.template_category import TemplateCategory
+from pipelex.tools.misc.structured_text import indented_json_or_compact
 
 _REACTFLOW_TEMPLATE_KEY = "reactflow/main.html.jinja2"
 
@@ -66,7 +67,7 @@ def _build_templating_context(
     artifacts_dump = _dump_graph_pipe_io_artifacts(graphspec=graphspec, pipe_io_artifacts=pipe_io_artifacts)
     return {
         "title": title or config.default_title,
-        "graphspec_json": json.dumps(graphspec.model_dump(mode="json", by_alias=True), indent=2),
+        "graphspec_json": indented_json_or_compact(graphspec.model_dump(mode="json", by_alias=True), indent=2),
         "pipe_io_artifacts_json": json.dumps(artifacts_dump, indent=2) if artifacts_dump is not None else None,
         "method_sources_json": json.dumps([source.model_dump(mode="json") for source in method_sources], indent=2) if method_sources else None,
         "config_json": json.dumps(_build_viewer_config(config)),

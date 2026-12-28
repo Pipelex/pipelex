@@ -14,6 +14,7 @@ so a search refuses a class holding more than `[interpreter.method_limits] max_n
 
 import types
 import typing
+from collections.abc import Sequence
 from typing import Any, cast
 
 from pipelex.config import get_config
@@ -49,6 +50,7 @@ class NestedImageSearch:
         self._max_paths = max_paths if max_paths is not None else get_max_nested_image_paths()
         self._paths_by_class: dict[type[StuffContent], tuple[str, ...]] = {}
         self._holds_image_by_class: dict[type[StuffContent], bool] = {}
+        self._path_list_by_classes: dict[tuple[type[StuffContent], ...], list[str]] = {}
         # The classes whose search is under way, which a class reaching itself again finds there and reads as holding no
         # image: concept cycles are refused when a method loads, so this only keeps a search from never ending.
         self._paths_in_progress: set[type[StuffContent]] = set()
@@ -88,6 +90,22 @@ class NestedImageSearch:
         found_paths = tuple(paths)
         self._paths_by_class[content_class] = found_paths
         return found_paths
+
+    def shared_image_paths(self, *, content_classes: Sequence[type[StuffContent]]) -> list[str]:
+        """The paths of the image fields any of `content_classes` holds, each once, in the order the search reaches them.
+
+        The same classes always give the same list, so however many references of a template reach a structure, its paths
+        are held once. The list is not to be changed.
+
+        Raises:
+            NestedImagePathLimitError: One of the classes holds more image paths than the search allows.
+        """
+        key = tuple(content_classes)
+        known_paths = self._path_list_by_classes.get(key)
+        if known_paths is None:
+            known_paths = list(dict.fromkeys(path for content_class in key for path in self.image_paths(content_class=content_class)))
+            self._path_list_by_classes[key] = known_paths
+        return known_paths
 
     def holds_image(self, *, content_class: type[StuffContent]) -> bool:
         """Whether `content_class` holds an image field at any depth, answered without listing the paths."""
