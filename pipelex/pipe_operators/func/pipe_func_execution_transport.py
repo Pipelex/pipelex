@@ -120,8 +120,8 @@ def pipe_func_execution_result_from_response(response: PipeFuncExecutionResponse
     concepts; a customer output class shipped only as .py is a known, deferred limitation).
 
     Raises:
-        WorkRefusedError: The work policy refuses to rebuild a memory of its size. It is not asked in workflow code,
-            where the memory was read before, in the activity that ran the call.
+        WorkRefusedError: The work policy refuses to rebuild a memory of its size. In workflow code only
+            the run's own policy is asked, the memory having been read before in the activity that ran the call.
     """
     _ask_to_rebuild_response(response=response, caller_identity=get_current_caller_identity())
     content = _hydrate_response_output(response=response).content

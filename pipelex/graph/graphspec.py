@@ -623,7 +623,8 @@ class NodeSpec(BaseModel):
     # status.
     error: PipelexProblem | None = None
     # The stack trace of the error that ended a failed node, when the graph's data inclusion asks for it, capped at
-    # MAX_STACK_LENGTH by cap_error_stack, which keeps its innermost frames.
+    # MAX_STACK_LENGTH by cap_error_stack, which keeps its innermost frames. None on every node of the graph a completed
+    # run returns, whose failures were all tolerated (GraphSpec.without_error_stacks).
     error_stack: str | None = None
     tags: dict[str, str] = Field(default_factory=dict)
     metrics: dict[str, float] = Field(default_factory=dict)
@@ -721,6 +722,16 @@ class GraphSpec(BaseModel):
                 msg = f"GraphSpec.meta['mode'] must be one of: {allowed_modes}; got '{existing_mode}'"
                 raise ValueError(msg) from exc
         return self
+
+    def without_error_stacks(self) -> Self:
+        """The same graph with no stack trace on any node: what a completed run returns.
+
+        Every failed node of a completed run is the failure an output declared `??` tolerated, or a pipe between it and the one
+        that tolerated it. A stack trace quotes the exception's own text, which may hold the run's data, and whoever reads the
+        result of a completed run is given the caller's view of the failure alone: the node's `error`, which stays.
+        """
+        nodes = [node if node.error_stack is None else node.model_copy(update={"error_stack": None}) for node in self.nodes]
+        return self.model_copy(update={"nodes": nodes})
 
     def to_json(self) -> str:
         return self.model_dump_json(serialize_as_any=True, by_alias=True, indent=2)
