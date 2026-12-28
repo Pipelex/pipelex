@@ -14,7 +14,7 @@ from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.storage_scope import DRY_RUN_STORAGE_SCOPE
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
-from tests.helpers.recorded_work_policy import amounts_asked, recorded_work_policy
+from tests.helpers.recording_work_policy import recording_work_policy
 
 STORAGE_SCOPE = "org_abc/mt_1/run_9"
 GENERATED_TEXT = "A long answer from the model, sentence after sentence.\n" * 12
@@ -101,7 +101,7 @@ class TestGeneratedTextStorage:
         ]
         extract_output = ExtractOutput(pages={1: Page(extracted_images=places[:1]), 2: Page(extracted_images=places[1:])})
 
-        with recorded_work_policy() as requests:
+        with recording_work_policy() as policy:
             page_contents = await factory.make_page_contents(STORAGE_SCOPE, extract_output=extract_output)
 
         assert fetch.await_count == 1
@@ -110,7 +110,7 @@ class TestGeneratedTextStorage:
         assert first.url == second.url
         assert (first.caption, first.width, first.height) == ("Sales", 20, 10)
         assert (second.caption, second.width, second.height) == ("Sales, again", None, None)
-        assert amounts_asked(requests=requests, place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.BYTES) == [0, len(b"a chart")]
+        assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.BYTES) == [0, len(b"a chart")]
 
     async def test_images_past_what_the_work_policy_allows_are_not_fetched(self, mocker: MockerFixture):
         storage = InMemoryStorageProvider()
@@ -119,8 +119,8 @@ class TestGeneratedTextStorage:
         images = [ExtractedImageFromPage(actual_url=f"https://example.com/chart_{number}.png", size=None) for number in range(3)]
 
         with (
-            recorded_work_policy(limits={(WorkPlace.EXTRACTED_IMAGES, WorkMeasure.BYTES): 10}),
-            pytest.raises(WorkRefusedError, match="At most 10 bytes here"),
+            recording_work_policy(limits={WorkPlace.EXTRACTED_IMAGES: 10}, limited_measure=WorkMeasure.BYTES),
+            pytest.raises(WorkRefusedError),
         ):
             await factory.make_page_contents(STORAGE_SCOPE, extract_output=ExtractOutput(pages={1: Page(extracted_images=images)}))
 

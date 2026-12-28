@@ -33,7 +33,7 @@ from pipelex.tools.tabular.exceptions import (
 from pipelex.tools.tabular.table_reading_config import TableReadingConfig
 from pipelex.tools.tabular.table_records import TableFormat, TableRecords
 from pipelex.tools.tabular.table_selector import TableSelector
-from tests.helpers.recorded_work_policy import recorded_work_policy
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.helpers.xlsx_workbooks import sheet_workbook, single_table_workbook
 
 _MODULE = "pipelex.cogt.content_generation.table_read_generate"
@@ -86,10 +86,10 @@ class TestTableReadGenerate:
         key = f"{STORAGE_SCOPE}/assets/budget.bin"
         await _stored(mocker=mocker, key=key, data=single_table_workbook(header=["Item", "Amount"], rows=[["Paper", 2.5]]))
 
-        with recorded_work_policy() as requests:
+        with recording_work_policy() as policy:
             await read_table_of_document(table_read_assignment=_assignment(key=key, mime_type="application/octet-stream", file_name=None))
 
-        assert {(request.place, request.caller_identity.user_id if request.caller_identity else None) for request in requests} == {
+        assert {(request.place, request.caller_identity.user_id if request.caller_identity else None) for request in policy.requests} == {
             (WorkPlace.ARCHIVE_ENTRIES, "u")
         }
 

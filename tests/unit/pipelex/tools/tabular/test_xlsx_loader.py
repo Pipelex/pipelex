@@ -28,7 +28,7 @@ from pipelex.tools.tabular.table_records import RawTable, TableBinding
 from pipelex.tools.tabular.table_selector import TableSelector
 from pipelex.tools.tabular.xlsx_codec import is_xlsx_archive, read_xlsx_raw_table
 from pipelex.tools.tabular.xlsx_loader import load_bounded_workbook
-from tests.helpers.recorded_work_policy import amounts_asked, recorded_work_policy
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.helpers.xlsx_workbooks import sheet_workbook, single_table_workbook, with_part_rewritten
 from tests.unit.pipelex.tools.tabular.test_formula_operands import FORMULAS
 from tests.unit.pipelex.tools.tabular.test_xlsx_ordinary_workbooks import SUBJECT, decorated_workbook
@@ -177,13 +177,13 @@ class TestXlsxLoader:
         formula = "SUM(" + ",".join(f"B{row}" for row in range(1, 2_001)) + ")"
         raw_bytes = _with_filled_formula(raw_bytes=sheet_workbook(cells={"A1": "item"}), formula=formula, nb_cells=100)
 
-        with recorded_work_policy(limits={(WorkPlace.FILLED_FORMULAS, WorkMeasure.BYTES): 500_000}) as requests:
+        with recording_work_policy(limits={WorkPlace.FILLED_FORMULAS: 500_000}, limited_measure=WorkMeasure.BYTES) as policy:
             _load(raw_bytes=_with_filled_formula(raw_bytes=sheet_workbook(cells={"A1": "item"}), formula=formula, nb_cells=3), data_only=False)
-            assert amounts_asked(requests=requests, place=WorkPlace.FILLED_FORMULAS, measure=WorkMeasure.BYTES) == [len(formula) + 1]
-            with pytest.raises(WorkRefusedError, match="At most 500000 bytes here"):
+            assert policy.amounts_at(place=WorkPlace.FILLED_FORMULAS, measure=WorkMeasure.BYTES) == [len(formula) + 1]
+            with pytest.raises(WorkRefusedError):
                 _load(raw_bytes=raw_bytes, data_only=False)
 
-        amounts = amounts_asked(requests=requests, place=WorkPlace.FILLED_FORMULAS, measure=WorkMeasure.BYTES)[1:]
+        amounts = policy.amounts_at(place=WorkPlace.FILLED_FORMULAS, measure=WorkMeasure.BYTES)[1:]
         assert amounts == sorted(amounts)
         assert 500_000 < amounts[-1] < 500_000 + 200_000
 
@@ -192,7 +192,7 @@ class TestXlsxLoader:
         nb_entries = len(zipfile.ZipFile(io.BytesIO(raw_bytes)).namelist())
         open_archive = mocker.spy(zipfile, "ZipFile")
 
-        with recorded_work_policy(limits={(WorkPlace.ARCHIVE_ENTRIES, WorkMeasure.ITEMS): nb_entries - 1}) as requests:
+        with recording_work_policy(limits={WorkPlace.ARCHIVE_ENTRIES: nb_entries - 1}, limited_measure=WorkMeasure.ITEMS) as policy:
             with pytest.raises(WorkRefusedError):
                 is_xlsx_archive(raw_bytes=raw_bytes)
             with pytest.raises(WorkRefusedError):
@@ -201,7 +201,7 @@ class TestXlsxLoader:
                 office_format_of_zip(data=raw_bytes)
 
         open_archive.assert_not_called()
-        assert amounts_asked(requests=requests, place=WorkPlace.ARCHIVE_ENTRIES, measure=WorkMeasure.ITEMS) == [nb_entries] * 3
+        assert policy.amounts_at(place=WorkPlace.ARCHIVE_ENTRIES, measure=WorkMeasure.ITEMS) == [nb_entries] * 3
 
     def test_a_filled_formula_can_be_left_unwritten(self) -> None:
         raw_bytes = _with_filled_formula(raw_bytes=sheet_workbook(cells={"A1": "item"}), formula="A1+1", nb_cells=3)

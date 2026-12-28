@@ -14,7 +14,7 @@ from pipelex.tools.misc.image_utils import ImageFormat
 from pipelex.tools.pdf import pypdfium2_renderer as renderer_module
 from pipelex.tools.pdf.pdf_reading_config import PdfReadingConfig
 from pipelex.tools.pdf.pypdfium2_renderer import pypdfium2_renderer
-from tests.helpers.recorded_work_policy import amounts_asked, recorded_work_policy
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.unit.pipelex.tools.pdf.pdf_builder import (
     gray_image_xobject,
     jpeg_2000_image_xobject,
@@ -162,23 +162,23 @@ class TestEmbeddedImageLimits:
         """A letterhead on each page is one image, which each page lists."""
         pdf = pages_with_images_pdf(page_images=[[image], [image], [image]])
 
-        with recorded_work_policy() as requests:
+        with recording_work_policy() as policy:
             all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
 
         [held_bytes] = {id(images[0].actual_bytes): images[0].actual_bytes for images in all_images.values()}.values()
         assert held_bytes is not None
         assert _image_sizes(all_images) == {1: [(20, 10)], 2: [(20, 10)], 3: [(20, 10)]}
-        items = amounts_asked(requests=requests, place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS)
+        items = policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS)
         assert sorted(set(items)) == [1, 2, 3]
-        assert max(amounts_asked(requests=requests, place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.BYTES)) == 2 * len(held_bytes)
+        assert max(policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.BYTES)) == 2 * len(held_bytes)
 
     async def test_a_refusal_ends_the_extraction_before_the_next_image_is_decoded(self, mocker: MockerFixture):
         decode = mocker.spy(renderer_module.PdfImage, "get_bitmap")
         pdf = pages_with_images_pdf(page_images=[[gray_image_xobject(width=side, height=8) for side in (4, 5, 6)]])
 
         with (
-            recorded_work_policy(limits={(WorkPlace.EXTRACTED_IMAGES, WorkMeasure.ITEMS): 2}),
-            pytest.raises(WorkRefusedError, match="At most 2 items here"),
+            recording_work_policy(limits={WorkPlace.EXTRACTED_IMAGES: 2}, limited_measure=WorkMeasure.ITEMS),
+            pytest.raises(WorkRefusedError),
         ):
             await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
 

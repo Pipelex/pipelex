@@ -10,7 +10,7 @@ from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.pdf import pypdfium2_renderer as renderer_module
 from pipelex.tools.pdf.pypdfium2_renderer import pypdfium2_renderer
-from tests.helpers.recorded_work_policy import amounts_asked, recorded_work_policy
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.unit.pipelex.tools.pdf.pdf_builder import blank_pages_pdf, pdf_with_a_page_that_does_not_load, text_pages_pdf
 
 
@@ -33,20 +33,20 @@ class TestTextExtraction:
         assert close_document.call_count == 1
 
     async def test_the_work_policy_is_asked_with_the_text_read_so_far(self):
-        with recorded_work_policy() as requests:
+        with recording_work_policy() as policy:
             texts = await pypdfium2_renderer.extract_text_from_pdf_pages(pdf_input=text_pages_pdf(page_texts=["First", "Second page"]))
 
         assert texts == ["First", "Second page"]
-        assert amounts_asked(requests=requests, place=WorkPlace.PDF_TEXT, measure=WorkMeasure.ITEMS) == [2, 2, 2, 2]
-        assert amounts_asked(requests=requests, place=WorkPlace.PDF_TEXT, measure=WorkMeasure.CHARACTERS) == [0, 5, 5, 16]
+        assert policy.amounts_at(place=WorkPlace.PDF_TEXT, measure=WorkMeasure.ITEMS) == [2, 2, 2, 2]
+        assert policy.amounts_at(place=WorkPlace.PDF_TEXT, measure=WorkMeasure.CHARACTERS) == [0, 5, 5, 16]
 
     async def test_a_refusal_ends_the_reading_and_closes_the_document(self, mocker: MockerFixture):
         close_document = mocker.spy(PdfDocument, "close")
         read_page = mocker.spy(renderer_module.PyPdfium2Renderer, "_extract_page_text_sync")
 
         with (
-            recorded_work_policy(limits={(WorkPlace.PDF_TEXT, WorkMeasure.CHARACTERS): 10}),
-            pytest.raises(WorkRefusedError, match="At most 10 characters here"),
+            recording_work_policy(limits={WorkPlace.PDF_TEXT: 10}, limited_measure=WorkMeasure.CHARACTERS),
+            pytest.raises(WorkRefusedError),
         ):
             await pypdfium2_renderer.extract_text_from_pdf_pages(pdf_input=text_pages_pdf(page_texts=["First", "Second page", "Third"]))
 

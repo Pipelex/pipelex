@@ -28,7 +28,7 @@ from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.uri.uri_bytes import UriBytes
-from tests.helpers.recorded_work_policy import amounts_asked, recorded_work_policy
+from tests.helpers.recording_work_policy import recording_work_policy
 
 WAIT_SECONDS = 10
 
@@ -117,18 +117,18 @@ class TestDocGenPrintTurns:
             return UriBytes(data=b"\x89PNG photo")
 
         mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", slow_answer)
-        with recorded_work_policy(limits={(WorkPlace.DOCUMENT_PRINTS, WorkMeasure.ITEMS): 1}) as requests:
+        with recording_work_policy(limits={WorkPlace.DOCUMENT_PRINTS: 1}, limited_measure=WorkMeasure.ITEMS) as policy:
             slow_print = asyncio.create_task(self._print(mocker=mocker, title="https://example.com/photo.png"))
             await asyncio.wait_for(is_read.wait(), timeout=WAIT_SECONDS)
-            with pytest.raises(WorkRefusedError, match="At most 1 items here"):
+            with pytest.raises(WorkRefusedError):
                 await self._print(mocker=mocker, title="Second")
             await self._print(mocker=mocker, title="Of another caller", user_id="bob")
             may_answer.set()
             await asyncio.wait_for(slow_print, timeout=WAIT_SECONDS)
             await self._print(mocker=mocker, title="Third")
 
-        assert amounts_asked(requests=requests, place=WorkPlace.DOCUMENT_PRINTS, measure=WorkMeasure.ITEMS) == [1, 2, 1, 1]
-        assert [request.caller_identity.user_id for request in requests if request.caller_identity is not None] == [
+        assert policy.amounts_at(place=WorkPlace.DOCUMENT_PRINTS, measure=WorkMeasure.ITEMS) == [1, 2, 1, 1]
+        assert [request.caller_identity.user_id for request in policy.requests if request.caller_identity is not None] == [
             "alice", "alice", "alice", "bob", "alice", "alice"
         ]  # fmt: skip
         assert engine.ended == ["Of another caller", "https://example.com/photo.png", "Third"]

@@ -26,7 +26,7 @@ from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProv
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, CappedStoredData, StorageProviderAbstract, StoredData
 from pipelex.tools.uri.exceptions import UriContentTooLargeError, UriReadRefusedError
 from pipelex.tools.uri.uri_bytes import UriBytes
-from tests.helpers.recorded_work_policy import amounts_asked, recorded_work_policy
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.unit.pipelex.providers.reportlab.reportlab_test_helpers import png_bytes
 
 _METHOD_FILES = {
@@ -507,14 +507,12 @@ class TestRunRenderResources:
         )
         layout = LayoutDocument(title="Report", blocks=[ImageBlock(url="https://example.com/1.png"), ImageBlock(url="https://example.com/1.png")])
 
-        with recorded_work_policy(limits={(WorkPlace.PRINT_FILES, WorkMeasure.BYTES): 2 * len(chart)}) as requests:
+        with recording_work_policy(limits={WorkPlace.PRINT_FILES: 2 * len(chart)}, limited_measure=WorkMeasure.BYTES) as policy:
             await resources.preload_images(layout=layout)
             await asyncio.get_running_loop().run_in_executor(None, lambda: resources.load(uri="https://example.com/2.png", position="image 2"))
             with pytest.raises(WorkRefusedError):
                 await asyncio.to_thread(resources.load, uri="https://example.com/3.png", position="image 3")
 
-        assert amounts_asked(requests=requests, place=WorkPlace.PRINT_FILES, measure=WorkMeasure.ITEMS) == [1, 1, 2, 2, 3, 3]
-        assert amounts_asked(requests=requests, place=WorkPlace.PRINT_FILES, measure=WorkMeasure.BYTES) == [
-            total * len(chart) for total in (0, 1, 1, 2, 2, 3)
-        ]
-        assert all(request.caller_identity == caller_identity for request in requests)
+        assert policy.amounts_at(place=WorkPlace.PRINT_FILES, measure=WorkMeasure.ITEMS) == [1, 1, 2, 2, 3, 3]
+        assert policy.amounts_at(place=WorkPlace.PRINT_FILES, measure=WorkMeasure.BYTES) == [total * len(chart) for total in (0, 1, 1, 2, 2, 3)]
+        assert all(request.caller_identity == caller_identity for request in policy.requests)
