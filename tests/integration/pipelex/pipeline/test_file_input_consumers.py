@@ -647,6 +647,49 @@ steps = [
         assert _summary(consumers["annex"]) == [("extract_pdf", "annex", False)]
         assert visit_spy.call_count == 2
 
+    def test_a_branch_that_overwrites_an_input_leaves_the_other_branches_reading_the_file(self, load_empty_library: Callable[[], str]):
+        """The step both branches call reads the file only in the branch that has not overwritten it."""
+        pipes = """
+[pipe.main]
+type = "PipeParallel"
+description = "Extract the transcript, and the annex beside what replaces the transcript"
+inputs = { transcript = "Document", annex = "Document" }
+output = "Composite"
+branches = [
+    { pipe = "extract_replacement", result = "replacement_pages" },
+    { pipe = "extract_pdf", result = "transcript_pages" }
+]
+
+[pipe.extract_replacement]
+type = "PipeSequence"
+description = "Extract the annex, replace the transcript, then extract it"
+inputs = { transcript = "Document", annex = "Document" }
+output = "Page[]"
+steps = [
+    { pipe = "extract_annex", result = "annex_pages" },
+    { pipe = "replace_transcript", result = "transcript" },
+    { pipe = "extract_pdf", result = "pages" }
+]
+
+[pipe.extract_annex]
+type = "PipeExtract"
+description = "Extract the annex"
+inputs = { annex = "Document" }
+output = "Page[]"
+model = "@default-text-from-pdf"
+
+[pipe.replace_transcript]
+type = "PipeFunc"
+description = "Replace the transcript with another document"
+inputs = { transcript = "Document" }
+output = "Document"
+function_name = "tests.integration.pipelex.pipeline.test_file_input_consumers.file_consumers_replace_transcript"
+"""
+        consumers = _consumers(load_empty_library=load_empty_library, domain="fic_overwriting_branch", pipes=pipes)
+
+        assert _summary(consumers["transcript"]) == [("extract_pdf", "transcript", False)]
+        assert _summary(consumers["annex"]) == [("extract_annex", "annex", False)]
+
     def test_the_steps_a_run_may_skip_are_worked_out_once_for_a_shared_sequence(self, load_empty_library: Callable[[], str], mocker: MockerFixture):
         """A sequence run over several lists is visited for each of them, its analysis made once."""
         nb_lists = 6

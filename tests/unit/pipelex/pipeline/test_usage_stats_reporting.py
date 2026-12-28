@@ -1,3 +1,4 @@
+import itertools
 from typing import Any, cast
 
 import pytest
@@ -14,6 +15,7 @@ from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.structured_content import StructuredContent
+from pipelex.pipeline import usage_stats_reporting
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.usage_stats_reporting import (
     CodeGenerationReport,
@@ -144,6 +146,24 @@ class _BoardMeeting(StructuredContent):
     recording: AudioContent
     papers: list[DocumentContent]
     photos: dict[str, ImageContent]
+
+
+def _pipe_running(mocker: MockerFixture, code: str, *dependencies: str) -> Any:
+    """A controller running these pipes, or an operator when it runs none."""
+    pipe = mocker.MagicMock()
+    pipe.is_controller = bool(dependencies)
+    pipe.domain_code = "desk"
+    pipe.pipe_ref = pipe.visit_key = f"desk.{code}"
+    pipe.pipe_dependencies.return_value = dependencies
+    return pipe
+
+
+def _nesting_under(pipe: Any, *, pipes: list[Any], visiting: frozenset[str]) -> int:
+    """How deeply controllers nest under a pipe, followed down every path there is."""
+    if not pipe.is_controller or pipe.pipe_ref in visiting:
+        return 0
+    children = [child for child in pipes if child.pipe_ref in pipe.pipe_dependencies()]
+    return 1 + max((_nesting_under(child, pipes=pipes, visiting=visiting | {pipe.pipe_ref}) for child in children), default=0)
 
 
 class TestUsageStatsReporting:
@@ -477,20 +497,11 @@ class TestUsageStatsReporting:
 
     def test_the_deepest_nesting_is_that_of_the_deepest_pipe(self, mocker: MockerFixture) -> None:
         """A loop, a pipe the bundle does not hold and a pipe reached from several places each count as one pipe alone would."""
-
-        def pipe_running(code: str, *dependencies: str) -> Any:
-            pipe = mocker.MagicMock()
-            pipe.is_controller = bool(dependencies)
-            pipe.domain_code = "desk"
-            pipe.pipe_ref = pipe.visit_key = f"desk.{code}"
-            pipe.pipe_dependencies.return_value = dependencies
-            return pipe
-
-        write = pipe_running("write")
-        polish = pipe_running("polish", "write", "desk.write", "other->pkg.step")
-        draft = pipe_running("draft", "desk.polish", "write")
-        publish = pipe_running("publish", "draft", "polish")
-        repeat = pipe_running("repeat", "desk.repeat", "polish")
+        write = _pipe_running(mocker, "write")
+        polish = _pipe_running(mocker, "polish", "write", "desk.write", "other->pkg.step")
+        draft = _pipe_running(mocker, "draft", "desk.polish", "write")
+        publish = _pipe_running(mocker, "publish", "draft", "polish")
+        repeat = _pipe_running(mocker, "repeat", "desk.repeat", "polish")
         pipes = [write, polish, draft, publish, repeat]
 
         def nesting(*roots: Any) -> int:
@@ -502,3 +513,39 @@ class TestUsageStatsReporting:
             pipe.pipe_dependencies.reset_mock()
         assert nesting(*pipes) == 3
         assert [pipe.pipe_dependencies.call_count for pipe in pipes] == [0, 1, 1, 1, 1]
+
+    @pytest.mark.parametrize(
+        ("topic", "calls"),
+        [
+            ("a loop of two with a way out", {"review": ["draft", "publish"], "draft": ["review"], "publish": ["write"], "write": []}),
+            (
+                "a loop of three left from one side",
+                {"plan": ["draft"], "draft": ["review"], "review": ["plan", "publish"], "publish": ["write"], "write": []},
+            ),
+            (
+                "a pipe above two loops",
+                {"main": ["draft", "sort"], "draft": ["review"], "review": ["draft"], "sort": ["file"], "file": ["sort", "draft"]},
+            ),
+        ],
+    )
+    def test_the_nesting_of_a_loop_does_not_depend_on_the_order_of_the_pipes(
+        self, topic: str, calls: dict[str, list[str]], mocker: MockerFixture
+    ) -> None:
+        pipes = [_pipe_running(mocker, code, *(f"desk.{callee}" for callee in callees)) for code, callees in calls.items()]
+        deepest = max(_nesting_under(pipe, pipes=pipes, visiting=frozenset()) for pipe in pipes)
+
+        nestings = {deepest_controller_nesting(roots=ordered, pipes=pipes) for ordered in itertools.permutations(pipes)}
+        assert nestings == {deepest}, topic
+
+    def test_the_loops_of_a_very_large_bundle_are_not_followed_again_for_each_pipe(self, mocker: MockerFixture) -> None:
+        """Past the calls it may follow, the walk reads each remaining pipe from the depths it has."""
+        mocker.patch.object(usage_stats_reporting, "_MAX_CALLS_FOLLOWED_AGAIN", 50)
+        codes = [f"step_{index}" for index in range(40)]
+        pipes = [_pipe_running(mocker, "hub", *codes), *(_pipe_running(mocker, code, "hub") for code in codes)]
+        visit_keys = [mocker.PropertyMock(return_value=pipe.pipe_ref) for pipe in pipes]
+        for pipe, visit_key in zip(pipes, visit_keys, strict=True):
+            type(pipe).visit_key = visit_key
+
+        assert deepest_controller_nesting(roots=pipes, pipes=pipes) == 2
+        # The hub and its steps once, then one step's way through all the others, rather than that for each of the steps.
+        assert sum(visit_key.call_count for visit_key in visit_keys) < 20 * len(pipes)

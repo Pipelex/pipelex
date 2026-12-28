@@ -10,7 +10,10 @@ from pytest_mock import MockerFixture
 
 from pipelex.base_exceptions import PipelexError
 from pipelex.config import get_config
+from pipelex.interpreter_hub import get_library_manager
 from pipelex.libraries.pipe import pipe_library as pipe_library_module
+from pipelex.mthds_parsing.parser import MthdsParser
+from pipelex.pipe_run import dry_run_in_process
 from pipelex.pipe_run.dry_run_in_process import best_effort_graph_spec
 from pipelex.pipeline import validate_bundle as validate_bundle_module
 from pipelex.pipeline import validate_bundle_translation
@@ -99,3 +102,14 @@ class TestVerdictWorkOffTheEventLoop:
         assert await best_effort_graph_spec(pipe_ref="write_notes", library_id=library_id, log_context="test") is None
         assert len(threads) == 1
         assert threading.current_thread() not in threads
+
+    async def test_the_pipe_of_a_graph_that_a_ref_names_waits_for_no_thread(
+        self, load_empty_library: Callable[[], str], mocker: MockerFixture
+    ) -> None:
+        library_id = load_empty_library()
+        blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=_NOTES_BUNDLE)
+        get_library_manager().load_from_blueprints(library_id=library_id, blueprints=[blueprint])
+        derivation = mocker.patch.object(dry_run_in_process, "run_method_derivation")
+
+        assert await best_effort_graph_spec(pipe_ref="notes.write_note", library_id=library_id, log_context="test") is not None
+        derivation.assert_not_called()

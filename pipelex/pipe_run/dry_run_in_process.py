@@ -70,9 +70,11 @@ async def best_effort_graph_spec(*, pipe_ref: str | None, library_id: str | None
         # Entry-shaped: `pipe_ref` is either a caller-supplied graph target (a protocol request
         # field) or an already-qualified default, a method tree's entry pipe or a bundle's main_pipe_ref.
         # All are pipes someone pointed at, not in-body references, so a bare code must still resolve.
-        # Off the event loop: a ref that names no pipe is compared with every pipe of the library, to offer the nearest ones.
         pipe_library = get_library_manager().get_library(library_id=library_id).pipe_library
-        pipe = await run_method_derivation(pipe_library.get_required_entry_pipe, pipe_code=pipe_ref)
+        pipe = pipe_library.get_optional_entry_pipe(pipe_code=pipe_ref)
+        if pipe is None:
+            # Off the event loop: a ref that names no pipe is compared with every pipe of the library, to offer the nearest ones.
+            pipe = await run_method_derivation(pipe_library.get_required_entry_pipe, pipe_code=pipe_ref)
         return await dry_run_pipe_in_process(pipe=pipe, library_id=library_id)
     except (PipelexError, FactoryException, ValueError) as graph_error:
         # A foreign exception a pipe raised reaches here located as a PipelexError by the router:

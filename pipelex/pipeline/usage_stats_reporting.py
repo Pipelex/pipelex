@@ -106,6 +106,9 @@ _PARALLEL_PIPE_TYPE = "PipeParallel"
 _CONDITION_PIPE_TYPE = "PipeCondition"
 _DEFAULTS_TABLE = "defaults"
 _TOML_SUFFIX = ".toml"
+#: How many calls between pipes are followed before the depths of a bundle's cycles stop being read again for each pipe: far
+#: more than a bundle of ordinary size holds, and a small part of what reading a very large one takes.
+_MAX_CALLS_FOLLOWED_AGAIN = 100_000
 
 
 # -------------------------------------------------------------------------------------------------
@@ -133,31 +136,60 @@ def _resolver_for(*, pipes: Sequence[PipeAbstract]) -> Callable[..., PipeAbstrac
 def deepest_controller_nesting(*, roots: Sequence[PipeAbstract], pipes: Sequence[PipeAbstract]) -> int:
     """How deeply controllers nest under the deepest of `roots`: 0 for an operator, 1 for a controller of operators, and so on.
 
-    A pipe of a dependency package, or one the bundle does not hold, ends the walk, and so does a cycle. How deep a pipe nests
-    does not depend on the root it is reached from, so it is read once for all of them.
+    A pipe of a dependency package, or one the bundle does not hold, ends the walk, and so does a cycle. A pipe that reaches
+    no cycle nests as deeply from every root, so it is read once for all of them. How deeply one that reaches a cycle nests
+    depends on where the walk entered the cycle, so it is read again for each root, until the walk has followed
+    `_MAX_CALLS_FOLLOWED_AGAIN` calls: past that, the depths already read stand for the roots that remain.
     """
     resolve = _resolver_for(pipes=pipes)
-    memo: dict[str, int] = {}
+    children_by_key: dict[str, list[PipeAbstract]] = {}
+    # The depths of the controllers that reach no cycle, then those of the others, which hold for the current root alone.
+    settled_depths: dict[str, int] = {}
+    cyclic_depths: dict[str, int] = {}
     # The controllers the walk is inside of, which a cycle comes back to.
     visiting: set[str] = set()
+    nb_calls_followed = 0
 
-    def depth_of(*, current: PipeAbstract) -> int:
+    def children_of(*, controller: PipeAbstract) -> list[PipeAbstract]:
+        children = children_by_key.get(controller.visit_key)
+        if children is None:
+            resolved = [resolve(pipe_code=dependency_code, domain_code=controller.domain_code) for dependency_code in controller.pipe_dependencies()]
+            children = [child for child in resolved if child is not None]
+            children_by_key[controller.visit_key] = children
+        return children
+
+    def depth_of(*, current: PipeAbstract) -> tuple[int, bool]:
+        """How deeply controllers nest under this pipe, and whether it reaches a cycle."""
+        nonlocal nb_calls_followed
         visit_key = current.visit_key
-        if not current.is_controller or visit_key in visiting:
-            return 0
-        if visit_key in memo:
-            return memo[visit_key]
+        if not current.is_controller:
+            return 0, False
+        if visit_key in visiting:
+            return 0, True
+        if visit_key in settled_depths:
+            return settled_depths[visit_key], False
+        if visit_key in cyclic_depths:
+            return cyclic_depths[visit_key], True
         deepest_child = 0
+        reaches_a_cycle = False
         visiting.add(visit_key)
-        for dependency_code in current.pipe_dependencies():
-            child = resolve(pipe_code=dependency_code, domain_code=current.domain_code)
-            if child is not None:
-                deepest_child = max(deepest_child, depth_of(current=child))
+        for child in children_of(controller=current):
+            nb_calls_followed += 1
+            child_depth, child_reaches_a_cycle = depth_of(current=child)
+            deepest_child = max(deepest_child, child_depth)
+            reaches_a_cycle = reaches_a_cycle or child_reaches_a_cycle
         visiting.discard(visit_key)
-        memo[visit_key] = 1 + deepest_child
-        return memo[visit_key]
+        depths = cyclic_depths if reaches_a_cycle else settled_depths
+        depths[visit_key] = 1 + deepest_child
+        return depths[visit_key], reaches_a_cycle
 
-    return max((depth_of(current=root) for root in roots), default=0)
+    deepest = 0
+    for root in roots:
+        if nb_calls_followed < _MAX_CALLS_FOLLOWED_AGAIN:
+            cyclic_depths.clear()
+        root_depth, _ = depth_of(current=root)
+        deepest = max(deepest, root_depth)
+    return deepest
 
 
 def bundle_shape_of(*, pipes: Sequence[PipeAbstract], concepts: Sequence[Concept], main_pipe: PipeAbstract | None) -> BundleShape:
