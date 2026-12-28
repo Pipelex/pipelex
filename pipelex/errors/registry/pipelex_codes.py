@@ -75,6 +75,7 @@ class PipelexErrorCode(StrEnum):
     DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED = "pipelex.deployment.pipe_run_budget_exceeded"
     DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT = "pipelex.deployment.repeated_values_over_limit"
     DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED = "pipelex.deployment.validation_deadline_exceeded"
+    DEPLOYMENT_WORK_REFUSED = "pipelex.deployment.work_refused"
     DEPLOYMENT_TOKEN_CLAIMS_INVALID = "pipelex.deployment.token_claims_invalid"
     VALIDATION_UNUSED_PIPE = "pipelex.validation.unused_pipe"
     DOCGEN_ENGINE_UNAVAILABLE = "pipelex.docgen.engine_unavailable"
@@ -1017,6 +1018,25 @@ class DeploymentValidationDeadlineExceededParams(PipelexErrorParams):
     limit: float = Field(ge=0)
 
 
+class DeploymentWorkRefusedParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.work_refused`.
+
+    This runtime's work policy refused the work.
+
+    Attributes:
+        place: The work refused, by the name Pipelex gives the place that asked, such as
+            'method_package_fetch'.
+        reason: Which limit the work met, in the words of the runtime's work policy.
+        advice: What to change so that the work passes, in the words of the runtime's work policy.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_WORK_REFUSED
+
+    place: str
+    reason: str
+    advice: str
+
+
 class DeploymentTokenClaimsInvalidParams(PipelexErrorParams):
     """The parameters of `pipelex.deployment.token_claims_invalid`.
 
@@ -1374,6 +1394,7 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED: DeploymentPipeRunBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT: DeploymentRepeatedValuesOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED: DeploymentValidationDeadlineExceededParams,
+    PipelexErrorCode.DEPLOYMENT_WORK_REFUSED: DeploymentWorkRefusedParams,
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: DeploymentTokenClaimsInvalidParams,
     PipelexErrorCode.VALIDATION_UNUSED_PIPE: ValidationUnusedPipeParams,
     PipelexErrorCode.DOCGEN_ENGINE_UNAVAILABLE: DocgenEngineUnavailableParams,
@@ -2210,6 +2231,18 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         other_step_detail=(
             "Ask the method's owner to make the method's dry runs lighter, so that its validation's dry runs end within {limit} seconds."
         ),
+    ),
+    PipelexErrorCode.DEPLOYMENT_WORK_REFUSED: PipelexErrorEntry(
+        title="This runtime's work policy refused the work",
+        domain="method",
+        retry="no",
+        status=422,
+        tolerable=False,
+        detail="This runtime refused work before doing it ('{place}'). {reason} {advice}",
+        actor_step="change_method",
+        actor_step_detail="{advice}",
+        other_step="contact_owner",
+        other_step_detail="Pass this to the method's owner: {advice}",
     ),
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: PipelexErrorEntry(
         title="The token's claims cannot be used",

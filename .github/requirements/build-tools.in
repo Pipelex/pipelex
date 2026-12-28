@@ -1,0 +1,4 @@
+# What the release builds the pipelex and pipelex-api distributions with: the build frontend and the
+# backend their pyproject.toml files name. Compiled into build-tools.txt by the command its header gives.
+build==1.6.1
+hatchling==1.33.0

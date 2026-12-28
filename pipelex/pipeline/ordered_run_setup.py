@@ -42,7 +42,7 @@ from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup, release_run_setup
 from pipelex.pipeline.validate_bundle_translation import translate_to_validate_bundle_error
 from pipelex.pipeline.validate_in_process import validate_bundles_in_process
-from pipelex.system.caller_identity import CallerIdentity
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.configuration.configs import PipelineExecutionConfig
 
 
@@ -134,18 +134,20 @@ async def ordered_run_setup(
     """
     # One listing for the run: the validation, the entry's selection and the load read each tree once.
     tree_listing = MethodTreeListing()
-    if method.method_dir is not None:
-        # In the method-load pool: the check lists and hashes the tree, which the listing keeps for the load.
-        with translate_to_validate_bundle_error():
-            await run_method_load(ensure_served_method_requirements_met, library_dirs=[method.method_dir], tree_listing=tree_listing)
-    if not order.is_validated_for(runtime_version=running_runtime_version()):
-        await validate_ordered_method(order=order, method=method, tree_listing=tree_listing)
+    # Closed before the body runs: the run's setup opens the caller's scope again for itself.
+    with scoped_caller_identity(caller_identity=CallerIdentity.make_from_host(user_id=order.user_id, extras=order.extras)):
+        if method.method_dir is not None:
+            # In the method-load pool: the check lists and hashes the tree, which the listing keeps for the load.
+            with translate_to_validate_bundle_error():
+                await run_method_load(ensure_served_method_requirements_met, library_dirs=[method.method_dir], tree_listing=tree_listing)
+        if not order.is_validated_for(runtime_version=running_runtime_version()):
+            await validate_ordered_method(order=order, method=method, tree_listing=tree_listing)
 
-    pipe_code = order.pipe_code
-    if pipe_code is None and method.method_dir is not None:
-        pipe_code = await run_method_load(
-            _select_tree_entry_pipe, method_dir=method.method_dir, tree_listing=tree_listing, method_label=ordered_method_label(order=order)
-        )
+        pipe_code = order.pipe_code
+        if pipe_code is None and method.method_dir is not None:
+            pipe_code = await run_method_load(
+                _select_tree_entry_pipe, method_dir=method.method_dir, tree_listing=tree_listing, method_label=ordered_method_label(order=order)
+            )
 
     prev_library_id = get_current_library_id_or_none()
     pipe_job, _pipeline_run_id, library_id = await pipeline_run_setup(

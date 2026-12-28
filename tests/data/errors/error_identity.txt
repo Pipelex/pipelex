@@ -492,6 +492,7 @@ VertexAIConfigError | pipelex.config.invalid
 VertexAICredentialsError | pipelex.config.credential_missing
 WebhookDeliveryError | pipelex.webhook.delivery_failed
 WithImagesFilterError | method.template_invalid
+WorkRefusedError | pipelex.deployment.work_refused
 WorkingMemoryConsistencyError | runtime.unexpected
 WorkingMemoryError | abstract
 WorkingMemoryFactoryError | runtime.unexpected

@@ -96,7 +96,10 @@ async def load_bytes_and_mime_type_from_any_uri(
             with fetching_for_input(input_name=input_name):
                 raw_bytes, declared_mime_type = await fetch_file_and_content_type_from_url_httpx(resolved_uri.url, max_bytes=max_bytes)
         case ResolvedLocalPath():
-            raw_bytes = await load_binary_async(path=Path(resolved_uri.path))
+            # Read to one byte past the cap at most: the size the file system reported is not always what the read gives.
+            raw_bytes = await load_binary_async(path=Path(resolved_uri.path), nb_bytes=None if max_bytes is None else max_bytes + 1)
+            if max_bytes is not None and len(raw_bytes) > max_bytes:
+                raise _too_large_error(size=len(raw_bytes), max_bytes=max_bytes, input_name=input_name, is_size_exact=False)
             declared_mime_type = None
         case ResolvedPipelexStorage():
             storage = _required_storage(uri=uri, storage_provider=storage_provider)
@@ -108,8 +111,7 @@ async def load_bytes_and_mime_type_from_any_uri(
                 if capped.stored is None:
                     raise _too_large_error(size=capped.size, max_bytes=max_bytes, input_name=input_name, is_size_exact=capped.is_size_exact)
                 raw_bytes, declared_mime_type = capped.stored
-    # The size read beforehand is what the file system reported, and a file can grow between that reading and the
-    # read: the cap holds for what was read.
+    # The size read beforehand can be less than what the read gave: the cap holds for what was read.
     if max_bytes is not None and len(raw_bytes) > max_bytes:
         raise _too_large_error(size=len(raw_bytes), max_bytes=max_bytes, input_name=input_name)
     mime_type = base_mime_type(mime_type=declared_mime_type) if declared_mime_type else None
