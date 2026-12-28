@@ -52,6 +52,7 @@ from pipelex.system.fetched_file_constraints import joined_constraints
 from pipelex.system.job_metadata import JobMetadata, OtelContext, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.registries.class_registry_access import get_class_registry
+from pipelex.system.run_memory_tally import scoped_run_memory_tally
 from pipelex.system.telemetry.current_span import pipelex_span_active
 from pipelex.system.telemetry.otel_constants import (
     LangfuseSpanAttr,
@@ -72,7 +73,6 @@ from pipelex.tools.log.summary_event import SummaryEvent
 from pipelex.tools.misc.package_utils import get_package_version
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path, is_snake_case
 from pipelex.tools.typing.json_schema_cache import json_schema_of
-from pipelex.tools.uri.url_text_budget import scoped_run_url_text_budget
 from pipelex.validation_error_types import PipeValidationErrorType
 
 if TYPE_CHECKING:
@@ -1009,9 +1009,8 @@ class PipeAbstract(ABC, BaseModel):
                 scoped_pipe_run_budget() as pipe_run_tally,
                 # One count of what the run's spans record, which the work policy is asked about.
                 scoped_span_content_tally(),
-                # One tally of the texts the run reads from URLs and of what it keeps in memory, for a host that runs the
-                # outermost pipe itself; a run's own router opened it before.
-                scoped_run_url_text_budget(),
+                # One count of what the run keeps in memory, which the work policy is asked about too.
+                scoped_run_memory_tally(),
             ):
                 spend_pipe_run(tally=pipe_run_tally, pipe_code=self.code, budget=pipe_run_params.max_pipe_runs)
                 return await self._run_pipe_traced(

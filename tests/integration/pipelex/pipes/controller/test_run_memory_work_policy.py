@@ -24,11 +24,11 @@ from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.run_memory_tally import scoped_run_memory_tally
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, scoped_run_work_policy
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.uri.uri_read_scope import UriReference
 from pipelex.tools.uri.uri_text import load_texts_from_any_uris
-from pipelex.tools.uri.url_text_budget import scoped_run_url_text_budget
 from tests.helpers.recording_work_policy import REFUSAL, RecordingWorkPolicy, recording_work_policy
 
 _PLACE = WorkPlace.RUN_MEMORY
@@ -192,7 +192,7 @@ class TestRunMemoryWorkPolicy:
                 cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
             )
 
-        with scoped_run_url_text_budget(), scoped_run_work_policy(policy=run_policy):
+        with scoped_run_memory_tally(), scoped_run_work_policy(policy=run_policy):
             for index in range(nb_steps - 1):
                 await read(index=index)
             with pytest.raises(WorkRefusedError):
@@ -207,14 +207,14 @@ class TestRunMemoryWorkPolicy:
         storage.root["value"] = _STORED_JSON.encode("utf-8")
         references = [UriReference(uri="pipelex-storage://value", position="the value")] * 2
 
-        with recording_work_policy() as policy, scoped_run_url_text_budget():
+        with recording_work_policy() as policy, scoped_run_memory_tally():
             await load_texts_from_any_uris(uri_references=references, read_scope=None, storage_provider=storage)
 
         assert policy.amounts_at(place=_PLACE, measure=WorkMeasure.CHARACTERS) == [len(_STORED_JSON)]
 
     async def test_a_result_received_from_elsewhere_adds_to_what_the_run_holds(self) -> None:
         with recording_work_policy() as policy:
-            with scoped_run_url_text_budget():
+            with scoped_run_memory_tally():
                 ask_to_hold_result(result=["abc"])
                 ask_to_hold_result(result=["def"])
             # Outside any run, a result is judged alone.
