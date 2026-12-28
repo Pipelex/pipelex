@@ -11,15 +11,18 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pytest_mock import MockerFixture
+from typing_extensions import override
 
+from pipelex.base_exceptions import PipelexError
 from pipelex.config import get_config
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.text_content import TextContent
-from pipelex.errors.problem import ProblemView
+from pipelex.errors.problem import PipelexProblem, ProblemView
 from pipelex.graph.graphspec import NodeStatus
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
+from pipelex.pipe_operators.func.exceptions import PipeFuncRaisedError
 from pipelex.pipe_run.failure_tolerance import FAILURE_TOLERATED_MESSAGE
 from pipelex.pipe_run.pipe_router import PipeRouter
 from pipelex.pipeline.exceptions import PipelineExecutionError
@@ -369,6 +372,20 @@ steps = [{ pipe = "write", nb_output = 2, result = "lines" }]
 """
 
 
+class _CarrierError(PipelexError):
+    """Carries a problem recovered across a process boundary, as a host's carrier does."""
+
+    error_code = CoreCode.RUNTIME_UNEXPECTED
+
+    def __init__(self, *, problem: PipelexProblem):
+        super().__init__("recovered")
+        self.problem = problem
+
+    @override
+    def recovered_problem(self) -> PipelexProblem | None:
+        return self.problem
+
+
 @pipe_func()
 def tolerated_fragile(working_memory: WorkingMemory) -> TextContent:
     source = working_memory.get_stuff_as_str(name="source")
@@ -377,6 +394,10 @@ def tolerated_fragile(working_memory: WorkingMemory) -> TextContent:
     if source == "forbidden":
         msg = "This address is not one a run may read"
         raise SsrfBlockedError(msg)
+    if source == "remote":
+        far_failure = PipeFuncRaisedError("raised on the far side")
+        far_failure.__cause__ = ValueError(_SECRET)
+        raise _CarrierError(problem=far_failure.to_problem(view=ProblemView.OPERATOR)) from ConnectionError("the transport's own")
     return TextContent(text=f"read {source}")
 
 
@@ -409,7 +430,7 @@ def tolerated_follow(working_memory: WorkingMemory) -> TextContent:
 
 
 async def _execute(main: str, *, source: str = "bad") -> PipelexRunResultExecute:  # kw-only: ignore
-    execution_config = get_config().interpreter.pipeline_execution.with_execution_overrides(generate_graph=True)
+    execution_config = get_config().interpreter.pipeline_execution.with_execution_overrides(generate_graph=True, force_include_full_data=True)
     runner = PipelexMTHDSProtocol(execution_config=execution_config)
     return await runner.execute(mthds_contents=[_BUNDLE + main], inputs={"source": source})
 
@@ -456,6 +477,14 @@ class TestToleratedFailure:
         (tolerated,) = [record for record in caplog.records if FAILURE_TOLERATED_MESSAGE in record.getMessage()]
         # The absence holds no diagnostics: the line names the class of what the function raised, and never its text.
         assert "ValueError" in str(tolerated.__dict__)
+        assert _SECRET not in str(tolerated.__dict__)
+
+    async def test_the_line_names_the_class_raised_across_a_process_boundary(self, caplog: pytest.LogCaptureFixture):
+        await _execute(_GUARDED, source="remote")
+
+        (tolerated,) = [record for record in caplog.records if FAILURE_TOLERATED_MESSAGE in record.getMessage()]
+        assert "ValueError" in str(tolerated.__dict__)
+        assert "ConnectionError" not in str(tolerated.__dict__)
         assert _SECRET not in str(tolerated.__dict__)
 
     async def test_a_memory_that_cannot_be_kept_fails_the_step_it_was_kept_for(self, mocker: MockerFixture):
@@ -670,7 +699,7 @@ class TestToleratedFailure:
         for main in (_GUARDED, _SKIPPED, _FORCED, _TOLERANT_SEQUENCE, _NESTED_TOLERANT_SEQUENCE, _PARALLEL, _CONDITION, _ASKED_FOR_SEVERAL):
             await validate_bundle(mthds_contents=[_BUNDLE + main])
 
-    async def test_a_dry_run_tolerates_nothing(self):
+    async def test_a_dry_run_never_calls_the_function(self):
         runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.DRY)
 
         response = await runner.execute(mthds_contents=[_BUNDLE + _GUARDED], inputs={"source": "bad"})
