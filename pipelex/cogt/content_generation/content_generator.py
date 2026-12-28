@@ -62,7 +62,7 @@ from pipelex.core.stuffs.transcript_content import TranscriptContent
 from pipelex.kernel.llm_prompt_content import render_llm_prompt
 from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.runtime_hub import get_storage_provider
-from pipelex.system.caller_identity import CallerIdentity
+from pipelex.system.caller_identity import CallerIdentity, CallerIdentityScope, scoped_caller_identity
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.audio_conversion.readable_audio import ReadableAudio
 from pipelex.tools.document_conversion.readable_pdf import ReadablePdf
@@ -91,14 +91,19 @@ class ContentGenerator(ContentGeneratorProtocol):
         """
         return cls(generated_content_factory=GeneratedContentFactory(storage_provider=get_storage_provider()))
 
+    @classmethod
+    def _scoped_caller_of(cls, *, job_metadata: JobMetadata) -> CallerIdentityScope:
+        """Make the run's caller current for a leaf's work, which a distributed host may run with no pipe around it."""
+        return scoped_caller_identity(caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata))
+
     async def _render_prompt(self, *, job_metadata: JobMetadata, unrendered_prompt: UnrenderedLLMPrompt) -> LLMPrompt:
         """Load the prompt's stored values under the run's read scope and render it: the leaf's first step."""
-        return await render_llm_prompt(
-            unrendered_prompt=unrendered_prompt,
-            read_scope=job_metadata.run_metadata.read_scope,
-            storage_provider=self._generated_content_factory.storage_provider,
-            caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata),
-        )
+        with self._scoped_caller_of(job_metadata=job_metadata):
+            return await render_llm_prompt(
+                unrendered_prompt=unrendered_prompt,
+                read_scope=job_metadata.run_metadata.read_scope,
+                storage_provider=self._generated_content_factory.storage_provider,
+            )
 
     @override
     @update_job_metadata
@@ -277,11 +282,12 @@ class ContentGenerator(ContentGeneratorProtocol):
         # Read in every run mode: a dry run reads the values its caller sent by URL as a live run does, and stores none.
         # Each distinct URL is read once, a bounded number at a time, within the run's budget of URL text, and the texts
         # come back in the order of the references, which the caller zips them back onto.
-        return await load_texts_from_any_uris(
-            uri_references=uri_references,
-            read_scope=job_metadata.run_metadata.read_scope,
-            storage_provider=self._generated_content_factory.storage_provider,
-        )
+        with self._scoped_caller_of(job_metadata=job_metadata):
+            return await load_texts_from_any_uris(
+                uri_references=uri_references,
+                read_scope=job_metadata.run_metadata.read_scope,
+                storage_provider=self._generated_content_factory.storage_provider,
+            )
 
     @override
     @update_job_metadata
@@ -316,7 +322,8 @@ class ContentGenerator(ContentGeneratorProtocol):
             texts = await self.load_stored_texts(
                 job_metadata=job_metadata, cogt_run_params=cogt_run_params, uri_references=input_contract_check.uri_references
             )
-        return await check_input_contracts_with_texts(check=input_contract_check, texts=texts, run_budget=run_input_pattern_search_budget())
+        with self._scoped_caller_of(job_metadata=job_metadata):
+            return await check_input_contracts_with_texts(check=input_contract_check, texts=texts, run_budget=run_input_pattern_search_budget())
 
     @override
     @update_job_metadata

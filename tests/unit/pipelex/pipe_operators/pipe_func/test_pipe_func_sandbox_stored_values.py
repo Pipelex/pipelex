@@ -14,6 +14,7 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.stuffs.exceptions import StoredValuesBudgetError
+from pipelex.core.stuffs.held_values import count_held_values
 from pipelex.core.stuffs.stored_value_loader import StoredValuesBudget
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
@@ -25,11 +26,15 @@ from pipelex.pipe_operators.func.pipe_func_execution_transport import (
     store_large_values_of_sandbox_response,
 )
 from pipelex.pipeline.exceptions import PipelineInputFileFormatError
+from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.entry_file_reads import entry_file_url_digest
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.fetched_file_constraints import FetchedFileConstraint, FetchedFileConstraints
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.misc.fetched_file_checks import fetched_file_constraints_in_force
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.unit.pipelex.pipe_operators.pipe_func.sandbox_helpers import run_in_sandbox, sandbox_hosted_request
 from tests.unit.pipelex.tools.misc.served_response import served_response
 
@@ -128,6 +133,29 @@ class TestPipeFuncSandboxStoredValues:
         output_key = output_content.url.removeprefix(STORAGE_URI_SCHEME)
         assert output_key.startswith(f"{STORAGE_SCOPE}/generated/")
         assert storage.root[output_key] == expected_output.encode("utf-8")
+
+    def test_the_memory_a_function_returned_is_asked_about_before_it_is_rebuilt(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """The host states how many values the response holds, for the run's caller, before it types them."""
+        storage = InMemoryStorageProvider()
+        mocker.patch("pipelex.pipe_operators.func.pipe_func_execution_transport.get_storage_provider", return_value=storage)
+        notes_url = asyncio.run(
+            storage.store(data=NOTES_TEXT.encode("utf-8"), key=f"{READ_SCOPE}/uploads/{uuid4().hex}/notes.txt", content_type="text/plain")
+        )
+        with _notes_request(tmp_path=tmp_path, notes_url=notes_url) as request:
+            inline_request = asyncio.run(inline_stored_values_for_sandbox(request=request))
+            response = run_in_sandbox(mocker=mocker, request=inline_request, work_dir=tmp_path)
+        nb_values = count_held_values(value=response.output_memory_raw)
+
+        with recording_work_policy() as policy:
+            asyncio.run(store_large_values_of_sandbox_response(request=request, response=response))
+        with recording_work_policy(limits={WorkPlace.FUNCTION_RESPONSE_READ: nb_values - 1}):
+            with pytest.raises(WorkRefusedError):
+                asyncio.run(store_large_values_of_sandbox_response(request=request, response=response))
+            with pytest.raises(WorkRefusedError):
+                pipe_func_execution_result_from_response(response)
+
+        assert policy.amounts_at(place=WorkPlace.FUNCTION_RESPONSE_READ, measure=WorkMeasure.VALUES) == [nb_values]
+        assert policy.requests[0].caller_identity == CallerIdentity(user_id="user")
 
     def test_a_request_holding_no_stored_value_is_handed_over_as_it_is(self, tmp_path: Path, mocker: MockerFixture) -> None:
         storage = InMemoryStorageProvider()

@@ -14,7 +14,6 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
-from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.page_content import PageContent
 from pipelex.core.stuffs.structured_content import StructuredContent
@@ -24,7 +23,7 @@ from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
 from pipelex.kernel.llm_prompt_content import LlmPromptContent, assemble_llm_prompt, prepare_llm_prompt, render_llm_prompt
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
-from pipelex.system.caller_identity import CallerIdentity
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateSecurityError
@@ -263,8 +262,8 @@ class TestLlmPromptRenderInLeaf:
         memory = _every_kind_of_file()
         caller = CallerIdentity(user_id="user_1", extras={})
         unrendered_prompt = prepare_llm_prompt(memory=memory, prompt_content=_every_kind_of_reference(), templating_style=_STYLE)
-        with recording_work_policy() as policy:
-            await render_llm_prompt(unrendered_prompt=unrendered_prompt, read_scope=None, storage_provider=None, caller_identity=caller)
+        with recording_work_policy() as policy, scoped_caller_identity(caller_identity=caller):
+            await render_llm_prompt(unrendered_prompt=unrendered_prompt, read_scope=None, storage_provider=None)
         amounts = policy.amounts_at(place=WorkPlace.PROMPT_FILES, measure=WorkMeasure.ITEMS)
         assert amounts[0] == 7
         assert amounts[-1] == 8
@@ -286,20 +285,6 @@ class TestLlmPromptRenderInLeaf:
         with recording_work_policy() as policy:
             await render_llm_prompt(unrendered_prompt=unrendered_prompt, read_scope=None, storage_provider=None)
         assert policy.amounts_at(place=WorkPlace.PROMPT_FILES, measure=WorkMeasure.ITEMS) == [4]
-
-    async def test_a_value_a_prompt_writes_out_is_asked_about_for_the_run_s_caller(self) -> None:
-        """No pipe is around the leaf, so the caller it is given is the one every question of the render states."""
-        anything = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.ANYTHING)
-        stuff = StuffFactory.make_stuff(concept=anything, content=JSONContent(json_obj={"rows": [1, 2]}), name="table")
-        memory = WorkingMemoryFactory.make_from_multiple_stuffs(stuff_list=[stuff])
-        caller = CallerIdentity(user_id="user_1", extras={})
-        prompt_content = LlmPromptContent(user_template=_template("Read $table"))
-        unrendered_prompt = prepare_llm_prompt(memory=memory, prompt_content=prompt_content, templating_style=_STYLE)
-        with recording_work_policy() as policy:
-            await render_llm_prompt(unrendered_prompt=unrendered_prompt, read_scope=None, storage_provider=None, caller_identity=caller)
-        askers = [request.caller_identity for request in policy.requests if request.place == WorkPlace.STRUCTURED_TEXT]
-        assert askers
-        assert all(asker == caller for asker in askers)
 
     async def test_a_refused_number_of_files_stops_the_render(self) -> None:
         memory = _every_kind_of_file()

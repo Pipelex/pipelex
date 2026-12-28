@@ -313,6 +313,8 @@ class PipeRun(PipeRunProtocol):
             usage_tally: The run's inference calls, when its statistics are reported.
         """
         pipeline_run_id = pipe_job.job_metadata.run_metadata.pipeline_run_id
+        # The pipe's own scope closed with it, while the trace's read and the delivery still work for the run's caller.
+        run_caller = CallerIdentity.make_from_run_metadata(run_metadata=pipe_job.job_metadata.run_metadata)
         trace_context = pipe_job.job_metadata.trace_context
         closed_graph: GraphSpec | None = None
         tracer_manager = GraphTracerManager.get_instance()
@@ -348,10 +350,11 @@ class PipeRun(PipeRunProtocol):
             # A run whose setup built the configured store wrote its events there as a writer of its own
             # (`TraceContext.store_writer_id`): reading that writer's events alone keeps out those an earlier execution of
             # the same run id left in the store.
-            trace_events = read_run_trace_events(
-                pipeline_run_id=pipeline_run_id,
-                writer_id=trace_context.store_writer_id if trace_context is not None else None,
-            )
+            with scoped_caller_identity(caller_identity=run_caller):
+                trace_events = read_run_trace_events(
+                    pipeline_run_id=pipeline_run_id,
+                    writer_id=trace_context.store_writer_id if trace_context is not None else None,
+                )
         if pipe_output is not None and trace_context is not None and assembles_output:
             assemble_tracing_on_output(
                 pipe_output=pipe_output,
@@ -406,8 +409,7 @@ class PipeRun(PipeRunProtocol):
             status = DeliveryStatus.COMPLETED
         log.debug("Executing the delivery", fields={"delivery_status": status})
         try:
-            # The pipe's own scope closed with it, and the files the delivery writes are the same caller's.
-            with scoped_caller_identity(caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=pipe_job.job_metadata.run_metadata)):
+            with scoped_caller_identity(caller_identity=run_caller):
                 await self._delivery_executor.execute(
                     pipe_output=pipe_output,
                     storage_scope=pipe_job.job_metadata.run_metadata.storage_scope,

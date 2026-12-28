@@ -9,6 +9,7 @@ identity onto the span — so this drives the real `_start_otel_span_llm` on a r
 
 from typing import Any
 
+import pytest
 from opentelemetry.sdk.trace import Span as SdkSpan
 from opentelemetry.sdk.trace import TracerProvider
 from pytest_mock import MockerFixture
@@ -25,10 +26,13 @@ from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.usage.cost_category import CostCategory
+from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.job_metadata import JobMetadata, OtelContext, RunMetadata, UnitJobId
-from pipelex.system.telemetry.otel_constants import LangfuseSpanAttr, OTelConstants, PipelexSpanAttr
+from pipelex.system.telemetry.otel_constants import GenAISpanAttr, LangfuseSpanAttr, OTelConstants, PipelexSpanAttr
+from pipelex.system.telemetry.span_content import SpanContentCapture
 from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
+from tests.helpers.recording_work_policy import recording_work_policy
 
 
 class _StubLLMWorker(LLMWorkerAbstract):
@@ -108,6 +112,20 @@ def _attributes(span: SdkSpan) -> dict[str, Any]:
 
 
 class TestLLMSpanIdentity:
+    @pytest.mark.parametrize("is_captured", [True, False])
+    def test_the_span_holds_the_prompt_and_the_answer_when_a_destination_takes_them(self, mocker: MockerFixture, is_captured: bool) -> None:
+        mocker.patch.object(TelemetryManagerAbstract, "get_span_content_capture", return_value=SpanContentCapture(is_captured=is_captured))
+        llm_job = _make_llm_job()
+        with recording_work_policy() as policy:
+            span = _start_span(mocker=mocker, llm_job=llm_job)
+            _make_worker()._end_otel_span_with_completion_text(span, llm_job=llm_job, completion_text="a short answer")  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+
+        attributes = _attributes(span)
+        assert (GenAISpanAttr.PROMPT_CONTENT in attributes) is is_captured
+        assert attributes.get(GenAISpanAttr.COMPLETION_CONTENT) == ("a short answer" if is_captured else None)
+        # No pipe runs around the call here, as on a distributed worker: the job names its caller.
+        assert [request.caller_identity for request in policy.requests] == ([CallerIdentity(user_id="user-42")] * 2 if is_captured else [])
+
     def test_the_span_names_the_runs_user(self, mocker: MockerFixture) -> None:
         span = _start_span(mocker=mocker, llm_job=_make_llm_job())
 

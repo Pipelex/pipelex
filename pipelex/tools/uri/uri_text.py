@@ -31,6 +31,7 @@ from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.misc.exceptions import RemoteFileSizeBound, RemoteFileTooLargeError
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.uri.exceptions import UriContentTooLargeError, UriTextNotUtf8Error, UriTextRunBudgetError, UriTextTooLargeError
+from pipelex.tools.uri.json_text_values import ask_to_parse_json
 from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS, load_bytes_from_any_uri
 from pipelex.tools.uri.uri_read_scope import UriReference, authorize_uri_read
 from pipelex.tools.uri.url_text_budget import RunUrlTextTally, get_scoped_run_url_text_tally, scoped_run_url_text_budget
@@ -135,7 +136,8 @@ async def load_texts_from_any_uris(
     Every reference is authorized before anything is read, so a refusal names the reference it is about. The run's
     tally reads each URL once and shares its text, so references naming one URL share one read and count once
     (`pipelex.tools.uri.url_text_budget`). The reads overlap, at most `MAX_CONCURRENT_URI_READS` at a time. Outside any
-    run's scope, the call counts against a budget of its own.
+    run's scope, the call counts against a budget of its own. A text that values will parse as JSON is asked about here,
+    before it is answered (`UriReference.json_tree_count`).
 
     Args:
         uri_references: The URLs to read, with where each sits.
@@ -152,6 +154,7 @@ async def load_texts_from_any_uris(
         UriTextRunBudgetError: The texts would take the run's URL text past `[runtime.network] max_run_url_text_bytes`.
         RemoteFileTooLargeError: An http(s) URL serves more than the read cap.
         UriTextNotUtf8Error: The bytes of a text are not UTF-8.
+        WorkRefusedError: The work policy refuses the parsing of the JSON texts.
     """
     for uri_reference in uri_references:
         authorize_uri_read(uri=uri_reference.uri, read_scope=read_scope, position=uri_reference.position, input_name=uri_reference.input_name)
@@ -167,7 +170,10 @@ async def load_texts_from_any_uris(
             )
             for uri_reference in uri_references
         ]
-        return await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
+        texts = await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
+        for uri_reference, text in zip(uri_references, texts, strict=True):
+            await ask_to_parse_json(text=text, tree_count=uri_reference.json_tree_count, tally=tally)
+        return texts
 
 
 async def count_parsed_url_text(*, text: str, position: str, input_name: str | None) -> None:

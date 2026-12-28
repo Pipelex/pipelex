@@ -1,3 +1,4 @@
+import asyncio
 import sys
 from typing import TYPE_CHECKING, Literal
 
@@ -1167,6 +1168,8 @@ class PipeSequence(PipeController):
             if isinstance(sub_pipe, BindingStep):
                 if typed_flow is None:
                     typed_flow = self.build_typed_flow()
+                # A binding copies its value without awaiting anything, so a run of them would hold the event loop to its end.
+                await asyncio.sleep(0)
                 wrap = self._run_binding_step(
                     binding_step=sub_pipe,
                     step_index=sub_pipe_index,

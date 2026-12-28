@@ -9,16 +9,22 @@ is described and saved as its reference, never a crash after a run that succeede
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from rich.console import Console
 
 from pipelex.cli.agent_cli.commands.run._run_core import run_pipeline_core
 from pipelex.cli.commands.run._run_core import _execute_run  # pyright: ignore[reportPrivateUsage]
+from pipelex.system.work_policy import WorkPlace
+from tests.helpers.recording_work_policy import REFUSAL, recording_work_policy
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from pytest_mock import MockerFixture
 
 _FOLDER_BUNDLE = """
 domain      = "stored_output_cli"
@@ -105,6 +111,49 @@ class TestRunStoredOutputCli:
             assert "Notes kept in a local file" in main_stuff_md
         else:
             assert "not loaded" in main_stuff_md
+
+    @pytest.mark.parametrize("no_pretty_print", [True, False], ids=["no_pretty_print", "pretty_print"])
+    def test_pipelex_run_says_why_the_work_policy_refused_to_render_the_output(
+        self, tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str], no_pretty_print: bool
+    ) -> None:
+        bundle_path, inputs, _ = _write_method(directory=tmp_path, is_notes_file_present=True)
+        inputs_path = tmp_path / "inputs.json"
+        inputs_path.write_text(json.dumps(inputs), encoding="utf-8")
+        output_dir = tmp_path / "outputs"
+
+        console = Console(record=True, width=200, file=io.StringIO())
+        mocker.patch("pipelex.cli.commands.run._run_core.get_console", return_value=console)
+
+        with recording_work_policy(limits={WorkPlace.STORED_OUTPUT_RENDERING: 1}):
+            asyncio.run(
+                _execute_run(
+                    pipe_code=None,
+                    bundle_path=str(bundle_path),
+                    inputs=str(inputs_path),
+                    save_working_memory=False,
+                    working_memory_path=None,
+                    save_main_stuff=True,
+                    no_pretty_print=no_pretty_print,
+                    graph=False,
+                    graph_full_data=None,
+                    output_dir=str(output_dir),
+                    dry_run=False,
+                    mock_usage=False,
+                    mock_inputs=False,
+                    library_dir=None,
+                    costs=False,
+                )
+            )
+
+        printed = console.export_text()
+        if no_pretty_print:
+            assert f"{REFUSAL.reason} {REFUSAL.advice}" in capsys.readouterr().err
+        else:
+            assert f"{REFUSAL.reason} {REFUSAL.advice}" in printed
+        assert _NOTES_TEXT.strip() not in printed
+        main_stuff_md = _saved_file(output_dir=output_dir, file_name="main_stuff.md")
+        assert REFUSAL.reason in main_stuff_md
+        assert _NOTES_TEXT.strip() not in main_stuff_md
 
     @pytest.mark.parametrize("is_notes_file_present", [True, False], ids=["the_file_is_there", "the_file_is_gone"])
     def test_pipelex_agent_run_renders_an_output_holding_a_url_input(self, tmp_path: Path, is_notes_file_present: bool) -> None:

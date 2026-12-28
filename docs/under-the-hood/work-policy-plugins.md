@@ -67,6 +67,15 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 | `method_repository_clone` | Before git starts to download from the repository of a method package, and several times a second while it does. `bytes` is what git has downloaded so far, compressed as it was sent, so `0` at first. A refusal stops the download. |
 | `method_package_fetch` | Once the package is found in its repository. First `items`, the files it holds, before any is downloaded; then `items` and `bytes`, their size as written, before any is written. |
 | `method_fetch_queue` | Before a package missing while a method loads waits for its turn to be fetched. `items` is how many such fetches the caller has running or waiting in this process, this one included. |
+| `value_binding` | Before a `PipeSequence` binding step copies the value it binds. `values`: the values the run's bindings copied in all. |
+| `branch_fan_out` | Before a `PipeBatch` or a `PipeParallel` makes its first branch. `items`: the branches the run started in all. `values`: the values copied for them in all. |
+| `live_branches` | Before one branch starts beside those at work. `items`: the run's branches at work at once. `values`: the values they started with a copy of. |
+| `stored_json_parse` | Before a stored JSON text is parsed into a value, and while its values are counted. A function's stored inputs that its host loads within a `StoredValuesBudget` are held to that budget instead. `values`: the JSON values, an object's keys left out, of every tree the run parsed. |
+| `input_contract_check` | Before a run's input is checked against the options, patterns and bounds its method declares. `items`: the values checked for the run's inputs. `characters`: the texts they hold. |
+| `stored_output_rendering` | Before a run's output is written as Markdown and HTML. `characters`: about what its stored values write, counted at each place that holds one. |
+| `trace_events_read` | Before the trace events of a run are read back, and before each further page of them. `bytes`: the size of the events read. `items`: how many, when that is known before they are decoded. |
+| `function_response_read` | Before the answer of a function run in another process is read, one answer at a time. `values`: the values of the memory it returned. `bytes`: the size of the report of its failure. A question states one of the two. |
+| `span_content` | Before a prompt, an answer, or a pipe's inputs or output is recorded on a trace span. `characters`: about what the run's spans hold in all, with this content whole even when it is then cut. |
 | `prompt_files` | Before the images and documents a prompt references are numbered, list by list, and again once its templates are rendered, when `with_images` found more images. `items`: the files one prompt references, a file referenced twice counted twice, with the images `with_images` added. |
 | `construct_texts` | Before each template field of a `PipeCompose` construct is rendered, and once its text is known. `items`: the template fields rendered, those of nested tables included. `characters`: the texts they rendered to. |
 | `construct_copies` | Before a `PipeCompose` construct writes a value out to build it again as another concept's structure, once for a whole list. `values`: the values the construct writes out in all, those written out to check an item against another class included, a shared part counted at each place holding it. |
@@ -74,11 +83,13 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 | `input_shapes` | Before the inputs of a `PipeDocGen` step are handed to a template checker or a print engine, asked as each input is described. `items`: the fields and list items described, counted for each input and at each place holding them. `characters`: their names, titles and descriptions. |
 | `structured_text` | As a value written as indented JSON or as Markdown grows by another stretch of text, and once at its end. `characters`: the text of that one value, its indentation included, the items of a list output counted together. |
 
+The amounts of `value_binding` and of the places under it in the table, down to `span_content`, are totals for the run, unless the row says otherwise. Those of `prompt_files` and of the places under it are totals for one step, unless the row says otherwise. A run spread over several processes is counted in each of them on its own.
+
+A value, in `values`, is each object, list, mapping, mapping key and scalar of a tree, which is what copying the tree costs. The `characters` of a tree about to be written are those of its texts, its mapping keys and its field names, with one for any other value.
+
 `method_repository_clone` and `method_package_fetch` are asked by every fetch: a package a method calls by address, a `method_ref` sent to the API server, and a method named by address at the command line. That last one is fetched before Pipelex boots, so no plugin holds the policy yet and the fetch goes on.
 
 Where a load holds a copy of a pinned tag and the policy refuses to check the tag again, that copy is used, as when the repository cannot be reached.
-
-The amounts of the places about prompts, constructs, judgments and inputs are totals for one step, unless the row says otherwise. A value, in `values`, is each object, list, mapping, mapping key and scalar of a tree, which is what copying the tree costs.
 
 ### What a policy must hold to
 
@@ -114,9 +125,9 @@ The caller is read from the ambient `CallerIdentity`, which is current during a 
 
 **A new place adds its member to `WorkPlace` in the change that makes it ask**, with a comment saying what each amount counts, and a new unit is a member of `WorkMeasure`. A place never decides by itself: it states amounts and lets the refusal through.
 
-**A place that only adds a reading of a result the run already has writes the refusal where the reader looks**, rather than fail a run that succeeded. When `structured_text` is refused for a run's output, its JSON is written without indentation, a Markdown or HTML made of that text holds the reason and the advice, and so does the print of a step's output on a terminal.
+**A place that only adds a reading of a result the run already has writes the refusal where the reader looks**, rather than fail a run that succeeded. `stored_output_rendering` puts the reason and the advice in the Markdown and HTML files, whose JSON keeps the references. `trace_events_read` reports them as the graph's and the usage's assembly error. `span_content` records them on the span in place of the content. When `structured_text` is refused for a run's output, its JSON is written without indentation, a Markdown or HTML made of that text holds the reason and the advice, and so does the print of a step's output on a terminal.
 
-**A place reached both from a process that runs a pipe and from workflow code**, such as a construct, guards its count and its question with `is_work_policy_askable()`, which is false when nobody answers and in workflow code. A distributed host then bounds that work with its orchestrator's own limits.
+**A place reached both from a process that runs a pipe and from workflow code**, such as a pipe controller or a construct, guards its count and its question with `is_work_policy_askable()`, which is false when nobody answers and in workflow code. A distributed host then bounds that work with its orchestrator's own limits.
 
 ---
 

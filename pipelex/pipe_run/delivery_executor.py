@@ -628,18 +628,25 @@ class DeliveryExecutor:
         else:
             # The wire carries a stored value as its reference, which a client loads (`wip/large-text-storage`, decision 4).
             files["main_stuff.json"] = ResultFile(data=render_reference_form_json(content=content).encode("utf-8"), content_type="application/json")
-            is_loaded = await load_stored_values_of_output(content=content, read_scope=read_scope, storage_provider=get_storage_provider())
-            if not is_loaded:
+            output_load = await load_stored_values_of_output(content=content, read_scope=read_scope, storage_provider=get_storage_provider())
+            if not output_load.is_loaded:
+                refusal = output_load.refusal
                 self._add_optional_text_file(
-                    files=files, filename="main_stuff.md", text=render_unloaded_output_markdown(content=content), content_type="text/markdown"
+                    files=files,
+                    filename="main_stuff.md",
+                    text=render_unloaded_output_markdown(content=content, refusal=refusal),
+                    content_type="text/markdown",
                 )
                 self._add_optional_text_file(
-                    files=files, filename="main_stuff.html", text=render_unloaded_output_html(content=content), content_type="text/html"
+                    files=files,
+                    filename="main_stuff.html",
+                    text=render_unloaded_output_html(content=content, refusal=refusal),
+                    content_type="text/html",
                 )
                 self._add_optional_text_file(
                     files=files,
                     filename="main_stuff_viewer.html",
-                    text=render_unloaded_output_viewer(content=content, title=main_stuff.title),
+                    text=render_unloaded_output_viewer(content=content, title=main_stuff.title, refusal=refusal),
                     content_type="text/html",
                 )
                 return

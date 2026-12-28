@@ -16,6 +16,7 @@ from pipelex.system.telemetry.exceptions import TelemetryApiKeyMissingError
 from pipelex.system.telemetry.otel_constants import PostHogAttr, PostHogEvent
 from pipelex.system.telemetry.otel_factory import OtelFactory
 from pipelex.system.telemetry.posthog_error_tracker import PostHogErrorTracker
+from pipelex.system.telemetry.span_content import SpanContentCapture
 from pipelex.system.telemetry.telemetry_config import PostHogMode, TelemetryConfig, TelemetryRedactionConfig
 from pipelex.system.telemetry.telemetry_identity import RunIdentityPolicy, StreamIdentityRule, TelemetryIdentity
 from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
@@ -584,6 +585,14 @@ class TelemetryManager(TelemetryManagerAbstract):
     @override
     def is_langfuse_enabled(self) -> bool:
         return self.telemetry_config.langfuse.enabled
+
+    @property
+    @override
+    def span_content_capture(self) -> SpanContentCapture:
+        # An [[otlp]] exporter and Langfuse send a content whole; the PostHog stream alone redacts or cuts it.
+        if self.telemetry_config.otlp or self.is_langfuse_enabled:
+            return SpanContentCapture(is_captured=True)
+        return SpanContentCapture(is_captured=self.capture_content_enabled, max_length=self.capture_content_max_length)
 
     @property
     @override
