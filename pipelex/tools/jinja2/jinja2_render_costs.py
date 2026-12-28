@@ -292,7 +292,9 @@ def _reverse_search_work(*, inputs: CostInputs) -> int:
     needle = inputs.arg(index=0, name="sep")
     if not isinstance(inputs.value, str) or not isinstance(needle, str) or not needle:
         return 0
-    return inputs.value.count(needle[0]) * len(needle) // 4
+    # What is looked for fits in the text this many times at most, and never when it is the longer of the two.
+    places = max(len(inputs.value) - len(needle) + 1, 0)
+    return min(inputs.value.count(needle[0]), places) * len(needle) // 4
 
 
 def _affix_work(*, inputs: CostInputs) -> int:
@@ -694,8 +696,8 @@ def comparison_units(*, operator: str, left: Any, right: Any, limit: int) -> int
         if isinstance(right, _HASHED_CONTAINER_TYPES):
             return compare_weight(left, limit=limit)
         if isinstance(right, range):
-            # Python computes whether a range holds an integer, and looks for any other value in it.
-            return STEP_UNITS if type(left) in {int, bool} else range_scan_units(scanned=right)
+            # Python computes whether a range holds an integer, and looks for any other value in it, making each.
+            return STEP_UNITS if type(left) in {int, bool} else 16 * len(right)
         if isinstance(right, (list, tuple, _DICT_VALUES_TYPE)):
             return _scan_units(elements=cast("Collection[Any]", right), left=left, element_units=8, limit=limit)
         return _data_scan_units(left=left, right=right, limit=limit)
@@ -706,11 +708,6 @@ def comparison_units(*, operator: str, left: Any, right: Any, limit: int) -> int
 _EMPTY_DICT: Final[dict[object, object]] = {}
 _DICT_VALUES_TYPE: Final[type] = type(_EMPTY_DICT.values())
 _HASHED_CONTAINER_TYPES: Final[tuple[type, ...]] = (dict, set, frozenset, type(_EMPTY_DICT.keys()), type(_EMPTY_DICT.items()))
-
-
-def range_scan_units(*, scanned: Any) -> int:
-    """What looking through a range costs, which makes each of its integers: nothing for any other value."""
-    return 16 * len(scanned) if isinstance(scanned, range) else 0
 
 
 def _scan_units(*, elements: Collection[Any], left: Any, element_units: int, limit: int) -> int:
@@ -855,6 +852,8 @@ def _pprint(*, inputs: CostInputs) -> int:
     # An item of a dict is printed on lines indented past its key, besides one space for each level.
     text = text_size(inputs.value, limit=inputs.limit)
     serialisation = 12 * text + text * _nesting_depth(value=inputs.value)
+    if serialisation > inputs.limit:
+        return serialisation
     return serialisation + key_indentation_units(inputs.value, limit=inputs.limit)
 
 

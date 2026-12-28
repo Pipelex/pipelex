@@ -558,12 +558,29 @@ def _int_text_size(*, value: int) -> int:
     return value.bit_length() * 10 // 33 + 2
 
 
-def _repr_leaf_size(value: Any) -> int:
-    """The length of `repr(value)` for an element inside a printed container."""
-    if isinstance(value, Markup):
-        return len(value) + 10
+_ESCAPED_SLICE: Final = 65536
+
+
+def _escaped_text_length(*, text: str, limit: int, is_ascii: bool) -> int:
+    """At most the length of `repr(text)`, or of `ascii(text)`, stopping once past `limit`."""
+    if text.isascii() and text.isprintable():
+        return len(text) + text.count("\\") + text.count("'") + 2
+    # A character that does not print takes up to ten, `\U0001f600`, and for `ascii` any character outside ASCII: the text
+    # is escaped a slice at a time, each apart from the quotes around it.
+    convert = ascii if is_ascii else repr
+    total = text.count("'") + 2
+    for start in range(0, len(text), _ESCAPED_SLICE):
+        total += len(convert(str(text[start : start + _ESCAPED_SLICE]))) - 2
+        if total > limit:
+            break
+    return total
+
+
+def _repr_leaf_size(value: Any, *, limit: int, is_ascii: bool) -> int:
+    """The length of `repr(value)`, or of `ascii(value)`, for an element inside a printed container."""
     if isinstance(value, str):
-        return len(value) + 2
+        # Markup prints inside its class name.
+        return _escaped_text_length(text=value, limit=limit, is_ascii=is_ascii) + (8 if isinstance(value, Markup) else 0)
     if isinstance(value, bool) or value is None:
         return 5
     if isinstance(value, int):
@@ -796,25 +813,12 @@ def _data_text_size(*, value: object, limit: int, memo: dict[int, int] | None) -
     return known
 
 
-_ESCAPED_SLICE: Final = 65536
-
-
 def repr_size(value: Any, *, limit: int, is_ascii: bool = False) -> int:
     """Estimate the length of `repr(value)`, or of `ascii(value)`, stopping once past `limit`."""
     if not isinstance(value, str):
         # What a list holding the value prints it as.
-        return text_size([value], limit=limit)
-    if value.isascii() and value.isprintable():
-        return len(value) + value.count("\\") + value.count("'") + 2
-    # A character that does not print takes up to ten, `\U0001f600`, and for `ascii` any character outside ASCII: the text
-    # is escaped a slice at a time, each apart from the quotes around it.
-    convert = ascii if is_ascii else repr
-    total = value.count("'") + 2
-    for start in range(0, len(value), _ESCAPED_SLICE):
-        total += len(convert(value[start : start + _ESCAPED_SLICE])) - 2
-        if total > limit:
-            break
-    return total
+        return _container_text_size(value=[value], limit=limit, is_ascii=is_ascii)
+    return _escaped_text_length(text=value, limit=limit, is_ascii=is_ascii)
 
 
 def text_size(value: Any, *, limit: int, memo: dict[int, int] | None = None) -> int:
@@ -839,19 +843,24 @@ def text_size(value: Any, *, limit: int, memo: dict[int, int] | None = None) -> 
         return 24
     if not isinstance(value, _CONTAINER_TYPES):
         return _data_text_size(value=cast("object", value), limit=limit, memo=memo)
+    return _container_text_size(value=cast("object", value), limit=limit, is_ascii=False)
+
+
+def _container_text_size(*, value: object, limit: int, is_ascii: bool) -> int:
+    """The length of the text a container prints as, each text it holds written as its `repr`, or as its `ascii`."""
     held_models: list[object] = []
     size = _walk(
-        root=cast("object", value),
-        leaf_units=lambda leaf: _held_leaf_size(leaf=leaf, limit=limit, held_models=held_models),
+        root=value,
+        leaf_units=lambda leaf: _held_leaf_size(leaf=leaf, limit=limit, is_ascii=is_ascii, held_models=held_models),
         container_units=_repr_container_size,
         limit=limit,
     )
     if held_models and size <= limit:
-        _charge_held_data_models(value=cast("object", value), limit=limit)
+        _charge_held_data_models(value=value, limit=limit)
     return size
 
 
-def _held_leaf_size(*, leaf: Any, limit: int, held_models: list[object]) -> int:
+def _held_leaf_size(*, leaf: Any, limit: int, is_ascii: bool, held_models: list[object]) -> int:
     """The length of a container's element as the container prints it, an object of the run's data estimated like its text
     (`data_text_bound`), never converted to be measured, and noted in `held_models`.
     """
@@ -860,7 +869,7 @@ def _held_leaf_size(*, leaf: Any, limit: int, held_models: list[object]) -> int:
         # Walked by its fields, as its `repr` reads them, never by the text it renders, which a value kept in storage
         # holds only once loaded.
         return _walk(root=leaf, leaf_units=_data_leaf_units, container_units=_data_container_units, limit=limit, children=_compare_children)
-    return _repr_leaf_size(leaf)
+    return _repr_leaf_size(leaf, limit=limit, is_ascii=is_ascii)
 
 
 def _charge_held_data_models(*, value: object, limit: int) -> None:

@@ -77,7 +77,6 @@ from pipelex.tools.jinja2.jinja2_render_costs import (
     hash_units,
     lipsum_units,
     percent_format_units,
-    range_scan_units,
 )
 
 if TYPE_CHECKING:
@@ -760,6 +759,32 @@ def charged_comparison(context: Context, left: Any, operator: str, right: Any) -
     return _COMPARISONS[operator](left, right)
 
 
+class _ScannedRange:
+    """A range `in` looks through in a chained comparison for a value the template does not name, charged once that value
+    is known: Python computes whether a range holds an integer, and looks for any other value in it. It equals the
+    range, which the next link of the chain may compare it with.
+    """
+
+    __slots__ = ("_budget", "_scanned")
+
+    def __init__(self, *, scanned: range, budget: RenderBudget) -> None:
+        self._scanned = scanned
+        self._budget = budget
+
+    def __contains__(self, sought: object) -> bool:
+        units = comparison_units(operator="in", left=sought, right=self._scanned, limit=self._budget.remaining)
+        self._budget.charge(units=units, operation="a comparison", kind=BudgetKind.LOOP)
+        return sought in self._scanned
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return self._scanned == (other._scanned if isinstance(other, _ScannedRange) else other)
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self._scanned)
+
+
 @pass_context
 def charged_operand(context: Context, value: Any, looked_through: bool = False, *sought: Any) -> Any:
     """An operand of a chained comparison (`a < b < c`), charged for everything comparing it can cost.
@@ -775,9 +800,8 @@ def charged_operand(context: Context, value: Any, looked_through: bool = False, 
             units += comparison_units(operator="in", left=sought[0], right=value, limit=budget.remaining)
         else:
             value = compared_if_lazy(value=value, budget=budget)
-            units += range_scan_units(scanned=value)
     budget.charge(units=units + compare_weight(value, limit=budget.remaining), operation="a comparison", kind=BudgetKind.LOOP)
-    return value
+    return _ScannedRange(scanned=value, budget=budget) if looked_through and not sought and isinstance(value, range) else value
 
 
 @pass_context

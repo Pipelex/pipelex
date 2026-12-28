@@ -507,6 +507,16 @@ _LINEAR_OPERATIONS = [
     pytest.param("{{ ('%r' % accented) | length }}", id="percent_repr"),
     pytest.param("{{ [line] | tojson(indent='    ') | length }}", id="tojson_text_indent"),
     pytest.param("{{ [line] | tojson(indent=40) | length }}", id="tojson_indent"),
+    pytest.param("{% for i in range(20) %}{{ 0 <= i + 1 in numbers == numbers }}{% endfor %}", id="integer_in_a_chained_range"),
+    pytest.param("{{ line.rfind(line) }}|{{ line.rfind(line * 2) }}", id="rfind_as_long_as_the_text"),
+]
+
+# Conversions to text that write several characters for each one a container holds.
+_ESCAPING_CONVERSIONS = [
+    pytest.param("{% for i in range(4) %}{{ '%.0a' % ([accented],) }}{% endfor %}", id="percent_ascii"),
+    pytest.param("{% for i in range(4) %}{{ '{0!a:.0}'.format([accented]) }}{% endfor %}", id="format_ascii"),
+    pytest.param("{% for i in range(4) %}{{ '%.0r' % ([controls],) }}{% endfor %}", id="percent_repr"),
+    pytest.param("{% for i in range(4) %}{{ '%.0s' % ([controls],) }}{% endfor %}", id="percent_text"),
 ]
 
 
@@ -847,8 +857,19 @@ class TestRenderBudget:
             "data": bytes(300_000),
             "accented": "é\n" * 100_000,
             "line": "x" * 60_000,
+            "numbers": range(100_000),
         }
         assert _render(template_source, budget=_SMALL_BUDGET, **context) == _render_stock(template_source, **context)
+
+    @pytest.mark.parametrize("template_source", _ESCAPING_CONVERSIONS)
+    def test_a_conversion_is_charged_for_the_escapes_it_writes(self, template_source: str) -> None:
+        with pytest.raises(RenderBudgetExceededError):
+            _render(template_source, budget=_SMALL_BUDGET, accented="é" * 80_000, controls="\x01" * 80_000)
+
+    def test_pretty_printing_is_refused_before_its_text_is_split(self) -> None:
+        template = PipelexTemplateEnvironment(render_budget_units=_SMALL_BUDGET).from_string("{{ held | pprint | length }}")
+        held = {"key": "ab " * 500_000}
+        assert _refused_render_peak_bytes(lambda: template.render(held=held)) < _SMALL_BUDGET
 
     @pytest.mark.parametrize("is_async", [False, True])
     def test_comparing_objects_never_takes_their_repr(self, is_async: bool) -> None:
