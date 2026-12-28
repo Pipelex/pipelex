@@ -235,6 +235,13 @@ class OfflineRunExpectations:
                 },
             ),
         },
+        # The vacant place keeps its number, and its reason is printed in it.
+        "feature_optionals_choir_roll": {
+            MAIN_STUFF_NAME: Bound(
+                concept_ref="choir_roll.Roll",
+                content={"places": "1. Inès; 2. vacant: The tenor is on tour.; 3. Paul; ", "voices": "alto, bass"},
+            ),
+        },
         # The batch's pipe gives a list for each shelf, an empty one included: the batch joins them into one list of books.
         "controller_batch_shelf_books": {
             "books": Bound(

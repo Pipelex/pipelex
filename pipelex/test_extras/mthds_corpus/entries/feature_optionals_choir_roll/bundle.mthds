@@ -1,0 +1,27 @@
+domain      = "choir_roll"
+description = "Calling the roll of a choir whose places may be vacant"
+main_pipe   = "call_roll"
+
+[concept.Singer]
+description = "A singer of the choir"
+
+[concept.Singer.structure]
+name  = { type = "text", description = "The singer's name", required = true }
+voice = { type = "text", description = "The singer's voice part", required = true }
+
+[concept.Roll]
+description = "The roll of the choir"
+
+[concept.Roll.structure]
+places = { type = "text", description = "Each place with its singer, or why it is vacant", required = true }
+voices = { type = "text", description = "The voice parts of the singers who are there", required = true }
+
+[pipe.call_roll]
+type        = "PipeCompose"
+description = "Lists every place of the choir, a vacant one included"
+inputs      = { singers = "Singer?[]" }
+output      = "Roll"
+
+[pipe.call_roll.construct]
+places = { template = "{% for singer in singers %}{{ loop.index }}. {% if singer %}{{ singer.name }}{% else %}vacant: {{ singer }}{% endif %}; {% endfor %}" }
+voices = { template = "{{ singers | select | map(attribute='voice') | join(', ') }}" }
