@@ -887,8 +887,7 @@ def _tojson(*, inputs: CostInputs) -> int:
 
 def _pprint(*, inputs: CostInputs) -> int:
     # An item of a dict is printed on lines indented past its key, besides one space for each level. Each level converts
-    # what it holds again to tell whether it fits on a line, so the time grows with the elements and the depth, and is
-    # spent at every call.
+    # what it holds to tell whether it fits on a line, and is charged for it at every call.
     text = text_size(inputs.value, limit=inputs.limit)
     if 12 * text > inputs.limit:
         return 12 * text
@@ -1316,7 +1315,7 @@ def _rendered_with_images(*, inputs: CostInputs) -> int:
 def _rounding_work(*, inputs: CostInputs) -> int:
     """What `round(precision, method)` spends on the power of ten it computes in full: `10 ** precision` to round up or
     down, and `10 ** -precision` to round an integer to a negative precision. Rounding up or down multiplies the value
-    by that power, which repeats a sequence, so a value that is no number is refused before it.
+    by that power, so a value that is no number is refused before it.
     """
     method = inputs.arg(index=1, name="method", default="common")
     value_type = type(cast("object", inputs.value))

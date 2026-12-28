@@ -162,8 +162,8 @@ def _inputs_units(*, values: tuple[Any, ...], keywords: dict[str, Any], step: in
 
 
 def _walked_arguments_units(*, args: tuple[Any, ...], kwargs: dict[str, Any], budget: RenderBudget) -> int:
-    """What going once through each argument that holds others costs, at every place it holds them: converting it to text,
-    hashing it or comparing it takes that long, however small the argument is in memory. A plain value costs nothing here.
+    """What going once through each argument that holds others costs, to convert it to text, hash it or compare it.
+    A plain value costs nothing here.
     """
     units = 0
     for argument in (*args, *kwargs.values()):
@@ -776,7 +776,7 @@ def charged_concat(context: Context, parts: list[Any]) -> Any:
 def charged_comparison(context: Context, left: Any, operator: str, right: Any) -> Any:
     """`left <operator> right`, one comparison, charged for what comparing the two can cost."""
     budget = render_budget_of(context)
-    # The rewrite names the operator, but a template can apply this filter by its name, and name anything.
+    # The operator is looked up by its name, which hashes it.
     _charge_hashing(budget=budget, units=hash_units(operator, limit=budget.remaining))
     if operator in {"in", "notin"}:
         right = compared_if_lazy(value=right, left=left, budget=budget)
@@ -853,7 +853,7 @@ def charged_literal(context: Context, value: Any) -> Any:
 @pass_context
 def charged_key(context: Context, key: Any) -> Any:
     """A key of a dict a template writes out, or a bound of a slice, which a dict looks up as a key: charged before the dict
-    hashes it, which it does each time for a tuple.
+    hashes it.
     """
     budget = render_budget_of(context)
     _charge_hashing(budget=budget, units=hash_units(key, limit=budget.remaining))

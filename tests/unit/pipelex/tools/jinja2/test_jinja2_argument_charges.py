@@ -1,8 +1,7 @@
-"""What a render is charged for an argument that holds the same part at many places.
+"""What a render is charged for the arguments its operations are given.
 
-Such a value is small in memory and long to go through, whether an operation converts it to text, hashes it or compares it.
-Every filter, test, plain value's method, global and statement a template can hand one to is tried here, so one added
-later is tried too: whatever goes through the argument spends in proportion to the places it reads.
+Every filter, test, plain value's method, global and statement a template can hand an argument to is tried here, so one
+added later is tried too: whatever goes through an argument spends in proportion to what it reads.
 """
 
 from __future__ import annotations
@@ -34,8 +33,8 @@ if TYPE_CHECKING:
 
     from pipelex.tools.jinja2.jinja2_sandbox import PipelexTemplateEnvironment
 
-# The argument holds its one part at 2,048 places, more than any operation reads of a plain argument.
-_NESTING_DEPTH = 11
+# Enough levels to tell what an operation reads of its argument from the flat part of its cost.
+_ARGUMENT_LEVELS = 11
 _FEWEST_UNITS_A_READ = 4
 
 _VALUES: dict[str, Any] = {
@@ -57,7 +56,7 @@ _VALUES: dict[str, Any] = {
     "record": as_template_value(value={"a": 1}),
 }
 
-_ARGUMENTS = ["(nested)", "(1, nested)", "(nested, 1)", "('a', nested)", "('a', 'eq', nested)", "('a', 1, 1, nested)"]
+_ARGUMENTS = ["(argument)", "(1, argument)", "(argument, 1)", "('a', argument)", "('a', 'eq', argument)", "('a', 1, 1, argument)"]
 
 
 class _CountedPart:
@@ -101,10 +100,10 @@ def _applied(*, application: str, function: Callable[..., Any]) -> Iterator[str]
     except ValueError:
         # A test that is a builtin, such as `callable`, has no signature to read.
         names = []
-    keywords = [f"({name}=nested)" for name in names if name not in {"context", "environment", "eval_ctx", "args", "kwargs"}]
-    yield f"{{% set result = nested {application} %}}"
+    keywords = [f"({name}=argument)" for name in names if name not in {"context", "environment", "eval_ctx", "args", "kwargs"}]
+    yield f"{{% set result = argument {application} %}}"
     for value in ("text", "items", "mapping", "number"):
-        for arguments in (*_ARGUMENTS, *keywords, "(attribute=nested)", "(attribute='a', default=nested)"):
+        for arguments in (*_ARGUMENTS, *keywords, "(attribute=argument)", "(attribute='a', default=argument)"):
             yield (
                 f"{{% set result = ({value} {application}{arguments}) %}}"
                 "{% if result is iterable and result is not string %}{% for each in result %}{% endfor %}{% endif %}"
@@ -116,20 +115,20 @@ def _method_calls() -> Iterator[str]:
         plain_type = next((klass for klass in type(value).__mro__ if klass in PLAIN_VALUE_METHOD_COSTS), None)
         methods = ["get", "items", "keys", "values"] if plain_type is None else PLAIN_VALUE_METHOD_COSTS[plain_type]
         for method in methods:
-            for arguments in (*_ARGUMENTS[:4], "([nested])", "({'a': nested})"):
+            for arguments in (*_ARGUMENTS[:4], "([argument])", "({'a': argument})"):
                 yield f"{{% set result = {name}.{method}{arguments} %}}"
 
 
 def _operations() -> Iterator[str]:
     for name in _VALUES:
         for operator in ("+", "-", "*", "/", "//", "%", "**", "==", "!=", "<", ">", "in", "not in", "~"):
-            yield f"{{% set result = nested {operator} {name} %}}"
-            yield f"{{% set result = {name} {operator} nested %}}"
-        yield f"{{% set result = nested in {name} == true %}}"
-        for read in ("[nested]", "[nested:]", "[:nested]", "[::nested]", "[nested].a"):
+            yield f"{{% set result = argument {operator} {name} %}}"
+            yield f"{{% set result = {name} {operator} argument %}}"
+        yield f"{{% set result = argument in {name} == true %}}"
+        for read in ("[argument]", "[argument:]", "[:argument]", "[::argument]", "[argument].a"):
             yield f"{{% set result = {name}{read} %}}"
     for name in ("cycler", "dict", "joiner", "lipsum", "namespace", "range"):
-        for arguments in (*_ARGUMENTS[:4], "([nested])", "([(nested, 1)])", "(a=nested)"):
+        for arguments in (*_ARGUMENTS[:4], "([argument])", "([(argument, 1)])", "(a=argument)"):
             yield f"{{% set result = {name}{arguments} %}}"
 
 
@@ -141,25 +140,25 @@ _ENVIRONMENTS = {
 }
 
 _STATEMENTS = [
-    "{{ nested }}",
-    "{% set result = {nested: 1} %}",
-    "{% set result = '%s' is divisibleby([nested]) %}",
-    "{{ '{}'.format(nested) }}",
-    "{{ '{a}'.format_map({'a': nested}) }}",
-    "{{ '%s' % [nested] }}",
-    "{% set tag_style = nested %}{{ text | tag('a') }}",
-    "{% set text_format = nested %}{{ text | format }}",
-    "{% set text_format = nested %}{{ items | with_images }}",
-    "{% include nested %}",
-    "{% include nested ignore missing %}",
-    "{% include [nested] ignore missing %}",
-    "{% include [nested] | select ignore missing %}",
-    "{% include mapping[nested] ignore missing %}",
-    "{% extends nested %}",
-    "{% import nested as imported %}",
-    "{% from nested import imported %}",
-    "{% macro apply(value) %}{{ kwargs[nested] }}{{ varargs[nested] }}{% endmacro %}{{ apply(nested) }}",
-    "{% for item in items %}{{ loop.cycle(nested, 1) is defined }}{% endfor %}",
+    "{{ argument }}",
+    "{% set result = {argument: 1} %}",
+    "{% set result = '%s' is divisibleby([argument]) %}",
+    "{{ '{}'.format(argument) }}",
+    "{{ '{a}'.format_map({'a': argument}) }}",
+    "{{ '%s' % [argument] }}",
+    "{% set tag_style = argument %}{{ text | tag('a') }}",
+    "{% set text_format = argument %}{{ text | format }}",
+    "{% set text_format = argument %}{{ items | with_images }}",
+    "{% include argument %}",
+    "{% include argument ignore missing %}",
+    "{% include [argument] ignore missing %}",
+    "{% include [argument] | select ignore missing %}",
+    "{% include mapping[argument] ignore missing %}",
+    "{% extends argument %}",
+    "{% import argument as imported %}",
+    "{% from argument import imported %}",
+    "{% macro apply(value) %}{{ kwargs[argument] }}{{ varargs[argument] }}{% endmacro %}{{ apply(argument) }}",
+    "{% for item in items %}{{ loop.cycle(argument, 1) is defined }}{% endfor %}",
 ]
 
 
@@ -173,21 +172,21 @@ def _environment_of(*, template_source: str) -> PipelexTemplateEnvironment:
     return _ENVIRONMENTS[is_html, "| tag" in template_source or "| format" in template_source]
 
 
-class TestNestedArguments:
+class TestArgumentCharges:
     @staticmethod
     def _uncharged(*, templates: Iterator[str], container: type[list[Any] | tuple[Any, ...]]) -> list[str]:
-        """The templates of `templates` that read the parts of a nested `container` for less than each read costs."""
+        """The templates of `templates` that read an argument made of `container` for less than each read costs."""
         uncharged: list[str] = []
         for template_source in dict.fromkeys(templates):
             env = _environment_of(template_source=template_source)
             part = _CountedPart()
-            nested: Any = container((part,))
-            for _ in range(_NESTING_DEPTH):
-                nested = container((nested, nested))
+            argument: Any = container((part,))
+            for _ in range(_ARGUMENT_LEVELS):
+                argument = container((argument, argument))
             budget = RenderBudget(total=DEFAULT_RENDER_BUDGET_UNITS)
             context: dict[str, Any] = {
                 **_VALUES,
-                "nested": nested,
+                "argument": argument,
                 RENDER_BUDGET_KEY: budget,
                 Jinja2ContextKey.TAG_STYLE: TagStyle.XML,
                 Jinja2ContextKey.TEXT_FORMAT: TextFormat.PLAIN,

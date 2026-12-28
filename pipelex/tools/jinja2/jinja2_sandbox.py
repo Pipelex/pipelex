@@ -422,8 +422,8 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
             _charge_computed_read(obj=cast("object", obj), name=argument)
         key: object = argument
         if type(key) not in PLAIN_TYPES:
-            # Reading with a tuple key hashes every element of it again, nested ones included, and the undefined value
-            # a key that is not found gives writes the key in its message.
+            # Reading an item hashes its key, and the undefined value given for a key that is not found writes it in its
+            # message.
             budget = active_render_budget()
             if budget is not None:
                 budget.charge(

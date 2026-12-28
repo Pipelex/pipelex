@@ -51,7 +51,7 @@ def require_templating_style_value(*, context: Context, jinja2_context_key: Jinj
         )
         raise Jinja2ContextError(msg).with_error_code(CoreCode.RUNTIME_UNEXPECTED)
     if not isinstance(value, (str, Undefined)):
-        # A template can set the key itself. Only a text names a style.
+        # Only a text names a style.
         msg = f"The templating style '{jinja2_context_key}' is named by a text, not by a value of type '{type(value).__name__}'."
         raise TypeError(msg)
     return str(value)
