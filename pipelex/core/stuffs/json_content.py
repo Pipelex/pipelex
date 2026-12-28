@@ -1,7 +1,7 @@
 import json
 from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, cast
 
-from json2html.jsonconv import Json2Html
+from json2html import Json2Html
 from pydantic import Field, field_validator
 from typing_extensions import override
 
