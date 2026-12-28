@@ -13,13 +13,14 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Collection, Mapping, Sized
+from collections.abc import Collection, Mapping, Sequence, Sized
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol, cast
 
 import jinja2.filters
 import jinja2.tests
+from jinja2.exceptions import FilterArgumentError
 from jinja2.runtime import Undefined
 from markupsafe import Markup
 from pydantic import BaseModel
@@ -49,7 +50,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
 from pipelex.tools.jinja2.jinja2_with_images_filter import with_images
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator
 
 
 class CostInputs(NamedTuple):
@@ -1306,17 +1307,37 @@ def _rendered_with_images(*, inputs: CostInputs) -> int:
 
 def _rounding_work(*, inputs: CostInputs) -> int:
     """What `round(precision, method)` spends on the power of ten it computes in full: `10 ** precision` to round up or
-    down, and `10 ** -precision` to round an integer to a negative precision.
+    down, and `10 ** -precision` to round an integer to a negative precision. Rounding up or down multiplies the value
+    by that power, which repeats a sequence, so a value that is no number is refused before it.
     """
+    method = inputs.arg(index=1, name="method", default="common")
+    if not isinstance(method, str):
+        msg = "The filter 'round' takes the name of its method as a text."
+        raise FilterArgumentError(msg)
+    value_type = type(cast("object", inputs.value))
+    if method != "common" and issubclass(value_type, Sequence):
+        msg = f"The filter 'round' takes a number, not a value of type '{value_type.__name__}'."
+        raise FilterArgumentError(msg)
     precision = inputs.arg(index=0, name="precision", default=0)
     if not isinstance(precision, int):
         return 0
-    if inputs.arg(index=1, name="method", default="common") == "common":
+    if method == "common":
         digits = -precision if precision < 0 and isinstance(inputs.value, int) else 0
     else:
         digits = abs(precision)
     # Measured: the time grows a little faster than the number of digits to the power of one and a half.
     return digits * math.isqrt(digits) // 4
+
+
+def _attribute_name_work(*, inputs: CostInputs) -> int:
+    """Nothing to charge for the name `attr(name)` reads, but only a text names an attribute: any other value is refused
+    before Python looks it up on each class of the value.
+    """
+    name: object = inputs.arg(index=0, name="name")
+    if not isinstance(name, str):
+        msg = f"The filter 'attr' takes the name of an attribute as a text, not a value of type '{type(name).__name__}'."
+        raise FilterArgumentError(msg)
+    return 0
 
 
 _FILTERS: Final = cast("dict[str, Callable[..., Any]]", jinja2.filters.FILTERS)
@@ -1329,7 +1350,7 @@ _CONVERTS_TO_TEXT: Final = OperationCost(estimate=_converted_text)
 # registers its own `format` under the name Jinja's has.
 FILTER_COSTS: Final[dict[Callable[..., Any], OperationCost]] = {
     _FILTERS["abs"]: LINEAR,
-    _FILTERS["attr"]: CONSTANT,
+    _FILTERS["attr"]: OperationCost(work=_attribute_name_work, reads_value=False),
     _FILTERS["batch"]: OperationCost(estimate=_batched),
     _FILTERS["capitalize"]: _CONVERTS_TO_TEXT,
     _FILTERS["center"]: OperationCost(estimate=_centered),

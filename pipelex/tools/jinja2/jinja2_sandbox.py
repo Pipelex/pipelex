@@ -59,6 +59,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn, cast
 
+from jinja2.exceptions import TemplateRuntimeError
 from jinja2.runtime import BlockReference, Context, LoopContext, Macro, Undefined
 from jinja2.sandbox import ImmutableSandboxedEnvironment, safe_range
 from jinja2.utils import Cycler, Joiner, Namespace, generate_lorem_ipsum
@@ -291,6 +292,16 @@ def _describe_call(*, obj: object) -> DescribedOperation:
     )
 
 
+def _require_text_name(*, kind: str, name: object) -> None:
+    """Refuse a filter or a test named by anything but a text, before it is looked up among those registered.
+
+    An undefined name goes through, since Jinja's own error for it says that the name may lack its quotes.
+    """
+    if not isinstance(name, (str, Undefined)):
+        msg = f"A {kind} is named by a text, not by a value of type '{type(name).__name__}'."
+        raise TemplateRuntimeError(msg)
+
+
 _READING = "reading an attribute or an item"
 
 
@@ -455,6 +466,18 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
         # template's own macro, so the budget's message names it, but only where the template spells its name: one read
         # by `obj[key]` or `obj | attr(key)` is named by a value of the run's data.
         return charged_call(context=context, obj=obj, args=args, kwargs=kwargs, operation=lambda: _describe_call(obj=obj))
+
+    @override
+    def call_filter(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        # Called for the filter `map` applies, named by any value of the template.
+        _require_text_name(kind="filter", name=name)
+        return super().call_filter(name, *args, **kwargs)
+
+    @override
+    def call_test(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        # Called for the test `select`, `reject`, `selectattr` and `rejectattr` apply, named by any value of the template.
+        _require_text_name(kind="test", name=name)
+        return super().call_test(name, *args, **kwargs)
 
     @override
     def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:

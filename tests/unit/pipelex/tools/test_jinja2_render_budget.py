@@ -19,6 +19,7 @@ import jinja2.filters
 import jinja2.tests
 import pytest
 from jinja2 import DictLoader
+from jinja2.exceptions import FilterArgumentError, TemplateRuntimeError
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 from markupsafe import Markup
 from mthds.protocol.problem.registry import CoreCode, ProblemDomain
@@ -918,6 +919,47 @@ class TestRenderBudget:
 
     def test_a_sequence_too_long_for_the_budget_is_not_gone_through(self) -> None:
         assert comparison_units(operator="in", left=[1], right=_Unread([None] * 1000), limit=100) > 100
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    @pytest.mark.parametrize(
+        ("template_source", "refusal", "message"),
+        [
+            ("{{ row | attr(name) }}", FilterArgumentError, "'attr' takes the name of an attribute as a text"),
+            ("{{ row | attr(name=name) }}", FilterArgumentError, "'attr' takes the name of an attribute as a text"),
+            ("{{ [row] | map('attr', name) | list }}", FilterArgumentError, "'attr' takes the name of an attribute as a text"),
+            ("{{ [row] | map(name) | list }}", TemplateRuntimeError, "A filter is named by a text"),
+            ("{{ [row] | select(name) | list }}", TemplateRuntimeError, "A test is named by a text"),
+            ("{{ [row] | reject(name) | list }}", TemplateRuntimeError, "A test is named by a text"),
+            ("{{ [row] | selectattr('id', name) | list }}", TemplateRuntimeError, "A test is named by a text"),
+            ("{{ [row] | rejectattr('id', name) | list }}", TemplateRuntimeError, "A test is named by a text"),
+            ("{{ 1.5 | round(0, name) }}", FilterArgumentError, "'round' takes the name of its method as a text"),
+        ],
+    )
+    def test_a_name_that_is_no_text_is_not_looked_up(self, template_source: str, refusal: type[Exception], message: str, is_async: bool) -> None:
+        counted = _CountedHash()
+        with pytest.raises(refusal, match=message):
+            _render(template_source, is_async=is_async, row={"id": 1}, name=(counted,))
+        assert counted.hash_count == 0
+
+    @pytest.mark.parametrize("method", ["ceil", "floor"])
+    @pytest.mark.parametrize("value", ["12", Markup("12"), b"12", [1, 2], (1, 2)])
+    def test_a_sequence_is_not_rounded(self, value: Any, method: str) -> None:
+        with pytest.raises(FilterArgumentError, match="'round' takes a number"):
+            _render("{{ value | round(3, method) }}", value=value, method=method)
+
+    @pytest.mark.parametrize(
+        "template_source",
+        [
+            "{{ row | attr('items') is callable }}|{{ [row] | map(attribute='id') | list }}|{{ ['a'] | map('upper') | list }}",
+            "{{ [] | map(5) | list }}|{{ [] | select(5) | list }}",
+            "{{ [0, 1] | select | list }}|{{ [1, 2] | reject('odd') | list }}|{{ [row] | selectattr('id', 'eq', 1) | list }}",
+            "{{ 1.234 | round(2, 'ceil') }}|{{ 1234 | round(-2, 'floor') }}|{{ true | round(1, 'ceil') }}|{{ price | round(1, 'floor') }}",
+            "{{ 1.25 | round(1) }}|{{ 1234 | round(-2) }}|{{ price | round(1) }}",
+        ],
+    )
+    def test_names_and_numbers_are_read_as_jinja_reads_them(self, template_source: str) -> None:
+        context: dict[str, Any] = {"row": {"id": 1}, "price": Decimal("12.34")}
+        assert _render(template_source, **context) == _render_stock(template_source, **context)
 
     @pytest.mark.parametrize("template_source", _LINEAR_OPERATIONS)
     def test_a_linear_operation_costs_about_what_it_reads(self, template_source: str) -> None:
