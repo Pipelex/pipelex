@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pipelex.system.caller_identity import CallerIdentity, get_current_caller_identity
 from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.telemetry.workflow_execution import get_workflow_execution
 
 
 class WorkPlace(StrEnum):
@@ -44,6 +45,36 @@ class WorkPlace(StrEnum):
     # Fetching a method package from its repository. ITEMS: how many files it holds, stated before any is downloaded.
     # BYTES: their size as written, stated once they are downloaded, before they are written.
     METHOD_PACKAGE_FETCH = "method_package_fetch"
+
+    # Copying the value a binding step of a sequence binds. VALUES: the values the run's bindings copied in all.
+    VALUE_BINDING = "value_binding"
+
+    # Starting the branches of a batch or a parallel. ITEMS: the branches the run started in all. VALUES: the values copied for them in all.
+    BRANCH_FAN_OUT = "branch_fan_out"
+
+    # Starting one branch beside those at work. ITEMS: the branches of the run at work at once. VALUES: the values they started with a copy of.
+    LIVE_BRANCHES = "live_branches"
+
+    # Parsing a stored JSON text into a value. VALUES: the JSON values, an object's keys left out, of every tree the run parsed so in this process.
+    STORED_JSON_PARSE = "stored_json_parse"
+
+    # Checking the inputs of a run against what its method declares of them. ITEMS: the values checked. CHARACTERS: the texts they hold.
+    INPUT_CONTRACT_CHECK = "input_contract_check"
+
+    # Writing out a run's output for a person to read. CHARACTERS: about what its stored values write, counted at each place that
+    # holds one: a text counts its characters, any other value one.
+    STORED_OUTPUT_RENDERING = "stored_output_rendering"
+
+    # Reading back the trace events of a run. BYTES: the size of the events read. ITEMS: how many events, when known before they are decoded.
+    TRACE_EVENTS_READ = "trace_events_read"
+
+    # Reading what a function run in another process sent back. VALUES: the values of the memory it returned. BYTES: the size of the report of its
+    # failure. Each question states one of them.
+    FUNCTION_RESPONSE_READ = "function_response_read"
+
+    # Recording a prompt, a completion, or a pipe's inputs or output on a trace span. CHARACTERS: about what the run's spans hold
+    # in all, with this content whole even when it is then cut: a text counts its characters, any other value one.
+    SPAN_CONTENT = "span_content"
 
     # Cloning the repository a method package is fetched from. BYTES: what git has downloaded of it so far, packed as it was
     # sent: the commit, its directory listings, then the files brought in. Asked before git starts, 0 at first, and several
@@ -61,6 +92,8 @@ class WorkMeasure(StrEnum):
     BYTES = "bytes"
     CHARACTERS = "characters"
     ITEMS = "items"
+    # The values of a tree of values: each object, list, mapping, mapping key and scalar it holds.
+    VALUES = "values"
 
 
 class WorkRequest(NamedTuple):
@@ -121,6 +154,15 @@ work_policy_slot = WorkPolicySlot()
 def has_work_policy() -> bool:
     """Whether a plugin answers in this process, so a place can skip measuring what only the question needs."""
     return work_policy_slot.current() is not None
+
+
+def is_work_policy_askable() -> bool:
+    """Whether a plugin answers in this process and the current code may ask it, which workflow code that replays may not.
+
+    For a place reached both from a process that runs a pipe and from an orchestrator's workflow code, such as a pipe
+    controller: it skips the count and the question together.
+    """
+    return has_work_policy() and get_workflow_execution() is None
 
 
 def check_work(

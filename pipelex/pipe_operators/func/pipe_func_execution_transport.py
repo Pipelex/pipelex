@@ -9,6 +9,7 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.memory.working_memory import MAIN_STUFF_NAME, WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
+from pipelex.core.stuffs.held_values import count_held_values
 from pipelex.core.stuffs.stored_value_loader import StoredValuesBudget, load_stored_values
 from pipelex.core.stuffs.stored_value_storer import store_large_values
 from pipelex.core.stuffs.stored_value_walker import find_unloaded_stored_values
@@ -42,8 +43,10 @@ from pipelex.pipe_operators.func.pipe_func_returned_files import (
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.runtime_bridge.primitives.hydration import hydrate_working_memory
 from pipelex.runtime_hub import get_storage_provider
+from pipelex.system.caller_identity import CallerIdentity, get_current_caller_identity
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.system.storage_scope import GENERATED_CONTENT_LEAF
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, has_work_policy, is_work_policy_askable
 
 # The transport DTOs (``PipeFuncExecutionRequest`` / ``PipeFuncExecutionResponse``) live in the leaf
 # ``pipe_func_execution_dtos`` module so the executor protocol can reference them without a hub cycle;
@@ -115,7 +118,12 @@ def pipe_func_execution_result_from_response(response: PipeFuncExecutionResponse
     hydrating it here resolves the stuff's concept ref through the current library and rebinds the
     class from that concept's ``structure_class_name`` (present for native and inline-structure
     concepts; a customer output class shipped only as .py is a known, deferred limitation).
+
+    Raises:
+        WorkRefusedError: The work policy refuses to rebuild a memory of its size. It is not asked in workflow code,
+            where the memory was read before, in the activity that ran the call.
     """
+    _ask_to_rebuild_response(response=response, caller_identity=get_current_caller_identity())
     content = _hydrate_response_output(response=response).content
     return PipeFuncExecutionResult(
         content=content,
@@ -339,6 +347,17 @@ def returned_file_paths_of_sandbox_response(*, request: PipeFuncExecutionRequest
     return returned_file_paths(content=output_stuff.content, pipe_code=request.pipe_code, output_concept_ref=output_stuff.concept.concept_ref)
 
 
+def _ask_to_rebuild_response(*, response: PipeFuncExecutionResponse, caller_identity: CallerIdentity | None) -> None:
+    """Ask the work policy before the memory a response carries, which the called process wrote, is rebuilt into values.
+
+    Raises:
+        WorkRefusedError: The policy refuses a memory of its size.
+    """
+    if is_work_policy_askable():
+        nb_values = count_held_values(value=response.output_memory_raw)
+        check_work(place=WorkPlace.FUNCTION_RESPONSE_READ, amounts={WorkMeasure.VALUES: nb_values}, caller_identity=caller_identity)
+
+
 def _hydrate_response_output(*, response: PipeFuncExecutionResponse) -> Stuff:
     """The output a response carries, its memory's main stuff, rebuilt by its concept's class.
 
@@ -364,7 +383,9 @@ def _sandbox_output_stuff(*, request: PipeFuncExecutionRequest, response: PipeFu
 
     Raises:
         PipeFuncTransportError: The crate holds no pipe of the request's code, or the response names another concept.
+        WorkRefusedError: The work policy refuses to rebuild a memory of its size.
     """
+    _ask_to_rebuild_response(response=response, caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=request.job_metadata.run_metadata))
     pipe_blueprint = request.crate.pipes.get(request.pipe_code)
     if pipe_blueprint is None:
         msg = f"The crate of the PipeFunc call holds no pipe '{request.pipe_code}'"
@@ -416,7 +437,14 @@ def read_pipe_func_raised_report(*, result_json: str | bytes) -> PipelexProblem 
 
     Returns:
         The problem in the operator's view, or `None` when the file holds no report of the function's failure.
+
+    Raises:
+        WorkRefusedError: The work policy refuses to parse a file of its size. The question names the caller current where
+            the executor reads the file.
     """
+    if has_work_policy():
+        nb_bytes = len(result_json) if isinstance(result_json, bytes) else len(result_json.encode("utf-8"))
+        check_work(place=WorkPlace.FUNCTION_RESPONSE_READ, amounts={WorkMeasure.BYTES: nb_bytes})
     try:
         report = PipeFuncRaisedReport.model_validate_json(result_json)
     except ValidationError:
