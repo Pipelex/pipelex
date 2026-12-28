@@ -4,6 +4,10 @@ on:
   pull_request:
     branches:
       - main
+# Every job only reads the repository.
+permissions:
+  contents: read
+
 jobs:
   version-check:
     runs-on: ubuntu-latest
@@ -40,6 +44,7 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v3
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Get version from pyproject.toml

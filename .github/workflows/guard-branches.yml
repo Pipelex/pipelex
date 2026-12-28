@@ -3,6 +3,10 @@ on:
   pull_request_target:
     types: [opened, edited, synchronize, reopened]
 
+# Every job only reads the repository.
+permissions:
+  contents: read
+
 jobs:
   # ───────────────────────────────────────────────────────────────
   # 1) Only release/vX.Y.Z → main

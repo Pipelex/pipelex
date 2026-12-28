@@ -3,9 +3,14 @@ name: Tests check
 on:
   pull_request:
 
+# One group per pull request, by its number: two pull requests can come from branches of one name.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
+
+# Every job only reads the repository.
+permissions:
+  contents: read
 
 # No pipelex process a job starts reports anonymous usage statistics (docs/setup/usage-statistics.md).
 env:
@@ -49,6 +54,8 @@ jobs:
       ENV: dev
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -92,6 +99,8 @@ jobs:
       ENV: dev
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -133,6 +142,8 @@ jobs:
       ENV: dev
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -171,6 +182,8 @@ jobs:
       ENV: dev
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -200,6 +213,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
@@ -207,10 +222,19 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install the build tools
+        run: |
+          python3 -m pip install --require-hashes --only-binary ':all:' -r .github/requirements/build-tools.txt
+
       - name: Build the pipelex and pipelex-api distributions
         run: |
-          uv build --package pipelex --out-dir dist
-          uv build --package pipelex-api --out-dir dist
+          python3 -m build --no-isolation --outdir dist
+          python3 -m build api --no-isolation --outdir dist
 
       - name: Check that the pipelex-api distributions pin pipelex exactly
         run: python3 api/scripts/check_lockstep_pin.py dist
@@ -237,6 +261,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Build the image
         run: make -C api docker-build
