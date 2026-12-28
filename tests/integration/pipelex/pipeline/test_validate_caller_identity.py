@@ -15,10 +15,13 @@ from pytest_mock import MockerFixture
 
 from pipelex.pipe_run import dry_run_in_process
 from pipelex.pipeline import bundle_validator
+from pipelex.pipeline import validate_bundle as validate_bundle_module
+from pipelex.pipeline.bundle_validator import BundleValidator
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
+from pipelex.pipeline.validate_bundle import validate_bundle
 from pipelex.pipeline.validate_in_process import validate_bundles_in_process
 from pipelex.runtime_hub import get_telemetry_manager
-from pipelex.system.caller_identity import CallerIdentity, get_current_caller_identity
+from pipelex.system.caller_identity import CallerIdentity, get_current_caller_identity, scoped_caller_identity
 from pipelex.system.storage_scope import LOCAL_USER_ID
 from pipelex.system.telemetry.events import EventName
 from pipelex.system.telemetry.telemetry_identity import RunIdentityPolicy, TelemetryIdentity
@@ -97,3 +100,20 @@ class TestValidateCallerIdentity:
             run_identity_policy=RunIdentityPolicy.DIRECT,
         )
         assert identity.distinct_id == "configured-id"
+
+    async def test_a_validation_loads_its_method_for_the_caller_it_names(self, mocker: MockerFixture) -> None:
+        """The load reads the caller the validation names as the ambient one, an enclosing caller's scope notwithstanding."""
+        callers_at_load: list[CallerIdentity | None] = []
+
+        def record_caller(*_args: Any, **_kwargs: Any) -> Any:
+            callers_at_load.append(get_current_caller_identity())
+            return mocker.DEFAULT
+
+        mocker.patch.object(validate_bundle_module, "_load_contents", wraps=validate_bundle_module._load_contents, side_effect=record_caller)  # pyright: ignore[reportPrivateUsage]  # ruff: ignore[private-member-access]
+        mocker.patch.object(bundle_validator, "acquire_library_async", wraps=bundle_validator.acquire_library_async, side_effect=record_caller)
+
+        with scoped_caller_identity(caller_identity=CallerIdentity(user_id="enclosing-caller")):
+            await validate_bundle(mthds_contents=[_MTHDS], caller_identity=_CALLER)
+            await BundleValidator().acquire_and_validate(mthds_contents=[_MTHDS], caller_identity=_CALLER)
+
+        assert callers_at_load == [_CALLER, _CALLER]
