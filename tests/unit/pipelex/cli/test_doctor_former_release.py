@@ -30,7 +30,7 @@ from pipelex.tools.secrets.env_secrets_provider import EnvSecretsProvider
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
-pytestmark = pytest.mark.usefixtures("no_pipelex_home")
+pytestmark = pytest.mark.usefixtures("no_pipelex_home", "every_folder_trusted")
 
 V0_72_CONFIG_DIR = Path("tests/data/migration/former_release/v0_72")
 

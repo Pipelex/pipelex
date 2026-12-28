@@ -20,6 +20,8 @@ from pipelex.system.telemetry.telemetry_loader import load_telemetry_config
 from pipelex.system.telemetry.telemetry_manager import TelemetryManager
 from pipelex.tools.secrets.env_secrets_provider import EnvSecretsProvider
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 
 def _telemetry_config(*, events_enabled: bool, tracing_enabled: bool = True, mode: PostHogMode = PostHogMode.IDENTIFIED) -> TelemetryConfig:
     return TelemetryConfig(
