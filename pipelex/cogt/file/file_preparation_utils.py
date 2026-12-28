@@ -5,11 +5,10 @@ instances that can be consumed by various APIs.
 """
 
 import base64
-from pathlib import Path
 
+from pipelex.config import fetch_max_bytes
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.tools.misc.file_fetch_utils import fetch_file_from_url_httpx
-from pipelex.tools.misc.file_utils import load_binary_async
 from pipelex.tools.misc.filetype_utils import detect_file_type_from_base64, detect_file_type_from_bytes
 from pipelex.tools.uri.prepared_file import PreparedFile, PreparedFileBase64, PreparedFileHttpUrl, PreparedFileLocalPath
 from pipelex.tools.uri.resolved_uri import (
@@ -18,6 +17,7 @@ from pipelex.tools.uri.resolved_uri import (
     ResolvedLocalPath,
     ResolvedPipelexStorage,
 )
+from pipelex.tools.uri.uri_bytes import load_bytes_from_any_uri
 from pipelex.tools.uri.uri_resolver import resolve_uri
 
 
@@ -36,6 +36,9 @@ async def prepare_file_from_uri(
 
     Returns:
         A PreparedFile (HttpUrl, LocalPath, or Base64) ready for consumption
+
+    Raises:
+        UriContentTooLargeError: The stored or local file to load is past `[runtime.network] max_fetch_bytes`.
 
     Example:
         >>> # Convert HTTP URL to base64
@@ -71,7 +74,7 @@ async def prepare_file_from_uri(
             if keep_local_path:
                 prepared = PreparedFileLocalPath(path=resolved_uri.path)
             else:
-                raw_bytes = await load_binary_async(Path(resolved_uri.path))
+                raw_bytes = await load_bytes_from_any_uri(uri, max_bytes=fetch_max_bytes())
                 prepared = PreparedFileBase64(
                     base64_data=base64.b64encode(raw_bytes).decode("ascii"),
                     file_type=detect_file_type_from_bytes(raw_bytes),
@@ -79,8 +82,7 @@ async def prepare_file_from_uri(
 
         case ResolvedPipelexStorage():
             # TODO: possibility to keep http url or local path if applicable
-            storage = get_storage_provider()
-            raw_bytes = await storage.load(uri=resolved_uri.storage_uri)
+            raw_bytes = await load_bytes_from_any_uri(uri, storage_provider=get_storage_provider(), max_bytes=fetch_max_bytes())
             prepared = PreparedFileBase64(
                 base64_data=base64.b64encode(raw_bytes).decode("ascii"),
                 file_type=detect_file_type_from_bytes(raw_bytes),
