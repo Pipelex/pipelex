@@ -224,8 +224,9 @@ class RunRenderResources(RenderResources):
 
         The images are read one after the other, each no larger than the fetch cap, and the pixels each one's header
         declares are counted against `[runtime.doc_gen_limits]` as it is read, so an image past them stops the reads
-        still to come. Each header is read on a worker thread. An image whose bytes are not in a format an engine prints
-        is kept for the engine to report, and a JPEG is kept with its first Exif segment alone.
+        still to come. Each header is read on a worker thread, within the time of the image's read. An image whose bytes
+        are not in a format an engine prints is kept for the engine to report, and a JPEG is kept with its first Exif
+        segment alone.
 
         Raises:
             DocGenRenderError: the reads did not end within their limits (`pipelex.docgen.print_timeout`), an image could
@@ -244,6 +245,8 @@ class RunRenderResources(RenderResources):
             try:
                 async with asyncio.timeout(timeout):
                     resource = await self._load(uri=uri, position=position, max_bytes=max_bytes)
+                    data = await asyncio.to_thread(without_repeated_exif, data=resource.data)
+                    declared_size = await asyncio.to_thread(declared_image_size, data=data, position=position)
             except TimeoutError as exc:
                 raise self._reads_timeout_error(position=position, timeout=timeout) from exc
             except PipelexError:
@@ -256,8 +259,6 @@ class RunRenderResources(RenderResources):
                     .with_error_code(PipelexErrorCode.DOCGEN_CONTENT_UNPRINTABLE)
                     .with_params(reason="image_unreadable", element=position)
                 ) from exc
-            data = await asyncio.to_thread(without_repeated_exif, data=resource.data)
-            declared_size = await asyncio.to_thread(declared_image_size, data=data, position=position)
             if declared_size is not None:
                 width_px, height_px = declared_size
                 pixels.charge(width_px=width_px, height_px=height_px, position=position)

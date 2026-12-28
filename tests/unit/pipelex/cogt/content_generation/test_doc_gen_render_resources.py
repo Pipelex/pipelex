@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -390,6 +391,32 @@ class TestRunRenderResources:
 
         assert exc_info.value.resolve_error_code() == PipelexErrorCode.DOCGEN_PRINT_TIMEOUT
         assert exc_info.value.given_params == {"limit": 0.15}
+
+    async def test_reading_the_header_of_an_image_ends_with_the_reads_of_the_print(self, mocker: MockerFixture) -> None:
+        """The threads that read headers may all be busy, which holds up a print no longer than its reads may take."""
+        released = threading.Event()
+
+        def _wait_for_the_release(*, data: bytes, position: str) -> None:  # ruff: ignore[unused-function-argument]
+            released.wait(5)
+
+        mocker.patch.object(
+            doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", new_callable=mocker.AsyncMock, return_value=UriBytes(data=b"\x89PNG photo")
+        )
+        mocker.patch.object(doc_gen_generate, "declared_image_size", _wait_for_the_release)
+        resources = RunRenderResources(
+            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract),
+            read_scope=None,
+            loop=asyncio.get_running_loop(),
+            reads_timeout_seconds=0.05,
+        )
+
+        try:
+            with pytest.raises(DocGenRenderError, match="the reads of a print may take") as exc_info:
+                await resources.preload_images(layout=LayoutDocument(title="Album", blocks=[ImageBlock(url="https://example.com/photo.png")]))
+        finally:
+            released.set()
+
+        assert exc_info.value.resolve_error_code() == PipelexErrorCode.DOCGEN_PRINT_TIMEOUT
 
     async def test_an_engine_read_after_the_deadline_is_refused_without_reading(self, mocker: MockerFixture) -> None:
         loader = mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", new_callable=mocker.AsyncMock)
