@@ -247,6 +247,7 @@ class TestListsWithGapsValidation:
             ("a condition declared a single Anything", _condition(output="Anything")),
             ("a batch over a pipe that may skip", _batch(output="Reading[]", batched="read_or_skip")),
             ("a batch keeping the places of skipped items", _batch(output="Reading?[]", batched="read_or_skip")),
+            ("a construct writing the list with a template", _composing(construct='summary = { template = "Read: $readings" }')),
         ],
     )
     async def test_accepted(self, topic: str, main: str):

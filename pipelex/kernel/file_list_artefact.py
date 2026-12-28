@@ -6,9 +6,10 @@ from typing_extensions import override
 
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.stuff_artefact import StuffArtefact
+from pipelex.tools.jinja2.textual_list import TextualList
 
 
-class FileListArtefact(StuffArtefact):
+class FileListArtefact(StuffArtefact, TextualList):
     """The artefact of a list input whose files the prompt sends beside its text.
 
     A template loops over it, counts it and reads its items as it does with any list, while its text is the tokens naming

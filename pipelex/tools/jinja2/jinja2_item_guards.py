@@ -13,7 +13,7 @@ gap's field that this walk did not see.
 
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from jinja2 import nodes
 from jinja2.exceptions import TemplateSyntaxError
@@ -265,7 +265,9 @@ class _ItemGuardWalker:
         for name in sorted({name for outcome in outcomes for name in outcome}):
             previous = self._bindings.get(name)
             bindings = [outcome.get(name, previous) for outcome in outcomes]
-            self._bind(name=name, held=self._any_held(candidates=[binding.held if binding is not None else None for binding in bindings]))
+            # An item that a guard around the whole `if` shows to exist is still one, whichever branch ran.
+            candidates = [self._unless_guarded(held=binding.held) if binding is not None else None for binding in bindings]
+            self._bind(name=name, held=self._any_held(candidates=candidates))
 
     def _walk_for(self, *, node: nodes.For) -> None:
         iterated = self._evaluate(node=node.iter)
@@ -297,7 +299,7 @@ class _ItemGuardWalker:
                 right = self._test(node=node.right)
                 right_held = self._unless_guarded(held=right.held)
             # A gap on the left is the value of the whole.
-            held = self._any_held(candidates=[left.held, right_held])
+            held = self._any_held(candidates=[self._unless_guarded(held=left.held), right_held])
             return _Tested(held=held, keys_if_true=left.keys_if_true + right.keys_if_true, keys_if_false=[])
         if isinstance(node, nodes.Or):
             left = self._test(node=node.left)
@@ -338,6 +340,10 @@ class _ItemGuardWalker:
             return self._any_held(candidates=[chosen, other])
         if isinstance(node, (nodes.And, nodes.Or, nodes.Not)):
             return self._test(node=node).held
+        if isinstance(node, nodes.Add):
+            # Two lists put end to end hold the items of both.
+            added = [self._evaluate(node=node.left), self._evaluate(node=node.right)]
+            return self._any_held(candidates=[held if held is not None and held.depth else None for held in added])
         self._evaluate_children(node=node)
         return None
 
@@ -359,20 +365,26 @@ class _ItemGuardWalker:
         if held is None:
             return None
         if held.is_loop:
-            if node.attr not in _NEIGHBOUR_ATTRIBUTES:
-                return None
-            return held._replace(key=f"{held.key}.{node.attr}", text=f"loop.{node.attr}", is_loop=False)
+            return self._neighbour(loop_held=held, name=node.attr)
         if held.depth:
             return held if node.attr in _LIST_ATTRIBUTES else None
         if self._may_be_gap(held=held):
             self._record(held=held, path=f"{held.text}.{node.attr}")
         return None
 
+    def _neighbour(self, *, loop_held: _Held, name: Any) -> _Held | None:
+        """The item before or after the loop's, when `name` reads one of them."""
+        if name not in _NEIGHBOUR_ATTRIBUTES:
+            return None
+        return loop_held._replace(key=f"{loop_held.key}.{name}", text=f"loop.{name}", is_loop=False)
+
     def _evaluate_subscript(self, *, node: nodes.Getitem) -> _Held | None:
         held = self._evaluate(node=node.node)
         self._evaluate(node=node.arg)
-        if held is None or held.is_loop:
+        if held is None:
             return None
+        if held.is_loop:
+            return self._neighbour(loop_held=held, name=node.arg.value) if isinstance(node.arg, nodes.Const) else None
         if held.depth == 0:
             if self._may_be_gap(held=held):
                 self._record(held=held, path=f"{held.text}[{_index_text(index=node.arg)}]")
@@ -435,14 +447,19 @@ def _index_text(*, index: nodes.Node) -> str:
     return index.name if isinstance(index, nodes.Name) else "…"
 
 
+def _names_a_field(*, argument: nodes.Node) -> bool:
+    """Whether a filter's `attribute` names a field: `none` is as good as leaving it out."""
+    return not (isinstance(argument, nodes.Const) and argument.value is None)
+
+
 def _field_read_of_each_item(*, node: nodes.Filter) -> str | None:
     """How a filter applied to a list names the field it reads of each item, `None` when it reads none."""
     for keyword in node.kwargs:
         if keyword.key == "attribute":
-            return f"attribute={_index_text(index=keyword.value)}"
+            return f"attribute={_index_text(index=keyword.value)}" if _names_a_field(argument=keyword.value) else None
     place = _FIELD_ARGUMENT_PLACES.get(node.name)
     if place is not None and len(node.args) > place:
-        return _index_text(index=node.args[place])
+        return _index_text(index=node.args[place]) if _names_a_field(argument=node.args[place]) else None
     if node.name == "map" and len(node.args) > 1 and isinstance(node.args[0], nodes.Const) and node.args[0].value == "attr":
         return f"'attr', {_index_text(index=node.args[1])}"
     return None

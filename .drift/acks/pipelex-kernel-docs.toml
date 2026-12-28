@@ -1,8 +1,8 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:ddc673cac172c240a52d6aec56aed1cb86783ed821dfda47c2ac6ce0b919e6a1"
+digest = "sha256:7207e1f548a1f82271a124aa51df35fdda515142c4d070be9f471c0b83a57668"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T06:25:22Z"
-rationale = "real-catch: the page now says that a list of files reads as its files' tokens wherever a template uses it as text"
+reviewed_at = "2026-12-28T06:48:17Z"
+rationale = "clean-pass: the page already says that a list of files reads as its files' tokens wherever a template uses it as text, which four more filters now do"
 
 [trigger_files]
 "pipelex/kernel/__init__.py" = "blob:c4f1b0fe2ccc17db9110733f71b612f4ac1ba4ce"
@@ -14,7 +14,7 @@ rationale = "real-catch: the page now says that a list of files reads as its fil
 "pipelex/kernel/extract_ops.py" = "blob:1182ef47793be696ce0c706dcb9d71bf05cd997c"
 "pipelex/kernel/extract_results.py" = "blob:79405a56760f3d4b483660d76441fff95f58c64d"
 "pipelex/kernel/file_format_judgment.py" = "blob:23a245c372e02ed91699f5909aac0c145c78a1de"
-"pipelex/kernel/file_list_artefact.py" = "blob:f39fa08edf87ae7ae764fe3546bdc7480cb85d4d"
+"pipelex/kernel/file_list_artefact.py" = "blob:e06ba6d79d5dc53177ff52a20ac8dc1a34c35ddc"
 "pipelex/kernel/func_ops.py" = "blob:7bac824ea53a9571bf3f21855100dc3277f0ab4f"
 "pipelex/kernel/func_results.py" = "blob:a7425a0ddc21571f23c53b92f5d7559ffdd08b71"
 "pipelex/kernel/img_gen_ops.py" = "blob:42858061ef4a9a162bb79281a5a44799268613d4"

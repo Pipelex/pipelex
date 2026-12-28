@@ -42,6 +42,9 @@ class TestJinja2ItemGuards:
             "{% with f = vs[0] %}{{ f.a }}{% endwith %}",
             "{% for v in vs %}{{ (v and x).a }}{% endfor %}",
             "{{ vs|sum('a') }}",
+            "{% for v in vs %}{{ loop['previtem'].a }}{% endfor %}",
+            "{% for v in vs.items + xs %}{{ v.a }}{% endfor %}",
+            "{% if x %}{% if vs[0] %}{% set f = vs[0] %}{% endif %}{% endif %}{% if y %}{% set f = vs[0] %}{% endif %}{{ f.a }}",
             "{{ vs|join(', ', 'a') }}",
             "{{ vs|sort(false, false, 'a')|first }}",
             "{{ (vs|max(false, 'a')) }}",
@@ -92,6 +95,11 @@ class TestJinja2ItemGuards:
             "{% set r = vs|random %}{% if r %}{{ r.a }}{% endif %}",
             "{% set f = vs[0] %}{% if f %}{{ vs[0].a }}{% endif %}",
             "{{ vs|map('upper')|join(', ') }}",
+            "{% for v in vs if v %}{{ (v and v.b).c }}{% endfor %}",
+            "{% for v in vs %}{% if v %}{% if x %}{% set v = y %}{% endif %}{{ v.a }}{% endif %}{% endfor %}",
+            "{% for v in vs %}{{ v if loop['first'] else '' }}{% endfor %}",
+            "{% for v in xs + vs.items %}{% if v %}{{ v.a }}{% endif %}{% endfor %}",
+            "{{ vs|join(', ', attribute=none) }}{{ vs|join(', ', none) }}",
         ],
     )
     def test_a_guarded_read_is_accepted(self, template_source: str):

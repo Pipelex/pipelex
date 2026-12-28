@@ -117,40 +117,37 @@ class TestPromptMissingItems:
     @pytest.mark.parametrize(
         ("topic", "prompt", "expected_text"),
         [
+            (
+                "in a loop beside the list",
+                "{% for item in items %}{{ item.caption }} $item; {% endfor %}All: $items",
+                "harbour [Image 1]; lighthouse [Image 2]; All: [Image 1], [Image 2]",
+            ),
             ("joined to a text", "{{ 'All: ' ~ items ~ '.' }}", "All: [Image 1], [Image 2]."),
             ("added to a text", "{{ 'All: ' + items }}", "All: [Image 1], [Image 2]"),
-            ("trimmed", "{{ items | trim }}", "[Image 1], [Image 2]"),
             ("indented", "{{ items | indent(2, true) }}", "  [Image 1], [Image 2]"),
+            ("written as JSON", "{{ items | tojson }}", '"[Image 1], [Image 2]"'),
+            ("wrapped", "{{ items | wordwrap(10) }}", "[Image 1],\n[Image 2]"),
+            ("shortened", "{{ items | truncate(12, true, '...', 0) }}", "[Image 1]..."),
             ("printed in lower case and counted", "{{ items | lower }} {{ items | length }}", "[image 1], [image 2] 2"),
         ],
     )
-    async def test_a_list_of_images_read_as_text_is_its_tokens(
+    async def test_a_plain_list_of_images_reads_as_its_tokens_and_its_items(
         self, load_test_library: Callable[[list[Path]], None], topic: str, prompt: str, expected_text: str
     ) -> None:
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
 
-        llm_prompt = await _prompt(
-            concept_code="Image", brackets="[]", prompt=prompt, items=[ImageContent(url=_HARBOUR), ImageContent(url=_LIGHTHOUSE)]
-        )
+        items: list[StuffContent] = [ImageContent(url=_HARBOUR, caption="harbour"), ImageContent(url=_LIGHTHOUSE, caption="lighthouse")]
+
+        llm_prompt = await _prompt(concept_code="Image", brackets="[]", prompt=prompt, items=items)
 
         assert llm_prompt.user_text == expected_text, topic
 
-    @pytest.mark.parametrize("concept_code", ["Image", "Document"])
-    async def test_an_empty_list_of_files_sends_none(self, load_test_library: Callable[[list[Path]], None], concept_code: str) -> None:
+    @pytest.mark.parametrize(("concept_code", "brackets"), [("Image", "?[]"), ("Document", "[]")])
+    async def test_an_empty_list_of_files_sends_none(self, load_test_library: Callable[[list[Path]], None], concept_code: str, brackets: str) -> None:
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
 
-        llm_prompt = await _prompt(concept_code=concept_code, brackets="?[]", prompt="{% if items %}$items{% else %}nothing{% endif %}", items=[])
+        llm_prompt = await _prompt(concept_code=concept_code, brackets=brackets, prompt="{% if items %}$items{% else %}nothing{% endif %}", items=[])
 
         assert llm_prompt.user_text == "nothing"
         assert not llm_prompt.user_images
         assert not llm_prompt.user_documents
-
-    async def test_a_loop_over_a_plain_list_of_images_reads_each_image(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-        items: list[StuffContent] = [ImageContent(url=_HARBOUR, caption="harbour"), ImageContent(url=_LIGHTHOUSE, caption="lighthouse")]
-
-        llm_prompt = await _prompt(
-            concept_code="Image", brackets="[]", prompt="{% for item in items %}{{ item.caption }} $item; {% endfor %}All: $items", items=items
-        )
-
-        assert llm_prompt.user_text == "harbour [Image 1]; lighthouse [Image 2]; All: [Image 1], [Image 2]"

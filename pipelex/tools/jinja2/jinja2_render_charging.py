@@ -78,6 +78,7 @@ from pipelex.tools.jinja2.jinja2_render_costs import (
     lipsum_units,
     percent_format_units,
 )
+from pipelex.tools.jinja2.textual_list import FILTERS_GIVEN_THE_TEXT, TextualList
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence, Sized
@@ -562,6 +563,8 @@ def charged_filter(*, name: str, function: Callable[..., Any]) -> Callable[..., 
     @pass_context
     def charged(context: Context, value: Any, *args: Any, **kwargs: Any) -> Any:
         budget = render_budget_of(context)
+        if name in FILTERS_GIVEN_THE_TEXT and isinstance(value, TextualList):
+            value = str(value)
         budget.charge(units=_inputs_units(values=(value, *args) if cost.reads_value else args, keywords=kwargs), operation=operation, kind=kind)
         value = charged_if_lazy(value=value, budget=budget)
         if cost.materializes and type(value) not in EAGER_TYPES:
