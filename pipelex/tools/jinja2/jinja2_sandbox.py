@@ -59,7 +59,8 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn, cast
 
-from jinja2.exceptions import TemplateRuntimeError
+from jinja2.environment import Template
+from jinja2.exceptions import TemplateNotFound
 from jinja2.runtime import BlockReference, Context, LoopContext, Macro, Undefined
 from jinja2.sandbox import ImmutableSandboxedEnvironment, safe_range
 from jinja2.utils import Cycler, Joiner, Namespace, generate_lorem_ipsum
@@ -71,6 +72,7 @@ from pipelex.tools.jinja2.exceptions import SandboxRefusalError
 from pipelex.tools.jinja2.jinja2_render_budget import (
     DEFAULT_RENDER_BUDGET_UNITS,
     ELEMENT_UNITS,
+    PLAIN_TYPES,
     READ_UNITS,
     BudgetKind,
     DescribedOperation,
@@ -92,7 +94,7 @@ from pipelex.tools.jinja2.jinja2_render_rewrite import rewrite_for_render_budget
 from pipelex.tools.jinja2.template_surface import get_template_surface
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection
+    from collections.abc import Callable, Collection, Iterable
 
     from jinja2 import nodes
 
@@ -292,16 +294,6 @@ def _describe_call(*, obj: object) -> DescribedOperation:
     )
 
 
-def _require_text_name(*, kind: str, name: object) -> None:
-    """Refuse a filter or a test named by anything but a text, before it is looked up among those registered.
-
-    An undefined name goes through, since Jinja's own error for it says that the name may lack its quotes.
-    """
-    if not isinstance(name, (str, Undefined)):
-        msg = f"A {kind} is named by a text, not by a value of type '{type(name).__name__}'."
-        raise TemplateRuntimeError(msg)
-
-
 _READING = "reading an attribute or an item"
 
 
@@ -428,11 +420,14 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
         if isinstance(argument, str):
             _charge_computed_read(obj=cast("object", obj), name=argument)
         key: object = argument
-        if isinstance(key, tuple):
-            # Reading with a tuple key hashes every element of it again, nested ones included.
+        if type(key) not in PLAIN_TYPES:
+            # Reading with a tuple key hashes every element of it again, nested ones included, and the undefined value
+            # a key that is not found gives writes the key in its message.
             budget = active_render_budget()
             if budget is not None:
-                budget.charge(units=compare_weight(key, limit=budget.remaining), operation="reading an item by a tuple key", kind=BudgetKind.LOOP)
+                budget.charge(
+                    units=compare_weight(key, limit=budget.remaining), operation="reading an item by a key holding others", kind=BudgetKind.LOOP
+                )
         return super().getitem(obj, argument)
 
     @override
@@ -468,16 +463,20 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
         return charged_call(context=context, obj=obj, args=args, kwargs=kwargs, operation=lambda: _describe_call(obj=obj))
 
     @override
-    def call_filter(self, name: str, *args: Any, **kwargs: Any) -> Any:
-        # Called for the filter `map` applies, named by any value of the template.
-        _require_text_name(kind="filter", name=name)
-        return super().call_filter(name, *args, **kwargs)
+    def get_template(self, name: Any, *args: Any, **kwargs: Any) -> Template:
+        # Called for the template `extends` and `import` name, by any value of the template. An undefined name goes
+        # through to Jinja's own error for it.
+        if not isinstance(name, (str, Undefined, Template)):
+            msg = f"A template is named by a text, not by a value of type '{type(cast('object', name)).__name__}'."
+            raise TemplateNotFound(None, message=msg)
+        return super().get_template(cast("str | Template", name), *args, **kwargs)
 
     @override
-    def call_test(self, name: str, *args: Any, **kwargs: Any) -> Any:
-        # Called for the test `select`, `reject`, `selectattr` and `rejectattr` apply, named by any value of the template.
-        _require_text_name(kind="test", name=name)
-        return super().call_test(name, *args, **kwargs)
+    def select_template(self, names: Any, *args: Any, **kwargs: Any) -> Template:
+        # Called for the templates `include` names when it is given several. One that is no name reaches no template.
+        if not isinstance(names, Undefined):
+            names = [name for name in cast("Iterable[object]", names) if isinstance(name, (str, Undefined, Template))]
+        return super().select_template(names, *args, **kwargs)
 
     @override
     def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:

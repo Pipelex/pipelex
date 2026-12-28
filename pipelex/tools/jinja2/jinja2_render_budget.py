@@ -123,7 +123,7 @@ _POINTER_UNITS: Final = 8
 EAGER_TYPES: Final[frozenset[type]] = frozenset({str, Markup, int, float, bool, type(None), list, tuple, dict, set, frozenset, range})
 
 # The values that hold no other, whatever a walk is measuring.
-_LEAF_TYPES: Final[frozenset[type]] = frozenset({str, int, float, bool, type(None)})
+PLAIN_TYPES: Final[frozenset[type]] = frozenset({str, int, float, bool, type(None)})
 
 # The key, value and item views of a dict, which print every element they show.
 _DICT_VIEW_TYPES: Final[tuple[type, ...]] = (type(_EMPTY_DICT.keys()), type(_EMPTY_DICT.values()), type(_EMPTY_DICT.items()))
@@ -539,7 +539,7 @@ def _walk(
         elif child_id in in_progress:
             frame[2] += ELEMENT_UNITS
         else:
-            grandchildren = None if type(child) in _LEAF_TYPES else children(value=child)
+            grandchildren = None if type(child) in PLAIN_TYPES else children(value=child)
             if grandchildren is None:
                 units = leaf_units(child)
                 totals[child_id] = units
@@ -1014,7 +1014,7 @@ def compare_weight(value: Any, *, limit: int) -> int:
     Weighing a container takes longer than comparing one that holds little, so the render running now is charged for
     each container the walk enters, before its elements are visited, besides the weight its caller charges.
     """
-    if type(value) in _LEAF_TYPES:
+    if type(value) in PLAIN_TYPES:
         return _compare_leaf_units(value)
     budget = active_render_budget()
     return _walk(
