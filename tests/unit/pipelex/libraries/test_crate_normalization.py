@@ -1,3 +1,5 @@
+import hashlib
+import json
 from collections.abc import Callable
 
 import pytest
@@ -481,3 +483,23 @@ class TestCrateNormalization:
         crate = LibraryCrate(concepts={"BareConcept": "a concept with no domain in its key"})
         with pytest.raises(CrateNormalizationError, match="not domain-qualified"):
             normalize_crate(crate, mthds_version=MTHDS_TEST_VERSION)
+
+
+class TestNormalizedFingerprint:
+    def test_it_is_the_hash_of_the_whole_payload(self):
+        """The digest is made one declaration at a time, and is that of the crate's canonical JSON written whole."""
+        normalized = normalize_crate(_authored_crate(), mthds_version=MTHDS_TEST_VERSION)
+
+        def stripped(dumped: dict[str, object]) -> dict[str, object]:
+            return {key: value for key, value in dumped.items() if key != "source"}
+
+        payload = {
+            "concepts": {
+                ref: value if isinstance(value, str) else stripped(value.model_dump(mode="json")) for ref, value in normalized.concepts.items()
+            },
+            "pipes": {ref: stripped(pipe.model_dump(mode="json")) for ref, pipe in normalized.pipes.items()},
+            "domains": {code: stripped(domain.model_dump(mode="json")) for code, domain in normalized.domains.items()},
+        }
+        assert all(payload.values())
+        whole_text = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        assert normalized.compute_normalized() == hashlib.sha256(whole_text.encode()).hexdigest()

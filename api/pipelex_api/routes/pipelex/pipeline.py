@@ -45,8 +45,8 @@ from pipelex_api.method_tree_request import (
     BUNDLE_FIELD,
     RequestMethod,
     ensure_method_holds_a_bundle,
-    ensure_python_allowed,
-    ensure_submitted_python_allowed,
+    ensure_python_allowed_async,
+    ensure_submitted_python_allowed_async,
     read_archive_method,
     read_request_method,
     record_request_method,
@@ -984,7 +984,9 @@ class _ResolvedRunSource(NamedTuple):
     """The files `resources` sends beside `mthds_contents`; beside a method tree they join the tree instead."""
 
 
-async def _request_method_of(*, run_request: RunRequest, body: bytes, blob_store: RunnerBlobStore) -> RequestMethod | None:
+async def _request_method_of(
+    *, run_request: RunRequest, body: bytes, blob_store: RunnerBlobStore, caller_identity: CallerIdentity
+) -> RequestMethod | None:
     """The method a run request carries as a tree, `files` or `bundle_b64`, read in full, or None when it carries none.
 
     The files `resources` sends join the tree. Every tree is recorded in the blob store once the Python gate passed.
@@ -1004,7 +1006,9 @@ async def _request_method_of(*, run_request: RunRequest, body: bytes, blob_store
         return None
     request_method = with_resources(request_method=request_method, resources=decode_bundle_resources(resources=run_request.resources))
     ensure_method_holds_a_bundle(request_method=request_method, label="This method")
-    ensure_python_allowed(request_method=request_method, label="This method", origin=CustomCodeOrigin.BUNDLE)
+    await ensure_python_allowed_async(
+        request_method=request_method, label="This method", origin=CustomCodeOrigin.BUNDLE, caller_identity=caller_identity
+    )
     await record_request_method(request_method=request_method, blob_store=blob_store)
     return request_method
 
@@ -1041,14 +1045,24 @@ async def _run_source(
         fetched = await fetched_method_async(method_ref=run_request.method_ref, caller_identity=caller_identity)
         request_method: RequestMethod | None = fetched.request_method
         ensure_method_holds_a_bundle(request_method=fetched.request_method, label=f"Method package {fetched.label}")
-        ensure_python_allowed(request_method=fetched.request_method, label=f"Method package {fetched.label}", origin=CustomCodeOrigin.PACKAGE)
+        await ensure_python_allowed_async(
+            request_method=fetched.request_method,
+            label=f"Method package {fetched.label}",
+            origin=CustomCodeOrigin.PACKAGE,
+            caller_identity=caller_identity,
+        )
         method_provenance = fetched.provenance
         method_label = fetched.label
     else:
-        request_method = await _request_method_of(run_request=run_request, body=body, blob_store=RunnerBlobStore.make_for_scope(scope=blob_scope))
+        request_method = await _request_method_of(
+            run_request=run_request,
+            body=body,
+            blob_store=RunnerBlobStore.make_for_scope(scope=blob_scope),
+            caller_identity=caller_identity,
+        )
     if request_method is None:
         submitted_files = decode_bundle_resources(resources=run_request.resources)
-        ensure_submitted_python_allowed(submitted_files=submitted_files, label="This method")
+        await ensure_submitted_python_allowed_async(submitted_files=submitted_files, label="This method", caller_identity=caller_identity)
         yield _ResolvedRunSource(
             mthds_contents=run_request.mthds_contents,
             library_dirs=None,
@@ -1063,9 +1077,10 @@ async def _run_source(
     if not pipe_code and selects_entry:
         # Reading the entry pipe parses every bundle, so it runs as a method load: off the event loop, its pattern
         # searches charged to one method load's budget.
-        entry = await run_method_load(select_tree_entry, tree=request_method.tree, method_label=method_label)
+        with scoped_caller_identity(caller_identity=caller_identity):
+            entry = await run_method_load(select_tree_entry, tree=request_method.tree, method_label=method_label)
         pipe_code = entry.pipe_ref
-    async with written_method_async(request_method=request_method) as written:
+    async with written_method_async(request_method=request_method, caller_identity=caller_identity) as written:
         yield _ResolvedRunSource(
             mthds_contents=None,
             library_dirs=[str(written.method_dir)],

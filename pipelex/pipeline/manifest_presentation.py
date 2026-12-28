@@ -23,6 +23,7 @@ from pipelex.core.concepts.concept import Concept
 from pipelex.interpreter_hub import get_concept_library
 from pipelex.libraries.method_trees import read_tree_file_as_listed
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 from pipelex.tools.jinja2.exceptions import Jinja2DetectVariablesError
 from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_required_variables
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -198,7 +199,11 @@ def manifest_presentation_faults(*, manifest: MethodsManifest, tree: MethodTree,
     """Every fault of a manifest's `result_line` and `examples` against the method's listed tree and its main pipe.
 
     The rules `MethodsManifest` checks itself never reach here, since a manifest breaking them does not parse. An example
-    file is read as listed, so a file that changed since the listing is refused as the tree's change.
+    file is read as listed, so a file that changed since the listing is refused as the tree's change, and is judged once,
+    however many times the list names it: its fault names it as the list writes it first.
+
+    Raises:
+        WorkRefusedError: The work policy refuses the example files to read.
     """
     has_main_pipe = manifest.main_pipe is not None
     faults: list[ManifestPresentationFault] = []
@@ -214,10 +219,17 @@ def manifest_presentation_faults(*, manifest: MethodsManifest, tree: MethodTree,
         return faults
     missing_paths = {fault.path for fault in missing}
     slots = example_input_slots(pipe=main_pipe)
+    example_paths_by_tree_path: dict[str, str] = {}
     for example_path in manifest.examples:
-        if example_path in missing_paths:
-            continue
-        tree_path = str(PurePosixPath(example_path))
+        if example_path not in missing_paths:
+            example_paths_by_tree_path.setdefault(str(PurePosixPath(example_path)), example_path)
+    if example_paths_by_tree_path and is_work_policy_askable():
+        total_bytes = sum(tree_file.size for tree_file in tree.files if tree_file.path in example_paths_by_tree_path)
+        check_work(
+            place=WorkPlace.MANIFEST_EXAMPLES,
+            amounts={WorkMeasure.ITEMS: len(example_paths_by_tree_path), WorkMeasure.BYTES: total_bytes},
+        )
+    for tree_path, example_path in example_paths_by_tree_path.items():
         try:
             file_text = read_tree_file_as_listed(tree=tree, tree_path=tree_path).decode("utf-8")
         except UnicodeDecodeError:

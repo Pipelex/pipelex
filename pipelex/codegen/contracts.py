@@ -52,6 +52,7 @@ from pipelex.pipeline.exceptions import MethodEntryError
 from pipelex.pipeline.execution_seams import load_libraries_and_activate
 from pipelex.pipeline.method_entry import loaded_entry_candidates, manifest_refusal_reason, select_entry
 from pipelex.pipeline.validate_bundle import build_pending_signatures
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.tools.misc.package_utils import get_package_version
 
 if TYPE_CHECKING:
@@ -249,7 +250,8 @@ def _default_pipe_ref(*, library_dirs: Sequence[Path], manifest: MethodsManifest
     candidates = loaded_entry_candidates(blueprints=blueprints)
     try:
         return select_entry(candidates=candidates, manifest=manifest, method_label=_CLOSURE_LABEL).pipe_ref
-    except MethodEntryError:
+    except (MethodEntryError, WorkRefusedError):
+        # The work policy refuses only the close names a refusal of the entry would have suggested.
         return None
 
 

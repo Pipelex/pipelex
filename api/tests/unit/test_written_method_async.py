@@ -7,6 +7,7 @@ import pytest
 from mthds.method_tree.models import MethodTree
 from pipelex.libraries.method_load_threads import METHOD_LOAD_THREADS
 from pipelex.libraries.written_trees import WRITTEN_METHOD_TREES, write_method_tree
+from pipelex.system.caller_identity import CallerIdentity
 from pytest_mock import MockerFixture
 
 from pipelex_api.method_tree_request import RequestMethod, RequestTree, written_method_async
@@ -27,6 +28,9 @@ template = "$data"
 """
 
 _REQUEST_METHOD = RequestMethod(tree=RequestTree.make_from_contents(contents={"main.mthds": _ECHO_MTHDS}), dependencies={})
+
+
+_CALLER = CallerIdentity(user_id="user_42")
 
 
 def _in_the_method_load_pool(thread_name: str) -> bool:
@@ -76,7 +80,7 @@ def _assert_removed_and_released(*, method_dir: Path) -> None:
 @pytest.mark.asyncio(loop_scope="class")
 class TestWrittenMethodAsync:
     async def test_the_tree_is_written_off_the_event_loop_held_for_the_block_and_removed_after(self, recording_write: _RecordingWrite) -> None:
-        async with written_method_async(request_method=_REQUEST_METHOD) as written:
+        async with written_method_async(request_method=_REQUEST_METHOD, caller_identity=_CALLER) as written:
             assert written.methods_dirs is None
             assert (written.method_dir / "main.mthds").read_bytes() == _ECHO_MTHDS
             assert WRITTEN_METHOD_TREES.tree_written_at(directory=written.method_dir) is written.tree
@@ -90,7 +94,7 @@ class TestWrittenMethodAsync:
         method_dirs: list[Path] = []
 
         async def fail_inside_the_block() -> None:
-            async with written_method_async(request_method=_REQUEST_METHOD) as written:
+            async with written_method_async(request_method=_REQUEST_METHOD, caller_identity=_CALLER) as written:
                 method_dirs.append(written.method_dir)
                 msg = "the block failed"
                 raise ValueError(msg)
@@ -106,7 +110,7 @@ class TestWrittenMethodAsync:
         entered = asyncio.Event()
 
         async def hold_the_method_until_cancelled() -> None:
-            async with written_method_async(request_method=_REQUEST_METHOD) as written:
+            async with written_method_async(request_method=_REQUEST_METHOD, caller_identity=_CALLER) as written:
                 method_dirs.append(written.method_dir)
                 entered.set()
                 await asyncio.Event().wait()
@@ -125,7 +129,7 @@ class TestWrittenMethodAsync:
         recording_write.hold()
 
         async def hold_the_method() -> None:
-            async with written_method_async(request_method=_REQUEST_METHOD):
+            async with written_method_async(request_method=_REQUEST_METHOD, caller_identity=_CALLER):
                 pytest.fail("the block ran although the write was cancelled")
 
         holder = asyncio.create_task(hold_the_method())

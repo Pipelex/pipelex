@@ -48,6 +48,7 @@ from pipelex.pipeline.validate_bundle_translation import translate_to_validate_b
 from pipelex.pipeline.validation_deadline import scoped_validation_deadline, within_validation_deadline
 from pipelex.pipeline.validation_report import PipelexValidationReport, build_validation_report
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.job_metadata import validate_request_id
 from pipelex.tools.jinja2.jinja2_parsing import sharing_template_parses
 from pipelex.tools.log.error_fields import error_fields
@@ -290,7 +291,12 @@ async def _validate_bundles_in_scope(
         # Deriving the artifacts walks every pipe's concepts, blocking work that a large method makes long: it runs in a
         # worker thread, inside the same window, the open validation library being current there too. The thread is the
         # derivation pool's, never the method-load pool's, whose threads a fetch on a miss can hold for seconds.
-        window_artifacts = await run_method_derivation(_derive_window_artifacts, result=result)
+        # Artifacts the work policy refuses are the method's to make smaller, the same invalid verdict a refused load gets.
+        try:
+            window_artifacts = await run_method_derivation(_derive_window_artifacts, result=result)
+        except WorkRefusedError:
+            with translate_to_validate_bundle_error():
+                raise
         artifacts = window_artifacts.artifacts
         liftable_pipes = window_artifacts.liftable_pipes
         tree_files_read = window_artifacts.tree_files_read
