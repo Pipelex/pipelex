@@ -284,9 +284,11 @@ def method_output_base_dir(*, method: InstalledMethod) -> Path:
 def _may_declare_pipe(*, pipe_code: str, bundle_data: bytes) -> bool:
     """Whether a bundle that does not parse seems to declare the pipe: its code stands where a table or a key is named.
 
-    A code only mentioned in a comment or a text declares nothing.
+    Whatever follows a code that opens a line, or a header, is accepted, since the fault may be right there. A code only
+    mentioned in a comment, or within a text, declares nothing.
     """
-    declaration = rf"""(?:^\s*\[*|[{{,])\s*(?:["']?pipe["']?\s*\.\s*)?["']?{re.escape(pipe_code)}["']?\s*(?:[\].=]|$)"""
+    key = rf"""["']?{re.escape(pipe_code)}(?!\w)"""
+    declaration = rf"""^\s*\[*\s*(?:["']?pipe["']?\s*\.\s*)?{key}|[{{,]\s*{key}["']?\s*[.=]"""
     return re.search(declaration.encode(), bundle_data, flags=re.MULTILINE) is not None
 
 

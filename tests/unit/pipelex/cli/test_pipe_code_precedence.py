@@ -118,7 +118,18 @@ class TestPipeCodePrecedence:
 
         assert resolve_pipe_from_exports("greet", library_dirs=[str(tmp_path / missing)]) is not None
 
-    @pytest.mark.parametrize("content", ["[pipe.greet\n", '[pipe]\n"greet" = {\n', "pipe = { greet = {\n", "[pipe]\ngreet.type = \n"])
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "[pipe.greet\n",
+            "[pipe.greet # to finish\n",
+            "[pipe.greet}\n",
+            '[pipe]\n"greet" = {\n',
+            "[pipe]\ngreet.type = \n",
+            "[pipe]\ngreet {\n",
+            "pipe = { greet = {\n",
+        ],
+    )
     def test_a_broken_bundle_declaring_the_pipe_is_left_to_the_load(self, tmp_path: Path, store: Path, content: str) -> None:
         """The library may declare it, so the load reports what is wrong rather than another pipe running in its place."""
         self._install(store=store, name="greetings")
