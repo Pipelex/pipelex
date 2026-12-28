@@ -1172,11 +1172,14 @@ class PipeSequence(PipeController):
                 if input_name not in accepted_names:
                     continue
                 declared_spec = self.inputs.root[input_name]
+                # A list that may hold gaps carries no marker of its own, and it is always there: a step reading it as
+                # `Anything?` takes it like any value.
+                presence = AuthoredPresence.PLAIN if declared_spec.optional_items else walked_needs.root[input_name].presence
                 walked_needs.add_stuff_spec(
                     variable_name=input_name,
                     concept=declared_spec.concept,
                     multiplicity=declared_spec.multiplicity,
-                    presence=walked_needs.root[input_name].presence,
+                    presence=presence,
                     optional_items=declared_spec.optional_items,
                 )
         memo.needed_inputs = copy_of_needed_inputs(needed_inputs=walked_needs)

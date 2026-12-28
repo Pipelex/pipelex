@@ -98,6 +98,15 @@ _BATCH_READ = '{ pipe = "read", batch_over = "words", batch_as = "word", result 
 _BATCH_RESTATE = '{ pipe = "restate", batch_over = "readings", batch_as = "reading", result = "restated" }'
 
 
+_PEEK = """
+[pipe.peek]
+type = "PipeLLM"
+description = "Reads whatever it is given, if anything"
+inputs = { readings = "Anything?" }
+output = "Text"
+prompt = "Say what this is: {% if readings %}$readings{% endif %}"
+"""
+
 _INNER = _sequence(inputs='words = "Text?[]"', output="Reading?[]", steps=[_BATCH_READ]).replace("pipe.main", "pipe.inner")
 
 
@@ -247,6 +256,10 @@ class TestListsWithGapsValidation:
             ("a condition declared a single Anything", _condition(output="Anything")),
             ("a batch over a pipe that may skip", _batch(output="Reading[]", batched="read_or_skip")),
             ("a batch keeping the places of skipped items", _batch(output="Reading?[]", batched="read_or_skip")),
+            (
+                "a step reading the list as an optional Anything",
+                _sequence(inputs='readings = "Reading?[]"', output="Text", steps=['{ pipe = "peek", result = "peeked" }']) + _PEEK,
+            ),
             ("a construct writing the list with a template", _composing(construct='summary = { template = "Read: $readings" }')),
         ],
     )

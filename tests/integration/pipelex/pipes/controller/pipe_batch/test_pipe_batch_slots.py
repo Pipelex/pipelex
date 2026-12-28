@@ -286,7 +286,29 @@ steps = [
         left = slots[3]
         assert isinstance(left, GapContent)
         assert left.record.as_document().keys() == {"_absent", "variable_name", "kind", "reason", "producing_pipe"}
-        assert "item 2" in left.reason
+        assert left.reason.startswith("Item 2 failed and stopped the list: ")
+
+    @pytest.mark.usefixtures("one_at_a_time")
+    async def test_a_batch_giving_a_plain_list_starts_no_item_after_a_failure_its_pipe_does_not_declare(self, words_read: list[str]):
+        main = """
+[pipe.read_quietly]
+type = "PipeSequence"
+description = "Reads a word, whose failure its output does not say"
+inputs = { word = "Text" }
+output = "Text?"
+steps = [{ pipe = "read_word", result = "reading" }]
+
+[pipe.main]
+type = "PipeBatch"
+description = "Reads every word, all of which its reader needs"
+inputs = { words = "Text[]" }
+output = "Text[]"
+branch_pipe_code = "read_quietly"
+input_list_name = "words"
+input_item_name = "word"
+"""
+        assert await _failure_of(main, words=["one", "bad", "three", "four"]) == (CoreCode.PIPE_FUNCTION_RAISED, "read_word")
+        assert words_read == ["one", "bad"]
 
     @pytest.mark.usefixtures("one_at_a_time")
     async def test_credit_spent_on_the_first_item_fails_the_batch(self, words_read: list[str]):
