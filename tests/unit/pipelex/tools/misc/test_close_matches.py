@@ -1,5 +1,6 @@
 import difflib
 import random
+import string
 
 import pytest
 
@@ -39,6 +40,24 @@ class TestCloseMatches:
                 for max_matches in (1, 5):
                     offered = close_matches(name=name, candidates=candidates, cutoff=cutoff, max_matches=max_matches)
                     assert offered == difflib.get_close_matches(name, candidates, n=max_matches, cutoff=cutoff)
+
+    @pytest.mark.parametrize("name_length", [60, 199, 200, 260])
+    @pytest.mark.parametrize("alphabet", ["ab", "aAbB_1", string.ascii_letters + string.digits])
+    def test_long_names_are_offered_as_difflib_offers_them(self, name_length: int, alphabet: str) -> None:
+        """Names a few edits apart, names with nothing in common, and names long enough for difflib to set frequent letters aside."""
+        draw = random.Random(f"{name_length}{alphabet}")
+        name = "".join(draw.choices(alphabet, k=name_length))
+        candidates = ["".join(draw.choices(alphabet, k=draw.randint(1, 140))) for _ in range(10)]
+        for nb_edits in range(15):
+            candidate = name
+            for _ in range(nb_edits):
+                position = draw.randrange(len(candidate))
+                candidate = candidate[:position] + "".join(draw.choices(alphabet, k=3)) + candidate[position + draw.randint(1, 12) :]
+            candidates.append(candidate[: 400 - name_length])
+
+        for cutoff in (0.0, 0.6, 0.9):
+            offered = close_matches(name=name, candidates=candidates, cutoff=cutoff, max_matches=len(candidates))
+            assert offered == difflib.get_close_matches(name, candidates, n=len(candidates), cutoff=cutoff)
 
     def test_an_iterable_read_once_is_enough(self) -> None:
         assert close_matches(name="invoice", candidates=iter(["invoices", "note"]), cutoff=0.6, max_matches=5) == ["invoices"]
