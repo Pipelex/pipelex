@@ -11,8 +11,8 @@ own library when this process holds it, in a library loaded from the concepts it
 
 import threading
 from collections import OrderedDict
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from typing_extensions import override
@@ -69,8 +69,8 @@ class LibraryMemoryTransport(MemoryTransportProtocol):
         return TransportedMemory.make_in_process(working_memory=working_memory, crate_fingerprint=crate.fingerprint, concepts_crate=concepts_crate)
 
     @override
-    @contextmanager
-    def unpacked(self, *, transported_memory: TransportedMemory) -> Generator[WorkingMemory, None, None]:
+    @asynccontextmanager
+    async def unpacked(self, *, transported_memory: TransportedMemory) -> AsyncGenerator[WorkingMemory, None]:
         in_process_memory = transported_memory.in_process_memory
         if in_process_memory is not None:
             yield in_process_memory
@@ -78,5 +78,5 @@ class LibraryMemoryTransport(MemoryTransportProtocol):
         if transported_memory.crate_fingerprint is None or transported_memory.concepts_crate is None:
             yield hydrate_working_memory(transported_memory.working_memory_raw)
             return
-        with typed_by_run_concepts(crate_fingerprint=transported_memory.crate_fingerprint, concepts_crate=transported_memory.concepts_crate):
+        async with typed_by_run_concepts(crate_fingerprint=transported_memory.crate_fingerprint, concepts_crate=transported_memory.concepts_crate):
             yield hydrate_working_memory(transported_memory.working_memory_raw)

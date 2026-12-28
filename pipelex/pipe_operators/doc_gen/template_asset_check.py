@@ -29,12 +29,21 @@ from typing_extensions import override
 from pipelex.cogt.doc_gen.method_file_urls import template_asset_refusal
 from pipelex.core.method_trees.url_references import resolve_url_reference
 
-#: A Jinja comment, which renders as nothing.
-_JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.DOTALL)
-#: A CSS comment, which names nothing.
-_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-#: A `url()` of a stylesheet, quoted or not.
-_CSS_URL = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s'"]*))\s*\)""", re.IGNORECASE)
+#: What opens and closes a Jinja comment, which renders as nothing.
+_JINJA_COMMENT_MARKS = ("{#", "#}")
+#: What opens and closes a CSS comment, which names nothing.
+_CSS_COMMENT_MARKS = ("/*", "*/")
+#: A `url()` of a stylesheet, quoted or not, in its first form. The others match an unquoted text no parenthesis closes and
+#: hold no URL: any `url(` inside that text is unclosed as well, so the scan goes on after it, or at the `url(` it ends
+#: with, whose own text starts there. No repetition of the first form gives back what it took: it could match nothing more.
+_CSS_URL = re.compile(
+    r"""url\(\s*+(?:
+        (?:"([^"]*+)"|'([^']*+)'|([^)\s'"]*+))\s*+\)
+        |[^)\s'"]++(?<!url\()
+        |[^)\s'"]*(?=url\()
+    )""",
+    re.IGNORECASE | re.VERBOSE,
+)
 #: An `@import` naming its stylesheet by a quoted string; one written with `url()` is a `url()`.
 _CSS_IMPORT = re.compile(r"""@import\s+(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
 #: What marks a value as the run's rather than the template's: a Jinja expression or statement, or a sigil.
@@ -105,20 +114,43 @@ class _HtmlUrls(HTMLParser):
             self.urls.extend(stylesheet_urls(stylesheet=data))
 
 
+def _without_comments(*, text: str, marks: tuple[str, str]) -> str:
+    """The text without its comments, each running from its opening mark to the first closing mark after it.
+
+    An opening mark nothing closes opens no comment, and neither does any after it, so the text is read once.
+    """
+    opening_mark, closing_mark = marks
+    kept_parts: list[str] = []
+    kept_from = 0
+    while True:
+        comment_start = text.find(opening_mark, kept_from)
+        if comment_start < 0:
+            break
+        closing_start = text.find(closing_mark, comment_start + len(opening_mark))
+        if closing_start < 0:
+            break
+        kept_parts.append(text[kept_from:comment_start])
+        kept_from = closing_start + len(closing_mark)
+    kept_parts.append(text[kept_from:])
+    return "".join(kept_parts)
+
+
 def stylesheet_urls(*, stylesheet: str) -> list[str]:
     """The URLs a stylesheet names, by `url()` or `@import`, as written, its comments skipped."""
-    text = _CSS_COMMENT.sub("", stylesheet)
+    text = _without_comments(text=stylesheet, marks=_CSS_COMMENT_MARKS)
     urls: list[str] = []
     for pattern in (_CSS_URL, _CSS_IMPORT):
         for match in pattern.finditer(text):
-            urls.append(next(group for group in match.groups() if group is not None))
+            url = next((group for group in match.groups() if group is not None), None)
+            if url is not None:
+                urls.append(url)
     return urls
 
 
 def literal_template_urls(*, template: str) -> list[str]:
     """The URLs an HTML template writes as they are, which a printer reads: none holding an expression or a sigil."""
     parser = _HtmlUrls()
-    parser.feed(_JINJA_COMMENT.sub("", template))
+    parser.feed(_without_comments(text=template, marks=_JINJA_COMMENT_MARKS))
     parser.close()
     return [url for url in parser.urls if not any(marker in url for marker in _TEMPLATE_VALUE_MARKERS)]
 

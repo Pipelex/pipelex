@@ -34,13 +34,16 @@ def column_fields(*, headers: Mapping[int, str], field_names: Iterable[str]) -> 
         field_names: The names of the record's fields.
 
     Returns:
-        The fields each matching header matches, sorted, by column index.
+        The fields each matching header matches, sorted, by column index. Columns matching the same fields share one list,
+        so a wide table with an ambiguous header holds that list once.
     """
     exact_field_names: set[str] = set()
     fields_by_key: dict[str, list[str]] = {}
     for field_name in field_names:
         exact_field_names.add(field_name)
         fields_by_key.setdefault(field_key(field_name), []).append(field_name)
+    for key_fields in fields_by_key.values():
+        key_fields.sort()
     matched: dict[int, list[str]] = {}
     for column_index, header in headers.items():
         if header in exact_field_names:
@@ -48,5 +51,5 @@ def column_fields(*, headers: Mapping[int, str], field_names: Iterable[str]) -> 
             continue
         candidates = fields_by_key.get(field_key(header))
         if candidates:
-            matched[column_index] = sorted(candidates)
+            matched[column_index] = candidates
     return matched

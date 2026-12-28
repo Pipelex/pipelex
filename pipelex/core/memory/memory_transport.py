@@ -15,8 +15,8 @@ keeps the typed memory it was packed from, never serialized, so the leaf of an i
 operator's own stuffs and loads their stored values onto them, as it always did.
 """
 
-from collections.abc import Generator
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import AsyncGenerator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
@@ -73,7 +73,7 @@ class MemoryTransportProtocol(Protocol):
         """The memory in its transport form, with the run's concepts when one of its stuffs needs them."""
         ...
 
-    def unpacked(self, *, transported_memory: TransportedMemory) -> AbstractContextManager[WorkingMemory]:
+    def unpacked(self, *, transported_memory: TransportedMemory) -> AbstractAsyncContextManager[WorkingMemory]:
         """The typed memory, for the block: the one packed in this process, or one typed again from the transport form.
 
         A memory typed again from its concepts is typed in a library holding them, current for the block, so what renders
@@ -93,8 +93,8 @@ class InProcessMemoryTransport(MemoryTransportProtocol):
         return TransportedMemory.make_in_process(working_memory=working_memory)
 
     @override
-    @contextmanager
-    def unpacked(self, *, transported_memory: TransportedMemory) -> Generator[WorkingMemory, None, None]:
+    @asynccontextmanager
+    async def unpacked(self, *, transported_memory: TransportedMemory) -> AsyncGenerator[WorkingMemory, None]:
         in_process_memory = transported_memory.in_process_memory
         if in_process_memory is not None:
             yield in_process_memory

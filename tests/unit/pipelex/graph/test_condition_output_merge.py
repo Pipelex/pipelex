@@ -1,5 +1,6 @@
 """Unit tests for the rewrite that gives every outcome of a dry-run condition the condition's output digest."""
 
+import random
 from datetime import UTC, datetime
 from typing import ClassVar
 
@@ -29,6 +30,30 @@ def _outputs_by_node(graph: GraphSpec) -> dict[str, list[IOSpec]]:
 
 def _inputs_by_node(graph: GraphSpec) -> dict[str, list[IOSpec]]:
     return {node.node_id: node.node_io.inputs for node in graph.nodes}
+
+
+def _expected_concept(*, graph: GraphSpec, merges: list[ConditionOutputMerge], node_id: str) -> str:
+    """The concept the item of a node on the shared stuff is read as, looked for among every typed condition in turn."""
+    parents = {edge.target: edge.source for edge in graph.edges}
+    node_order = [node.node_id for node in graph.nodes]
+
+    def ancestors_of(current: str) -> list[str]:
+        return [parents[current], *ancestors_of(parents[current])] if current in parents else []
+
+    node_ancestors = ancestors_of(node_id)
+    is_inside_an_outcome = any(merge.condition_node_id in node_ancestors for merge in merges)
+    covering = [
+        merge
+        for merge in merges
+        if merge.shared_typing is not None
+        and merge.condition_node_id not in node_ancestors
+        and (not is_inside_an_outcome or node_id in {merge.condition_node_id, *ancestors_of(merge.condition_node_id)})
+    ]
+    if not covering:
+        return "Own"
+    outermost = min(covering, key=lambda merge: (len(ancestors_of(merge.condition_node_id)), node_order.index(merge.condition_node_id)))
+    assert outermost.shared_typing is not None
+    return outermost.shared_typing.concept
 
 
 class TestApplyConditionOutputMerges:
@@ -434,3 +459,31 @@ class TestApplyConditionOutputMerges:
         assert (edges["combine"].source_stuff_digest, edges["combine"].target_stuff_digest) == ("d_default", "d_other")
         assert (edges["contains_route_ask_each"].source_stuff_digest, edges["contains_route_ask_each"].target_stuff_digest) == (None, None)
         assert _outputs_by_node(merged)["ask_one"][0].digest == "d_item_0"
+
+    def test_every_item_takes_the_typing_of_the_outermost_condition_covering_it(self) -> None:
+        """Conditions nested in any way on one stuff, typed or not, among nodes inside, around and beside them."""
+        generator = random.Random(5)
+        for _ in range(80):
+            node_ids = [f"node_{index}" for index in range(generator.randrange(2, 12))]
+            nodes = [_node(node_id=node_id, outputs=[IOSpec(name="note", concept="Own", digest="d_note")]) for node_id in node_ids]
+            edges = [
+                _contains(source=node_ids[generator.randrange(index)], target=node_ids[index])
+                for index in range(1, len(node_ids))
+                if generator.random() < 0.8
+            ]
+            generator.shuffle(nodes)
+            graph = self._graph(nodes=nodes, edges=edges)
+            conditions = generator.sample(node_ids, generator.randrange(1, len(node_ids)))
+            merges = [
+                ConditionOutputMerge(
+                    condition_node_id=node_id,
+                    shared_digest="d_note",
+                    shared_typing=ConditionOutputTyping(concept=f"Of_{node_id}") if generator.random() < 0.7 else None,
+                )
+                for node_id in conditions
+            ]
+
+            merged = apply_condition_output_merges(graph=graph, merges=merges)
+
+            concepts = {node_id: outputs[0].concept for node_id, outputs in _outputs_by_node(merged).items()}
+            assert concepts == {node_id: _expected_concept(graph=graph, merges=merges, node_id=node_id) for node_id in concepts}

@@ -87,7 +87,7 @@ async def resolve_mthds(request: Request, request_data: MethodTreeRequest) -> JS
     """
     outcome = await project_resolved_method(request=request, request_data=request_data, project=_crate_response)
     if isinstance(outcome, ValidateBundleError):
-        return invalid_crate_report_response(outcome, view=problem_view_of(request))
+        return await invalid_crate_report_response(outcome, view=problem_view_of(request))
     return outcome
 
 

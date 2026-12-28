@@ -1,7 +1,9 @@
 import pytest
+from pytest_mock import MockerFixture
 
 from pipelex.mthds_parsing.exceptions import MthdsParserError
 from pipelex.mthds_parsing.parser import MthdsParser
+from pipelex.mthds_parsing.validation_error_categorizer import RawBundleConcepts
 from pipelex.validation_error_types import PipeValidationErrorType
 
 # A PipeBatch whose ``input_item_name`` equals its ``input_list_name`` — the collision
@@ -171,3 +173,56 @@ class TestBlueprintValidationErrorCategorizer:
         assert (syntax_error.line, syntax_error.column) == (2, 28)
         assert syntax_error.source == "notes.mthds"
         assert "TOML syntax error" in syntax_error.message
+
+    def test_redundant_inputs_are_each_judged_against_the_concepts_read_once(self, mocker: MockerFixture) -> None:
+        """Every redundant dotted input says whether its root's concept holds its field, and a concept is read once for them all."""
+        inputs_by_pipe = {
+            "read_card": 'card = "Card", "card.title" = "Text"',
+            "read_card_again": 'card = "Card", "card.title" = "Text"',
+            "read_special_card": 'card = "SpecialCard", "card.title" = "Text"',
+            "read_card_owner": 'card = "Card", "card.owner" = "Text"',
+            "read_note": 'note = "Note", "note.title" = "Text"',
+            "read_text": 'note = "Text", "note.text" = "Text"',
+            "read_loop": 'loop = "LoopA", "loop.title" = "Text"',
+            "read_unknown": 'thing = "Thing", "thing.title" = "Text"',
+        }
+        concepts = """[concept]
+Card = { description = "A card", structure = { title = "Its title" } }
+SpecialCard = { description = "A special card", refines = "Card" }
+LoopA = { description = "A loop", refines = "LoopB" }
+LoopB = { description = "A loop", refines = "LoopA" }
+Note = "A note"
+"""
+        pipes = "".join(
+            f'[pipe.{pipe_code}]\ndescription = "Read"\noutput = "Text"\ninputs = {{ {inputs} }}\n' for pipe_code, inputs in inputs_by_pipe.items()
+        )
+        read_spy = mocker.spy(RawBundleConcepts, "__getitem__")
+
+        with pytest.raises(MthdsParserError) as exc_info:
+            MthdsParser.make_pipelex_bundle_blueprint(mthds_content=f'domain = "cards"\n{concepts}{pipes}')
+
+        reasons = {
+            error.pipe_code: error.redundant_input_unwalkable_reason
+            for error in exc_info.value.validation_errors
+            if error.redundant_input_name is not None
+        }
+        assert reasons == {
+            "read_card": None,
+            "read_card_again": None,
+            "read_special_card": None,
+            "read_card_owner": "Cannot bind 'card.owner': 'card' holds a 'cards.Card', which has no field 'owner'. Its fields are: 'title'.",
+            "read_note": (
+                "Cannot bind 'note.title': 'note' holds a 'cards.Note', which is declared with neither a structure nor refines, "
+                "so the segment 'title' has no structure to walk."
+            ),
+            "read_text": None,
+            "read_loop": (
+                "Cannot bind 'loop.title': 'loop' holds a 'cards.LoopA', which refines 'cards.LoopB', which refines 'cards.LoopA', "
+                "which refines itself through a cycle, so the segment 'title' has no structure to walk."
+            ),
+            "read_unknown": (
+                "Cannot bind 'thing.title': 'thing' holds a 'cards.Thing', which is not declared in this bundle, "
+                "so the segment 'title' has no structure to walk."
+            ),
+        }
+        assert [call.args[1] for call in read_spy.call_args_list].count("cards.Card") == 1

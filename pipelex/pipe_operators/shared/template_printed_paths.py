@@ -58,6 +58,8 @@ def _ids_of_printed_expressions(*, template: nodes.Template) -> set[int]:
     """The nodes whose own value the template prints, directly or through the names it gives it."""
     printed_node_ids: set[int] = set()
     printed_names: set[str] = set()
+    # The printed names whose values are still to be followed, each entering once
+    names_to_follow: list[str] = []
 
     def add_printed(*, expression: nodes.Node | None) -> None:
         if isinstance(expression, nodes.Filter) and expression.name in _FILE_KEEPING_FILTERS:
@@ -73,20 +75,20 @@ def _ids_of_printed_expressions(*, template: nodes.Template) -> set[int]:
             add_printed(expression=expression.right)
         elif expression is not None:
             printed_node_ids.add(id(expression))
-            if isinstance(expression, nodes.Name):
+            if isinstance(expression, nodes.Name) and expression.name not in printed_names:
                 printed_names.add(expression.name)
+                names_to_follow.append(expression.name)
 
     for output_node in template.find_all(nodes.Output):
         for expression in output_node.nodes:
             add_printed(expression=expression)
     # A name may be given the value of another one, so the names are followed until no new one is printed
-    named_values = _named_values(template=template)
-    nb_names_followed = -1
-    while nb_names_followed != len(printed_names):
-        nb_names_followed = len(printed_names)
-        for name, value in named_values:
-            if name in printed_names:
-                add_printed(expression=value)
+    values_by_name: dict[str, list[nodes.Node]] = {}
+    for name, value in _named_values(template=template):
+        values_by_name.setdefault(name, []).append(value)
+    while names_to_follow:
+        for value in values_by_name.get(names_to_follow.pop(), []):
+            add_printed(expression=value)
     return printed_node_ids
 
 

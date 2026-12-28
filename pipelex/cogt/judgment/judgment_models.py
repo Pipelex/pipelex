@@ -16,6 +16,7 @@ returns a :class:`JudgmentRefusal` for it, which discloses nothing. What a refus
 operator's policy, decided above the worker, so a worker never turns one into an exception.
 """
 
+from collections import Counter
 from enum import StrEnum
 from typing import Annotated, Literal, Self, TypeAlias
 
@@ -113,7 +114,7 @@ class RatingQuestion(BaseModel):
         if labels and len(labels) != len(self.levels):
             msg = "On a rating scale every level carries a label or none does, and this one mixes the two"
             raise ValueError(msg)
-        duplicated_labels = sorted({label for label in labels if labels.count(label) > 1})
+        duplicated_labels = sorted(label for label, nb_occurrences in Counter(labels).items() if nb_occurrences > 1)
         if duplicated_labels:
             msg = f"The labels of a rating scale are distinct, and this one repeats {', '.join(repr(label) for label in duplicated_labels)}"
             raise ValueError(msg)
