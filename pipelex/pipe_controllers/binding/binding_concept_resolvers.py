@@ -42,6 +42,9 @@ from pipelex.libraries.concept.concept_library_abstract import ConceptLibraryAbs
 from pipelex.libraries.concept.exceptions import ConceptLibraryError
 from pipelex.pipe_controllers.binding.binding_derivation import (
     BindingValueKind,
+    ClassBackedConcepts,
+    ClassConceptMatch,
+    ClassWalk,
     ConceptShape,
     ConceptWalkResolver,
     WalkableConcept,
@@ -258,13 +261,21 @@ class LibraryConceptWalkResolver(ConceptWalkResolver):
 
     `declared_structures` holds, by key, the concepts already read whose fields their bundle declares, with those refining
     them. A caller making many walks hands the same dictionary to the resolver of each, so the fields of a concept are read
-    once, and must hand another one as soon as the library changes (`LibraryWalks`). A concept whose structure is a Python
-    class is read again each time, since the class registry can change without the library.
+    once, and must hand another one as soon as the library changes (`LibraryWalks`). `class_backed_concepts` holds in the same
+    way the concepts already read whose structure is a Python class, each read again once its class is another one, since the
+    class registry can change without the library.
     """
 
-    def __init__(self, *, concept_library: ConceptLibraryAbstract, declared_structures: dict[str, WalkableConcept] | None = None):
+    def __init__(
+        self,
+        *,
+        concept_library: ConceptLibraryAbstract,
+        declared_structures: dict[str, WalkableConcept] | None = None,
+        class_backed_concepts: ClassBackedConcepts | None = None,
+    ):
         self._concept_library = concept_library
         self._declared_structures = declared_structures if declared_structures is not None else {}
+        self._class_backed_concepts = class_backed_concepts if class_backed_concepts is not None else ClassBackedConcepts()
 
     @override
     def resolve_walkable_concept(self, *, concept_ref: str) -> WalkableConcept:
@@ -315,12 +326,17 @@ class LibraryConceptWalkResolver(ConceptWalkResolver):
             return WalkableConcept(
                 concept_ref=concept_key, shape=ConceptShape.NO_STRUCTURE, shape_reason="has a structure class that cannot be resolved"
             )
+        kept_walk = self._class_backed_concepts.walks.get(concept_key)
+        if kept_walk is not None and kept_walk.structure_class is structure_class:
+            return kept_walk.walkable_concept
         walkable_fields = tuple(
             self._walkable_field_from_class_field(name=field_name, field_info=field_info, package_alias=package_alias)
             for field_name, field_info in structure_class.model_fields.items()
             if not field_name.startswith("_")
         )
-        return WalkableConcept(concept_ref=concept_key, shape=ConceptShape.STRUCTURE, fields=walkable_fields)
+        walkable_concept = WalkableConcept(concept_ref=concept_key, shape=ConceptShape.STRUCTURE, fields=walkable_fields)
+        self._class_backed_concepts.walks[concept_key] = ClassWalk(structure_class=structure_class, walkable_concept=walkable_concept)
+        return walkable_concept
 
     def _walkable_field_from_class_field(self, *, name: str, field_info: FieldInfo, package_alias: str | None) -> WalkableField:
         may_hold_nothing = class_field_may_hold_nothing(field_info=field_info)
@@ -341,18 +357,14 @@ class LibraryConceptWalkResolver(ConceptWalkResolver):
         if value_kind is not None:
             return WalkableField(name=name, value_kind=value_kind, is_list=is_list, may_hold_nothing=may_hold_nothing)
         if isinstance(annotation, type) and issubclass(annotation, StuffContent):
-            concept_keys = self._concept_keys_for_class(class_name=annotation.__name__, package_alias=package_alias)
-            if len(concept_keys) == 1:
-                return WalkableField(
-                    name=name, value_kind=BindingValueKind.CONCEPT, concept_ref=concept_keys[0], is_list=is_list, may_hold_nothing=may_hold_nothing
-                )
-            reason = (
-                f"its class '{annotation.__name__}' is the structure of no concept"
-                if not concept_keys
-                else f"its class '{annotation.__name__}' is the structure of several concepts ({', '.join(concept_keys)})"
-            )
+            concept_match = self._concept_match_for_class(class_name=annotation.__name__, package_alias=package_alias)
             return WalkableField(
-                name=name, value_kind=BindingValueKind.UNDERIVABLE, is_list=is_list, may_hold_nothing=may_hold_nothing, underivable_reason=reason
+                name=name,
+                value_kind=BindingValueKind.CONCEPT if concept_match.concept_ref is not None else BindingValueKind.UNDERIVABLE,
+                concept_ref=concept_match.concept_ref,
+                is_list=is_list,
+                may_hold_nothing=may_hold_nothing,
+                underivable_reason=concept_match.underivable_reason,
             )
         return WalkableField(
             name=name,
@@ -362,19 +374,31 @@ class LibraryConceptWalkResolver(ConceptWalkResolver):
             underivable_reason=f"its Python type '{annotation}' maps to no concept",
         )
 
+    def _concept_match_for_class(self, *, class_name: str, package_alias: str | None) -> ClassConceptMatch:
+        """The one concept a field typed by the class named `class_name` holds, or why there is none, found once for each class."""
+        match_key = (class_name, package_alias)
+        known_match = self._class_backed_concepts.concept_matches.get(match_key)
+        if known_match is not None:
+            return known_match
+        concept_keys = self._concept_keys_for_class(class_name=class_name, package_alias=package_alias)
+        concept_match: ClassConceptMatch
+        if len(concept_keys) == 1:
+            concept_match = ClassConceptMatch(concept_ref=concept_keys[0], underivable_reason=None)
+        elif concept_keys:
+            reason = f"its class '{class_name}' is the structure of several concepts ({', '.join(concept_keys)})"
+            concept_match = ClassConceptMatch(concept_ref=None, underivable_reason=reason)
+        else:
+            concept_match = ClassConceptMatch(concept_ref=None, underivable_reason=f"its class '{class_name}' is the structure of no concept")
+        self._class_backed_concepts.concept_matches[match_key] = concept_match
+        return concept_match
+
     def _concept_keys_for_class(self, *, class_name: str, package_alias: str | None) -> list[str]:
         """The keys of the concepts whose structure is the class named `class_name`, those of the walking package first.
 
         When several concepts share the class, the ones the walking concept's package can name, natives included, are
         kept, so a dependency's class-backed concept maps to the package's own concept rather than to a host one.
         """
-        concept_keys = sorted(
-            {
-                library_concept_key(concept_library=self._concept_library, concept=listed_concept)
-                for listed_concept in self._concept_library.list_concepts()
-                if listed_concept.structure_class_name == class_name
-            }
-        )
+        concept_keys = self._concept_library.list_concept_keys_for_structure_class(class_name=class_name)
         if len(concept_keys) <= 1:
             return concept_keys
         return [concept_key for concept_key in concept_keys if _package_alias_of(concept_key=concept_key) == package_alias] or concept_keys
@@ -419,17 +443,33 @@ class BlueprintConceptWalkResolver(ConceptWalkResolver):
 
     With `walks_single_field_natives`, a single-field native is walked through its pinned field, as a template reads it,
     rather than refused as a binding's leaf: the fix planner asks whether a template's read of a dotted path holds.
+
+    A concept with a structure, its own or one it inherits, is read once, however many paths the resolver walks.
     """
 
     def __init__(self, *, concept_blueprints: Mapping[str, ConceptBlueprint | str], walks_single_field_natives: bool = False):
         self._concept_blueprints = concept_blueprints
         self._walks_single_field_natives = walks_single_field_natives
+        # By concept ref. A concept without a structure is not kept: why it has none names every concept it refines.
+        self._structures: dict[str, WalkableConcept] = {}
 
     @override
     def resolve_walkable_concept(self, *, concept_ref: str) -> WalkableConcept:
         return self._resolve(concept_ref=concept_ref, visited=frozenset())
 
     def _resolve(self, *, concept_ref: str, visited: frozenset[str]) -> WalkableConcept:
+        known_structure = self._structures.get(concept_ref)
+        if known_structure is not None:
+            return known_structure
+        walkable_concept = self._read(concept_ref=concept_ref, visited=visited)
+        match walkable_concept.shape:
+            case ConceptShape.STRUCTURE:
+                self._structures[concept_ref] = walkable_concept
+            case ConceptShape.VALUE | ConceptShape.NO_STRUCTURE:
+                pass
+        return walkable_concept
+
+    def _read(self, *, concept_ref: str, visited: frozenset[str]) -> WalkableConcept:
         if NativeConceptCode.is_native_concept_ref_or_code(concept_ref_or_code=concept_ref):
             return walkable_native_concept(
                 native_code=NativeConceptCode(concept_ref.rsplit(".", maxsplit=1)[-1]),

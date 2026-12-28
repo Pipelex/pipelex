@@ -24,12 +24,11 @@ import importlib.machinery
 import importlib.util
 import inspect
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any, NamedTuple
 
-from mthds.method_tree.digest import digest_of_contents, tree_files_from_contents
 from mthds.method_tree.exceptions import MethodTreeRefusedError
 from mthds.method_tree.models import MethodTree
 from mthds.method_tree.python_modules import locate_function
@@ -51,13 +50,13 @@ class PipeFuncModuleSource(NamedTuple):
     source: str
 
 
-def locate_in_tree(*, function_name: str, tree: MethodTree, files: Mapping[str, bytes] | None = None) -> PipeFuncModuleSource:
+def locate_in_tree(*, function_name: str, tree: MethodTree, read_file: Callable[[str], bytes] | None = None) -> PipeFuncModuleSource:
     """Locate the module of a `function_name` among a method tree's files, and read it.
 
     Args:
         function_name: The step's `function_name`.
         tree: The method tree the step's bundle is a member of.
-        files: The tree's files by tree path, read in place of the disk when given.
+        read_file: Reads a file of the tree by its tree path, in place of the disk when given. The module alone is read.
 
     Raises:
         PipeFuncFunctionError: The tree holds no such module, or holds it twice.
@@ -67,28 +66,13 @@ def locate_in_tree(*, function_name: str, tree: MethodTree, files: Mapping[str, 
         location = locate_function(function_name, tree=tree)
     except MethodTreeRefusedError as exc:
         raise PipeFuncFunctionError(str(exc)) from exc
-    source_bytes: bytes
-    if files is not None and location.module in files:
-        source_bytes = files[location.module]
-    else:
-        source_bytes = tree.file_location(location.module).read_bytes()
+    source_bytes = read_file(location.module) if read_file is not None else tree.file_location(location.module).read_bytes()
     return PipeFuncModuleSource(
         module_name=import_path.module_name,
         function=import_path.function,
         module_label=location.module,
         source=_decoded_source(source_bytes=source_bytes, module_label=location.module),
     )
-
-
-def locate_in_files(*, function_name: str, files: Mapping[str, bytes]) -> PipeFuncModuleSource:
-    """Locate the module of a `function_name` among submitted files keyed by their path from the import root, and read it.
-
-    Raises:
-        PipeFuncFunctionError: The files hold no such module, or hold it twice.
-    """
-    contents = dict(files)
-    tree = MethodTree(files=tree_files_from_contents(contents), digest=digest_of_contents(contents))
-    return locate_in_tree(function_name=function_name, tree=tree, files=files)
 
 
 def locate_on_import_path(*, function_name: str) -> PipeFuncModuleSource:

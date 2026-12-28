@@ -11,6 +11,7 @@ import json
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
+from pytest_mock import MockerFixture
 
 from pipelex.base_exceptions import ValidationErrorCategory, ValidationErrorItem
 from pipelex.core.exceptions import (
@@ -22,6 +23,7 @@ from pipelex.core.exceptions import (
 from pipelex.errors.bundle_validation_failure import BundleValidationFailure
 from pipelex.errors.problem import ProblemView
 from pipelex.libraries.exceptions import LibraryLoadingError
+from pipelex.pipeline import validation_errors
 from pipelex.pipeline.exceptions import TreePythonSyntaxError, ValidateBundleError
 from pipelex.pipeline.validation_errors import build_validation_error_items, warning_problem_items
 from pipelex.suggested_fix import DeleteKeyOp, SetKeyOp
@@ -452,3 +454,32 @@ class TestBuildValidationErrorItems:
         assert item.code == CoreCode.METHOD_SYNTAX
         assert item.params is not None
         assert item.params.as_wire() == {"finding": "invalid syntax at line 3"}
+
+    def test_items_missing_one_concept_search_the_declared_ones_once_and_share_their_list(self, mocker: MockerFixture) -> None:
+        """Each item still offers the concepts nearest the one it misses, whatever the number of items missing it."""
+        declared_concepts = ["Customer", "CustomerOrder", "Invoice"]
+        missing_codes = ["Custommer", "sales.Custommer", "Invoise", "Custommer", "Zebra"]
+        exc = ValidateBundleError(
+            message="validation failed",
+            pipe_validation_errors=[
+                PipesAndConceptValidationErrorData(
+                    error_type=PipeValidationErrorType.UNRESOLVED_CONCEPT,
+                    domain_code="sales",
+                    pipe_code=f"pipe_{index}",
+                    concept_code=missing_code,
+                    declared_concepts=declared_concepts,
+                    message=f"Concept '{missing_code}' is not declared",
+                    field_path=f"pipe.pipe_{index}.output",
+                )
+                for index, missing_code in enumerate(missing_codes)
+            ],
+        )
+        search_spy = mocker.spy(validation_errors, "close_matches")
+
+        problem_items = exc.problem_items()
+
+        assert problem_items is not None
+        offered = [item.params.as_wire()["suggestions"] if item.params else None for item in problem_items]
+        assert offered == [["Customer", "CustomerOrder"], ["Customer", "CustomerOrder"], ["Invoice"], ["Customer", "CustomerOrder"], []]
+        assert search_spy.call_count == 3
+        assert all(item.declared_concepts is declared_concepts for item in exc.validation_error_items())

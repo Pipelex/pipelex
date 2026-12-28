@@ -3,6 +3,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Literal, cast, get_args, get_origin, get_type_hints
 
+from mthds.method_tree.digest import digest_of_contents
 from mthds.method_tree.models import MethodTree
 from mthds.method_tree.tree_path import nfc
 from mthds.protocol.problem.registry import CoreCode
@@ -38,7 +39,6 @@ from pipelex.pipe_operators.func.pipe_func_python import (
     bind_import_path_function,
     bind_tree_function,
     check_pipe_func_definition,
-    locate_in_files,
     locate_in_tree,
     locate_on_import_path,
 )
@@ -51,6 +51,8 @@ from pipelex.validation_error_types import PipeValidationErrorType
 
 #: Who holds a tree's Python for a run with no current library, such as a pipe run directly by a test.
 _PROCESS_HOLDER = "process"
+#: The tree of a method no file was submitted with, which holds no module.
+_NO_FILES_TREE = MethodTree(files=[], digest=digest_of_contents({}))
 
 
 def _describe_executor_failure(*, exc: BaseException) -> str:
@@ -207,7 +209,11 @@ class PipeFunc(PipeOperator[PipeFuncOutput]):
                 # The files submitted with bundles parsed from content strings, which this process holds in memory: a
                 # sandbox imports the function from them.
                 tree = tree_bundle.tree
-                module_source = locate_in_files(function_name=self.function_name, files=_held_files_of(tree_bundle=tree_bundle))
+                module_source = locate_in_tree(
+                    function_name=self.function_name,
+                    tree=tree,
+                    read_file=lambda tree_path: _read_held_python_file(tree_path=tree_path, tree_digest=tree.digest),
+                )
                 check_pipe_func_definition(module_source=module_source)
                 check_tree_module_names(
                     top_level_modules=top_level_module_names(tree_paths=tree.members),
@@ -219,7 +225,7 @@ class PipeFunc(PipeOperator[PipeFuncOutput]):
                 return module_source.module_label
             case None if not imports_in_this_process:
                 # No file was submitted with the bundle, so a sandbox would have no module to import.
-                module_source = locate_in_files(function_name=self.function_name, files={})
+                module_source = locate_in_tree(function_name=self.function_name, tree=_NO_FILES_TREE)
                 check_pipe_func_definition(module_source=module_source)
                 return None
             case TreeBundle() | None:
@@ -569,19 +575,14 @@ class PipeFunc(PipeOperator[PipeFuncOutput]):
         pass
 
 
-def _held_files_of(*, tree_bundle: TreeBundle) -> dict[str, bytes]:
-    """The Python files of a tree this process assembled in memory, read from the local method file store.
+def _read_held_python_file(*, tree_path: str, tree_digest: str) -> bytes:
+    """The bytes of a file of a tree this process assembled in memory, read from the local method file store.
 
     Raises:
-        PipeFuncFunctionError: The store no longer holds one of the tree's files.
+        PipeFuncFunctionError: The store no longer holds the file.
     """
-    files: dict[str, bytes] = {}
-    for tree_path in tree_bundle.tree.tree_paths:
-        if not tree_path.endswith(".py"):
-            continue
-        data = LOCAL_METHOD_FILES.read_held_file(tree_digest=tree_bundle.tree.digest, tree_path=tree_path)
-        if data is None:
-            msg = f"The file '{tree_path}' submitted with the method is no longer held by this process."
-            raise PipeFuncFunctionError(msg)
-        files[tree_path] = data
-    return files
+    data = LOCAL_METHOD_FILES.read_held_file(tree_digest=tree_digest, tree_path=tree_path)
+    if data is None:
+        msg = f"The file '{tree_path}' submitted with the method is no longer held by this process."
+        raise PipeFuncFunctionError(msg)
+    return data
