@@ -72,6 +72,45 @@ function_name = "funcs.totals.concatenate_texts"
 
 A folder of modules, such as `funcs/` here, is a package with or without an `__init__.py`.
 
+## Reading a list whose items may be missing
+
+An input declared `Text[]` gives the function the items that exist: read it with `working_memory.get_stuff_as_list("readings", item_type=TextContent)`. An input declared `Text?[]` gives it every slot, a missing item's included, and `get_stuff_as_list_with_gaps` reads it. Each slot is then an item, or a `GapContent`: it is false in a test, its `reason` says why the item is missing, and its `record` is the whole absence record, with its `kind` and the problem of a failure.
+
+```python
+# survey/funcs/readings.py
+
+from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.gap_content import GapContent
+from pipelex.core.stuffs.text_content import TextContent
+from pipelex.system.registries.func_registry import pipe_func
+
+
+@pipe_func()
+def report_readings(working_memory: WorkingMemory) -> TextContent:
+    """One line per reading, saying why each missing one is missing."""
+    readings = working_memory.get_stuff_as_list_with_gaps("readings", item_type=TextContent)
+    lines: list[str] = []
+    for number, reading in enumerate(readings, start=1):
+        if isinstance(reading, GapContent):
+            lines.append(f"{number}. missing: {reading.reason}")
+        else:
+            lines.append(f"{number}. {reading.text}")
+    return TextContent(text="\n".join(lines))
+```
+
+```toml
+# survey/survey.mthds
+
+[pipe.report_readings]
+type          = "PipeFunc"
+description   = "Report every reading, the missing ones included"
+inputs        = { readings = "Text?[]" }
+output        = "Text"
+function_name = "funcs.readings.report_readings"
+```
+
+`get_stuff_as_list` refuses a list that holds a gap, so a function never takes one for an item by mistake. A function gives no gap itself: a `PipeFunc` declared `Text[]` returns the items it has. See [Lists whose items may be missing](../understanding-optionality.md#lists-whose-items-may-be-missing).
+
 ## Opening the file of an input
 
 A `Document`, an `Image` or an `Audio` reaches your function as a reference: its `url` names the file and does not open it. To read the file, ask the working memory for a local copy with `working_memory.file_path(document)`, which returns a `pathlib.Path` you hand to any library that opens a file. This function adds up a column of an Excel workbook:

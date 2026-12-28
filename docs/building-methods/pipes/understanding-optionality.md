@@ -114,7 +114,7 @@ A batch makes such lists ([When an item gives nothing](pipe-controllers/PipeBatc
 
 So a pipe in the middle of a flow reads `X[]` freely, whatever became of the items, while a list never leaves a pipe with a failure silently removed from it. To accept that a failed item is missing from the result, keep `X?[]` up to the main output, or put a pipe that reads `X[]` last.
 
-**Where you may write `X?[]`.** As an output, on a `PipeSequence`, a `PipeBatch`, a `PipeCondition` or a signature. As an input, on a controller or a signature. Every other pipe reads the items that exist, so declare `X[]` there; writing `X?[]` is refused with `optional_marker_invalid`, whose message says what to declare instead. The expression of a `PipeCondition` cannot read an input declared `X?[]`, which its outcomes can.
+**Where you may write `X?[]`.** As an output, on a `PipeSequence`, a `PipeBatch`, a `PipeCondition` or a signature. As an input, on every pipe but `PipeExtract`, `PipeTranscribe`, `PipeStructure` and `PipeDocGen`, which read the items that exist: declare `X[]` there. Anywhere else it is refused with `optional_marker_invalid`, whose message says what to declare instead.
 
 **What validation asks for.** A list may hold failed items when it comes from a batch over a pipe declared `??`, from a batch over such a list, or from a pipe or an input declared `X?[]`. The sequence, the batch or the condition giving it must then declare `X?[]`, and it cannot feed a field of a parallel's structure (`optional_not_handled`). A list whose items can only be skipped asks for nothing.
 
@@ -175,6 +175,39 @@ Write a brief about this topic: $topic
 
 The guard-lint covers every pipe that renders authored templates over its inputs: PipeLLM (prompt and system prompt), PipeCompose (its template, or every template field of its construct, nested ones included), PipeCondition (expression), PipeSearch, PipeJudge (prompt and question), PipeImgGen, PipeSpeechGen (text), and PipeDocGen (HTML template and filename). A PipeJudge's model sees an input only as its templates render it, so an optional piece of evidence is written `@?note` in its prompt, and renders nothing when it is absent. An optional image or document guarded this way in a PipeLLM, PipeImgGen or PipeJudge prompt is not handed to the model when it is absent, and the files that are present keep consecutive numbers.
 
+## Reading a List Whose Items May Be Missing
+
+An input declared `X?[]` is never absent, so the list itself needs no guard. Inserted whole, with `$visuals` or `@visuals`, it prints each item as usual and the reason of each missing one in its place:
+
+```toml
+[pipe.write_article]
+type        = "PipeLLM"
+description = "Lay out the article around the visuals that could be made"
+inputs      = { article = "Article", visuals = "Visual?[]" }
+output      = "Text"
+prompt      = """
+Lay out this article: $article
+
+@visuals
+
+Where a visual is missing, leave room for it and say why it is not there.
+"""
+```
+
+A list of images or documents prints the number of each file it sends, such as `[Image 2]`, and the reason of a missing one between them. The files that exist keep consecutive numbers.
+
+An item of the list may be a gap, which is false in a condition and has no field. So a template that reads a field of an item must first make sure that the item exists:
+
+- **A condition on the item**, in a block or inline: `{% for visual in visuals %}{% if visual %}{{ visual.caption }}{% else %}Missing: {{ visual }}{% endif %}{% endfor %}`. Printing a gap prints its reason.
+- **A loop over the items that exist**: `{% for visual in visuals if visual %}{{ visual.caption }}{% endfor %}`.
+- **The filter `select`**, which keeps them: `{{ visuals | select | map(attribute="caption") | join(", ") }}`, or `{{ visuals | select | list | length }}` to count them. `{{ visuals | length }}` counts every slot.
+
+Validation refuses any other read of a field of an item, as `optional_input_unguarded` at the site `template`, in the templates listed above, the expression of a `PipeCondition` and an `output_filename` included. A read that validation cannot see, because the template builds it from a value of the run, fails the run rather than printing an empty text.
+
+A construct cannot copy such a list, or anything in it, into a field, since a field holds no gap: `{ from = "visuals" }` is refused whatever the field, as `optional_input_required_field` at the site `construct_field`. Declare the input `Visual[]` to copy the items that exist, or write a text field with a template.
+
+A function called by a `PipeFunc` tests each slot: see [Reading a list whose items may be missing](pipe-operators/PipeFunc.md#reading-a-list-whose-items-may-be-missing).
+
 ## Reading an Optional Input in a Construct
 
 A PipeCompose in construct mode handles absence field by field. A field copying an optional input, `{ from = "note" }` or `{ from = "sender.name" }`, gets nothing when that input is absent: an optional field holds nothing, and a field with a `default_value` takes its default. This is how a method's last step assembles results some of which a PipeCondition may have left absent. A required field cannot do without its value, and `list_to_dict_keyed_by` needs a list to convert, so validation refuses either one fed from an optional input (`optional_input_required_field`). Make the field optional (`required = false`), with or without a `default_value`, write a text field with a guarded template, or feed it from a plain input, whose absence skips the pipe; under `list_to_dict_keyed_by`, only the plain input works. See [PipeCompose](pipe-operators/PipeCompose.md#construct-field-methods).
@@ -207,7 +240,7 @@ You never discover an unhandled absence at run time. Validation walks every cont
 | `optional_marker_invalid` | Grammar misuse: a marker on a list as a whole, `!` on an output, `??` on an input, or `X?[]` on a pipe that has no use for it. |
 | `optional_not_handled` | A maybe-absent value escapes through a non-optional boundary. The message names the absence origin, the propagation path, and the fixes. A list that may hold failed items, given where `X[]` or a field is declared, is refused under it too. |
 | `optional_output_required` | A `continue`-reachable PipeCondition without a `?` output. |
-| `optional_input_unguarded` | An unguarded template reference to a declared-optional input, an `output_filename` included, under the code `method.optional_unhandled`. |
+| `optional_input_unguarded` | An unguarded template reference to a declared-optional input, or to a field of an item of an input declared `X?[]`, an `output_filename` included, under the code `method.optional_unhandled`. |
 | `optional_branch_required_field` | A maybe-absent parallel branch feeding a required structure field. |
 | `optional_input_required_field` | A `from` path of a PipeCompose construct reading a declared-optional input into a required field, or under `list_to_dict_keyed_by`, under the code `method.optional_unhandled`. |
 

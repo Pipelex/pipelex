@@ -4,7 +4,8 @@
 
 ### Added
 
-- **A list keeps the place of each item that is missing**: write `X?[]` for a list whose items may be missing. Each missing item leaves a gap that holds the reason, and the result writes it as an absence document in the item's slot. A pipe declared `X[]` reads the items that exist, and one declared `X?[]` reads every slot. A sequence, a batch, a condition and a signature may declare it as an output, and a controller and a signature as an input. See `docs/building-methods/pipes/understanding-optionality.md`.
+- **A list keeps the place of each item that is missing**: write `X?[]` for a list whose items may be missing. Each missing item leaves a gap that holds the reason, and the result writes it as an absence document in the item's slot. A pipe declared `X[]` reads the items that exist, and one declared `X?[]` reads every slot. A sequence, a batch, a condition and a signature may declare it as an output, and every pipe but `PipeExtract`, `PipeTranscribe`, `PipeStructure` and `PipeDocGen` as an input. See `docs/building-methods/pipes/understanding-optionality.md`.
+- **Prompts, templates and functions read a list whose items may be missing**: inserted whole, a list declared `X?[]` prints the reason of each missing item in its place, between the numbers of its images or documents. An item is false in a condition when it is missing, and validation requires `{% if item %}`, `{% for item in items if item %}` or the filter `select` before a field of an item is read. A `PipeFunc` reads such a list with `get_stuff_as_list_with_gaps`.
 - **A batch goes on when an item fails**: declare the batched pipe's output `X??` and the list `X?[]`. Validation used to refuse a batch over such a pipe. The batch still fails when every item failed, and it starts no other item once one failed because the organization is out of credit.
 - **A caller may leave an item out**: a list sent for an input declared `X?[]` may hold an absence document, from an earlier run or written by hand. The run keeps its reason alone. Any other list refuses one as `input.invalid`.
 - **Contracts and forms state `optional_items`**: `pipe_io_contracts`, `input_form` and `output_form` carry `optional_items: true` on a list declared `X?[]`, and its JSON Schema accepts an absence document as an item.
@@ -22,6 +23,7 @@
 
 ### Fixed
 
+- **A prompt loops over a list of images or documents**: `{% for photo in photos %}{{ photo.caption }}{% endfor %}` over an input declared `Image[]` or `Document[]` walked the letters of the text printed for the list, such as `[Image 1], [Image 2]`. It now walks the files, and `$photo` prints the number each is sent under.
 - **The graph of a completed run holds no stack trace**: when an output declared `??` tolerated a failure, the failed pipes in the graph the run returned carried the exception's stack trace, text included, in `error_stack`. They now carry their problem alone, and a failed run's trace keeps its stack traces.
 - **The warning of a tolerated failure names the original error**: for a failure that crossed a process boundary, `error.type` named the transport's exception. It now names the class raised on the far side.
 

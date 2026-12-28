@@ -38,9 +38,9 @@ _IMAGE_LOOP = (
 _DOCUMENT_LOOP = "{% for item in items if item %}{{ item.url }} $item; {% endfor %}"
 
 
-async def _prompt(*, concept_code: str, prompt: str, items: list[StuffContent]) -> LLMPrompt:
+async def _prompt(*, concept_code: str, brackets: str, prompt: str, items: list[StuffContent]) -> LLMPrompt:
     blueprint = PipeLLMBlueprint(
-        description="Reads a list and what it is missing", inputs={"items": f"{concept_code}?[]"}, output="Text", prompt=prompt
+        description="Reads a list and what it is missing", inputs={"items": f"{concept_code}{brackets}"}, output="Text", prompt=prompt
     )
     pipe_llm = PipeFactory[PipeLLM].make_from_blueprint(domain_code="test_pipes", pipe_code="read_items", blueprint=blueprint)
     stuff = StuffFactory.make_stuff(
@@ -108,8 +108,18 @@ class TestPromptMissingItems:
     ) -> None:
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
 
-        llm_prompt = await _prompt(concept_code=concept_code, prompt=prompt, items=items)
+        llm_prompt = await _prompt(concept_code=concept_code, brackets="?[]", prompt=prompt, items=items)
 
         assert llm_prompt.user_text == expected_text, topic
         sent_files = [*(llm_prompt.user_images or []), *(llm_prompt.user_documents or [])]
         assert [sent_file.uri for sent_file in sent_files if isinstance(sent_file, (PromptImageUri, PromptDocumentUri))] == expected_urls, topic
+
+    async def test_a_loop_over_a_plain_list_of_images_reads_each_image(self, load_test_library: Callable[[list[Path]], None]) -> None:
+        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
+        items: list[StuffContent] = [ImageContent(url=_HARBOUR, caption="harbour"), ImageContent(url=_LIGHTHOUSE, caption="lighthouse")]
+
+        llm_prompt = await _prompt(
+            concept_code="Image", brackets="[]", prompt="{% for item in items %}{{ item.caption }} $item; {% endfor %}All: $items", items=items
+        )
+
+        assert llm_prompt.user_text == "harbour [Image 1]; lighthouse [Image 2]; All: [Image 1], [Image 2]"
