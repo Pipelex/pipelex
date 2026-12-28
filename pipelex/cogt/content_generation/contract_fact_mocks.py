@@ -44,6 +44,7 @@ compared as integers, so a bound past a float's precision, such as `900719925474
 import importlib
 import math
 import re
+import sys
 import threading
 from bisect import bisect_left
 from collections import deque
@@ -55,7 +56,15 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from polyfactory.value_generators.regex import RegexFactory
 from typing_extensions import override
 
-from pipelex.cogt.content_generation.mock_draws import MOCK_RANDOM, MockValueKind, seeded_random, take_mock_rank, take_mock_text_number
+from pipelex.cogt.content_generation.mock_draws import (
+    MOCK_RANDOM,
+    RANK_SPACING,
+    MockRank,
+    MockValueKind,
+    seeded_random,
+    take_mock_rank,
+    take_mock_text_number,
+)
 from pipelex.core.pipes.declared_item_count import spend_dry_run_mock_draw_steps, spend_dry_run_mock_text_characters
 from pipelex.core.pipes.declared_item_count_scope import get_scoped_dry_run_mock_tally
 from pipelex.core.stuffs.number_content import NumberContent
@@ -83,12 +92,13 @@ _SITE_FACT_KEYS = (ContractFactKey.PATTERN, ContractFactKey.MIN_LENGTH, Contract
 _WINDOW_RANKS = 100
 """How many numbers of a mock follow one another before they start over from the window's start."""
 
-_RANK_SPACING = 3
-"""How far apart the numbers of consecutive ranks are, before the draw that makes them differ by one more or less."""
-
-MOCK_NUMBER_WINDOW = range(2, 2 + _WINDOW_RANKS * _RANK_SPACING)
+MOCK_NUMBER_WINDOW = range(2, 2 + _WINDOW_RANKS * RANK_SPACING)
 """Where a mock number lies when its site's bounds allow it. It starts at 2, so a loop up to the number iterates more than
-once, and ends low enough for a few nested loops to stay far below a template's render budget."""
+once. The first numbers of a mock are its lowest ones, so a few nested loops stay far below a template's render budget."""
+
+_LEAST_SPACED_RANKS = 18
+"""How many spaced ranks a site's bounds must leave for its numbers to be spaced. Where they leave fewer, its numbers follow
+one another."""
 
 _FRACTIONS = 9
 """How many numbers are told apart in a range that holds no whole one but zero."""
@@ -302,45 +312,116 @@ def _whole_numbers_inside(*, facts: Mapping[str, Any]) -> tuple[int | None, int 
     return least, greatest
 
 
-def _whole_choices(*, least: int | None, greatest: int) -> range:
-    """The whole numbers a mock takes among those from `least` to `greatest`: from 2 up when some are, else 1, else the
-    greatest of the negative ones. Zero, which nothing divides by, is never among them.
+def _finite_bounds(*, facts: Mapping[str, Any]) -> dict[str, Any]:
+    """The site's bounds alone, an infinite one left out, since it bounds nothing."""
+    bounds = {key: facts[key] for key in (*_LOWER_BOUND_KEYS, *_UPPER_BOUND_KEYS) if key in facts}
+    return {key: bound for key, bound in bounds.items() if not isinstance(bound, float) or math.isfinite(bound)}
+
+
+def _whole_choices(*, facts: Mapping[str, Any], nb_sought: int) -> tuple[list[Sequence[int]], list[Sequence[int]]]:
+    """The whole numbers a mock takes between bounds that hold few, then those left for a collection asking for them all.
+
+    A mock takes those strictly inside the bounds, from 2 up when some are, else 1, else the greatest of the negative ones,
+    and the bounds of the same sign after them. When only zero is inside, it takes the bounds. The others come last, zero
+    after them all: it is a mock's number only when the bounds allow nothing else.
     """
-    start = MOCK_NUMBER_WINDOW.start if least is None else max(MOCK_NUMBER_WINDOW.start, least)
-    if greatest >= start:
-        return range(start, greatest + 1)
-    if greatest == 1 and (least is None or least <= 1):
-        return range(1, 2)
-    stop = min(greatest, -1) + 1
-    start = stop - _NEGATIVE_NUMBERS
-    return range(start if least is None else max(start, least), stop)
-
-
-def _fractional_choices(*, lower: float, upper: float) -> list[float]:
-    """Fractional numbers strictly between two bounds, evenly apart, zero left out. None when no float is between them."""
-    fractions = {lower + (upper - lower) * nb_steps / (_FRACTIONS + 1) for nb_steps in range(1, _FRACTIONS + 1)}
-    # Rounding can put a fraction of a very narrow range on one of its ends.
-    return sorted(fraction for fraction in fractions if lower < fraction < upper and fraction != 0)
-
-
-def _narrow_choices(*, facts: Mapping[str, Any], greatest_inside: int, takes_fractions: bool) -> tuple[Sequence[int | float], list[int]]:
-    """The numbers a mock takes between bounds that hold few: those strictly inside, then the bounds it takes once it has
-    taken all the others, or when there is no other. Zero is among them only when the bounds allow nothing else.
-    """
-    least_inside, _ = _whole_numbers_inside(facts=facts)
+    least_inside, greatest_inside = _whole_numbers_inside(facts=facts)
     least, greatest = _whole_bounds(facts=facts)
-    inside: Sequence[int | float] = _whole_choices(least=least_inside, greatest=greatest_inside)
-    if inside:
-        return inside, [bound for bound in (greatest, least) if bound and bound not in inside]
-    # Nothing whole but zero is inside, so the site states a bound on each side.
-    lower = max(facts[key] for key in _LOWER_BOUND_KEYS if key in facts)
-    upper = min(facts[key] for key in _UPPER_BOUND_KEYS if key in facts)
-    if takes_fractions and (inside := _fractional_choices(lower=float(lower), upper=float(upper))):
-        return inside, []
-    if least is None or greatest is None or least > greatest:
-        # The bounds are one fractional number, or hold no number the site takes, which then refuses its mock as it would any.
-        return [float(lower + upper) / 2], []
-    return [], list(dict.fromkeys(bound for bound in (greatest, least) if bound)) or [0]
+    if greatest is None or greatest_inside is None:
+        msg = "The whole numbers of a site with no upper bound are spaced, never listed"
+        raise ValueError(msg)
+    nb_negatives = max(_NEGATIVE_NUMBERS, nb_sought)
+    start = MOCK_NUMBER_WINDOW.start if least_inside is None else max(MOCK_NUMBER_WINDOW.start, least_inside)
+    if greatest_inside >= start:
+        inside = range(start, greatest_inside + 1)
+    elif greatest_inside == 1 and (least_inside is None or least_inside <= 1):
+        inside = range(1, 2)
+    else:
+        stop = min(greatest_inside, -1) + 1
+        lowest = stop - nb_negatives
+        inside = range(lowest if least_inside is None else max(lowest, least_inside), stop)
+    ends = [bound for bound in dict.fromkeys((greatest, least)) if bound and bound not in inside and (not inside or (bound > 0) == (inside[0] > 0))]
+    usual: list[Sequence[int]] = [inside, ends]
+
+    def is_left(*, number: int) -> bool:
+        return (least is None or number >= least) and number <= greatest and not any(number in numbers for numbers in usual)
+
+    highest_negative = min(greatest, -1)
+    if any(highest_negative in numbers for numbers in usual):
+        highest_negative = min(number for number in (inside[0] if inside else highest_negative, *ends) if number < 0) - 1
+    lowest_negative = highest_negative - nb_sought + 1
+    negatives = range(highest_negative, (lowest_negative if least is None else max(lowest_negative, least)) - 1, -1)
+    return usual, [[number for number in (1,) if is_left(number=number)], negatives, [number for number in (0,) if is_left(number=number)]]
+
+
+def _nth_of(*, sequences: Sequence[Sequence[int]], index: int) -> int:
+    for sequence in sequences:
+        if index < len(sequence):
+            return sequence[index]
+        index -= len(sequence)
+    msg = "A drawn place lies past the numbers to choose from"
+    raise IndexError(msg)
+
+
+def _fraction(*, facts: Mapping[str, Any], rank: MockRank) -> float | None:
+    """A fractional number strictly between the site's bounds, never zero, `None` when no float is between them."""
+    lower = float(max(facts[key] for key in _LOWER_BOUND_KEYS if key in facts))
+    upper = float(min(facts[key] for key in _UPPER_BOUND_KEYS if key in facts))
+    count = max(_FRACTIONS, rank.nb_sought)
+    nb_steps = 1 + rank.among(count=count)
+    fraction = lower + (upper - lower) * nb_steps / (count + 1)
+    if fraction == 0:
+        fraction = lower + (upper - lower) * (nb_steps + 0.5) / (count + 1)
+    # Rounding can put a fraction of a very narrow range on one of its ends.
+    return fraction if lower < fraction < upper else None
+
+
+def _ranked_number(*, bounds: Mapping[str, Any], rank: MockRank, takes_fractions: bool) -> int | float:
+    """The number of a rank between the site's bounds."""
+    least_inside, greatest_inside = _whole_numbers_inside(facts=bounds)
+    start = MOCK_NUMBER_WINDOW.start if least_inside is None else max(MOCK_NUMBER_WINDOW.start, least_inside)
+    nb_turns = max(_WINDOW_RANKS, math.ceil(rank.nb_sought / RANK_SPACING))
+    if greatest_inside is not None:
+        nb_turns = min(nb_turns, (greatest_inside - start + 1) // RANK_SPACING)
+    if nb_turns >= _LEAST_SPACED_RANKS and nb_turns * RANK_SPACING >= rank.nb_sought:
+        turn, offset, _ = rank.spaced(nb_turns=nb_turns)
+        return start + turn * RANK_SPACING + offset
+    usual, others = _whole_choices(facts=bounds, nb_sought=rank.nb_sought)
+    nb_usual, nb_others = (sum(len(numbers) for numbers in sequences) for sequences in (usual, others))
+    is_bounded_below = any(key in bounds for key in _LOWER_BOUND_KEYS)
+    if takes_fractions and is_bounded_below and (not usual[0] or nb_usual + nb_others < rank.nb_sought):
+        fraction = _fraction(facts=bounds, rank=rank)
+        if fraction is not None:
+            return fraction
+    if nb_usual + nb_others == 0:
+        # The bounds hold one fractional number, or none the site takes, which then refuses its mock as it would any.
+        lower = max(bounds[key] for key in _LOWER_BOUND_KEYS if key in bounds)
+        upper = min(bounds[key] for key in _UPPER_BOUND_KEYS if key in bounds)
+        return float(lower) / 2 + float(upper) / 2
+    if nb_usual == 0 or (rank.nb_repeats and nb_others):
+        # A collection that repeats a number has them all, so it takes the others in turn, then any of them.
+        index_other = max(rank.nb_repeats, 1) - 1
+        if index_other < nb_others:
+            return _nth_of(sequences=others, index=index_other)
+    if rank.nb_repeats > nb_others:
+        return _nth_of(sequences=[*usual, *others], index=MOCK_RANDOM.randrange(nb_usual + nb_others))
+    return _nth_of(sequences=usual, index=rank.among(count=nb_usual))
+
+
+def _float_near_a_bound(*, bounds: Mapping[str, Any], rank: MockRank) -> float | None:
+    """A float the bounds allow, close to one of them, for bounds too large or too close for a whole number to be one."""
+    steps = 1 + rank.among(count=_WINDOW_RANKS)
+    lowers = [float(bounds[key]) for key in _LOWER_BOUND_KEYS if key in bounds and abs(bounds[key]) <= sys.float_info.max]
+    uppers = [float(bounds[key]) for key in _UPPER_BOUND_KEYS if key in bounds and abs(bounds[key]) <= sys.float_info.max]
+    candidates = [
+        *(lower + steps * math.ulp(lower) for lower in lowers),
+        *(upper - steps * math.ulp(upper) for upper in uppers),
+        *(math.nextafter(lower, math.inf) for lower in lowers),
+        *(math.nextafter(upper, -math.inf) for upper in uppers),
+        *lowers,
+        *uppers,
+    ]
+    return next((candidate for candidate in candidates if math.isfinite(candidate) and _honours(value=candidate, facts=bounds)), None)
 
 
 def mock_number(*, facts: Mapping[str, Any], kind: MockValueKind = MockValueKind.NUMBER, takes_fractions: bool = True) -> int | float:
@@ -349,30 +430,27 @@ def mock_number(*, facts: Mapping[str, Any], kind: MockValueKind = MockValueKind
     An honouring example is returned as it is written when there is one. Otherwise the number is whole, inside
     `MOCK_NUMBER_WINDOW`, and greater than the numbers of the mock before it (`mock_draws`).
 
-    Bounds that exclude the window's start move the window to the nearest numbers they allow. The number is strictly
-    inside them, and never zero, since a template may divide by it or by its distance to a bound, which would then be
-    refused on every dry run: bounds from 0 to 1 give a fraction, and those from -10 to 0 a negative number. When they hold
-    fewer numbers than the window, the numbers are taken one after the other, the bounds last, before starting over. A
-    bound comes first, and zero at all, only when the site allows nothing else.
+    Bounds that exclude the window's start move the window to the nearest numbers they allow. When they hold few numbers,
+    those are taken one after the other before starting over (`_whole_choices`): bounds from 0 to 1 give a fraction, and
+    those from -10 to 0 a negative number. The number is zero only when the site allows nothing else, or when a
+    collection holds every other number already, since a template may divide by it.
 
     Args:
         facts: The site's contract facts, or its bounds under the keys of the facts that state them.
         kind: The kind of value the number stands for, ranked apart from the others.
         takes_fractions: Whether the site takes a fractional number, which it is given when nothing whole but zero is
-            strictly inside its bounds.
+            strictly inside its bounds. The number is then one a float can hold within them, if any is.
     """
     examples = [example for example in _honouring_examples(facts=facts) if is_plain_number(value=example)]
     if examples:
         return cast("int | float", MOCK_RANDOM.choice(examples))
     rank = take_mock_rank(kind=kind)
-    least_inside, greatest_inside = _whole_numbers_inside(facts=facts)
-    start = MOCK_NUMBER_WINDOW.start if least_inside is None else max(MOCK_NUMBER_WINDOW.start, least_inside)
-    if greatest_inside is None or greatest_inside - start + 1 >= len(MOCK_NUMBER_WINDOW):
-        return start + (rank.place % _WINDOW_RANKS) * _RANK_SPACING + MOCK_RANDOM.randrange(_RANK_SPACING)
-    inside, ends = _narrow_choices(facts=facts, greatest_inside=greatest_inside, takes_fractions=takes_fractions)
-    choices = [*inside, *ends]
-    # The first rank counts for half of the numbers inside at most, so the numbers after it seldom start over.
-    return choices[(rank.first % max(1, len(inside) // 2) + rank.nb_before) % len(choices)]
+    bounds = _finite_bounds(facts=facts)
+    number = _ranked_number(bounds=bounds, rank=rank, takes_fractions=takes_fractions)
+    if not takes_fractions or not bounds or abs(number) > sys.float_info.max or _honours(value=float(number), facts=bounds):
+        return number
+    fitting = _float_near_a_bound(bounds=bounds, rank=rank)
+    return number if fitting is None else fitting
 
 
 def _length_bounds(*, facts: Mapping[str, Any]) -> tuple[int, int]:

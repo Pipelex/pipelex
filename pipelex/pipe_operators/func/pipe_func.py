@@ -508,7 +508,11 @@ class PipeFunc(PipeOperator[PipeFuncOutput]):
             structure_class=return_type,
             multiplicity=mock_multiplicity,
         )
-        mock_content = (await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, stuff_spec, pipe_code=self.code)).content
+        mock_content = (
+            await run_dry_run_mock_build(
+                WorkingMemoryFactory.make_mock_stuff, stuff_spec, pipe_code=self.code, dry_run_place=job_metadata.dry_run_place
+            )
+        ).content
 
         output_stuff = StuffFactory.make_stuff(
             name=output_name,

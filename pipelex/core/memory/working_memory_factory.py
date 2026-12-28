@@ -2,11 +2,11 @@ from pathlib import Path
 
 import shortuuid
 from mthds.protocol.pipeline_inputs import PipelineInputs
-from polyfactory.exceptions import FactoryException
 from pydantic import BaseModel, ValidationError
 
 from pipelex import log
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
+from pipelex.cogt.content_generation.exceptions import DryRunMockBuildError
 from pipelex.cogt.content_generation.mock_draws import scoped_mock_draws
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
 from pipelex.core.memory.exceptions import WorkingMemoryFactoryError
@@ -232,10 +232,12 @@ class WorkingMemoryFactory(BaseModel):
             snake_case_field_names=SNAKE_CASE_FIELD_NAMES,
             pascal_case_field_names=PASCAL_CASE_FIELD_NAMES,
         )
-        return mock_factory.build(factory_use_construct=True)  # type: ignore[no-any-return]
+        return DryRunFactory.build_mock(factory=mock_factory, factory_use_construct=True)
 
     @classmethod
-    def make_mock_stuff(cls, typed_named_stuff_spec: TypedNamedStuffSpec, *, pipe_code: str | None = None) -> Stuff:
+    def make_mock_stuff(
+        cls, typed_named_stuff_spec: TypedNamedStuffSpec, *, pipe_code: str | None = None, dry_run_place: tuple[str, ...] = ()
+    ) -> Stuff:
         """Create a single mock `Stuff` from a `TypedNamedStuffSpec`.
 
         Honors multiplicity: a non-multiple spec yields a `Stuff` of mock content;
@@ -247,10 +249,14 @@ class WorkingMemoryFactory(BaseModel):
         `make_mock_inputs` loop is the one place that swallows them with a fallback.
 
         The mock draws from a seed of its own (`mock_draws`): `pipe_code`, the pipe it is an output of and `None` for an
-        input, the name of its slot and its concept. The items of a list draw one after the other from it.
+        input, `dry_run_place`, where that pipe runs (`JobMetadata.dry_run_place`), the name of its slot and its concept.
+        The items of a list draw one after the other from it.
         """
         mock_draws = scoped_mock_draws(
-            pipe_code=pipe_code, slot=typed_named_stuff_spec.variable_name, type_name=typed_named_stuff_spec.concept.concept_ref
+            pipe_code=pipe_code,
+            dry_run_place=dry_run_place,
+            slot=typed_named_stuff_spec.variable_name,
+            type_name=typed_named_stuff_spec.concept.concept_ref,
         )
         slot = f"the mock input '{typed_named_stuff_spec.variable_name}'"
         if not typed_named_stuff_spec.multiplicity:
@@ -309,7 +315,7 @@ class WorkingMemoryFactory(BaseModel):
             try:
                 mock_stuff = cls.make_mock_stuff(typed_named_stuff_spec)
                 working_memory.add_new_stuff(name=typed_named_stuff_spec.variable_name, stuff=mock_stuff)
-            except (FactoryException, ValidationError) as exc:
+            except (DryRunMockBuildError, ValidationError) as exc:
                 # Mock build (polyfactory) or content validation (pydantic) failed for this dynamic
                 # class — fall back to text content. Unexpected errors propagate. The refused value is a mock Pipelex
                 # built, no run's data, so its refusal is located as pydantic gives it.

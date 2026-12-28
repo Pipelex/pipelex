@@ -66,7 +66,7 @@ async def search_gen_sourced_answer(search_assignment: SearchAssignment) -> Sear
     if search_assignment.cogt_run_params.run_mode.is_dry:
         # A worker's activity runs this leaf with no scope open: its run's limits come from its job's metadata.
         with dry_leaf_limits(run_max_declared_item_count=search_assignment.job_metadata.run_metadata.max_declared_item_count):
-            return dry_search_gen_sourced_answer(pipe_code=search_assignment.job_metadata.pipe_code)
+            return dry_search_gen_sourced_answer(job_metadata=search_assignment.job_metadata)
     worker = _make_search_worker(search_assignment)
     search_job = _make_search_job(search_assignment)
     return await worker.search_sourced_answer(search_job=search_job)
@@ -117,7 +117,7 @@ async def search_gen_structured_object(
     if search_assignment.cogt_run_params.run_mode.is_dry:
         with dry_leaf_limits(run_max_declared_item_count=search_assignment.job_metadata.run_metadata.max_declared_item_count):
             return await run_dry_run_mock_build(
-                dry_search_gen_structured_object, output_class=output_class, pipe_code=search_assignment.job_metadata.pipe_code
+                dry_search_gen_structured_object, output_class=output_class, job_metadata=search_assignment.job_metadata
             )
     result_dict = await _run_structured_search(search_assignment, schema=output_class)
     # ``is_mock_built=False`` is a statement, not a formality: this data came from the provider, so a

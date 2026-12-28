@@ -447,8 +447,13 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
         # Its one item of the budget was spent when the dry run began (`_dry_run_operator_pipe`).
         # Built off the event loop, in the dry-run mock pool, like every mock build (`dry_run_mock_threads`).
         factory = DryRunFactory.make_dry_run_factory(output_class)
-        with scoped_mock_draws(pipe_code=self.code, slot="a composed output", type_name=self.output.concept.concept_ref):
-            the_content = await run_dry_run_mock_build(factory.build)
+        with scoped_mock_draws(
+            pipe_code=self.code,
+            dry_run_place=job_metadata.dry_run_place,
+            slot="a composed output",
+            type_name=self.output.concept.concept_ref,
+        ):
+            the_content = await run_dry_run_mock_build(DryRunFactory.build_mock, factory=factory)
         output_stuff = StuffFactory.make_stuff(concept=self.output.concept, content=the_content, name=output_name)
         working_memory.set_new_main_stuff(stuff=output_stuff, name=output_name)
         return PipeComposeOutput(

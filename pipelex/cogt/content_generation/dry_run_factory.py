@@ -15,14 +15,24 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Union, cast, get_args, get_origin
 from uuid import UUID
 
+from polyfactory.exceptions import FactoryException, ParameterException
 from polyfactory.factories.pydantic_factory import ModelFactory
 from polyfactory.field_meta import FieldMeta
 from polyfactory.fields import Ignore, PostGenerated, Use
-from pydantic import BaseModel, create_model
+from polyfactory.utils.helpers import get_collection_type, unwrap_annotation  # pyright: ignore[reportUnknownVariableType]
+from polyfactory.utils.predicates import is_union
+from pydantic import BaseModel, ValidationError, create_model
 from pydantic.fields import FieldInfo
 
 from pipelex.cogt.content_generation.contract_fact_mocks import mock_number, mock_provider, mock_text
-from pipelex.cogt.content_generation.mock_draws import MOCK_FAKER, MOCK_RANDOM, ensured_mock_draws
+from pipelex.cogt.content_generation.exceptions import DryRunMockBuildError
+from pipelex.cogt.content_generation.mock_draws import (
+    MOCK_FAKER,
+    MOCK_RANDOM,
+    ensured_mock_draws,
+    first_accepted_mock,
+    seeking_distinct_values,
+)
 from pipelex.cogt.content_generation.temporal_mocks import TEMPORAL_PROVIDERS, mock_date, mock_datetime
 from pipelex.config import get_config
 from pipelex.core.concepts.contract_fact_projection import contract_facts_of
@@ -175,7 +185,12 @@ class _SeededUsableValues:
         cls, annotation: Any, field_meta: FieldMeta, field_build_parameters: Any | None = None, build_context: Any | None = None
     ) -> Any:
         constraints = cast("dict[str, Any]", field_meta.constraints or {})
-        bounds: dict[str, Any] = {fact_key: constraints[name] for name, fact_key in _BOUND_FACTS.items() if constraints.get(name) is not None}
+        bounds: dict[str, Any] = {
+            fact_key: bound
+            for name, fact_key in _BOUND_FACTS.items()
+            # An infinite bound bounds nothing.
+            if (bound := constraints.get(name)) is not None and not (isinstance(bound, float) and not math.isfinite(bound))
+        }
         if isinstance(annotation, type):
             if issubclass(annotation, int | float):
                 multiple = constraints.get("multiple_of")
@@ -197,9 +212,75 @@ class _SeededUsableValues:
                 return mock_datetime(bounds=bounds)
             if issubclass(annotation, date):
                 return mock_date(bounds=bounds)
+        try:
+            collection_type = cast("type[Any] | None", get_collection_type(annotation))
+        except ValueError:
+            collection_type = None
+        if collection_type is not None:
+            least: int = constraints.get(ContractFactKey.MIN_LENGTH) or 0
+            greatest: int | None = constraints.get(ContractFactKey.MAX_LENGTH)
+            # Polyfactory gives a collection stating its greatest length alone as many items.
+            count = least or min(_BARE_CONTAINER_ITEMS, _BARE_CONTAINER_ITEMS if greatest is None else greatest)
+            if collection_type in {set, frozenset, dict}:
+                return cls._distinct_items(
+                    collection_type=collection_type, field_meta=field_meta, count=count, least=least, build_context=build_context
+                )
+            field_meta = copy.copy(field_meta)
+            field_meta.constraints = cast("Any", {**constraints, ContractFactKey.MIN_LENGTH.value: count, ContractFactKey.MAX_LENGTH.value: count})
         return super().get_constrained_field_value(  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
             annotation, field_meta, field_build_parameters=field_build_parameters, build_context=build_context
         )
+
+    @classmethod
+    def _distinct_items(cls, *, collection_type: type[Any], field_meta: FieldMeta, count: int, least: int, build_context: Any) -> Any:
+        """A set, or a dictionary, of `count` items or keys, or as many as their type gives when they are at least `least`.
+
+        Polyfactory draws them until it holds as many as it asked for, for ever when their type cannot give that many.
+        """
+        children = field_meta.children or []
+        seen_models = build_context["seen_models"] if build_context else ()
+        if not children or any(child.annotation in seen_models for child in children):
+            return collection_type()
+
+        def draw() -> Any:
+            return cls.get_field_value(children[0], build_context=build_context)
+
+        items = _distinct_values(draw=draw, count=count)
+        if len(items) < least:
+            msg = f"The mock of a collection of at least {least} distinct values found {len(items)} of them"
+            raise ParameterException(msg)
+        if collection_type is dict:
+            return {key: cls.get_field_value(children[1], build_context=build_context) for key in items}
+        return collection_type(items)
+
+
+_REPEATS_IN_A_ROW = 1000
+"""How many values a collection draws in a row that it already holds, before it is held to have them all."""
+
+
+def _distinct_values(*, draw: Callable[[], Any], count: int) -> list[Any]:
+    """`count` distinct values drawn by `draw`, or as many as it gives.
+
+    Raises:
+        ParameterException: The values cannot be told apart by their hash.
+    """
+    values: dict[Any, None] = {}
+    nb_repeats = 0
+    with seeking_distinct_values(count=count) as note_repeat:
+        while len(values) < count and nb_repeats < _REPEATS_IN_A_ROW:
+            value = draw()
+            try:
+                is_repeated = value in values
+            except TypeError as exc:
+                msg = f"A set or the keys of a dictionary cannot hold a value of type '{type(value).__name__}'"
+                raise ParameterException(msg) from exc
+            if is_repeated:
+                nb_repeats += 1
+                note_repeat()
+            else:
+                values[value] = None
+                nb_repeats = 0
+    return list(values)
 
 
 # How many items a mocked container holds when its annotation does not say what they are.
@@ -207,12 +288,14 @@ _BARE_CONTAINER_ITEMS = 2
 
 
 def _without_fractional_arm(*, field_meta: FieldMeta) -> FieldMeta:
-    """A field taking whole and fractional numbers, as the `number` of a `Number` does, as one taking whole numbers alone.
+    """A field taking either a whole or a fractional number, as the `number` of a `Number` does, as one taking whole numbers alone.
 
     A whole number is valid wherever a fractional one is, while a loop or an index refuses a float, even a whole one.
     """
-    children = field_meta.children
-    if not children or not any(child.annotation is int for child in children) or not any(child.annotation is float for child in children):
+    children = field_meta.children or []
+    # The children of a container are its items, or its keys and values, each of its own type.
+    is_either = is_union(field_meta.annotation) or is_union(unwrap_annotation(field_meta.annotation))
+    if not is_either or not {int, float} <= {child.annotation for child in children if isinstance(child.annotation, type)}:
         return field_meta
     whole_field_meta = copy.copy(field_meta)
     whole_field_meta.children = [child for child in children if child.annotation is not float]
@@ -836,6 +919,23 @@ class DryRunFactory:
         return result
 
     @classmethod
+    def build_mock(cls, *, factory: type[ModelFactory[BaseModelTypeVar]], **build_values: Any) -> BaseModelTypeVar:
+        """Build one mock from a factory of `make_dry_run_factory`: the one place that does.
+
+        A class whose validator refuses its mock is given a few others, in fixed other orders (`first_accepted_mock`), so
+        whether it gets one is the same on every dry run.
+
+        Raises:
+            DryRunMockBuildError: The class refuses every mock it is given, or polyfactory cannot make a value of a field.
+        """
+        class_name = factory.__model__.__name__  # pyright: ignore[reportGeneralTypeIssues]
+        with ensured_mock_draws(type_name=class_name):
+            try:
+                return first_accepted_mock(build=lambda: factory.build(**build_values), refusal=ValidationError)
+            except (ValidationError, FactoryException) as exc:
+                raise DryRunMockBuildError.for_object_class(class_name) from exc
+
+    @classmethod
     def make_dry_run_factory(
         cls,
         object_class: type[BaseModelTypeVar],
@@ -1042,9 +1142,11 @@ def _container_provider(*, annotation: Any, metadata: list[Any]) -> Callable[[],
         item_provider = _value_provider(annotation=item_args[0], metadata=[])
         if item_provider is None:
             return None
-        container_type = cast("Callable[[list[Any]], Any]", origin)
         provide_item: Callable[[], Any] = item_provider
-        return lambda: container_type([provide_item() for _ in range(item_count)])
+        if origin is list:
+            return lambda: [provide_item() for _ in range(item_count)]
+        container_type = cast("Callable[[list[Any]], Any]", origin)
+        return lambda: container_type(_distinct_values(draw=provide_item, count=item_count))
     if origin is tuple and len(item_args) == 2 and item_args[1] is Ellipsis:
         element_provider = _value_provider(annotation=item_args[0], metadata=[])
         if element_provider is None:
@@ -1072,7 +1174,7 @@ def _container_provider(*, annotation: Any, metadata: list[Any]) -> Callable[[],
         key_provider = _value_provider(annotation=key_annotation, metadata=[])
         if key_provider is not None:
             provide_key: Callable[[], Any] = key_provider
-            return lambda: {provide_key(): provide_value() for _ in range(item_count)}
+            return lambda: {key: provide_value() for key in _distinct_values(draw=provide_key, count=item_count)}
         return lambda: {f"key_{index_item}": provide_value() for index_item in range(item_count)}
     return None
 

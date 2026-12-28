@@ -8,6 +8,7 @@ import textwrap
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from pathlib import Path
 from types import ModuleType
 from typing import Annotated, Any, Self
@@ -27,6 +28,8 @@ from pipelex.cogt.content_generation.dry_mock import (
     dry_search_gen_sourced_answer,
     dry_search_gen_structured_object,
 )
+from pipelex.cogt.content_generation.exceptions import DryRunMockBuildError
+from pipelex.cogt.content_generation.mock_draws import scoped_mock_draws
 from pipelex.cogt.llm.llm_prompt import LLMPrompt
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.core.concepts.concept_factory import ConceptFactory
@@ -40,6 +43,7 @@ from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.pipe_operators.structure import pipe_structure
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
+from tests.helpers.mock_scopes import separate_mock_scopes
 
 _SUBPROCESS_TIMEOUT_SECONDS = 300
 
@@ -106,6 +110,54 @@ class _Batch(StructuredContent):
         return self
 
 
+class _Rating(StructuredContent):
+    count: int
+    other_count: int
+    stars: Annotated[int, Field(ge=1, le=5)]
+    score: Annotated[float, Field(ge=0, le=1)]
+    rank: Annotated[int, Field(ge=1, le=10)]
+    reference: Annotated[str, Field(pattern=r"^T-[0-9]{2}$")]
+
+
+class _Discounted(StructuredContent):
+    price: int
+    discount: int
+
+    @model_validator(mode="after")
+    def _discount_is_at_most_the_price(self) -> Self:
+        if self.discount > self.price:
+            msg = "The discount is above the price"
+            raise ValueError(msg)
+        return self
+
+
+class _Period(StructuredContent):
+    end: date
+    start: date
+    offers: list[_Discounted]
+
+    @model_validator(mode="after")
+    def _start_comes_first(self) -> Self:
+        if self.start > self.end:
+            msg = "The start is after the end"
+            raise ValueError(msg)
+        return self
+
+
+class _Refusing(StructuredContent):
+    count: int
+
+    @model_validator(mode="after")
+    def _refuse(self) -> Self:
+        msg = "No value is accepted"
+        raise ValueError(msg)
+
+
+def _rating_at(*, dry_run_place: tuple[str, ...], pipe_code: str = "rate") -> dict[str, Any]:
+    with scoped_mock_draws(slot="a rating", type_name="Rating", pipe_code=pipe_code, dry_run_place=dry_run_place):
+        return build_mock_object(_Rating).model_dump()
+
+
 def _mock_in_another_process(*, hash_seed: str) -> str:
     result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [sys.executable, "-c", _MOCK_SCRIPT],
@@ -132,11 +184,17 @@ def _mock_dump(*, name: str, pipe_code: str | None) -> dict[str, Any]:
     return WorkingMemoryFactory.make_mock_stuff(_spec(name=name), pipe_code=pipe_code).content.model_dump(mode="json")
 
 
-def _object_assignment(*, pipe_code: str) -> ObjectAssignment:
+def _job_metadata(*, pipe_code: str, dry_run_place: tuple[str, ...] = ()) -> JobMetadata:
+    return JobMetadata(
+        run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="u", pipeline_run_id="run_mock_draws"),
+        pipe_code=pipe_code,
+        dry_run_place=dry_run_place,
+    )
+
+
+def _object_assignment(*, job_metadata: JobMetadata) -> ObjectAssignment:
     llm_assignment = LLMAssignment(
-        job_metadata=JobMetadata(
-            run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="u", pipeline_run_id="run_mock_draws"), pipe_code=pipe_code
-        ),
+        job_metadata=job_metadata,
         cogt_run_params=CogtRunParams(run_mode=PipeRunMode.DRY),
         llm_setting=LLMSetting(model="gpt-4o", temperature=0.5),
         llm_prompt=LLMPrompt(),
@@ -144,24 +202,24 @@ def _object_assignment(*, pipe_code: str) -> ObjectAssignment:
     return ObjectAssignment.make_for_class(object_class=_Invoice, llm_assignment=llm_assignment, nb_items=3)
 
 
-def _object_leaf(pipe_code: str) -> BaseModel:
-    return dry_llm_gen_object(_object_assignment(pipe_code=pipe_code), object_class=_Invoice)
+def _object_leaf(job_metadata: JobMetadata) -> BaseModel:
+    return dry_llm_gen_object(_object_assignment(job_metadata=job_metadata), object_class=_Invoice)
 
 
-def _schema_object_leaf(pipe_code: str) -> BaseModel:
-    return dry_llm_gen_object(_object_assignment(pipe_code=pipe_code))
+def _schema_object_leaf(job_metadata: JobMetadata) -> BaseModel:
+    return dry_llm_gen_object(_object_assignment(job_metadata=job_metadata))
 
 
-def _object_list_leaf(pipe_code: str) -> list[BaseModel]:
-    return dry_llm_gen_object_list(_object_assignment(pipe_code=pipe_code), object_class=_Invoice)
+def _object_list_leaf(job_metadata: JobMetadata) -> list[BaseModel]:
+    return dry_llm_gen_object_list(_object_assignment(job_metadata=job_metadata), object_class=_Invoice)
 
 
-def _sourced_answer_leaf(pipe_code: str) -> BaseModel:
-    return dry_search_gen_sourced_answer(pipe_code=pipe_code)
+def _sourced_answer_leaf(job_metadata: JobMetadata) -> BaseModel:
+    return dry_search_gen_sourced_answer(job_metadata=job_metadata)
 
 
-def _structured_search_leaf(pipe_code: str) -> BaseModel:
-    return dry_search_gen_structured_object(output_class=_Invoice, pipe_code=pipe_code)
+def _structured_search_leaf(job_metadata: JobMetadata) -> BaseModel:
+    return dry_search_gen_structured_object(output_class=_Invoice, job_metadata=job_metadata)
 
 
 def _dump(value: BaseModel | list[BaseModel]) -> Any:
@@ -250,12 +308,54 @@ class TestMockDraws:
             pytest.param(_structured_search_leaf, id="structured-search"),
         ],
     )
-    def test_an_inference_leaf_draws_from_its_pipe(self, leaf: Callable[[str], BaseModel | list[BaseModel]], mocker: MockerFixture) -> None:
-        """Two pipes giving the same class get different mocks, and one pipe the same mock on every call."""
+    def test_an_inference_leaf_draws_from_its_pipe(self, leaf: Callable[[JobMetadata], BaseModel | list[BaseModel]], mocker: MockerFixture) -> None:
+        """Two pipes giving the same class get different mocks, and so do two runs of one pipe, each the same on every call."""
         mocker.patch("pipelex.cogt.content_generation.dry_mock.get_report_delegate")
-        first = _dump(leaf("a_pipe"))
-        assert first == _dump(leaf("a_pipe"))
-        assert first != _dump(leaf("other_pipe"))
+        first = _dump(leaf(_job_metadata(pipe_code="a_pipe", dry_run_place=("step_1",))))
+        assert first == _dump(leaf(_job_metadata(pipe_code="a_pipe", dry_run_place=("step_1",))))
+        assert first != _dump(leaf(_job_metadata(pipe_code="other_pipe", dry_run_place=("step_1",))))
+        assert first != _dump(leaf(_job_metadata(pipe_code="a_pipe", dry_run_place=("step_2",))))
+
+    @pytest.mark.parametrize("parent", [(), ("step_2",), ("step_1", "outcome_a"), ("branch_3", "step_4")])
+    @pytest.mark.parametrize("kind", ["step", "branch", "item"])
+    def test_siblings_hold_different_values_whatever_their_pipes(self, kind: str, parent: tuple[str, ...]) -> None:
+        """A template divides by the difference between two siblings' values: each number is one the others do not hold."""
+        ratings = [_rating_at(dry_run_place=(*parent, f"{kind}_{number}"), pipe_code=f"pipe_{number}") for number in range(1, 6)]
+        for name in _Rating.model_fields:
+            values = {rating[name] for rating in ratings}
+            assert len(values) == len(ratings), name
+
+    def test_no_two_fields_of_two_siblings_share_an_unbounded_number(self) -> None:
+        for number in range(1, 40):
+            first, second = (_rating_at(dry_run_place=("step_2", f"item_{number + shift}")) for shift in (0, 1))
+            assert {first["count"], first["other_count"]}.isdisjoint({second["count"], second["other_count"]})
+
+    def test_the_items_of_two_batches_share_no_unbounded_number(self) -> None:
+        counts = [_rating_at(dry_run_place=(f"step_{step}", f"item_{item}"))["count"] for step in (1, 2) for item in (1, 2)]
+        assert len(set(counts)) == len(counts)
+
+    @pytest.mark.parametrize("place", [("outcome_step_1",), ("outcome_1",), ("default",)])
+    def test_an_outcome_stands_where_its_condition_does(self, place: tuple[str, ...]) -> None:
+        after = _rating_at(dry_run_place=("step_2",))
+        inside = _rating_at(dry_run_place=("step_1", *place))
+        assert inside["stars"] != after["stars"]
+        assert inside["count"] == _rating_at(dry_run_place=("step_1",))["count"]
+
+    def test_a_class_wanting_its_values_the_other_way_gets_a_mock(self) -> None:
+        for _ in separate_mock_scopes(count=50):
+            offer = build_mock_object(_Discounted)
+            assert offer.discount <= offer.price
+        assert build_mock_object(_Period) == build_mock_object(_Period)
+
+    def test_the_mocks_of_a_list_built_again_still_differ(self) -> None:
+        offers = build_mock_objects(_Discounted, count=5)
+        assert len({number for offer in offers for number in (offer.price, offer.discount)}) == 10
+
+    def test_a_class_refusing_every_mock_is_refused_in_a_few_tries(self, mocker: MockerFixture) -> None:
+        builds = mocker.spy(_Refusing, "__init__")
+        with pytest.raises(DryRunMockBuildError):
+            build_mock_object(_Refusing)
+        assert 1 < builds.call_count <= 10
 
     def test_an_input_keeps_its_texts_whatever_the_other_inputs_are(self) -> None:
         """Each input draws from its own seed, so adding an input to a pipe leaves the texts of the others as they were."""

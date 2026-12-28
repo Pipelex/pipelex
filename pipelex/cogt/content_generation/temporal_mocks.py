@@ -7,12 +7,13 @@ the day it is built.
 
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import Any, TypeVar
 
 from pydantic import AwareDatetime, FutureDate, FutureDatetime, NaiveDatetime, PastDate, PastDatetime
 
 from pipelex.cogt.content_generation.contract_fact_mocks import mock_number
-from pipelex.cogt.content_generation.mock_draws import MOCK_RANDOM, MockValueKind, take_mock_rank
+from pipelex.cogt.content_generation.mock_draws import RANK_SPACING, MockValueKind, take_mock_rank
+from pipelex.language.contract_facts import ContractFactKey
 
 _START = datetime(2025, 1, 6, 9, 0)
 """The fixed moment mock dates and datetimes are counted from."""
@@ -24,8 +25,9 @@ _FUTURE_START = datetime(2100, 1, 4, 9, 0)
 
 _ONE_DAY = timedelta(days=1)
 _HOURS_PER_DAY = 24
-_QUARTERS_PER_HOUR = 4
-_MINUTES_PER_QUARTER = 15
+_MINUTES_PER_OFFSET = 60 // RANK_SPACING
+
+_DateT = TypeVar("_DateT", bound=date)
 
 
 def mock_days(*, bounds: Mapping[str, Any] | None = None, kind: MockValueKind, takes_fractions: bool) -> timedelta:
@@ -38,22 +40,32 @@ def mock_days(*, bounds: Mapping[str, Any] | None = None, kind: MockValueKind, t
     return timedelta(days=mock_number(facts=facts, kind=kind, takes_fractions=takes_fractions))
 
 
+def _reached_bounds(*, bounds: Mapping[str, _DateT] | None, latest: _DateT) -> dict[str, _DateT]:
+    """The site's bounds, with the latest date there is as the upper one of a site that states a lower one alone."""
+    if not bounds or ContractFactKey.MAXIMUM in bounds or ContractFactKey.EXCLUSIVE_MAXIMUM in bounds:
+        return dict(bounds or {})
+    return {**bounds, ContractFactKey.MAXIMUM: latest}
+
+
 def mock_date(*, start: date = _START_DAY, bounds: Mapping[str, date] | None = None) -> date:
     """A date some days after `start`, inside the site's bounds."""
-    return start + mock_days(bounds={key: bound - start for key, bound in (bounds or {}).items()}, kind=MockValueKind.DATE, takes_fractions=False)
+    lengths = {key: bound - start for key, bound in _reached_bounds(bounds=bounds, latest=date.max).items()}
+    return start + mock_days(bounds=lengths, kind=MockValueKind.DATE, takes_fractions=False)
 
 
 def mock_datetime(*, start: datetime = _START, bounds: Mapping[str, datetime] | None = None) -> datetime:
     """A datetime some days after `start`, inside the site's bounds and with their UTC offset."""
     if bounds:
         start = start.replace(tzinfo=next(iter(bounds.values())).tzinfo)
-    return start + mock_days(bounds={key: bound - start for key, bound in (bounds or {}).items()}, kind=MockValueKind.DATETIME, takes_fractions=True)
+    lengths = {key: bound - start for key, bound in _reached_bounds(bounds=bounds, latest=datetime.max.replace(tzinfo=start.tzinfo)).items()}
+    return start + mock_days(bounds=lengths, kind=MockValueKind.DATETIME, takes_fractions=True)
 
 
 def mock_time() -> time:
-    """A time of day, in a later hour for each next rank, starting over past midnight."""
-    rank = take_mock_rank(kind=MockValueKind.TIME)
-    return time(hour=rank.place % _HOURS_PER_DAY, minute=MOCK_RANDOM.randrange(_QUARTERS_PER_HOUR) * _MINUTES_PER_QUARTER)
+    """A time of day, in a later hour for each next rank, starting over past midnight, and at another minute for each day over."""
+    hour, offset, nb_days = take_mock_rank(kind=MockValueKind.TIME).spaced(nb_turns=_HOURS_PER_DAY)
+    nb_seconds, minutes = divmod(nb_days // RANK_SPACING, _MINUTES_PER_OFFSET)
+    return time(hour=hour, minute=offset * _MINUTES_PER_OFFSET + minutes, second=nb_seconds % 60)
 
 
 def mock_duration() -> timedelta:

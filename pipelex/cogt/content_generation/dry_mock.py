@@ -43,8 +43,7 @@ from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Any, Protocol
 
-from polyfactory.exceptions import FactoryException
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 from pydantic.errors import PydanticInvalidForJsonSchema
 
 from pipelex.cogt.content_generation.assignment_models import (
@@ -61,7 +60,7 @@ from pipelex.cogt.content_generation.assignment_models import (
 )
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
-from pipelex.cogt.content_generation.exceptions import DryRunMockBuildError, OutputStructureSchemaError
+from pipelex.cogt.content_generation.exceptions import OutputStructureSchemaError
 from pipelex.cogt.content_generation.mock_draws import ensured_mock_draws, scoped_mock_draws
 from pipelex.cogt.content_generation.object_class_resolution import resolve_object_class
 from pipelex.cogt.content_generation.schema_to_model_factory import SchemaToModelFactory
@@ -193,19 +192,16 @@ def build_mock_object(model_class: type[BaseModelTypeVar], **field_values: Any) 
     polyfactory uses those instead of random strings. ``field_values`` pin specific
     fields instead of generating them.
 
-    A build failure is deterministic (retries can never succeed), so it is wrapped
-    into the typed :class:`DryRunMockBuildError` naming the class and the remedy;
-    the activity error boundary then makes it terminal (eng review D7, listed in
-    ``non_retryable_error_types``).
+    A class whose validator refuses its mock is given a few others, from fixed seeds
+    (:meth:`DryRunFactory.build_mock`). A class refusing them all refuses them on every call, so
+    the failure is the typed :class:`DryRunMockBuildError` naming the class and the remedy, which
+    the activity error boundary makes terminal (listed in ``non_retryable_error_types``).
 
     The mock counts against the dry run's budget of mock items before it is built
     (:func:`~pipelex.core.pipes.declared_item_count.spend_dry_run_mock_items`).
     """
     spend_dry_run_mock_items(count=1, slot=f"a dry run's mock '{model_class.__name__}' object")
-    try:
-        return DryRunFactory.make_dry_run_factory(model_class).build(**field_values)
-    except (ValidationError, FactoryException) as exc:
-        raise DryRunMockBuildError.for_object_class(model_class.__name__) from exc
+    return DryRunFactory.build_mock(factory=DryRunFactory.make_dry_run_factory(model_class), **field_values)
 
 
 def build_mock_objects(model_class: type[BaseModelTypeVar], *, count: int) -> list[BaseModelTypeVar]:
@@ -213,7 +209,7 @@ def build_mock_objects(model_class: type[BaseModelTypeVar], *, count: int) -> li
 
     ``DryRunFactory.make_dry_run_factory`` recursively scans the model tree and mints dynamic
     factory classes — building it once per list (not once per item) keeps list mocks linear in
-    item construction only. Same :class:`DryRunMockBuildError` wrap as :func:`build_mock_object`.
+    item construction only. Fails as :func:`build_mock_object` does.
 
     The ``count`` items count against the dry run's budget of mock items before any is built
     (:func:`~pipelex.core.pipes.declared_item_count.spend_dry_run_mock_items`). Whether ``count`` may pass the
@@ -221,12 +217,9 @@ def build_mock_objects(model_class: type[BaseModelTypeVar], *, count: int) -> li
     """
     spend_dry_run_mock_items(count=count, slot=f"a dry run's list of mock '{model_class.__name__}' objects")
     factory = DryRunFactory.make_dry_run_factory(model_class)
-    try:
-        # One scope for the list, so its items draw one after the other and differ.
-        with ensured_mock_draws(type_name=model_class.__name__):
-            return [factory.build() for _ in range(count)]
-    except (ValidationError, FactoryException) as exc:
-        raise DryRunMockBuildError.for_object_class(model_class.__name__) from exc
+    # One scope for the list, so its items draw one after the other and differ.
+    with ensured_mock_draws(type_name=model_class.__name__):
+        return [DryRunFactory.build_mock(factory=factory) for _ in range(count)]
 
 
 def _nb_list_items(object_assignment: ObjectAssignment) -> int:
@@ -282,12 +275,14 @@ def _leaf_gen_object_list(
 
 
 def _scoped_object_draws(*, object_assignment: ObjectAssignment) -> AbstractContextManager[None]:
-    """Seed the mock objects of an object leaf from the pipe asking for them and their class.
+    """Seed the mock objects of an object leaf from the pipe asking for them, its place in the dry run and their class.
 
-    Both come from the assignment, so the leaf draws the same values inline and in a worker of another process.
+    All come from the assignment, so the leaf draws the same values inline and in a worker of another process.
     """
+    job_metadata = object_assignment.llm_assignment_for_object.job_metadata
     return scoped_mock_draws(
-        pipe_code=object_assignment.llm_assignment_for_object.job_metadata.pipe_code,
+        pipe_code=job_metadata.pipe_code,
+        dry_run_place=job_metadata.dry_run_place,
         slot="a generated object",
         type_name=object_assignment.object_class_name,
     )
@@ -462,14 +457,19 @@ def dry_render_document(render_assignment: RenderDocumentAssignment) -> Document
     return DocumentContent(url=DryRunFactory.generate_mock_document_url(), mime_type=composition.format.mime_type, filename=composition.filename)
 
 
-def dry_search_gen_sourced_answer(*, pipe_code: str | None) -> SearchResultContent:
+def dry_search_gen_sourced_answer(*, job_metadata: JobMetadata) -> SearchResultContent:
     """Dry leaf for sourced-answer search: polyfactory-built result with mock sources, no provider.
 
-    Its draws are seeded from the pipe that searches (`mock_draws`).
+    Its draws are seeded from the pipe that searches and its place in the dry run (`mock_draws`).
     """
     # The dry run's own number of sources, declared by no one: shortened to the maximum, never refused.
     nb_sources = capped_synthetic_mock_count(default=get_config().inference.dry_run.nb_list_items)
-    with scoped_mock_draws(pipe_code=pipe_code, slot="a sourced answer", type_name=SearchResultContent.__name__):
+    with scoped_mock_draws(
+        pipe_code=job_metadata.pipe_code,
+        dry_run_place=job_metadata.dry_run_place,
+        slot="a sourced answer",
+        type_name=SearchResultContent.__name__,
+    ):
         mock_sources = build_mock_objects(DocumentContent, count=nb_sources)
         return build_mock_object(SearchResultContent, sources=mock_sources)
 
@@ -560,8 +560,10 @@ def dry_search_gen_structured(search_object_assignment: SearchObjectAssignment) 
         schema=search_object_assignment.output_class_schema,
         class_name=search_object_assignment.output_class_name,
     )
+    job_metadata = search_object_assignment.search_assignment.job_metadata
     with scoped_mock_draws(
-        pipe_code=search_object_assignment.search_assignment.job_metadata.pipe_code,
+        pipe_code=job_metadata.pipe_code,
+        dry_run_place=job_metadata.dry_run_place,
         slot=_STRUCTURED_SEARCH_SLOT,
         type_name=search_object_assignment.output_class_name,
     ):
@@ -569,7 +571,7 @@ def dry_search_gen_structured(search_object_assignment: SearchObjectAssignment) 
     return mock_object.model_dump(mode="json", by_alias=True)
 
 
-def dry_search_gen_structured_object(*, output_class: type[BaseModelTypeVar], pipe_code: str | None) -> BaseModelTypeVar:
+def dry_search_gen_structured_object(*, output_class: type[BaseModelTypeVar], job_metadata: JobMetadata) -> BaseModelTypeVar:
     """Dry leaf for structured search *in-process*: a mock built from the caller's own class, no provider.
 
     Returns the instance rather than a dump of it, and that is load-bearing rather than a convenience:
@@ -589,10 +591,15 @@ def dry_search_gen_structured_object(*, output_class: type[BaseModelTypeVar], pi
     dies inside the worker on a bare ``PydanticInvalidForJsonSchema`` — and the *boundary* arm still
     builds the assignment, so a dry-run verdict would depend on how the method is deployed.
 
-    Its draws are seeded from the pipe that searches (`mock_draws`), as the boundary arm's are.
+    Its draws are seeded from the pipe that searches and its place in the dry run (`mock_draws`), as the boundary arm's are.
     """
     _validate_schema_is_generable(output_class=output_class)
-    with scoped_mock_draws(pipe_code=pipe_code, slot=_STRUCTURED_SEARCH_SLOT, type_name=output_class.__name__):
+    with scoped_mock_draws(
+        pipe_code=job_metadata.pipe_code,
+        dry_run_place=job_metadata.dry_run_place,
+        slot=_STRUCTURED_SEARCH_SLOT,
+        type_name=output_class.__name__,
+    ):
         return build_mock_object(output_class)
 
 

@@ -305,6 +305,13 @@ class TestContractFactMocks:
             mock_text(facts={"pattern": "^(?:(?:(){50}){50}[0-9])+$", "min_length": 5000})
         assert tally.draw_steps < 2_000_000
 
+    def test_a_lone_text_draws_few_texts_it_does_not_use(self, mocker: MockerFixture) -> None:
+        draws = mocker.spy(RegexFactory, "__call__")
+        for index_place, _ in enumerate(separate_mock_scopes(count=50), start=1):
+            with scoped_dry_run_mock_budget():
+                mock_text(facts={"pattern": "^[A-Z]{6}-[0-9]{6}$"})
+            assert draws.call_count <= 4 * index_place
+
     def test_a_site_no_draw_honours_is_drawn_for_once(self) -> None:
         """Its draws are the same for every mock, so the first text it gives is the text of all of them."""
         facts = {"pattern": "^(?:(?:(){50}){20}){3}[a-z]{4}(?<!.)$"}
