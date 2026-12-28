@@ -678,11 +678,12 @@ class TestRenderBudget:
             _render("{% for i in range(5) %}{% if left == right %}{% endif %}{% endfor %}", budget=3 * _SMALL_BUDGET, left=left, right=right)
 
     def test_comparing_a_record_held_many_times_is_charged_every_time(self) -> None:
-        # The two records are gone through once, and compared at every place the lists hold them.
+        # The two records are gone through once, and compared at every place the lists hold them:
+        # building the lists and going through them fit in the budget.
         left, right = (as_template_value(value={}) for _ in range(2))
         template_source = "{% set a = [left] * 5000 %}{% set b = [right] * 5000 %}{% for i in range(5) %}{% if a == b %}{% endif %}{% endfor %}"
         with pytest.raises(RenderBudgetExceededError):
-            _render(template_source, budget=_SMALL_BUDGET, left=left, right=right)
+            _render(template_source, budget=3 * _SMALL_BUDGET, left=left, right=right)
 
     def test_records_are_looked_up_among_hundreds(self) -> None:
         records = as_template_value(value=[{"id": index, "name": f"row {index}"} for index in range(500)])
