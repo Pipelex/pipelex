@@ -23,8 +23,8 @@ from pipelex.pipeline.exceptions import PipelineExecutionError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.pipe_run_mode import PipeRunMode
-from pipelex.system.work_policy import WorkMeasure, WorkPlace
-from tests.helpers.recording_work_policy import REFUSAL, recording_work_policy
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, scoped_run_work_policy
+from tests.helpers.recording_work_policy import REFUSAL, RecordingWorkPolicy, recording_work_policy
 
 _NB_ITEMS = 40
 _NOTES = [f"note {index}" for index in range(_NB_ITEMS)]
@@ -95,6 +95,29 @@ description = "Tags one note"
 inputs = { note = "Text", context = "Text" }
 output = "Text"
 template = "$note of $context"
+"""
+
+_CONSTRUCT = """
+domain = "copied_values_construct"
+description = "Writes a card about a note"
+main_pipe = "write_card"
+
+[concept.NoteCard]
+description = "A card about a note"
+
+[concept.NoteCard.structure]
+title = { type = "text", description = "The title" }
+body = { type = "text", description = "The body" }
+
+[pipe.write_card]
+type = "PipeCompose"
+description = "Writes the card"
+inputs = { note = "Text" }
+output = "NoteCard"
+
+[pipe.write_card.construct]
+title = { template = "About $note" }
+body = { template = "The note says: $note" }
 """
 
 
@@ -240,7 +263,41 @@ class TestCopiedValuesWorkPolicy:
         live_values = policy.amounts_at(place=WorkPlace.LIVE_BRANCHES, measure=WorkMeasure.VALUES)
         assert live_values == [fan_out_values // 2, fan_out_values]
 
-    async def test_nothing_is_asked_in_workflow_code(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        ("bundle", "inputs", "places"),
+        [
+            pytest.param(_BINDINGS, {"notes": _NOTES}, {WorkPlace.VALUE_BINDING}, id="bindings"),
+            pytest.param(_PARALLEL, {"notes": _NOTES}, {WorkPlace.BRANCH_FAN_OUT, WorkPlace.LIVE_BRANCHES}, id="parallel"),
+            pytest.param(_BATCH, {"notes": _NOTES, "context": "kitchen"}, {WorkPlace.BRANCH_FAN_OUT, WorkPlace.LIVE_BRANCHES}, id="batch"),
+            pytest.param(_CONSTRUCT, {"note": "note"}, {WorkPlace.CONSTRUCT_TEXTS}, id="construct"),
+        ],
+    )
+    async def test_workflow_code_asks_the_policy_of_the_run_what_a_process_would_ask_its_own(
+        self, mocker: MockerFixture, bundle: str, inputs: dict[str, Any], places: set[WorkPlace]
+    ) -> None:
+        """Running the same method again, as a replay does, asks the same questions in the same order."""
+
+        def questions(*, policy: RecordingWorkPolicy) -> list[tuple[WorkPlace, dict[WorkMeasure, int]]]:
+            return [(request.place, dict(request.amounts)) for request in policy.requests if request.place in places]
+
+        with recording_work_policy() as process_policy:
+            await _run(bundle, inputs=inputs)
+        expected = questions(policy=process_policy)
+        assert {place for place, _amounts in expected} == places
+
+        mocker.patch("pipelex.system.work_policy.get_workflow_execution", return_value=mocker.MagicMock())
+        for _execution in range(2):
+            run_policy = RecordingWorkPolicy(limits={})
+            with recording_work_policy(limits=dict.fromkeys(places, 0)) as process_policy, scoped_run_work_policy(policy=run_policy):
+                await _run(bundle, inputs=inputs)
+            assert questions(policy=run_policy) == expected
+            assert process_policy.requests == []
+
+        with scoped_run_work_policy(policy=RecordingWorkPolicy(limits=dict.fromkeys(places, 0))), pytest.raises(PipelineExecutionError) as exc_info:
+            await _run(bundle, inputs=inputs)
+        assert REFUSAL.reason in str(exc_info.value)
+
+    async def test_workflow_code_never_asks_the_policy_of_its_process(self, mocker: MockerFixture) -> None:
         mocker.patch("pipelex.system.work_policy.get_workflow_execution", return_value=mocker.MagicMock())
 
         with recording_work_policy(limits=dict.fromkeys((WorkPlace.BRANCH_FAN_OUT, WorkPlace.LIVE_BRANCHES), 0)) as policy:
