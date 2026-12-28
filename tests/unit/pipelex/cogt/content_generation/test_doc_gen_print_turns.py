@@ -1,7 +1,9 @@
 """Documents print a few at a time, and one that waits for a slow file leaves its turn to another."""
 
 import asyncio
+import gc
 import threading
+import weakref
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
@@ -12,14 +14,14 @@ from typing_extensions import override
 from pipelex.cogt.content_generation import doc_gen_generate
 from pipelex.cogt.content_generation.assignment_models import RenderDocumentAssignment
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
-from pipelex.cogt.content_generation.doc_gen_generate import RunRenderResources, render_document_and_store
+from pipelex.cogt.content_generation.doc_gen_generate import RunRenderResources, TemplateFileForPrint, render_document_and_store
 from pipelex.cogt.doc_gen.doc_gen_format import DocGenFormat, DocGenSource
 from pipelex.cogt.doc_gen.doc_gen_setting import DocGenSetting
 from pipelex.cogt.doc_gen.doc_gen_worker_abstract import DocGenWorkerAbstract
 from pipelex.cogt.doc_gen.doc_gen_worker_factory import DocGenWorkerFactory
 from pipelex.cogt.doc_gen.document_composition import DocumentComposition
-from pipelex.cogt.doc_gen.layout_tree import LayoutDocument
-from pipelex.cogt.doc_gen.print_turns import PrintTurns
+from pipelex.cogt.doc_gen.layout_tree import ImageBlock, LayoutDocument
+from pipelex.cogt.doc_gen.print_turns import PrintThreads, PrintTurns
 from pipelex.cogt.doc_gen.render_job import RenderedDocument, RenderJob, RenderResources
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
@@ -31,6 +33,7 @@ from pipelex.tools.uri.uri_bytes import UriBytes
 from tests.helpers.recording_work_policy import recording_work_policy
 
 WAIT_SECONDS = 10
+PHOTO_URL = "https://example.com/photo.png"
 
 
 class _ReadingEngine(DocGenWorkerAbstract):
@@ -49,7 +52,7 @@ class _ReadingEngine(DocGenWorkerAbstract):
         return RenderedDocument(data=title.encode())
 
 
-def _assignment(*, title: str, user_id: str) -> RenderDocumentAssignment:
+def _assignment(*, title: str, user_id: str, image_url: str | None) -> RenderDocumentAssignment:
     return RenderDocumentAssignment(
         job_metadata=JobMetadata(run_metadata=RunMetadata(user_id=user_id, pipeline_run_id="run_1", storage_scope="acme/run_1", read_scope=None)),
         cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
@@ -58,10 +61,14 @@ def _assignment(*, title: str, user_id: str) -> RenderDocumentAssignment:
             source=DocGenSource.LAYOUT,
             filename="report.pdf",
             title="Report",
-            layout=LayoutDocument(title=title, blocks=[]),
+            layout=LayoutDocument(title=title, blocks=[] if image_url is None else [ImageBlock(url=image_url, caption=None)]),
         ),
         doc_gen_setting=DocGenSetting(model="reportlab-pdf"),
     )
+
+
+def _render_job_without_template(*, composition: DocumentComposition, read_template: TemplateFileForPrint) -> RenderJob:  # ruff: ignore[unused-function-argument]
+    return composition.make_render_job(html=None, template=None)
 
 
 async def _wait_until(condition: Callable[[], bool]) -> None:
@@ -84,11 +91,13 @@ class TestDocGenPrintTurns:
         return engine
 
     @staticmethod
-    async def _print(*, mocker: MockerFixture, title: str, user_id: str = "alice") -> None:
+    async def _print(*, mocker: MockerFixture, title: str, user_id: str = "alice", image_url: str | None = None) -> None:
         generated_content_factory = mocker.MagicMock()
         generated_content_factory.storage_provider = InMemoryStorageProvider()
         generated_content_factory.make_document_content = mocker.AsyncMock()
-        await render_document_and_store(_assignment(title=title, user_id=user_id), generated_content_factory=generated_content_factory)
+        await render_document_and_store(
+            _assignment(title=title, user_id=user_id, image_url=image_url), generated_content_factory=generated_content_factory
+        )
 
     async def test_a_document_prints_while_another_waits_for_a_slow_file(self, mocker: MockerFixture, engine: _ReadingEngine) -> None:
         is_read, may_answer = asyncio.Event(), asyncio.Event()
@@ -129,9 +138,105 @@ class TestDocGenPrintTurns:
 
         assert policy.amounts_at(place=WorkPlace.DOCUMENT_PRINTS, measure=WorkMeasure.ITEMS) == [1, 2, 1, 1]
         assert [request.caller_identity.user_id for request in policy.requests if request.caller_identity is not None] == [
-            "alice", "alice", "alice", "bob", "alice", "alice"
+            "alice", "alice", "alice", "bob", "alice", "alice", "alice"
         ]  # fmt: skip
         assert engine.ended == ["Of another caller", "https://example.com/photo.png", "Third"]
+
+    async def test_the_work_policy_is_asked_about_the_files_all_the_prints_of_a_caller_hold(
+        self, mocker: MockerFixture, engine: _ReadingEngine
+    ) -> None:
+        """The images of a layout are read before the print has its turn, so those of the prints that wait are held together."""
+        turns = PrintTurns(max_working=1)
+        mocker.patch.object(doc_gen_generate, "_PRINT_TURNS", turns)
+        photo = b"\x89PNG photo"
+        mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", mocker.AsyncMock(return_value=UriBytes(data=photo)))
+
+        def held_by(caller_id: str) -> int:
+            return turns.caller_file_bytes(caller_id=caller_id)
+
+        with recording_work_policy(limits={WorkPlace.DOCUMENT_PRINTS: 2 * len(photo)}, limited_measure=WorkMeasure.BYTES) as policy:
+            with turns.asked_for(caller_id="carol") as other_turn, turns.working(turn=other_turn):
+                waiting = [asyncio.create_task(self._print(mocker=mocker, title=title, image_url=PHOTO_URL)) for title in ("First", "Second")]
+                await _wait_until(lambda: held_by("alice") == 2 * len(photo))
+                with pytest.raises(WorkRefusedError):
+                    await self._print(mocker=mocker, title="Third", image_url=PHOTO_URL)
+                assert held_by("alice") == 2 * len(photo)
+                waiting.append(asyncio.create_task(self._print(mocker=mocker, title="Of another caller", user_id="bob", image_url=PHOTO_URL)))
+                await _wait_until(lambda: held_by("bob") == len(photo))
+            await asyncio.wait_for(asyncio.gather(*waiting), timeout=WAIT_SECONDS)
+            await self._print(mocker=mocker, title="Fourth", image_url=PHOTO_URL)
+            await _wait_until(lambda: (held_by("alice"), held_by("bob")) == (0, 0))
+
+        assert max(policy.amounts_at(place=WorkPlace.DOCUMENT_PRINTS, measure=WorkMeasure.BYTES)) == 3 * len(photo)
+        assert sorted(engine.ended) == ["First", "Fourth", "Of another caller", "Second"]
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            pytest.param(TemplateFileForPrint(html=None, template=b"PK letter"), id="office"),
+            pytest.param(TemplateFileForPrint(html="<p>été", template=None), id="html"),
+        ],
+    )
+    async def test_the_template_of_a_print_that_waits_counts_among_the_files_its_caller_holds(
+        self, mocker: MockerFixture, engine: _ReadingEngine, template: TemplateFileForPrint
+    ) -> None:
+        turns = PrintTurns(max_working=1)
+        mocker.patch.object(doc_gen_generate, "_PRINT_TURNS", turns)
+        mocker.patch.object(doc_gen_generate, "read_template_file", mocker.AsyncMock(return_value=template))
+        # The engine of these tests prints a layout, whose job carries no template.
+        mocker.patch.object(doc_gen_generate, "_render_job_of", _render_job_without_template)
+
+        with recording_work_policy(limits={WorkPlace.DOCUMENT_PRINTS: 10}, limited_measure=WorkMeasure.BYTES) as policy:
+            with turns.asked_for(caller_id="bob") as other_turn, turns.working(turn=other_turn):
+                waiting = asyncio.create_task(self._print(mocker=mocker, title="First"))
+                await _wait_until(lambda: turns.nb_waiting == 1)
+                with pytest.raises(WorkRefusedError):
+                    await self._print(mocker=mocker, title="Second")
+            await asyncio.wait_for(waiting, timeout=WAIT_SECONDS)
+
+        size = 9 if template.template is not None else 8
+        assert policy.amounts_at(place=WorkPlace.DOCUMENT_PRINTS, measure=WorkMeasure.BYTES) == [0, size, size, 2 * size]
+        assert engine.ended == ["First"]
+
+    async def test_the_prints_of_one_caller_leave_threads_to_another_while_they_wait_for_files(
+        self, mocker: MockerFixture, engine: _ReadingEngine
+    ) -> None:
+        may_answer = asyncio.Event()
+        nb_reads = 0
+
+        async def slow_answer(uri: str, *, storage_provider: StorageProviderAbstract, max_bytes: int | None) -> UriBytes:  # ruff: ignore[unused-function-argument]
+            nonlocal nb_reads
+            nb_reads += 1
+            await may_answer.wait()
+            return UriBytes(data=b"\x89PNG photo")
+
+        mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", slow_answer)
+        max_caller_prints = doc_gen_generate._MAX_CALLER_STARTED_PRINTS  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+        max_prints = doc_gen_generate._MAX_STARTED_PRINTS  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+        slow_prints = [asyncio.create_task(self._print(mocker=mocker, title=PHOTO_URL)) for _ in range(max_prints)]
+        await _wait_until(lambda: nb_reads == max_caller_prints)
+
+        await asyncio.wait_for(self._print(mocker=mocker, title="Quick", user_id="bob"), timeout=WAIT_SECONDS)
+        assert nb_reads == max_caller_prints
+        may_answer.set()
+        await asyncio.wait_for(asyncio.gather(*slow_prints), timeout=WAIT_SECONDS)
+
+        assert engine.ended == ["Quick", *[PHOTO_URL] * max_prints]
+
+    async def test_the_wait_to_start_is_no_part_of_the_time_the_reads_may_take(self, mocker: MockerFixture, engine: _ReadingEngine) -> None:
+        turns = PrintTurns(max_working=1)
+        mocker.patch.object(doc_gen_generate, "_PRINT_TURNS", turns)
+        limits = doc_gen_generate.doc_gen_limits().model_copy(update={"print_reads_timeout_seconds": 0.5})
+        mocker.patch.object(doc_gen_generate, "doc_gen_limits", return_value=limits)
+        mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", mocker.AsyncMock(return_value=UriBytes(data=b"\x89PNG photo")))
+
+        with turns.asked_for(caller_id="bob") as other_turn, turns.working(turn=other_turn):
+            waiting = asyncio.create_task(self._print(mocker=mocker, title=PHOTO_URL))
+            await _wait_until(lambda: turns.nb_waiting == 1)
+            await asyncio.sleep(0.6)
+        await asyncio.wait_for(waiting, timeout=WAIT_SECONDS)
+
+        assert engine.ended == [PHOTO_URL]
 
     async def test_a_document_nobody_waits_for_any_more_is_not_printed(self, mocker: MockerFixture, engine: _ReadingEngine) -> None:
         turns = PrintTurns(max_working=1)
@@ -249,3 +354,72 @@ class TestPrintTurns:
                 future.result(timeout=WAIT_SECONDS)
 
         assert order == ["resumed", "started"]
+
+
+class TestPrintThreads:
+    def test_the_works_of_one_caller_take_their_threads_in_order_and_one_given_up_takes_none(self) -> None:
+        begun: list[str] = []
+        may_end = threading.Event()
+
+        def work_of(name: str) -> Callable[[], str]:
+            def work() -> str:
+                begun.append(name)
+                assert may_end.wait(WAIT_SECONDS)
+                return name
+
+            return work
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            threads = PrintThreads(executor=executor, max_caller_threads=1)
+            first = threads.submit(caller_id="alice", work=work_of("first"))
+            given_up = threads.submit(caller_id="alice", work=work_of("given up"))
+            second = threads.submit(caller_id="alice", work=work_of("second"))
+            other = threads.submit(caller_id="bob", work=work_of("other"))
+            for _poll in range(WAIT_SECONDS * 100):
+                if len(begun) == 2:
+                    break
+                threading.Event().wait(0.01)
+            assert sorted(begun) == ["first", "other"]
+            assert given_up.cancel()
+            may_end.set()
+
+            assert [future.result(timeout=WAIT_SECONDS) for future in (first, other, second)] == ["first", "other", "second"]
+
+        assert begun[2:] == ["second"]
+
+    def test_a_work_that_waited_is_let_go_once_given_up_or_done(self) -> None:
+        class Work:
+            def __call__(self) -> str:
+                return "printed"
+
+        may_end = threading.Event()
+        given_up_work, following_work = Work(), Work()
+        held_works = [weakref.ref(given_up_work), weakref.ref(following_work)]
+        gc.disable()
+        try:
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                threads = PrintThreads(executor=executor, max_caller_threads=1)
+                threads.submit(caller_id="alice", work=lambda: may_end.wait(WAIT_SECONDS))
+                given_up = threads.submit(caller_id="alice", work=given_up_work)
+                following = threads.submit(caller_id="alice", work=following_work)
+                del given_up_work, following_work
+                assert given_up.cancel()
+                may_end.set()
+                assert following.result(timeout=WAIT_SECONDS) == "printed"
+            assert [work() for work in held_works] == [None, None]
+        finally:
+            gc.enable()
+
+    def test_the_failure_of_a_work_reaches_who_waits_for_it_and_frees_its_thread(self) -> None:
+        def fail() -> None:
+            msg = "no such font"
+            raise ValueError(msg)
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            threads = PrintThreads(executor=executor, max_caller_threads=1)
+            failed = threads.submit(caller_id=None, work=fail)
+            following = threads.submit(caller_id=None, work=lambda: "printed")
+
+            with pytest.raises(ValueError, match="no such font"):
+                failed.result(timeout=WAIT_SECONDS)
+            assert following.result(timeout=WAIT_SECONDS) == "printed"

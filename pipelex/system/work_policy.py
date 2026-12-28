@@ -99,13 +99,16 @@ class WorkPlace(StrEnum):
 
     # Keeping the images of one extraction, read from a PDF or named by an extraction model's answer. ITEMS: the images, each place
     # that shows one counted. BYTES: what they hold, the same image counted once. SECONDS: the time taken to read or fetch them so far.
+    # A PDF's extraction also asks before it looks for images in each page, with those it kept: 0 in a document that has none.
     EXTRACTED_IMAGES = "extracted_images"
 
     # Reading the files one printed document names: images, stylesheets, fonts. ITEMS: the files, the next one included. BYTES: what
     # those read hold.
     PRINT_FILES = "print_files"
 
-    # Printing a document. ITEMS: how many prints this caller has working or waiting in the process, this one included.
+    # Printing a document. ITEMS: how many prints this caller has working or waiting in the process, this one included, stated as
+    # the print starts. BYTES: what the files read for those prints hold together, stated then and as each file is read,
+    # its template or one it names, with it.
     DOCUMENT_PRINTS = "document_prints"
 
     # Opening a zip archive, such as an Office file. ITEMS: the entries its directory lists, or a few more.

@@ -26,6 +26,7 @@ from pipelex.cogt.doc_gen.doc_gen_worker_factory import DocGenWorkerFactory
 from pipelex.cogt.doc_gen.document_composition import DocumentComposition
 from pipelex.cogt.doc_gen.exceptions import DocGenEngineMissingError
 from pipelex.cogt.doc_gen.layout_tree import ImageBlock, LayoutBlock, LayoutDocument, MarkdownBlock
+from pipelex.cogt.doc_gen.print_turns import PrintThreads
 from pipelex.cogt.doc_gen.render_job import RenderedDocument
 from pipelex.cogt.exceptions import (
     ExtractCapabilityError,
@@ -680,7 +681,7 @@ class TestInferenceCallSummary:
         engine = _BlockingEngine()
         mocker.patch.object(DocGenWorkerFactory, "make_doc_gen_worker", return_value=engine)
         print_pool = ThreadPoolExecutor(max_workers=1)
-        mocker.patch.object(doc_gen_generate, "_PRINT_EXECUTOR", print_pool)
+        mocker.patch.object(doc_gen_generate, "_PRINT_THREADS", PrintThreads(executor=print_pool, max_caller_threads=1))
 
         with caplog.at_level(logging.INFO, logger=SUMMARY_LOGGER):
             print_task = asyncio.create_task(

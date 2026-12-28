@@ -5,11 +5,12 @@ import base64
 import math
 import pathlib
 import time
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, TypeVar, cast
 
 import pypdfium2 as pdfium
 from pypdfium2 import PdfImage
-from pypdfium2.raw import FPDF_PAGEOBJ_IMAGE, FPDFBitmap_BGRA
+from pypdfium2.raw import FPDFBitmap_BGRA
 
 from pipelex import log
 from pipelex.cogt.extract.bounding_box import BoundingBox
@@ -33,7 +34,7 @@ from pipelex.tools.uri.uri_bytes import load_bytes_from_any_uri
 from pipelex.tools.uri.uri_resolver import resolve_uri
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Generator
 
     from PIL import Image
 
@@ -51,6 +52,11 @@ FILTER_JPEG_2000 = "JPXDecode"
 # How a JPEG 2000 file starts, before its boxes, and how the image inside it does: its first marker, then its size's.
 _JP2_SIGNATURE = b"\x00\x00\x00\x0cjP  \r\n\x87\n"
 _CODESTREAM_START = b"\xff\x4f\xff\x51"
+# The components an ordinary image has at most: four inks and a transparency.
+_MAX_ORDINARY_COMPONENTS = 5
+
+# How many objects of a page are gone through between two questions to the work policy.
+_PAGE_OBJECTS_BETWEEN_QUESTIONS = 10_000
 
 
 PdfInput = str | pathlib.Path | bytes
@@ -206,6 +212,25 @@ class _EmbeddedImageBudget:
         """
         self._tally.ask_for_image()
 
+    @contextmanager
+    def reading_page(self) -> Generator[None, None, None]:
+        """Count the time of the block as time taken by the document's images, and ask the work policy whether it may start.
+
+        Raises:
+            WorkRefusedError: The work policy refuses the images kept so far or the time they took.
+        """
+        with self._tally.turn():
+            self.ask_to_look_further()
+            yield
+
+    def ask_to_look_further(self) -> None:
+        """Ask the work policy whether the document may be searched further.
+
+        Raises:
+            WorkRefusedError: The work policy refuses the images kept so far or the time they took.
+        """
+        self._tally.ask_to_look_further()
+
     def hold(self, *, image_bytes: bytes) -> bytes:
         """The bytes to keep for an image: those already held when it is the same image as an earlier one.
 
@@ -226,7 +251,11 @@ class _EmbeddedImageBudget:
 
 
 def _jpeg_2000_pixels(*, data: bytes) -> int | None:
-    """The pixels a JPEG 2000 image decodes into, read from its header, or None when it has no header to read."""
+    """The pixels a JPEG 2000 image decodes into, read from its header, or None when it has no header to read.
+
+    Every component the image holds is decoded, whatever the colours the page shows of it, so in an image with more of them
+    than an ordinary one has, the pixels of each component are counted.
+    """
     start = 0
     if data.startswith(_JP2_SIGNATURE):
         # A file is a series of boxes, each its length, its type and its content; the image is in the first `jp2c`.
@@ -238,12 +267,15 @@ def _jpeg_2000_pixels(*, data: bytes) -> int | None:
                 return None
             start += box_length
         start += 16 if int.from_bytes(data[start : start + 4]) == 1 else 8
-    # The markers, the length of the size's segment and its capabilities, then the image's area and where it starts.
+    # The markers, the length of the size's segment and its capabilities, then the image's area and where it starts, its
+    # tiles' own, and how many components it has.
     sizes = data[start + 8 : start + 24]
-    if not data.startswith(_CODESTREAM_START, start) or len(sizes) < 16:
+    nb_components = int.from_bytes(data[start + 40 : start + 42])
+    if not data.startswith(_CODESTREAM_START, start) or not nb_components:
         return None
     right, bottom, left, top = (int.from_bytes(sizes[index : index + 4]) for index in range(0, 16, 4))
-    return max(right - left, 0) * max(bottom - top, 0)
+    pixels = max(right - left, 0) * max(bottom - top, 0)
+    return pixels if nb_components <= _MAX_ORDINARY_COMPONENTS else pixels * nb_components
 
 
 def _extract_image_from_pdf_object(
@@ -349,9 +381,9 @@ class PyPdfium2Renderer:
 
     • All entry into the native PDFium library is protected by a single
       asyncio.Lock, so the enclosing *process* is safe even if other
-      libraries spin up worker threads. Page views and text take it page
-      by page, so a long document does not hold every other caller's PDF
-      work.
+      libraries spin up worker threads. Page views, text and embedded
+      images take it page by page, so a long document does not hold every
+      other caller's PDF work.
 
     • Heavy work runs in worker threads, keeping the event-loop responsive
       for the rest of your application; a cancelled call is waited for
@@ -505,66 +537,41 @@ class PyPdfium2Renderer:
         return text
 
     @staticmethod
-    def _extract_embedded_images_from_pdf_sync(
-        pdf_input: PdfInput,
+    def _extract_page_images_sync(
         *,
-        limits: PdfReadingConfig,
-        max_nb_images: int | None,
+        pdf_doc: pdfium.PdfDocument,
+        page_index: int,
         max_depth: int,
         output_format: ImageFormat | None,
-    ) -> dict[int, list[ExtractedImageFromPage]]:
-        """Extract embedded images from the pages of a PDF, in page order, until `max_nb_images` are kept.
+        budget: _EmbeddedImageBudget,
+    ) -> list[ExtractedImageFromPage]:
+        """Extract the embedded images of one page, until `budget` is full.
 
-        Args:
-            pdf_input: PDF file path, bytes, or pathlib.Path
-            limits: The pixels the document's images may be decoded into
-            max_nb_images: The most images kept, None for no limit: extraction stops once that many are kept
-            max_depth: Maximum depth to descend into Form XObjects
-            output_format: Output format for images, or None to preserve original
-                format when possible (JPEG) or default to PNG
-
-        Returns:
-            Dictionary mapping page index (1-based) to list of ExtractedImageFromPage, for the pages read before
-            extraction stopped
+        The work policy is asked before the page is loaded, once it is, and as its objects are gone through.
 
         Raises:
-            WorkRefusedError: The work policy refuses the images kept so far and the next one.
+            WorkRefusedError: The work policy refuses the images kept so far and the next one, or the time they took.
         """
-        budget = _EmbeddedImageBudget(limits=limits, max_nb_images=max_nb_images)
-        pdf_doc = pdfium.PdfDocument(pdf_input)
-        all_images: dict[int, list[ExtractedImageFromPage]] = {}
-        try:
-            for page_index in range(len(pdf_doc)):
-                if budget.is_full:
-                    break
-                page = pdf_doc[page_index]
-                page_images: list[ExtractedImageFromPage] = []
-                try:
-                    for obj in page.get_objects(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-                        filter=[FPDF_PAGEOBJ_IMAGE],
-                        max_depth=max_depth,
-                    ):
-                        if budget.is_full:
-                            break
-                        # obj is a PdfImage when filter is FPDF_PAGEOBJ_IMAGE
-                        assert isinstance(obj, PdfImage)
-                        raw_details = _extract_image_from_pdf_object(image_obj=obj, output_format=output_format, budget=budget)
-                        if raw_details is None:
-                            continue
-                        page_images.append(raw_details)
-                        budget.count_kept()
-                finally:
-                    page.close()
-                # Use 1-based page index for consistency with other page-related APIs
-                all_images[page_index + 1] = page_images
-        finally:
-            pdf_doc.close()
-        if budget.skipped_image_count:
-            log.warning(
-                "Embedded images past their pixel limits were left out of a PDF extraction",
-                fields={"skipped_image_count": budget.skipped_image_count},
-            )
-        return all_images
+        page_images: list[ExtractedImageFromPage] = []
+        with budget.reading_page():
+            page = pdf_doc[page_index]
+            try:
+                # Every object is asked for, and not the images alone, so that a page of many others is asked about too.
+                for object_index, obj in enumerate(page.get_objects(max_depth=max_depth)):  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportUnknownArgumentType]
+                    if budget.is_full:
+                        break
+                    if object_index % _PAGE_OBJECTS_BETWEEN_QUESTIONS == 0:
+                        budget.ask_to_look_further()
+                    if not isinstance(obj, PdfImage):
+                        continue
+                    raw_details = _extract_image_from_pdf_object(image_obj=obj, output_format=output_format, budget=budget)
+                    if raw_details is None:
+                        continue
+                    page_images.append(raw_details)
+                    budget.count_kept()
+            finally:
+                page.close()
+        return page_images
 
     # ---- public async façade -----------------------------------------
     async def render_page_views(
@@ -695,7 +702,8 @@ class PyPdfium2Renderer:
         """Extract embedded images from the pages of a PDF, in page order, until `max_nb_images` are kept.
 
         An image that would decode into more pixels than `limits` allow, alone or with those decoded before it, is
-        left out without being decoded.
+        left out without being decoded. The pages are read one at a time under the PDFium lock, and the work policy is asked
+        before each, with the images kept and the time taken so far.
 
         Args:
             pdf_input: PDF file path, bytes, or pathlib.Path
@@ -706,20 +714,43 @@ class PyPdfium2Renderer:
                 format when possible (JPEG) or default to PNG
 
         Returns:
-            Dictionary mapping page index (1-based) to list of ExtractedImageFromPage
+            Dictionary mapping page index (1-based) to list of ExtractedImageFromPage, for the pages read before
+            extraction stopped
 
         Raises:
-            WorkRefusedError: The work policy refuses the images kept so far and the next one.
+            WorkRefusedError: The work policy refuses the images kept so far and the next one, or the time they took.
         """
-        async with self._pdfium_lock:
-            return await PDFIUM_THREADS.run(
-                self._extract_embedded_images_from_pdf_sync,
-                pdf_input,
-                limits=limits,
-                max_nb_images=max_nb_images,
-                max_depth=max_depth,
-                output_format=output_format,
+        # Filled by the worker thread as soon as the document is open, so that it is closed even when counting fails.
+        opened: list[pdfium.PdfDocument] = []
+        try:
+            async with self._pdfium_lock:
+                nb_pages = await PDFIUM_THREADS.run(self._open_and_count_pages_sync, pdf_input=pdf_input, opened=opened)
+            [pdf_doc] = opened
+            budget = _EmbeddedImageBudget(limits=limits, max_nb_images=max_nb_images)
+            all_images: dict[int, list[ExtractedImageFromPage]] = {}
+            for page_index in range(nb_pages):
+                if budget.is_full:
+                    break
+                async with self._pdfium_lock:
+                    # Use 1-based page index for consistency with other page-related APIs
+                    all_images[page_index + 1] = await PDFIUM_THREADS.run(
+                        self._extract_page_images_sync,
+                        pdf_doc=pdf_doc,
+                        page_index=page_index,
+                        max_depth=max_depth,
+                        output_format=output_format,
+                        budget=budget,
+                    )
+        finally:
+            if opened:
+                # Shielded, so that a second cancellation cannot leave the document to a finalizer outside the lock.
+                await asyncio.shield(self._close_document(pdf_doc=opened[0]))
+        if budget.skipped_image_count:
+            log.warning(
+                "Embedded images past their pixel limits were left out of a PDF extraction",
+                fields={"skipped_image_count": budget.skipped_image_count},
             )
+        return all_images
 
 
 pypdfium2_renderer = PyPdfium2Renderer()

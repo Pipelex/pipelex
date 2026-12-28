@@ -635,10 +635,13 @@ class _PrintedImage(Image):  # type: ignore[misc]
     """An image of the document, decoded the first time its build pass draws it and drawn again from the document after that.
 
     ReportLab keeps one copy of an image printed several times, but finds out that it is the same one from its decoded
-    pixels, which it decodes and hashes at every place. `drawn_forms` holds the images the pass has drawn, by URL.
+    pixels, which it decodes and hashes at every place. `drawn_forms` holds the images the pass has drawn, by URL. The file
+    is not opened to lay the document out either, since the size to print at is given.
     """
 
     def __init__(self, *, url: str, data: bytes, width: float, height: float, drawn_forms: dict[str, str]):
+        # ReportLab opens the file as soon as it reads this attribute unset, which it does to lay the image out.
+        self._img = None
         self._data = io.BytesIO(data)
         super().__init__(self._data, width=width, height=height, hAlign="CENTER")  # pyright: ignore[reportUnknownMemberType]
         self._url = url

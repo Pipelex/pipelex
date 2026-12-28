@@ -108,11 +108,24 @@ def pages_with_images_pdf(*, page_images: list[list[bytes]]) -> bytes:
     return pdf_bytes(objects=dict(sorted(objects.items())))
 
 
-def jpeg_2000_image_xobject(*, width: int, height: int, declared_width: int, declared_height: int, is_bare: bool = False) -> bytes:
-    """A gray JPEG 2000 image XObject that declares a size of its own, in its file or as the bare image such a file holds."""
+def jpeg_2000_image_xobject(
+    *, width: int, height: int, declared_width: int, declared_height: int, is_bare: bool = False, mode: str = "L", nb_components: int | None = None
+) -> bytes:
+    """A JPEG 2000 image XObject that declares a size of its own, in its file or as the bare image such a file holds.
+
+    `mode` is its colours, gray unless given, and `nb_components` has its header state that many components instead.
+    """
     buffer = io.BytesIO()
-    Image.new("L", (width, height), color=90).save(buffer, format="JPEG2000", no_jp2=is_bare)
-    return _jpeg_2000_xobject(data=buffer.getvalue(), declared_width=declared_width, declared_height=declared_height)
+    Image.new(mode, (width, height), color=90 if mode == "L" else (90, 90, 90, 90)[: len(mode)]).save(buffer, format="JPEG2000", no_jp2=is_bare)
+    data = buffer.getvalue()
+    if nb_components is not None:
+        # The size's segment: its marker, its length, what the image is, how many components it has, then three bytes for each.
+        start = data.index(b"\xff\x51")
+        end = start + 2 + int.from_bytes(data[start + 2 : start + 4])
+        length = (38 + 3 * nb_components).to_bytes(2)
+        segment = b"\xff\x51" + length + data[start + 4 : start + 38] + nb_components.to_bytes(2) + data[start + 40 : start + 43] * nb_components
+        data = data[:start] + segment + data[end:]
+    return _jpeg_2000_xobject(data=data, declared_width=declared_width, declared_height=declared_height)
 
 
 def unreadable_jpeg_2000_image_xobject(*, declared_width: int, declared_height: int) -> bytes:
