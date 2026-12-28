@@ -53,11 +53,16 @@ def mock_date(*, start: date = _START_DAY, bounds: Mapping[str, date] | None = N
     return start + mock_days(bounds=lengths, kind=MockValueKind.DATE, takes_fractions=False)
 
 
-def mock_datetime(*, start: datetime = _START, bounds: Mapping[str, datetime] | None = None) -> datetime:
-    """A datetime some days after `start`, inside the site's bounds and with their UTC offset."""
-    if bounds:
-        start = start.replace(tzinfo=next(iter(bounds.values())).tzinfo)
-    lengths = {key: bound - start for key, bound in _reached_bounds(bounds=bounds, latest=datetime.max.replace(tzinfo=start.tzinfo)).items()}
+def mock_datetime(*, start: datetime = _START, bounds: Mapping[str, date] | None = None) -> datetime:
+    """A datetime some days after `start`, inside the site's bounds and with their UTC offset.
+
+    Bounds are read as pydantic reads them: a date is its midnight, and a bound without an offset has that of the value.
+    """
+    moments = {key: bound if isinstance(bound, datetime) else datetime.combine(bound, time()) for key, bound in (bounds or {}).items()}
+    offset = next((moment.tzinfo for moment in moments.values() if moment.tzinfo is not None), start.tzinfo)
+    start = start.replace(tzinfo=offset)
+    moments = {key: moment if moment.tzinfo is not None else moment.replace(tzinfo=offset) for key, moment in moments.items()}
+    lengths = {key: moment - start for key, moment in _reached_bounds(bounds=moments, latest=datetime.max.replace(tzinfo=offset)).items()}
     return start + mock_days(bounds=lengths, kind=MockValueKind.DATETIME, takes_fractions=True)
 
 

@@ -138,6 +138,8 @@ How to draw from a pattern is planned once, and each text of a site is drawn onc
 
 A set, and the keys of a dictionary, take as many distinct values as their `min_length` asks for. Such a collection reaches every value its items may take, the bounds and zero included, those a mock avoids coming last. Its values are drawn until it is filled or draws nothing new for long enough, and one that its type cannot fill, such as five distinct integers from 0 to 2, raises `DryRunMockBuildError`.
 
+A set that states no `min_length` holds one item. One asking for several holds the same items on every dry run, but their order may change with the process where they are texts or dates, whose hashes do, so a template should sort such a set rather than read its first item.
+
 ---
 
 ## One Seed per Mock

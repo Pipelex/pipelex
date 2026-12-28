@@ -225,8 +225,9 @@ class _SeededUsableValues:
         if collection_type is not None:
             least: int = constraints.get(ContractFactKey.MIN_LENGTH) or 0
             greatest: int | None = constraints.get(ContractFactKey.MAX_LENGTH)
-            # Polyfactory gives a collection stating its greatest length alone as many items.
-            count = least or min(_BARE_CONTAINER_ITEMS, _BARE_CONTAINER_ITEMS if greatest is None else greatest)
+            # Polyfactory gives a collection stating its greatest length alone as many items. A set holds one, as a bare set does.
+            usual_count = 1 if collection_type in {set, frozenset} else _BARE_CONTAINER_ITEMS
+            count = least or min(usual_count, usual_count if greatest is None else greatest)
             if collection_type in {set, frozenset, dict}:
                 return cls._distinct_items(
                     collection_type=collection_type, field_meta=field_meta, count=count, least=least, build_context=build_context

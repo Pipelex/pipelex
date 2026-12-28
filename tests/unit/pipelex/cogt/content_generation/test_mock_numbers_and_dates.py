@@ -256,6 +256,22 @@ class TestMockNumbersAndDates:
         for value in _built_values(annotation=Annotated[date, Field(gt=earliest)]):
             assert value > earliest
 
+    @pytest.mark.parametrize(
+        ("constraints", "offset"),
+        [
+            pytest.param({"ge": date(2031, 5, 1)}, None, id="date"),
+            pytest.param({"gt": date(2031, 5, 1), "le": date(2031, 5, 9)}, None, id="two-dates"),
+            pytest.param({"ge": datetime(2031, 5, 1, 8), "le": date(2031, 5, 9)}, None, id="datetime-and-date"),
+            pytest.param({"ge": date(2031, 5, 1), "le": datetime(2031, 5, 9, tzinfo=UTC)}, UTC, id="date-and-aware-datetime"),
+            pytest.param({"ge": datetime(2031, 5, 1, tzinfo=UTC), "le": datetime(2031, 5, 9)}, UTC, id="aware-and-naive-datetimes"),
+        ],
+    )
+    def test_a_datetime_takes_bounds_of_other_types(self, constraints: dict[str, Any], offset: tzinfo | None) -> None:
+        """Pydantic takes a date as a datetime's bound, and compares a bound with an offset to a value without one."""
+        for value in _built_values(annotation=Annotated[datetime, Field(**constraints)]):
+            assert value.replace(tzinfo=None) >= datetime(2031, 5, 1)
+            assert value.tzinfo == offset
+
     def test_a_datetime_between_close_bounds_is_strictly_between_them(self) -> None:
         opening, closing = datetime(2031, 5, 1, 8, 0), datetime(2031, 5, 1, 18, 0)
         for value in _built_values(annotation=Annotated[datetime, Field(ge=opening, le=closing)]):

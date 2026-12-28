@@ -46,6 +46,11 @@ class TestMockCollections:
         for _ in separate_mock_scopes(count=5):
             assert len(_built(annotation=annotation)["items"]) == length
 
+    @pytest.mark.parametrize("container", [set[str], frozenset[str]])
+    def test_a_set_stating_no_least_length_holds_one_item(self, container: Any) -> None:
+        """The order of several texts would follow Python's string hashes, which change with the process."""
+        assert len(_built(annotation=Annotated[container, Field(max_length=5)])["items"]) == 1
+
     @pytest.mark.parametrize("container", [set[int], list[int], dict[int, str]])
     def test_a_greatest_length_alone_gives_a_short_collection(self, container: Any) -> None:
         assert 1 <= len(_built(annotation=Annotated[container, Field(max_length=365)])["items"]) <= 3
