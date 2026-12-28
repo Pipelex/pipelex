@@ -482,32 +482,10 @@ class TestListsWithGapsBetweenPipes:
         assert memory.aliases["fast"] == "readings"
         assert _describe(memory.get_stuff_as_list_with_gaps("fast", item_type=TextContent).items) == ["read one", "failed<failed", "read three"]
 
-    async def test_a_condition_that_fails_leaves_the_list_and_its_alias_to_the_next_one(self):
-        failing = """
-[pipe.fail_fast]
-type = "PipeCondition"
-description = "Names the readings, then fails"
-inputs = { readings = "Text[]" }
-output = "Text??"
-expression = "'fast'"
-add_alias_from_expression_to = "readings"
-default_outcome = "fail"
-outcomes = { fast = "fail_on_readings" }
-
-[pipe.fail_on_readings]
-type = "PipeFunc"
-description = "Always fails"
-inputs = { readings = "Text[]" }
-output = "Text"
-function_name = "MODULE.batch_slots_fail_always"
-""".replace("MODULE", _MODULE)
-        main = _TWO_CONDITIONS_SHARING_AN_ALIAS + failing
-        main = main.replace('pipe = "count_fast", result = "one_count"', 'pipe = "fail_fast", result = "one_count"')
-        response = await _execute(main, words=["one", "bad", "three"])
-
-        assert response.pipe_output.main_stuff_as_str == "2"
-        memory = response.pipe_output.working_memory
-        assert _describe(memory.get_stuff_as_list_with_gaps("fast", item_type=TextContent).items) == ["read one", "failed<failed", "read three"]
+    async def test_a_condition_never_takes_the_name_of_another_value(self):
+        main = _TWO_CONDITIONS_SHARING_AN_ALIAS.replace("'fast'", "'words'").replace("{ fast =", "{ words =")
+        with pytest.raises(PipelineExecutionError, match="Cannot add alias 'words'"):
+            await _execute(main, words=["one", "bad", "three"])
 
     async def test_a_pipe_reading_a_plain_list_gets_the_items_that_exist_and_the_stored_list_keeps_its_gaps(self):
         response = await _execute(_COUNT_READINGS, words=["one", "bad", "three"])

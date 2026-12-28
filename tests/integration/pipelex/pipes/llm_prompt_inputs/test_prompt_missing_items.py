@@ -126,6 +126,12 @@ class TestPromptMissingItems:
             ("added to a text", "{{ 'All: ' + items }}", "All: [Image 1], [Image 2]"),
             ("indented", "{{ items | indent(2, true) }}", "  [Image 1], [Image 2]"),
             ("written as JSON", "{{ items | tojson }}", '"[Image 1], [Image 2]"'),
+            (
+                "written in a JSON object",
+                "{{ items }} {{ {'files': items | string} | tojson }}",
+                '[Image 1], [Image 2] {"files": "[Image 1], [Image 2]"}',
+            ),
+            ("searched", "{{ '[Image 2]' in items }} {{ 'url' in items }} {{ items[0] in items }}", "True False True"),
             ("read with the methods of a text", "{{ items }} {{ items.replace('Image', 'Photo') }}", "[Image 1], [Image 2] [Photo 1], [Photo 2]"),
             ("formatted to a width", "{{ '{:>24}'.format(items) }}", "    [Image 1], [Image 2]"),
             ("wrapped", "{{ items | wordwrap(10) }}", "[Image 1],\n[Image 2]"),

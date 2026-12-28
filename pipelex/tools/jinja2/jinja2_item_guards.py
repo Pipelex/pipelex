@@ -230,9 +230,13 @@ class _ItemGuardWalker:
             # The name of the `namespace` is bound anew, so that an index it gives is another one from here on.
             self._bind(name=target.name, held=None)
             return
-        # Several targets take apart the value, which is then no longer followed.
-        for name in target.find_all(nodes.Name):
-            self._bind(name=name.name, held=None)
+        # Several targets take apart a list, each of them one of its items. A value taken apart deeper is no longer followed.
+        item = held._replace(depth=held.depth - 1) if held is not None and held.depth and not held.is_loop else None
+        for part in target.iter_child_nodes():
+            if isinstance(part, nodes.Tuple):
+                self._bind_target(target=part, held=None)
+            else:
+                self._bind_target(target=part, held=self._with_own_key(held=item) if item is not None else None)
 
     def _walk_macro(self, *, node: nodes.Macro | nodes.CallBlock) -> None:
         if isinstance(node, nodes.CallBlock):

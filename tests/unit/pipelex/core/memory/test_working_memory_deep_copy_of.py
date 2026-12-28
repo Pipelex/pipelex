@@ -100,3 +100,6 @@ class TestWorkingMemoryDeepCopyOf:
         assert copied_memory.get_optional_absence("summary") == missing
         assert copied_memory.get_main_stuff().content == TextContent(text="the summary")
         assert working_memory.get_stuff_as_str("summary") == "the summary"
+        # The name is written in the copy, as the first result of a batch's branch is, and the alias still reads the value it had.
+        copied_memory.add_new_stuff(name="summary", stuff=_make_text_stuff("summary", text="another summary"))
+        assert copied_memory.get_main_stuff().content == TextContent(text="the summary")

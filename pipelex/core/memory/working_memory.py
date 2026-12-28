@@ -99,7 +99,7 @@ class KeptList(NamedTuple):
 class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     root: StuffDict = Field(default_factory=dict)
     # Each alias and the name it reads. An alias found in `root` too is still one: it reads the value stored there for as long
-    # as a pipe reads another form of the list (`hand_over_without_gaps`), or in a branch's copy where its target is absent.
+    # as a pipe reads its target, a list with gaps, without them (`hand_over_without_gaps`).
     aliases: dict[str, str] = Field(default_factory=dict)
     # The absence ledger (D2): recorded facts that a named slot holds no value, with provenance.
     # A name may carry both a value and a record (D4 plural normalization note); the value wins
@@ -220,6 +220,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             if (replaced_stuff := root.pop(name, None)) is None:
                 continue
             for alias in [alias for alias, target in aliases.items() if target == name]:
+                del aliases[alias]
                 root.setdefault(alias, replaced_stuff)
         # A shallow copy holding only the parent's own objects for those names, built without validation, then deep-copied as
         # one: the copy is the caller's alone, and a stuff reached under two names stays one object in it, as it was here.

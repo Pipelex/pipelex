@@ -62,6 +62,8 @@ class TestJinja2ItemGuards:
             "{{ (o|default(vs[0], true)).a }}",
             "{% for v in vs %}{% if not (v and x) %}{% else %}{% endif %}{{ v.a }}{% endfor %}",
             "{% for v in vs %}{% if not v or x %}{{ v.a }}{% endif %}{% endfor %}",
+            "{% set lead, backup = vs %}{{ lead.a }}",
+            "{% for v, w in vs|batch(2) %}{% if v %}{{ w.a }}{% endif %}{% endfor %}",
             "{% set ns = namespace(i=0) %}{% if vs[ns.i] %}{% set ns.i = 1 %}{{ vs[ns.i].a }}{% endif %}",
         ],
     )
@@ -91,6 +93,7 @@ class TestJinja2ItemGuards:
             "{% for v in vs %}{% if not v %}{{ v }}{% else %}{{ v.a }}{% endif %}{% endfor %}",
             "{% for v in vs %}{% if not v %}{{ v }}{% elif v.a %}{{ v.a }}{% endif %}{% endfor %}",
             "{% for v in vs %}{% if not v or x %}{% else %}{{ v.a }}{% endif %}{% endfor %}",
+            "{% set lead, backup = vs %}{% if lead %}{{ lead.a }}{% endif %}{{ backup }}",
             "{% for v in vs %}{% if v %}{% else %}{% set v = other %}{% endif %}{{ v.a }}{% endfor %}",
             "{% for v in vs %}{% if not v or v.a %}{% endif %}{% endfor %}",
             "{{ '' if not vs[0] else vs[0].a }}",

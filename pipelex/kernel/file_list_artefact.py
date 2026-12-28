@@ -13,8 +13,8 @@ class FileListArtefact(StuffArtefact, TextualList):
     """The artefact of a list input whose files the prompt sends beside its text.
 
     A template loops over it, counts it and reads its items as it does with any list, while its text is the tokens naming
-    its files (`[Image 1], [Image 2]`), whether the template prints it, joins it to another text, formats it, calls a method
-    of a text on it or hands it to a filter that works on text.
+    its files (`[Image 1], [Image 2]`), whether the template prints it, joins it to another text, formats it, looks for
+    a text in it, calls a method of a text on it or hands it to a filter that works on text.
     """
 
     __slots__ = ("_token",)
@@ -42,6 +42,10 @@ class FileListArtefact(StuffArtefact, TextualList):
     @override
     def __format__(self, format_spec: str) -> str:
         return format(str(self), format_spec)
+
+    @override
+    def __contains__(self, key: Any) -> bool:
+        return key in str(self) if isinstance(key, str) else any(item == key for item in self)
 
     # The filter `indent` adds a line break to what it is given before it reads it as text.
     def __add__(self, other: str) -> str:

@@ -1,8 +1,8 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:0e8929ba84ca8ffb4c55623de1c12878b5224f2531f12898bd490e5123c51e22"
+digest = "sha256:94a47c28c94b909d0436e14d6aa9a6910a1ab73de9e57cf121501810d3fad9df"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T10:12:33Z"
-rationale = "clean-pass: the leaf's lookup of stored values reads an alias that stores a value of its own by that value; the documented contract of the kernel is unchanged"
+reviewed_at = "2026-12-28T10:32:14Z"
+rationale = "clean-pass: a list of files answers 'in' by its text or its items; the documented contract of the kernel is unchanged"
 
 [trigger_files]
 "pipelex/kernel/__init__.py" = "blob:c4f1b0fe2ccc17db9110733f71b612f4ac1ba4ce"
@@ -14,7 +14,7 @@ rationale = "clean-pass: the leaf's lookup of stored values reads an alias that 
 "pipelex/kernel/extract_ops.py" = "blob:1182ef47793be696ce0c706dcb9d71bf05cd997c"
 "pipelex/kernel/extract_results.py" = "blob:79405a56760f3d4b483660d76441fff95f58c64d"
 "pipelex/kernel/file_format_judgment.py" = "blob:23a245c372e02ed91699f5909aac0c145c78a1de"
-"pipelex/kernel/file_list_artefact.py" = "blob:71631fa42a603e3cf0c8cee0ee3199f796b2afce"
+"pipelex/kernel/file_list_artefact.py" = "blob:88abd2b100ec01eaa7a8470a5fc0fa7ada50c0a0"
 "pipelex/kernel/func_ops.py" = "blob:7bac824ea53a9571bf3f21855100dc3277f0ab4f"
 "pipelex/kernel/func_results.py" = "blob:a7425a0ddc21571f23c53b92f5d7559ffdd08b71"
 "pipelex/kernel/img_gen_ops.py" = "blob:42858061ef4a9a162bb79281a5a44799268613d4"
