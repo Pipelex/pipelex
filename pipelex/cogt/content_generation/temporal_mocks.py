@@ -12,7 +12,7 @@ from typing import Any
 from pydantic import AwareDatetime, FutureDate, FutureDatetime, NaiveDatetime, PastDate, PastDatetime
 
 from pipelex.cogt.content_generation.contract_fact_mocks import mock_number
-from pipelex.cogt.content_generation.mock_draws import MockValueKind, draw_below, take_mock_rank
+from pipelex.cogt.content_generation.mock_draws import MOCK_RANDOM, MockValueKind, take_mock_rank
 
 _START = datetime(2025, 1, 6, 9, 0)
 """The fixed moment mock dates and datetimes are counted from."""
@@ -52,7 +52,7 @@ def mock_datetime(*, start: datetime = _START, bounds: Mapping[str, datetime] | 
 def mock_time() -> time:
     """A time of day, in a later hour for each next rank, starting over past midnight."""
     rank = take_mock_rank(kind=MockValueKind.TIME)
-    return time(hour=rank.place % _HOURS_PER_DAY, minute=draw_below(stop=_QUARTERS_PER_HOUR) * _MINUTES_PER_QUARTER)
+    return time(hour=rank.place % _HOURS_PER_DAY, minute=MOCK_RANDOM.randrange(_QUARTERS_PER_HOUR) * _MINUTES_PER_QUARTER)
 
 
 def mock_duration() -> timedelta:

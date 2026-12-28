@@ -68,7 +68,7 @@ class PipeController(PipeReadingStoredInputs):
             if memory_write.stuff_spec is None or not memory_write.is_always_written:
                 continue
             written_spec = WorkingMemoryFactory.convert_stuff_spec_to_typed_named(stuff_spec=memory_write.stuff_spec, name=slot_name)
-            written_stuff = await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, written_spec)
+            written_stuff = await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, written_spec, pipe_code=self.code)
             working_memory.set_stuff(name=slot_name, stuff=written_stuff)
         output_slot_name = output_name or self.code
         resolution = output_multiplicity_to_apply(
@@ -79,7 +79,7 @@ class PipeController(PipeReadingStoredInputs):
             multiplicity=(resolution.specific_output_count or True) if resolution.is_multiple_outputs_enabled else None,
         )
         typed_output_spec = WorkingMemoryFactory.convert_stuff_spec_to_typed_named(stuff_spec=output_spec, name=output_slot_name)
-        output_stuff = await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, typed_output_spec)
+        output_stuff = await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, typed_output_spec, pipe_code=self.code)
         working_memory.set_new_main_stuff(stuff=output_stuff, name=output_name)
         return PipeOutput(working_memory=working_memory, pipeline_run_id=job_metadata.run_metadata.pipeline_run_id)
 

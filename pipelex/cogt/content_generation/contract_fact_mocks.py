@@ -22,6 +22,9 @@ character class is drawn from by its character's place among its members, never 
 ranges, so a wide class costs a draw no more than a narrow one (`_ClassDrawingRegexFactory`). The candidates stop at
 the first one whose search against the pattern passes its time limit.
 
+A site's draws are seeded from its text facts, so every text drawn for a site is the same one, whichever mock asks for it
+and in whatever order.
+
 The draws of all of a dry run's texts are bounded too, since a list holds a thousand texts of one site: a site's draws are
 planned once, a site whose draws took `_SITE_DRAW_STEPS` in one dry run reuses the last text that honoured it for its later
 mocks (`_site_text`), and the steps every draw takes count against the dry run's budget
@@ -39,17 +42,16 @@ honoured.
 
 import importlib
 import math
-import random
 import re
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from functools import lru_cache
 from string import printable
-from typing import Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from polyfactory.value_generators.regex import RegexFactory
 from typing_extensions import override
 
-from pipelex.cogt.content_generation.mock_draws import MockRank, MockValueKind, draw_below, take_mock_rank
+from pipelex.cogt.content_generation.mock_draws import MOCK_RANDOM, MockRank, MockValueKind, seeded_random, take_mock_rank
 from pipelex.core.pipes.declared_item_count import spend_dry_run_mock_draw_steps, spend_dry_run_mock_text_characters
 from pipelex.core.pipes.declared_item_count_scope import get_scoped_dry_run_mock_tally
 from pipelex.core.stuffs.number_content import NumberContent
@@ -64,6 +66,9 @@ from pipelex.language.contract_facts import (
     is_plain_number,
     pattern_search_overruns,
 )
+
+if TYPE_CHECKING:
+    from random import Random
 
 _WINDOW_RANKS = 100
 """How many numbers of a mock follow one another before they start over from the window's start."""
@@ -81,7 +86,6 @@ _FRACTIONS = 9
 _PATTERN_DRAWS = 25
 """How many regex draws a text mock tries at most."""
 
-_RANDOM = random.Random()
 
 _GENERATOR_REPEAT_LIMIT = 10
 """The most times polyfactory's generator repeats an open repeat (`+`, `*`, `{n,}`) beyond its lower count, its default."""
@@ -104,8 +108,8 @@ _SITE_DRAW_STEPS = 50_000
 an ordinary pattern, such as a reference code's."""
 
 _SITE_MISSED_TEXTS = 3
-"""How many texts of a site must miss before one that misses is reused: draws are random, and the next text may satisfy
-the site where one did not."""
+"""How many texts of a site must miss before one that misses is reused: a site draws the same text again, but a search
+that its time limit stopped on a busy machine may pass the next time."""
 
 _PATTERN_DRAW_CHARACTERS = 50_000
 """The most characters a site's draws may hold together, so a pattern whose texts are long is drawn from fewer times."""
@@ -171,10 +175,12 @@ class _ClassDrawingRegexFactory(RegexFactory):
     The generator lists every character of each range of a class on every visit, so a class costs as many steps as the
     characters its ranges span each time it is drawn from. Here a range stays a range of code points, and each class is
     read once per draw and kept for the draw, so a visit costs one step for each range it is written with, and its character is
-    drawn with the same random call, over the same characters in the same order, as the generator's own draw.
+    drawn with the same random call, over the same characters, as the generator's own draw. The characters are in the same
+    order too, except those of a negated class or of `\W`, which the generator reads from a set in an order that changes with
+    each process, and which are put in a fixed one here.
     """
 
-    def __init__(self, *, generator_random: random.Random, limit: int) -> None:
+    def __init__(self, *, generator_random: "Random", limit: int) -> None:
         super().__init__(random=generator_random, limit=limit)
         # Keyed by the identity of the parsed class, which the entry holds so the identity is never reused; each draw
         # parses the pattern anew, so the classes are dropped when it ends.
@@ -231,16 +237,19 @@ class _ClassDrawingRegexFactory(RegexFactory):
                 members.append(range(argument[0], argument[1] + 1))
             elif index_item == 0 and opcode_name == "negate":
                 is_negated = True
+            elif opcode_name == "category" and str(argument).lower() == "category_not_word":
+                # Polyfactory lists these in a set's order, which changes with the process.
+                characters.extend(sorted(self._handle_state(item)))  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
             else:
                 characters.extend(self._handle_state(item))  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
         if characters:
             members.append(characters)
         negated_choices: list[str] | None = None
         if is_negated:
-            # A list, as the generator's, so the difference keeps the order the generator's own draw reads.
-            excluded = [character for member in members if not isinstance(member, range) for character in member]
-            excluded.extend(character for character in printable for member in members if isinstance(member, range) and ord(character) in member)
-            negated_choices = list(set(printable).difference(excluded))
+            excluded = {character for member in members if not isinstance(member, range) for character in member}
+            excluded.update(character for character in printable for member in members if isinstance(member, range) and ord(character) in member)
+            # In the order of `printable`, never a set's, which changes with the process.
+            negated_choices = [character for character in printable if character not in excluded]
         return _CharacterClass(members=tuple(members), nb_characters=sum(len(member) for member in members), negated_choices=negated_choices)
 
 
@@ -295,14 +304,14 @@ def mock_number(*, facts: Mapping[str, Any], kind: MockValueKind = MockValueKind
     """
     examples = [example for example in _honouring_examples(facts=facts) if is_plain_number(value=example)]
     if examples:
-        return cast("int | float", random.choice(examples))
+        return cast("int | float", MOCK_RANDOM.choice(examples))
     rank = take_mock_rank(kind=kind)
     lowest, highest = _whole_bounds(facts=facts)
     if lowest is not None and highest is not None and lowest > highest:
         return _fractional_number(facts=facts, rank=rank)
     start = MOCK_NUMBER_WINDOW.start if lowest is None else max(MOCK_NUMBER_WINDOW.start, lowest)
     if highest is None or highest - start + 1 >= len(MOCK_NUMBER_WINDOW):
-        return start + (rank.place % _WINDOW_RANKS) * _RANK_SPACING + draw_below(stop=_RANK_SPACING)
+        return start + (rank.place % _WINDOW_RANKS) * _RANK_SPACING + MOCK_RANDOM.randrange(_RANK_SPACING)
     if highest < start:
         # Every whole number the bounds allow lies below the window.
         return highest
@@ -482,8 +491,10 @@ def _text_candidates(*, facts: Mapping[str, Any]) -> Iterator[str]:
     if isinstance(pattern, str):
         site = _draw_site(facts=facts)
         for plan in _pattern_draw_plans(pattern=pattern, longest=longest):
-            # A generator per site: it keeps a draw's groups while it draws, so one shared between threads would mix them.
-            generator = _ClassDrawingRegexFactory(generator_random=_RANDOM, limit=plan.repeat_limit)
+            # A generator per text: it keeps a draw's groups while it draws, so one shared between threads would mix them. Its
+            # draws are seeded from the site, never from the mock: a dry run reuses a site's text in the mocks built after it
+            # (`_site_text`), and which come after varies with the order the mocks are built in.
+            generator = _ClassDrawingRegexFactory(generator_random=seeded_random(place=(site, plan.repeat_limit)), limit=plan.repeat_limit)
             for _ in range(plan.nb_draws):
                 spend_dry_run_mock_draw_steps(site=site, count=plan.draw_steps)
                 drawn = _pattern_draw(pattern=pattern, generator=generator)

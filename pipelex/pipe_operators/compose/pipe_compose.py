@@ -5,6 +5,7 @@ from typing_extensions import override
 
 from pipelex.base_exceptions import PipelexUnexpectedError
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
+from pipelex.cogt.content_generation.mock_draws import scoped_mock_draws
 from pipelex.cogt.templating.template_preprocessor import rewrite_template_sigils
 from pipelex.config import get_config
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
@@ -446,7 +447,8 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
         # Its one item of the budget was spent when the dry run began (`_dry_run_operator_pipe`).
         # Built off the event loop, in the dry-run mock pool, like every mock build (`dry_run_mock_threads`).
         factory = DryRunFactory.make_dry_run_factory(output_class)
-        the_content = await run_dry_run_mock_build(factory.build)
+        with scoped_mock_draws(pipe_code=self.code, slot="a composed output", type_name=self.output.concept.concept_ref):
+            the_content = await run_dry_run_mock_build(factory.build)
         output_stuff = StuffFactory.make_stuff(concept=self.output.concept, content=the_content, name=output_name)
         working_memory.set_new_main_stuff(stuff=output_stuff, name=output_name)
         return PipeComposeOutput(

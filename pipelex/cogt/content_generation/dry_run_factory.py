@@ -2,7 +2,6 @@ import base64
 import copy
 import io
 import math
-import random
 import string
 import types
 import typing
@@ -14,6 +13,7 @@ from decimal import Decimal
 from enum import StrEnum
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Union, cast, get_args, get_origin
+from uuid import UUID
 
 from polyfactory.factories.pydantic_factory import ModelFactory
 from polyfactory.field_meta import FieldMeta
@@ -21,8 +21,8 @@ from polyfactory.fields import Ignore, PostGenerated, Use
 from pydantic import BaseModel, create_model
 from pydantic.fields import FieldInfo
 
-from pipelex.cogt.content_generation.contract_fact_mocks import mock_number, mock_provider
-from pipelex.cogt.content_generation.mock_draws import scoped_mock_ranks
+from pipelex.cogt.content_generation.contract_fact_mocks import mock_number, mock_provider, mock_text
+from pipelex.cogt.content_generation.mock_draws import MOCK_FAKER, MOCK_RANDOM, ensured_mock_draws
 from pipelex.cogt.content_generation.temporal_mocks import TEMPORAL_PROVIDERS, mock_date, mock_datetime
 from pipelex.config import get_config
 from pipelex.core.concepts.contract_fact_projection import contract_facts_of
@@ -104,8 +104,20 @@ _BOUND_FACTS: dict[str, ContractFactKey] = {
 }
 
 
-class _UsableValues:
-    """Gives a mock numbers and dates that a template can use, in place of polyfactory's own.
+# The bounds pydantic reads on a text's length, named as the contract facts that state them are.
+_LENGTH_CONSTRAINTS = (ContractFactKey.MIN_LENGTH, ContractFactKey.MAX_LENGTH)
+
+# The version of the UUIDs that Python makes from the clock and the machine's address, which a mock reads neither of.
+_CLOCK_UUID_VERSION = 1
+
+
+class _SeededUsableValues:
+    """Draws a mock's values from the mock's own seed, and gives it numbers and dates that a template can use.
+
+    Polyfactory holds the generators its values come from on the factory, which the threads building mocks of its model
+    share, so the two set here read the generator of the mock being built (`mock_draws`). Polyfactory hands them down to
+    the factories it makes itself, and `_FactoryPartsKept` compares them by identity, so they are the same two everywhere. A
+    build that no scope names is seeded from its class.
 
     Polyfactory draws a number of any size and sign, fractional half of the time where a field takes both, and counts its
     dates and times from today. Here a number is small, whole and positive (`mock_number`), a date is counted from a fixed
@@ -118,16 +130,19 @@ class _UsableValues:
     keeps the map.
     """
 
+    __random__ = MOCK_RANDOM
+    __faker__ = MOCK_FAKER
+    __model__: type[BaseModel]
+
     @classmethod
     def build(cls, *args: Any, **kwargs: Any) -> Any:
-        with scoped_mock_ranks():
+        with ensured_mock_draws(type_name=cls.__model__.__name__):
             return super().build(*args, **kwargs)  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
 
     @classmethod
     def get_provider_map(cls) -> dict[Any, Callable[[], Any]]:
         provider_map = cast("dict[Any, Callable[[], Any]]", super().get_provider_map())  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType]
         factory_class = cast("type[BaseFactory[Any]]", cls)
-        faker = factory_class.__faker__
         # A provider registered on every factory is its host's own choice, so it still wins.
         registered = factory_class._providers or {}  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
         return {
@@ -137,13 +152,13 @@ class _UsableValues:
             float: lambda: float(mock_number(facts={})),
             Decimal: lambda: Decimal(mock_number(facts={})),
             # A bare container holds texts: polyfactory's mix of values has numbers of any size and dates read from the clock.
-            dict: lambda: {f"key_{index_item}": faker.pystr() for index_item in range(_BARE_CONTAINER_ITEMS)},
-            list: lambda: [faker.pystr() for _ in range(_BARE_CONTAINER_ITEMS)],
-            tuple: lambda: tuple(faker.pystr() for _ in range(_BARE_CONTAINER_ITEMS)),
-            deque: lambda: deque(faker.pystr() for _ in range(_BARE_CONTAINER_ITEMS)),
+            dict: lambda: {f"key_{index_item}": MOCK_FAKER.pystr() for index_item in range(_BARE_CONTAINER_ITEMS)},
+            list: lambda: [MOCK_FAKER.pystr() for _ in range(_BARE_CONTAINER_ITEMS)],
+            tuple: lambda: tuple(MOCK_FAKER.pystr() for _ in range(_BARE_CONTAINER_ITEMS)),
+            deque: lambda: deque(MOCK_FAKER.pystr() for _ in range(_BARE_CONTAINER_ITEMS)),
             # A set's order follows Python's string hashes, which change with the process, so it holds one item.
-            set: lambda: {faker.pystr()},
-            frozenset: lambda: frozenset({faker.pystr()}),
+            set: lambda: {MOCK_FAKER.pystr()},
+            frozenset: lambda: frozenset({MOCK_FAKER.pystr()}),
             **registered,
         }
 
@@ -170,6 +185,13 @@ class _UsableValues:
                     # As many times the multiple as the bounds allow, the bounds being counted in multiples too.
                     number = mock_number(facts={key: Fraction(bound) / Fraction(multiple) for key, bound in bounds.items()}) * multiple
                 return float(number) if issubclass(annotation, float) else number
+            if issubclass(annotation, str) and (pattern := constraints.get("pattern")) is not None:
+                # Polyfactory draws a negated class from a set's order, which changes with the process.
+                text_facts: dict[str, Any] = {ContractFactKey.PATTERN: pattern if isinstance(pattern, str) else pattern.pattern}
+                text_facts.update({name: constraints[name] for name in _LENGTH_CONSTRAINTS if constraints.get(name) is not None})
+                return mock_text(facts=text_facts)
+            if issubclass(annotation, UUID) and constraints.get("uuid_version") == _CLOCK_UUID_VERSION:
+                return UUID(int=MOCK_RANDOM.getrandbits(128), version=_CLOCK_UUID_VERSION)
             if issubclass(annotation, datetime):
                 return mock_datetime(bounds=bounds)
             if issubclass(annotation, date):
@@ -304,13 +326,13 @@ class DryRunFactory:
     @classmethod
     def generate_snake_case_code(cls) -> str:
         """Generate a valid snake_case code for dry run mocks."""
-        suffix = "".join(random.choices(string.ascii_lowercase, k=4))
+        suffix = "".join(MOCK_RANDOM.choices(string.ascii_lowercase, k=4))
         return f"mock_{suffix}"
 
     @classmethod
     def generate_pascal_case_code(cls) -> str:
         """Generate a valid PascalCase code for dry run mocks."""
-        suffix = "".join(random.choices(string.ascii_lowercase, k=4))
+        suffix = "".join(MOCK_RANDOM.choices(string.ascii_lowercase, k=4))
         return f"Mock{suffix.capitalize()}"
 
     @classmethod
@@ -340,9 +362,9 @@ class DryRunFactory:
         pipe_dict: dict[str, Any] | None = values.get("pipe")
         if pipe_dict and len(pipe_dict) > 0:
             pipe_keys: list[str] = list(pipe_dict.keys())
-            return random.choice(pipe_keys)
+            return MOCK_RANDOM.choice(pipe_keys)
         # Fallback to a mock value if pipe dict is empty/not available
-        return "mock_" + "".join(random.choices(string.ascii_lowercase, k=4))
+        return "mock_" + "".join(MOCK_RANDOM.choices(string.ascii_lowercase, k=4))
 
     @classmethod
     def generate_dict_single_extract_input(cls) -> dict[str, str]:
@@ -351,13 +373,13 @@ class DryRunFactory:
         The key is snake_case and the value is either 'Image' or 'Document'.
         """
         key = cls.generate_snake_case_code()
-        value = random.choice(["Image", "Document"])
+        value = MOCK_RANDOM.choice(["Image", "Document"])
         return {key: value}
 
     @classmethod
     def generate_mock_image_url(cls) -> str:
         """Pick one of the configured dry-run image URLs, the ones the dry image generation returns too."""
-        return random.choice(get_config().inference.dry_run.image_urls)
+        return MOCK_RANDOM.choice(get_config().inference.dry_run.image_urls)
 
     @classmethod
     def generate_mock_document_url(cls) -> str:
@@ -658,7 +680,7 @@ class DryRunFactory:
         """Create a closure that picks a random example from the list."""
 
         def picker() -> Any:
-            return random.choice(examples)
+            return MOCK_RANDOM.choice(examples)
 
         return picker
 
@@ -786,7 +808,7 @@ class DryRunFactory:
         # Create the factory class using ModelFactory directly
         factory: type[ModelFactory[Any]] = type(
             f"DryRunFactory_{nested_class.__name__}",
-            (_MockCounting, _FactoryPartsKept, _UsableValues, ModelFactory),
+            (_MockCounting, _FactoryPartsKept, _SeededUsableValues, ModelFactory),
             class_attrs,
         )
         return factory
@@ -828,7 +850,7 @@ class DryRunFactory:
 
         The factory is kept on the model class itself, keyed by the two sets of field names, so a mock of the same class
         reuses it and it is released with the class, a library's class with its library. A factory holds no state of a
-        build: every value it draws is drawn when it builds.
+        build: every value it draws is drawn when it builds, from the seed of the mock being built (`mock_draws`).
 
         Args:
             object_class: The Pydantic model class to create a factory for
@@ -957,7 +979,7 @@ class DryRunFactory:
         # Dynamically create the factory class using ModelFactory as the parent
         dry_run_factory: type[ModelFactory[BaseModelTypeVar]] = type(  # type: ignore[assignment]
             f"DryRunFactory_{object_class.__name__}",
-            (_MockCounting, _FactoryPartsKept, _UsableValues, ModelFactory),
+            (_MockCounting, _FactoryPartsKept, _SeededUsableValues, ModelFactory),
             class_attrs,
         )
 
@@ -1057,7 +1079,9 @@ def _container_provider(*, annotation: Any, metadata: list[Any]) -> Callable[[],
 def _polyfactory_provider(*, annotation: Any) -> Callable[[], Any]:
     """A provider of polyfactory's own values for an element that carries no facts, beside one that does in a tuple."""
     element_model = create_model("TupleElement", value=(annotation, ...))
-    element_factory = cast("type[ModelFactory[Any]]", type("DryRunFactory_TupleElement", (_UsableValues, ModelFactory), {"__model__": element_model}))
+    element_factory = cast(
+        "type[ModelFactory[Any]]", type("DryRunFactory_TupleElement", (_SeededUsableValues, ModelFactory), {"__model__": element_model})
+    )
 
     def element() -> Any:
         return element_factory.build().model_dump()["value"]

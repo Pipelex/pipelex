@@ -1,0 +1,255 @@
+"""A mock depends on where it stands alone: not on the call, the thread, the process or the mocks built before it."""
+
+import ast
+import os
+import subprocess  # ruff: ignore[suspicious-subprocess-import]
+import sys
+import textwrap
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import ModuleType
+from typing import Annotated, Any
+
+import pytest
+from pydantic import UUID1, BaseModel, Field
+from pytest_mock import MockerFixture
+
+from pipelex.cogt.content_generation import contract_fact_mocks, dry_mock, dry_run_factory, mock_draws, temporal_mocks
+from pipelex.cogt.content_generation.assignment_models import LLMAssignment, ObjectAssignment
+from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
+from pipelex.cogt.content_generation.dry_mock import (
+    build_mock_object,
+    build_mock_objects,
+    dry_llm_gen_object,
+    dry_llm_gen_object_list,
+    dry_search_gen_sourced_answer,
+    dry_search_gen_structured_object,
+)
+from pipelex.cogt.llm.llm_prompt import LLMPrompt
+from pipelex.cogt.llm.llm_setting import LLMSetting
+from pipelex.core.concepts.concept_factory import ConceptFactory
+from pipelex.core.memory import working_memory_factory
+from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
+from pipelex.core.pipes.declared_item_count import scoped_dry_run_mock_budget
+from pipelex.core.pipes.inputs.input_stuff_specs import TypedNamedStuffSpec
+from pipelex.core.pipes.variable_multiplicity import VariableMultiplicity
+from pipelex.core.stuffs.image_content import ImageContent
+from pipelex.core.stuffs.structured_content import StructuredContent
+from pipelex.pipe_operators.structure import pipe_structure
+from pipelex.system.job_metadata import JobMetadata, RunMetadata
+from pipelex.system.pipe_run_mode import PipeRunMode
+
+_SUBPROCESS_TIMEOUT_SECONDS = 300
+
+# Builds one mock in a fresh process and prints it. Its texts are drawn from negated classes, written as a contract fact
+# and as pydantic's own pattern, and its identifier is of the version Python makes from the clock.
+_MOCK_SCRIPT = textwrap.dedent(
+    r"""
+    from datetime import datetime
+    from typing import Annotated, Any
+
+    from pydantic import UUID1, Field, create_model
+
+    from pipelex.cogt.content_generation.dry_mock import build_mock_object
+    from pipelex.core.concepts.contract_fact_projection import constrained_annotation
+    from pipelex.core.stuffs.structured_content import StructuredContent
+    from pipelex.runtime_boot import RuntimeBoot
+    from pipelex.system.runtime import IntegrationMode
+
+    RuntimeBoot.make(integration_mode=IntegrationMode.PYTEST, needs_inference=False)
+    fields: dict[str, Any] = {
+        "title": str,
+        "count": int,
+        "opened_at": datetime,
+        "ticket_id": UUID1,
+        "negated_class": constrained_annotation(annotation=str, facts={"pattern": r"^[^a-c]{12}$"}),
+        "not_a_word": constrained_annotation(annotation=str, facts={"pattern": r"^\W{12}$"}),
+        "native_negated_class": Annotated[str, Field(pattern=r"^[^d-f]{12}$")],
+        "notes": dict[str, str],
+    }
+    model = create_model("ProcessMockModel", __base__=StructuredContent, **{name: (annotation, ...) for name, annotation in fields.items()})
+    print("MOCK", build_mock_object(model).model_dump_json())
+    """
+)
+
+
+class _Line(StructuredContent):
+    label: str
+    quantity: int
+    is_taxed: bool
+
+
+class _Invoice(StructuredContent):
+    title: str
+    reference: Annotated[str, Field(pattern=r"^[^a-z\s]{8}$")]
+    lines: list[_Line]
+    spare_line: _Line | None = None
+    notes: dict[str, str]
+    logo: ImageContent
+    ticket_id: UUID1
+
+
+def _mock_in_another_process(*, hash_seed: str) -> str:
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+        [sys.executable, "-c", _MOCK_SCRIPT],
+        env={**os.environ, "PYTHONHASHSEED": hash_seed},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_SUBPROCESS_TIMEOUT_SECONDS,
+    )
+    assert result.returncode == 0, result.stderr
+    return next(line for line in result.stdout.splitlines() if line.startswith("MOCK "))
+
+
+def _spec(*, name: str, multiplicity: VariableMultiplicity | None = None) -> TypedNamedStuffSpec:
+    return TypedNamedStuffSpec(
+        variable_name=name,
+        concept=ConceptFactory.make(concept_code="Invoice", domain_code="mock_draws", description="Invoice", structure_class_name="Invoice"),
+        structure_class=_Invoice,
+        multiplicity=multiplicity,
+    )
+
+
+def _mock_dump(*, name: str, pipe_code: str | None) -> dict[str, Any]:
+    return WorkingMemoryFactory.make_mock_stuff(_spec(name=name), pipe_code=pipe_code).content.model_dump(mode="json")
+
+
+def _object_assignment(*, pipe_code: str) -> ObjectAssignment:
+    llm_assignment = LLMAssignment(
+        job_metadata=JobMetadata(
+            run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="u", pipeline_run_id="run_mock_draws"), pipe_code=pipe_code
+        ),
+        cogt_run_params=CogtRunParams(run_mode=PipeRunMode.DRY),
+        llm_setting=LLMSetting(model="gpt-4o", temperature=0.5),
+        llm_prompt=LLMPrompt(),
+    )
+    return ObjectAssignment.make_for_class(object_class=_Invoice, llm_assignment=llm_assignment, nb_items=3)
+
+
+def _object_leaf(pipe_code: str) -> BaseModel:
+    return dry_llm_gen_object(_object_assignment(pipe_code=pipe_code), object_class=_Invoice)
+
+
+def _schema_object_leaf(pipe_code: str) -> BaseModel:
+    return dry_llm_gen_object(_object_assignment(pipe_code=pipe_code))
+
+
+def _object_list_leaf(pipe_code: str) -> list[BaseModel]:
+    return dry_llm_gen_object_list(_object_assignment(pipe_code=pipe_code), object_class=_Invoice)
+
+
+def _sourced_answer_leaf(pipe_code: str) -> BaseModel:
+    return dry_search_gen_sourced_answer(pipe_code=pipe_code)
+
+
+def _structured_search_leaf(pipe_code: str) -> BaseModel:
+    return dry_search_gen_structured_object(output_class=_Invoice, pipe_code=pipe_code)
+
+
+def _dump(value: BaseModel | list[BaseModel]) -> Any:
+    return [item.model_dump(mode="json") for item in value] if isinstance(value, list) else value.model_dump(mode="json")
+
+
+def _random_imports(*, module: ModuleType) -> list[str]:
+    """The `random` imports a module runs, those made for its type annotations alone left out."""
+    assert module.__file__ is not None
+    tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+    typing_only = {
+        id(node)
+        for block in ast.walk(tree)
+        if isinstance(block, ast.If) and isinstance(block.test, ast.Name) and block.test.id == "TYPE_CHECKING"
+        for statement in block.body
+        for node in ast.walk(statement)
+    }
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if id(node) in typing_only:
+            continue
+        if isinstance(node, ast.Import):
+            found.extend(f"line {node.lineno}: {alias.name}" for alias in node.names if alias.name in {"random", "secrets"})
+        if isinstance(node, ast.ImportFrom) and node.module in {"random", "secrets"}:
+            found.append(f"line {node.lineno}: {node.module}")
+    return found
+
+
+class TestMockDraws:
+    def test_mocks_built_on_several_threads_in_opposite_orders_are_the_same(self) -> None:
+        """Branches of a dry run build their mocks at once, on the same factories, in an order that varies."""
+        places = [(f"slot_{index_place}", f"pipe_{index_place % 3}") for index_place in range(12)]
+        nb_threads = 4
+        barrier = threading.Barrier(nb_threads)
+
+        def build_all(*, is_reversed: bool) -> dict[str, dict[str, Any]]:
+            barrier.wait(timeout=30)
+            with scoped_dry_run_mock_budget():
+                return {name: _mock_dump(name=name, pipe_code=pipe_code) for name, pipe_code in (reversed(places) if is_reversed else places)}
+
+        with ThreadPoolExecutor(max_workers=nb_threads) as executor:
+            futures = [executor.submit(build_all, is_reversed=bool(index_thread % 2)) for index_thread in range(nb_threads)]
+            built = [future.result() for future in futures]
+        assert all(mocks == built[0] for mocks in built[1:])
+        assert len({mock["title"] for mock in built[0].values()}) == len(places)
+
+    def test_a_mock_is_the_same_in_processes_hashing_texts_differently(self) -> None:
+        """Python changes the order of a set of texts with each process, and a worker mocks in a process of its own."""
+        assert _mock_in_another_process(hash_seed="1") == _mock_in_another_process(hash_seed="2")
+
+    def test_the_items_of_a_list_differ(self) -> None:
+        items = WorkingMemoryFactory.make_mock_stuff(_spec(name="invoices", multiplicity=3)).as_list_of_fixed_content_type(_Invoice).items
+        assert len({item.title for item in items}) == 3
+        assert len({item.lines[0].quantity for item in items}) == 3
+
+    @pytest.mark.parametrize(
+        ("name", "pipe_code"),
+        [
+            pytest.param("invoice", "other_pipe", id="another-pipe"),
+            pytest.param("other_invoice", "a_pipe", id="another-slot"),
+            pytest.param("invoice", None, id="an-input"),
+        ],
+    )
+    def test_a_mock_is_the_same_at_its_place_and_another_elsewhere(self, name: str, pipe_code: str | None) -> None:
+        mock = _mock_dump(name="invoice", pipe_code="a_pipe")
+        assert mock == _mock_dump(name="invoice", pipe_code="a_pipe")
+        assert mock["title"] != _mock_dump(name=name, pipe_code=pipe_code)["title"]
+
+    @pytest.mark.parametrize(
+        "leaf",
+        [
+            pytest.param(_object_leaf, id="object"),
+            pytest.param(_schema_object_leaf, id="object-from-its-schema"),
+            pytest.param(_object_list_leaf, id="list"),
+            pytest.param(_sourced_answer_leaf, id="sourced-answer"),
+            pytest.param(_structured_search_leaf, id="structured-search"),
+        ],
+    )
+    def test_an_inference_leaf_draws_from_its_pipe(self, leaf: Callable[[str], BaseModel | list[BaseModel]], mocker: MockerFixture) -> None:
+        """Two pipes giving the same class get different mocks, and one pipe the same mock on every call."""
+        mocker.patch("pipelex.cogt.content_generation.dry_mock.get_report_delegate")
+        first = _dump(leaf("a_pipe"))
+        assert first == _dump(leaf("a_pipe"))
+        assert first != _dump(leaf("other_pipe"))
+
+    def test_an_input_keeps_its_texts_whatever_the_other_inputs_are(self) -> None:
+        """Each input draws from its own seed, so adding an input to a pipe leaves the texts of the others as they were."""
+        alone = WorkingMemoryFactory.make_mock_inputs([_spec(name="invoice")])
+        with_another = WorkingMemoryFactory.make_mock_inputs([_spec(name="first_invoice"), _spec(name="invoice")])
+        titles = {memory.get_stuff("invoice").content.model_dump()["title"] for memory in (alone, with_another)}
+        assert len(titles) == 1
+
+    def test_a_build_no_scope_names_is_seeded_from_its_class(self) -> None:
+        assert build_mock_object(_Invoice) == build_mock_object(_Invoice)
+        items = build_mock_objects(_Invoice, count=3)
+        assert items == build_mock_objects(_Invoice, count=3)
+        assert len({item.title for item in items}) == 3
+
+    @pytest.mark.parametrize(
+        "module",
+        [contract_fact_mocks, dry_mock, dry_run_factory, temporal_mocks, working_memory_factory, pipe_structure],
+        ids=lambda module: module.__name__,
+    )
+    def test_no_module_making_mocks_reads_the_random_module(self, module: ModuleType) -> None:
+        """A mock value drawn from the `random` module changes with each call: a provider draws from `MOCK_RANDOM`."""
+        assert _random_imports(module=module) == [], f"draw from `{mock_draws.__name__}.MOCK_RANDOM` instead"

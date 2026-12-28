@@ -174,7 +174,7 @@ class TestDeclaredItemCountMaximum:
         mocker.patch.object(get_config().interpreter.method_limits, "max_declared_item_count", maximum)
         mock_stuff = WorkingMemoryFactory.make_mock_stuff(_text_list_spec(multiplicity=True))
         assert len(mock_stuff.as_list_of_fixed_content_type(TextContent).items) == min(maximum, 2)
-        assert len(dry_search_gen_sourced_answer().sources) == maximum
+        assert len(dry_search_gen_sourced_answer(pipe_code=None).sources) == maximum
 
     @pytest.mark.asyncio
     async def test_a_dry_leaf_with_no_scope_open_reads_its_runs_maximum_from_its_job_metadata(self, mocker: MockerFixture) -> None:

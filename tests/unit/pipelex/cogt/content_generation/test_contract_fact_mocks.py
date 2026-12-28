@@ -23,6 +23,7 @@ from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.language.contract_facts import constraint_break_message, pattern_compile_error
+from tests.helpers.mock_scopes import separate_mock_scopes
 from tests.helpers.pattern_search_clock import SearchClock, codes_ending_in_x
 
 _BUILDS = 40
@@ -72,7 +73,7 @@ class TestContractFactMocks:
         field_type: Any = constrained | None if optional else constrained
         model = create_model("FactsMockModel", __base__=StructuredContent, value=(field_type, ...))
         factory = DryRunFactory.make_dry_run_factory(model)
-        for _ in range(_BUILDS):
+        for _ in separate_mock_scopes(count=_BUILDS):
             built = factory.build().model_dump()["value"]
             plain = built["number"] if annotation is NumberContent else built["text"] if annotation is TextContent else built
             assert constraint_break_message(value=plain, facts=facts) is None, plain
@@ -138,18 +139,17 @@ class TestContractFactMocks:
         "pattern",
         [
             "^[a-z0-9_]{6}$",
-            "^[A-Fa-f\\d.-]{4}[^a-c]{3}$",
+            "^[A-Fa-f\\d.-]{4}[a-c]{3}$",
             "^[\\w\\s]{5}$",
-            "^[^\\d]{4}$",
             "^[\\u00e0-\\u00ff\\U0001f600-\\U0001f64f]{4}$",
             "^[qwerty\\d.-xyz_A-C]{6}$",
-            "^[^qwerty\\d.-xyz_A-C]{6}$",
-            "^(?:[a-f]{2}[^g-z]){3}$",
+            "^(?:[a-f]{2}[g-z]){3}$",
         ],
     )
     def test_a_class_is_drawn_from_as_the_generator_draws_from_it(self, pattern: str) -> None:
         """A class's character is drawn by its place among the class's members, with the same random call over the same
-        members as polyfactory's own generator, so the same seed draws the same texts.
+        members as polyfactory's own generator, so the same seed draws the same texts. A negated class is left out: the
+        generator reads its characters in a set's order, which changes with the process, and this one in a fixed order.
         """
         drawn = [_ClassDrawingRegexFactory(generator_random=random.Random(seed), limit=10)(pattern) for seed in range(20)]  # pyright: ignore[reportPrivateUsage]
         expected = [RegexFactory(random=random.Random(seed), limit=10)(pattern) for seed in range(20)]
@@ -228,11 +228,13 @@ class TestContractFactMocks:
         assert tally.draw_steps == steps_of_a_short_list
         assert all(re.fullmatch(r"[a-z]{4}", text) for text in texts)
 
-    def test_an_ordinary_pattern_keeps_giving_different_texts(self) -> None:
-        """A few hundred mocks of an ordinary pattern are each drawn anew."""
+    def test_every_text_of_a_site_is_the_same_whichever_mock_draws_it(self) -> None:
+        """The dry run reuses a site's text in later mocks, so which mock came first must not decide what the text is."""
         with scoped_dry_run_mock_budget():
-            texts = [mock_text(facts={"pattern": "^[A-Z]{6}-[0-9]{6}$"}) for _ in range(300)]
-        assert len(set(texts)) > 290
+            texts = {mock_text(facts={"pattern": "^[A-Z]{6}-[0-9]{6}$"}) for _ in separate_mock_scopes(count=20)}
+        assert len(texts) == 1
+        with scoped_dry_run_mock_budget():
+            assert mock_text(facts={"pattern": "^[A-Z]{6}-[0-9]{7}$"})[:6] != next(iter(texts))[:6], "another site draws its own text"
 
     def test_a_site_with_examples_keeps_its_examples(self) -> None:
         """A field with an example that satisfies it is mocked with it, whatever another field with the same pattern drew."""
@@ -251,7 +253,7 @@ class TestContractFactMocks:
         assert clock.searched_texts == facts["examples"]
 
     def test_a_text_that_misses_its_pattern_is_not_reused_at_once(self) -> None:
-        """Draws are random, so a site whose first texts miss is drawn from again, a few times and no more."""
+        """A site whose first texts miss is drawn from again, a few times and no more."""
         facts = {"pattern": "^(?:(?:(){50}){20}){3}[a-z]{4}(?<!.)$"}
         steps: list[int] = []
         with scoped_dry_run_mock_budget() as tally:

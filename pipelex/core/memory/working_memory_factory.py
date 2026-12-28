@@ -7,7 +7,7 @@ from pydantic import BaseModel, ValidationError
 
 from pipelex import log
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
-from pipelex.cogt.content_generation.mock_draws import scoped_mock_ranks
+from pipelex.cogt.content_generation.mock_draws import scoped_mock_draws
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
 from pipelex.core.memory.exceptions import WorkingMemoryFactoryError
 from pipelex.core.memory.input_shaper import InputShaper
@@ -235,7 +235,7 @@ class WorkingMemoryFactory(BaseModel):
         return mock_factory.build(factory_use_construct=True)  # type: ignore[no-any-return]
 
     @classmethod
-    def make_mock_stuff(cls, typed_named_stuff_spec: TypedNamedStuffSpec) -> Stuff:
+    def make_mock_stuff(cls, typed_named_stuff_spec: TypedNamedStuffSpec, *, pipe_code: str | None = None) -> Stuff:
         """Create a single mock `Stuff` from a `TypedNamedStuffSpec`.
 
         Honors multiplicity: a non-multiple spec yields a `Stuff` of mock content;
@@ -245,11 +245,18 @@ class WorkingMemoryFactory(BaseModel):
         items first, and passing it raises `DryRunMockBudgetError`.
         Errors from `make_mock_content` are allowed to propagate — the legacy
         `make_mock_inputs` loop is the one place that swallows them with a fallback.
+
+        The mock draws from a seed of its own (`mock_draws`): `pipe_code`, the pipe it is an output of and `None` for an
+        input, the name of its slot and its concept. The items of a list draw one after the other from it.
         """
+        mock_draws = scoped_mock_draws(
+            pipe_code=pipe_code, slot=typed_named_stuff_spec.variable_name, type_name=typed_named_stuff_spec.concept.concept_ref
+        )
         slot = f"the mock input '{typed_named_stuff_spec.variable_name}'"
         if not typed_named_stuff_spec.multiplicity:
             spend_dry_run_mock_items(count=1, slot=slot)
-            mock_content = cls.make_mock_content(typed_named_stuff_spec)
+            with mock_draws:
+                mock_content = cls.make_mock_content(typed_named_stuff_spec)
             return StuffFactory.make_stuff(
                 concept=typed_named_stuff_spec.concept,
                 content=mock_content,
@@ -269,8 +276,7 @@ class WorkingMemoryFactory(BaseModel):
             ensure_mock_item_count_allowed(count=nb_stuffs, slot=slot)
         spend_dry_run_mock_items(count=nb_stuffs, slot=slot)
 
-        # Ranked together, so the items of the list share no number.
-        with scoped_mock_ranks():
+        with mock_draws:
             items: list[StuffContent] = [cls.make_mock_content(typed_named_stuff_spec) for _ in range(nb_stuffs)]
 
         mock_list_content = ListContent[StuffContent](items=items)
@@ -282,12 +288,13 @@ class WorkingMemoryFactory(BaseModel):
         )
 
     @classmethod
-    @scoped_mock_ranks()
+    @scoped_mock_draws(slot="the mock inputs of a run", type_name="WorkingMemory")
     def make_mock_inputs(cls, needed_inputs: list[TypedNamedStuffSpec]) -> "WorkingMemory":
         """Create a WorkingMemory with mock objects for the needed inputs.
 
         The numbers and dates of the inputs are ranked together, in the order the inputs are given: none is shared between
-        two inputs, and each input's are greater than those of the inputs before it (`mock_draws`).
+        two inputs, and each input's are greater than those of the inputs before it. Each input draws from its own seed,
+        so an input's texts stay the same whatever the other inputs are (`mock_draws`).
 
         Args:
             needed_inputs: List of tuples (stuff_name, concept_code, structure_class)

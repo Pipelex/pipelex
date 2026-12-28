@@ -115,6 +115,6 @@ class PipeSignature(PipeReadingStoredInputs):
             multiplicity=(resolution.specific_output_count or True) if resolution.is_multiple_outputs_enabled else None,
         )
         typed_named = WorkingMemoryFactory.convert_stuff_spec_to_typed_named(stuff_spec=mock_spec, name=mock_name)
-        mock_stuff = await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, typed_named)
+        mock_stuff = await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, typed_named, pipe_code=self.code)
         working_memory.set_new_main_stuff(stuff=mock_stuff, name=mock_name)
         return PipeOutput(working_memory=working_memory, pipeline_run_id=job_metadata.run_metadata.pipeline_run_id)

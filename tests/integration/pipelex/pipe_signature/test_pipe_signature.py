@@ -140,9 +140,9 @@ class TestPipeSignature:
         build_threads: list[str] = []
         make_mock_stuff = WorkingMemoryFactory.make_mock_stuff
 
-        def recording_make_mock_stuff(typed_named_stuff_spec: TypedNamedStuffSpec) -> Stuff:
+        def recording_make_mock_stuff(typed_named_stuff_spec: TypedNamedStuffSpec, *, pipe_code: str | None = None) -> Stuff:
             build_threads.append(threading.current_thread().name)
-            return make_mock_stuff(typed_named_stuff_spec)
+            return make_mock_stuff(typed_named_stuff_spec, pipe_code=pipe_code)
 
         mocker.patch.object(WorkingMemoryFactory, "make_mock_stuff", side_effect=recording_make_mock_stuff)
         await runtime.run_pipe(

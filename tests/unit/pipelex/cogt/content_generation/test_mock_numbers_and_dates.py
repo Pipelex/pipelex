@@ -16,6 +16,7 @@ from pipelex.core.stuffs.date_content import DateContent
 from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.language.contract_facts import constraint_break_message
+from tests.helpers.mock_scopes import separate_mock_scopes
 
 _BUILDS = 200
 
@@ -45,7 +46,7 @@ def _built_values(*, annotation: Any) -> list[Any]:
     """The values many mocks of a one-field structure hold, each mock built on its own."""
     model = create_model("OneFieldModel", __base__=StructuredContent, value=(annotation, ...))
     factory = DryRunFactory.make_dry_run_factory(model)
-    return [getattr(factory.build(), "value") for _ in range(_BUILDS)]  # ruff: ignore[get-attr-with-constant]
+    return [getattr(factory.build(), "value") for _ in separate_mock_scopes(count=_BUILDS)]  # ruff: ignore[get-attr-with-constant]
 
 
 def _moment(*, year: int, offset: tzinfo | None = None) -> datetime:
@@ -83,7 +84,7 @@ class TestMockNumbersAndDates:
     def test_an_unbounded_number_content_counts_a_loop(self) -> None:
         """A template looping up to a mocked `Number` iterates more than once: the number is an integer inside the window."""
         factory = DryRunFactory.make_dry_run_factory(NumberContent)
-        for _ in range(_BUILDS):
+        for _ in separate_mock_scopes(count=_BUILDS):
             number = factory.build(factory_use_construct=True).number
             assert isinstance(number, int)
             assert number in MOCK_NUMBER_WINDOW
@@ -92,7 +93,7 @@ class TestMockNumbersAndDates:
     def test_a_number_content_rebuilt_from_its_schema_is_an_integer_too(self) -> None:
         """A worker mocks the class it rebuilds from the output's JSON schema, which gets the same numbers."""
         rebuilt = SchemaToModelFactory.make_from_json_schema(schema=NumberContent.model_json_schema(), class_name="Quantity")
-        for _ in range(_BUILDS):
+        for _ in separate_mock_scopes(count=_BUILDS):
             number = build_mock_object(rebuilt).model_dump()["number"]
             assert isinstance(number, int)
             assert number in MOCK_NUMBER_WINDOW
@@ -117,7 +118,7 @@ class TestMockNumbersAndDates:
         ],
     )
     def test_a_bounded_number_is_whole_and_nearest_to_the_window(self, facts: dict[str, Any], allowed: range) -> None:
-        for _ in range(_BUILDS):
+        for _ in separate_mock_scopes(count=_BUILDS):
             number = mock_number(facts=facts)
             assert isinstance(number, int)
             assert number in allowed
@@ -132,12 +133,12 @@ class TestMockNumbersAndDates:
         ],
     )
     def test_a_range_holding_only_fractional_numbers_is_honoured(self, facts: dict[str, Any]) -> None:
-        for _ in range(_BUILDS):
+        for _ in separate_mock_scopes(count=_BUILDS):
             assert constraint_break_message(value=mock_number(facts=facts), facts=facts) is None
 
     def test_an_honouring_example_comes_first(self) -> None:
         facts = {"minimum": 0, "examples": [0.5, 12_000_000, -1]}
-        drawn = {mock_number(facts=facts) for _ in range(_BUILDS)}
+        drawn = {mock_number(facts=facts) for _ in separate_mock_scopes(count=_BUILDS)}
         assert drawn <= {0.5, 12_000_000}
 
     @pytest.mark.parametrize(
@@ -163,7 +164,7 @@ class TestMockNumbersAndDates:
 
     def test_numbers_and_dates_increase_in_declaration_order(self) -> None:
         """Every number, date and datetime of a mock is greater than the one before it, nested structures included."""
-        for _ in range(_BUILDS):
+        for _ in separate_mock_scopes(count=_BUILDS):
             journey = build_mock_object(_Journey)
             assert journey.spare is not None
             assert journey.lap.exit_count is not None
@@ -188,19 +189,19 @@ class TestMockNumbersAndDates:
     def test_bounded_numbers_of_one_structure_increase_too(self, facts: dict[str, Any]) -> None:
         bounded: Any = constrained_annotation(annotation=NumberContent, facts=facts, states_schema=False)
         model = create_model("BoundedPairModel", __base__=StructuredContent, start=(bounded, ...), end=(bounded, ...))
-        for _ in range(_BUILDS):
+        for _ in separate_mock_scopes(count=_BUILDS):
             built = build_mock_object(model).model_dump()
             assert built["start"]["number"] < built["end"]["number"]
 
     def test_the_numbers_of_a_list_of_mocks_all_differ(self) -> None:
-        for _ in range(_BUILDS):
+        for _ in separate_mock_scopes(count=_BUILDS):
             counts = [number for lap in build_mock_objects(_Lap, count=3) for number in (lap.entry_count, lap.exit_count)]
             assert len(set(counts)) == len(counts)
 
     def test_two_separate_mocks_rarely_share_a_number(self) -> None:
         """The mocks of two slots are numbered apart, so a difference between them is seldom zero."""
         factory = DryRunFactory.make_dry_run_factory(NumberContent)
-        numbers = {factory.build().number for _ in range(_BUILDS)}
+        numbers = {factory.build().number for _ in separate_mock_scopes(count=_BUILDS)}
         assert len(numbers) > 12
 
     def test_a_mock_holding_very_many_numbers_stays_in_the_window(self) -> None:
@@ -248,6 +249,6 @@ class TestMockNumbersAndDates:
 
     def test_a_loop_between_the_hours_of_two_times_iterates(self) -> None:
         model = create_model("OpeningHoursModel", __base__=StructuredContent, opens=(time, ...), closes=(time, ...))
-        for _ in range(_BUILDS):
+        for _ in separate_mock_scopes(count=_BUILDS):
             built = build_mock_object(model).model_dump()
             assert built["opens"].hour < built["closes"].hour
