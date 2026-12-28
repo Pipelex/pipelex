@@ -44,7 +44,7 @@ The values are chosen so that an ordinary template works with them:
 
 - Numbers are small, whole and positive, so a loop up to a number iterates and a division by it succeeds. A bounded field gets a value its bounds allow.
 - Numbers and dates increase in the order the structure declares them, so a loop from `first_day` to `last_day` iterates when `first_day` is declared first. The mock inputs of a method increase in the order its main pipe declares them.
-- The steps of a sequence, the branches of a parallel and the items of a batch get different values, even when they run the same pipe. A number or a date without bounds is never the same in an input and in a step's output.
+- The same field gets different values in neighbouring steps of a sequence, branches of a parallel and items of a batch, even when they run the same pipe. A number or a date without bounds is never the same in an input and in a step's output.
 
 ### What a Dry Run Does Not Reach
 
@@ -67,7 +67,7 @@ discount = { type = "number", description = "The discount", unit = "percent", ex
 A field with `examples` takes one of them, so a single example is the value the dry run uses. `minimum` and `maximum` keep the value between them. Both also describe the field to the model in a live run, and a bound is enforced on its answers, so state only what is true of the field. See [Contract Facts](../building-methods/concepts/inline-structures.md#contract-facts).
 
 !!! warning "Dividing by the difference of two values"
-    A template that divides by the difference of two values from a narrow range, such as two ratings from 1 to 5, can be refused: the two mocks may be equal, and so may the values of a real run. Test for it: `{% if first.rating != second.rating %}…{% endif %}`.
+    A template that divides by the difference of two values from a narrow range, such as two ratings from 1 to 5, can be refused: the two mocks may be equal, and so may the values of a real run. Two numbers without bounds rarely coincide, but they can when their steps are far apart or run under different controllers. Test for it: `{% if first.rating != second.rating %}…{% endif %}`.
 
 !!! warning "Dividing by a rounded or a bounded number"
     Mock numbers are small, so a template that divides by a number converted to a larger unit, such as `{{ clip.words / (clip.seconds // 60) }}`, can be refused, as it would be on a real clip of 45 seconds. Declare the least value the field takes, such as `minimum = 60`, or an example, such as `examples = [240]`.

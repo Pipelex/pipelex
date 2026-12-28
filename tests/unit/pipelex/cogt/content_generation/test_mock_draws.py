@@ -375,14 +375,24 @@ class TestMockDraws:
         counts = [_rating_at(dry_run_place=(f"step_{step}", f"item_{item}"))["count"] for step in (1, 2) for item in (1, 2)]
         assert len(set(counts)) == len(counts)
 
-    @pytest.mark.parametrize("facts", [{}, {"minimum": 0}, {"minimum": 10}, {"maximum": 1000}, {"minimum": 0, "maximum": 100}])
-    def test_an_output_holds_no_number_of_an_input(self, facts: dict[str, Any]) -> None:
-        """A template divides by the difference between an output's value and an input's."""
-        inputs = _ranked_values_of_the_inputs(facts=facts)
+    @pytest.mark.parametrize(
+        ("input_facts", "output_facts"),
+        [
+            ({}, {}),
+            ({}, {"minimum": 10}),
+            ({"minimum": 0}, {"minimum": 0, "maximum": 100}),
+            ({"minimum": 10}, {}),
+            ({"maximum": 1000}, {"minimum": 0}),
+            ({"minimum": 0, "maximum": 100}, {"maximum": 1000}),
+        ],
+    )
+    def test_an_output_holds_no_number_of_an_input(self, input_facts: dict[str, Any], output_facts: dict[str, Any]) -> None:
+        """A template divides by the difference between an output's value and an input's, whatever wide bounds each has."""
+        inputs = _ranked_values_of_the_inputs(facts=input_facts)
         assert len(inputs) == len(MockValueKind)
         for place in _PLACES:
             with scoped_mock_draws(slot="an output", type_name="Test", pipe_code="a_pipe", dry_run_place=place):
-                outputs = _ranked_values(facts=facts)
+                outputs = _ranked_values(facts=output_facts)
             for kind, values in outputs.items():
                 assert values.isdisjoint(inputs[kind]), (kind, place)
 
@@ -418,7 +428,9 @@ class TestMockDraws:
             return value
 
         salary = Annotated[int, AfterValidator(accept)]
-        model = create_model("Position", __base__=_SalaryRange, least=(salary, ...), greatest=(salary, ...), level=(Annotated[int, Field(le=9)], ...))
+        model = create_model(
+            "Position", __base__=_SalaryRange, least=(salary, ...), greatest=(salary, ...), level=(Annotated[int, Field(le=200)], ...)
+        )
         for _ in separate_mock_scopes(count=50):
             position = build_mock_object(model)
             assert least_salary <= position.least < position.greatest

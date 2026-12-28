@@ -169,6 +169,7 @@ class TestMockNumbersAndDates:
             pytest.param(int, {"ge": 0, "le": 10, "multiple_of": 5}, {5, 10}, id="multiples"),
             pytest.param(int, {"ge": 0, "le": 5, "multiple_of": 5}, {5}, id="multiple-on-the-bound"),
             pytest.param(int, {"ge": -10, "le": 0, "multiple_of": 5}, {-5, -10}, id="negative-multiples"),
+            pytest.param(int, {"ge": 11, "le": 21, "multiple_of": -5}, {15, 20}, id="multiples-of-a-negative-number"),
             pytest.param(float, {"ge": 0, "le": 1, "multiple_of": 0.5}, {0.5, 1.0}, id="fractional-multiples"),
         ],
     )
@@ -195,9 +196,6 @@ class TestMockNumbersAndDates:
 
     def test_an_integer_or_number_field_with_a_whole_number_inside_takes_it(self) -> None:
         assert {type(value) for value in _built_values(annotation=Annotated[int | float, Field(ge=0, le=10)])} == {int}
-
-    def test_a_negative_multiple_allows_what_its_opposite_does(self) -> None:
-        assert set(_built_values(annotation=Annotated[int, Field(ge=11, le=21, multiple_of=-5)])) == {15, 20}
 
     def test_a_minimum_is_not_the_mock_of_a_multiple_either(self) -> None:
         for value in _built_values(annotation=Annotated[int, Field(ge=1000, multiple_of=10)]):

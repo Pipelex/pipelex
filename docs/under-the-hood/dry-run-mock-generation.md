@@ -157,7 +157,13 @@ The place is carried by the job's metadata, not read from the trace, so a traced
 
 ### How Siblings Differ
 
-Two mocks that held the same number would make a template dividing by their difference fail on every dry run. The steps of a sequence, the branches of a parallel and the items of a batch therefore start their ranks from one shared number, to which each adds its own place among them. Siblings fewer than five apart hold different values wherever the field allows five or more besides zero, and siblings hold different numbers where the field has no bounds. Mocks further apart, or under different controllers, may hold the same value of a narrow range.
+Two mocks that held the same number would make a template dividing by their difference fail on every dry run. The steps of a sequence, the branches of a parallel and the items of a batch therefore start their ranks from one shared number, to which each adds its own place among them. What this ensures is limited, since the numbers must stay small and some therefore coincide:
+
+- **The same field of two siblings** holds different numbers where it has no bounds, and different values where it has some, as long as the siblings are fewer than five apart and the field allows five values or more besides zero.
+- **Two different fields of two siblings** may hold the same value in a narrow range. Without bounds they may hold the same number only when the siblings are five apart or more: the sixth number of one step may be the first of the step five places later.
+- **Mocks under different controllers** may hold the same number, bounded or not, which happens for about one pair in a hundred without bounds.
+
+A template that divides by the difference of two values should therefore test that they differ.
 
 ### Rules for a Provider of Mock Values
 
@@ -302,7 +308,7 @@ with scoped_mock_draws(pipe_code=..., dry_run_place=..., slot="a generated objec
 
 `object_class` is the caller's live class when there is one (the in-process case), and `None` when only the serialized assignment is in hand (the distributed-worker case), in which case the class is rebuilt from the assignment's JSON schema. Keeping the two run modes on one resolution matters: if only the live leaf used the real class, the mock would be built against a *weaker* class than the one the provider is constrained by — the mock would be less faithful than the thing it mocks.
 
-No explicit field constraints are passed — the factory auto-detects `MockFormat` from field definitions. On the rebuilt-class path, `json_schema_extra` hints and custom validators are dropped by the schema round-trip: classes with exotic format constraints should declare `examples` / `mock_format`, otherwise re-validation against the original class raises a typed `DryRunObjectFidelityError`. On the live-class path those invariants are present at build time instead, so a class that refuses its mock is given a few others, and an unsatisfiable one surfaces as a typed `DryRunMockBuildError` naming the same remedy. On a rebuilt class no validator is there to refuse the mock, so no other is tried.
+No explicit field constraints are passed — the factory auto-detects `MockFormat` from field definitions. On the rebuilt-class path, `json_schema_extra` hints and custom validators are dropped by the schema round-trip: classes with exotic format constraints should declare `examples` / `mock_format`, otherwise re-validation against the original class raises a typed `DryRunObjectFidelityError`. On the live-class path those invariants are present at build time instead, so a class that refuses its mock is given a few others, and an unsatisfiable one surfaces as a typed `DryRunMockBuildError` naming the same remedy. On a rebuilt class no validator is there to refuse the mock, so no other is tried. A rebuilt class also holds a datetime as a text of the `date-time` format, whose mock is always the same sample, so two datetimes of one structure are equal there while they increase on the live-class path.
 
 ### PipeCompose Resolution
 

@@ -46,8 +46,9 @@ _SEED: Final[str] = "pipelex-dry-run-mock"
 """What every seed starts with. Changing it draws every mock of every method again."""
 
 _OUTPUT_OFFSETS: Final[range] = range(5)
-"""Which of the numbers between two spaced ranks a pipe's output takes. Siblings that hold numbers of one rank take each another
-of them, as five is prime and they are weighted by less."""
+"""Which of the numbers between two spaced ranks a pipe's output takes. Siblings fewer than five apart that hold numbers of one
+rank take each another of them, as five is prime and they are weighted by less. Those further apart may take the same one, and
+so may mocks under different controllers."""
 
 _INPUT_OFFSETS: Final[range] = range(_OUTPUT_OFFSETS.stop, _OUTPUT_OFFSETS.stop + 2)
 """Which of them a run's mock input takes: never one a pipe's output does, so a template may divide by their difference."""

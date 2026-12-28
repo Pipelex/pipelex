@@ -277,7 +277,9 @@ def _leaf_gen_object_list(
 def _scoped_object_draws(*, object_assignment: ObjectAssignment) -> AbstractContextManager[None]:
     """Seed the mock objects of an object leaf from the pipe asking for them, its place in the dry run and their class.
 
-    All come from the assignment, so the leaf draws the same values inline and in a worker of another process.
+    All come from the assignment, so the leaf draws from one seed inline and in a worker of another process, and gives the same
+    values for the same class. A class a worker rebuilds from its schema holds a datetime as a text of the `date-time` format,
+    whose mocks are all one sample.
     """
     job_metadata = object_assignment.llm_assignment_for_object.job_metadata
     return scoped_mock_draws(
