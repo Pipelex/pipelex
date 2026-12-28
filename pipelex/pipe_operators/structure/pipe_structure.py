@@ -21,6 +21,7 @@ from pipelex.core.pipes.exceptions import PipeRunError, PipeValidationError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.inputs.input_stuff_specs_factory import InputStuffSpecsFactory
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.core.pipes.run_input_threads import run_input_work
 from pipelex.core.pipes.variable_multiplicity import VariableMultiplicity, multiplicity_kind
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.list_content import ListContent
@@ -412,7 +413,9 @@ class PipeStructure(PipeOperator[PipeStructureOutput]):
                     },
                 )
         try:
-            list_content: ListContent[StuffContent] = list_content_from_table_records(
+            # Converting and validating every cell is pure Python work that follows the table's size, so it runs off the event loop.
+            list_content: ListContent[StuffContent] = await run_input_work(
+                list_content_from_table_records,
                 table_records=table_records,
                 row_model=row_model,
                 row_field=self.row_field,

@@ -117,6 +117,24 @@ class TestTableReadGenerate:
         assert len(reading_threads) == 1
         assert reading_threads[0] != threading.get_ident()
 
+    async def test_the_file_s_format_is_told_off_the_event_loop_thread(self, mocker: MockerFixture) -> None:
+        """Telling a workbook from another zip opens its archive, so it runs on a worker thread as the parsing does."""
+        key = f"{STORAGE_SCOPE}/assets/budget.csv"
+        await _stored(mocker=mocker, key=key, data=b"Item\nPaper\n")
+        judging_threads: list[int] = []
+        real_judge = table_read_generate.table_format_key_of
+
+        def _spy(**kwargs: Any) -> str | None:
+            judging_threads.append(threading.get_ident())
+            return real_judge(**kwargs)
+
+        mocker.patch(f"{_MODULE}.table_format_key_of", side_effect=_spy)
+
+        await read_table_of_document(table_read_assignment=_assignment(key=key, mime_type="text/csv", file_name=None))
+
+        assert len(judging_threads) == 1
+        assert judging_threads[0] != threading.get_ident()
+
     async def test_a_workbook_past_the_limits_is_refused_as_too_large_naming_the_input(self, mocker: MockerFixture) -> None:
         key = f"{STORAGE_SCOPE}/assets/budget.xlsx"
         await _stored(mocker=mocker, key=key, data=single_table_workbook(header=["Item", "Amount"], rows=[["Paper", 2.5], ["Ink", 3]]))

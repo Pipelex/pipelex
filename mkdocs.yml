@@ -699,6 +699,7 @@ plugins:
         - tools/cli/build/output.md: "CLI Build Output"
         - tools/cli/agent-cli.md: "Agent CLI"
         - configuration/index.md: "Configuration Overview"
+        - configuration/project-trust.md: "Project Trust"
         - configuration/config-pipeline-validation/dry-run-config.md: "Dry Run Configuration"
         - configuration/config-practical/error-tracking-config.md: "Error Tracking Configuration"
         - configuration/config-practical/logging-config.md: "Logging Configuration"
@@ -939,6 +940,7 @@ nav:
       - Overview: tools/cli/index.md
       - Init: tools/cli/init.md
       - Login: tools/cli/login.md
+      - Trust: tools/cli/trust.md
       - Update: tools/cli/update.md
       - Migrate: tools/cli/migrate.md
       - Doctor: tools/cli/doctor.md
@@ -966,6 +968,7 @@ nav:
     - Error Codes: errors/index.md
     - Configuration (TOML reference):
       - Overview: configuration/index.md
+      - Project Trust: configuration/project-trust.md
       - Pipeline Validation Configuration:
         - Dry Run: configuration/config-pipeline-validation/dry-run-config.md
       - Practical Configuration:
