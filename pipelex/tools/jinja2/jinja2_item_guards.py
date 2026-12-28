@@ -149,54 +149,54 @@ class _ItemGuardWalker:
 
     # Statements
 
-    def walk_body(self, body: list[nodes.Node]) -> None:
+    def walk_body(self, *, body: list[nodes.Node]) -> None:
         for statement in body:
-            self._walk_statement(statement)
+            self._walk_statement(node=statement)
 
-    def _walk_frame(self, body: list[nodes.Node]) -> None:
+    def _walk_frame(self, *, body: list[nodes.Node]) -> None:
         with self._frame():
-            self.walk_body(body)
+            self.walk_body(body=body)
 
-    def _walk_statement(self, node: nodes.Node) -> None:
+    def _walk_statement(self, *, node: nodes.Node) -> None:
         if isinstance(node, nodes.Output):
             for output in node.nodes:
-                self._evaluate(output)
+                self._evaluate(node=output)
         elif isinstance(node, nodes.If):
-            self._walk_if(node)
+            self._walk_if(node=node)
         elif isinstance(node, nodes.For):
-            self._walk_for(node)
+            self._walk_for(node=node)
         elif isinstance(node, nodes.Assign):
-            held = self._unless_guarded(held=self._evaluate(node.node))
+            held = self._unless_guarded(held=self._evaluate(node=node.node))
             self._bind_target(target=node.target, held=held)
         elif isinstance(node, nodes.AssignBlock):
             with self._frame():
-                self.walk_body(node.body)
+                self.walk_body(body=node.body)
                 if node.filter is not None:
-                    self._evaluate(node.filter)
+                    self._evaluate(node=node.filter)
             self._bind_target(target=node.target, held=None)
         elif isinstance(node, nodes.With):
-            values = [self._unless_guarded(held=self._evaluate(value)) for value in node.values]
+            values = [self._unless_guarded(held=self._evaluate(node=value)) for value in node.values]
             with self._frame():
                 for target, held in zip(node.targets, values, strict=True):
                     self._bind_target(target=target, held=held)
-                self.walk_body(node.body)
+                self.walk_body(body=node.body)
         elif isinstance(node, (nodes.Macro, nodes.CallBlock)):
-            self._walk_macro(node)
+            self._walk_macro(node=node)
         elif isinstance(node, nodes.FilterBlock):
             with self._frame():
-                self.walk_body(node.body)
-                self._evaluate(node.filter)
+                self.walk_body(body=node.body)
+                self._evaluate(node=node.filter)
         elif isinstance(node, nodes.ScopedEvalContextModifier):
             for option in node.options:
-                self._evaluate(option)
-            self.walk_body(node.body)
+                self._evaluate(node=option)
+            self.walk_body(body=node.body)
         elif isinstance(node, nodes.OverlayScope):
-            self._evaluate(node.context)
-            self._walk_frame(node.body)
+            self._evaluate(node=node.context)
+            self._walk_frame(body=node.body)
         elif isinstance(node, (nodes.Scope, nodes.Block)):
-            self._walk_frame(node.body)
+            self._walk_frame(body=node.body)
         else:
-            self._evaluate_children(node)
+            self._evaluate_children(node=node)
 
     def _bind_target(self, *, target: nodes.Node, held: _Held | None) -> None:
         if isinstance(target, nodes.Name):
@@ -206,102 +206,102 @@ class _ItemGuardWalker:
         for name in target.find_all(nodes.Name):
             self._bind(name=name.name, held=None)
 
-    def _walk_macro(self, node: nodes.Macro | nodes.CallBlock) -> None:
+    def _walk_macro(self, *, node: nodes.Macro | nodes.CallBlock) -> None:
         if isinstance(node, nodes.CallBlock):
-            self._evaluate(node.call)
+            self._evaluate(node=node.call)
         with self._frame():
             for name in sorted(frame_bound_names(node)):
                 self._bind(name=name, held=None)
             for default in node.defaults:
-                self._evaluate(default)
-            self.walk_body(node.body)
+                self._evaluate(node=default)
+            self.walk_body(body=node.body)
         if isinstance(node, nodes.Macro):
             self._bind(name=node.name, held=None)
 
-    def _walk_if(self, node: nodes.If) -> None:
+    def _walk_if(self, *, node: nodes.If) -> None:
         """An `if` opens no frame: after it, a name holds what any of its branches may have left in it."""
         outcomes: list[dict[str, _Binding]] = []
         mark = len(self._journal)
         for branch in (node, *node.elif_):
-            guarded_keys = self._test(branch.test)
+            guarded_keys = self._test(node=branch.test)
             with self._guarding(keys=guarded_keys):
-                self.walk_body(branch.body)
+                self.walk_body(body=branch.body)
             outcomes.append(self._undo_to(mark=mark))
-        self.walk_body(node.else_)
+        self.walk_body(body=node.else_)
         outcomes.append(self._undo_to(mark=mark))
         for name in sorted({name for outcome in outcomes for name in outcome}):
             previous = self._bindings.get(name)
             bindings = [outcome.get(name, previous) for outcome in outcomes]
             self._bind(name=name, held=self._any_held(candidates=[binding.held if binding is not None else None for binding in bindings]))
 
-    def _walk_for(self, node: nodes.For) -> None:
-        iterated = self._evaluate(node.iter)
+    def _walk_for(self, *, node: nodes.For) -> None:
+        iterated = self._evaluate(node=node.iter)
         looped = iterated._replace(depth=iterated.depth - 1) if iterated is not None and iterated.depth else None
         with self._frame():
             self._bind_target(target=node.target, held=looped)
-            guarded_keys = self._test(node.test) if node.test is not None else []
+            guarded_keys = self._test(node=node.test) if node.test is not None else []
             target_binding = self._bindings.get(node.target.name) if isinstance(node.target, nodes.Name) else None
             target_held = target_binding.held if target_binding is not None else None
             passes_over_gaps = target_held is not None and target_held.key in guarded_keys
             loop_held = looped._replace(is_loop=True) if looped is not None and not passes_over_gaps else None
             self._bind(name="loop", held=loop_held)
             with self._guarding(keys=guarded_keys):
-                self.walk_body(node.body)
-        self._walk_frame(node.else_)
+                self.walk_body(body=node.body)
+        self._walk_frame(body=node.else_)
 
     # Expressions
 
-    def _test(self, node: nodes.Node) -> list[str]:
+    def _test(self, *, node: nodes.Node) -> list[str]:
         """Walk a condition, and return the keys of the items that exist when it holds."""
-        _, guarded_keys = self._test_and_hold(node)
+        _, guarded_keys = self._test_and_hold(node=node)
         return guarded_keys
 
-    def _test_and_hold(self, node: nodes.Node) -> tuple[_Held | None, list[str]]:
+    def _test_and_hold(self, *, node: nodes.Node) -> tuple[_Held | None, list[str]]:
         """Walk a condition once: what its value may hold, and the keys of the items that exist when it holds."""
         if isinstance(node, nodes.And):
-            left, left_keys = self._test_and_hold(node.left)
+            left, left_keys = self._test_and_hold(node=node.left)
             # The right side is read only when the left one holds.
             with self._guarding(keys=left_keys):
-                right, right_keys = self._test_and_hold(node.right)
+                right, right_keys = self._test_and_hold(node=node.right)
                 right = self._unless_guarded(held=right)
             # A gap on the left is the value of the whole.
             return self._any_held(candidates=[left, right]), left_keys + right_keys
-        held = self._evaluate(node)
+        held = self._evaluate(node=node)
         return held, [held.key] if held is not None and self._may_be_gap(held=held) else []
 
-    def _evaluate_children(self, node: nodes.Node) -> None:
+    def _evaluate_children(self, *, node: nodes.Node) -> None:
         for child in node.iter_child_nodes():
             if isinstance(child, nodes.Stmt):
-                self._walk_statement(child)
+                self._walk_statement(node=child)
             else:
-                self._evaluate(child)
+                self._evaluate(node=child)
 
-    def _evaluate(self, node: nodes.Node) -> _Held | None:
+    def _evaluate(self, *, node: nodes.Node) -> _Held | None:
         """Walk an expression once, recording the unguarded reads in it, and return what it holds of a list with gaps."""
         if isinstance(node, nodes.Name):
             binding = self._bindings.get(node.name)
             return binding.held if binding is not None else None
         if isinstance(node, nodes.Getattr):
-            return self._evaluate_attribute(node)
+            return self._evaluate_attribute(node=node)
         if isinstance(node, nodes.Getitem):
-            return self._evaluate_subscript(node)
+            return self._evaluate_subscript(node=node)
         if isinstance(node, nodes.Filter):
-            return self._evaluate_filter(node)
+            return self._evaluate_filter(node=node)
         if isinstance(node, nodes.CondExpr):
-            guarded_keys = self._test(node.test)
+            guarded_keys = self._test(node=node.test)
             with self._guarding(keys=guarded_keys):
-                chosen = self._unless_guarded(held=self._evaluate(node.expr1))
-            other = self._evaluate(node.expr2) if node.expr2 is not None else None
+                chosen = self._unless_guarded(held=self._evaluate(node=node.expr1))
+            other = self._evaluate(node=node.expr2) if node.expr2 is not None else None
             return self._any_held(candidates=[chosen, other])
         if isinstance(node, nodes.And):
-            held, _ = self._test_and_hold(node)
+            held, _ = self._test_and_hold(node=node)
             return held
         if isinstance(node, nodes.Or):
-            left = self._evaluate(node.left)
-            right = self._evaluate(node.right)
+            left = self._evaluate(node=node.left)
+            right = self._evaluate(node=node.right)
             # A gap on the left gives way to the right, so the left counts only for a list.
             return self._any_held(candidates=[left if left is not None and left.depth else None, right])
-        self._evaluate_children(node)
+        self._evaluate_children(node=node)
         return None
 
     def _unless_guarded(self, *, held: _Held | None) -> _Held | None:
@@ -320,8 +320,8 @@ class _ItemGuardWalker:
         self._last_version += 1
         return held._replace(key=f"{held.key}?{self._last_version}")
 
-    def _evaluate_attribute(self, node: nodes.Getattr) -> _Held | None:
-        held = self._evaluate(node.node)
+    def _evaluate_attribute(self, *, node: nodes.Getattr) -> _Held | None:
+        held = self._evaluate(node=node.node)
         if held is None:
             return None
         if held.is_loop:
@@ -334,30 +334,30 @@ class _ItemGuardWalker:
             self._record(held=held, path=f"{held.text}.{node.attr}")
         return None
 
-    def _evaluate_subscript(self, node: nodes.Getitem) -> _Held | None:
-        held = self._evaluate(node.node)
-        self._evaluate(node.arg)
+    def _evaluate_subscript(self, *, node: nodes.Getitem) -> _Held | None:
+        held = self._evaluate(node=node.node)
+        self._evaluate(node=node.arg)
         if held is None or held.is_loop:
             return None
         if held.depth == 0:
             if self._may_be_gap(held=held):
-                self._record(held=held, path=f"{held.text}[{_index_text(node.arg)}]")
+                self._record(held=held, path=f"{held.text}[{_index_text(index=node.arg)}]")
             return None
         list_text = f"({held.text})" if " | " in held.text else held.text
-        part = held._replace(key=f"{held.key}[{self._index_key(node.arg)}]", text=f"{list_text}[{_index_text(node.arg)}]")
+        part = held._replace(key=f"{held.key}[{self._index_key(index=node.arg)}]", text=f"{list_text}[{_index_text(index=node.arg)}]")
         return part if isinstance(node.arg, nodes.Slice) else part._replace(depth=held.depth - 1)
 
-    def _index_key(self, index: nodes.Node) -> str:
+    def _index_key(self, *, index: nodes.Node) -> str:
         """What two equal indexes share: how they are written, and which binding each name in them reads."""
         versions = [f"{name.name}#{binding.version}" for name in index.find_all(nodes.Name) if (binding := self._bindings.get(name.name)) is not None]
         if isinstance(index, nodes.Name) and (binding := self._bindings.get(index.name)) is not None:
             versions.append(f"{index.name}#{binding.version}")
         return f"{index!r}{versions}"
 
-    def _evaluate_filter(self, node: nodes.Filter) -> _Held | None:
-        held = self._evaluate(node.node) if node.node is not None else None
+    def _evaluate_filter(self, *, node: nodes.Filter) -> _Held | None:
+        held = self._evaluate(node=node.node) if node.node is not None else None
         for argument in (*node.args, *(keyword.value for keyword in node.kwargs)):
-            self._evaluate(argument)
+            self._evaluate(node=argument)
         if held is None or held.is_loop:
             return None
         if node.name in _DEFAULT_FILTERS:
@@ -365,7 +365,7 @@ class _ItemGuardWalker:
             return None if held.depth == 0 and replaces_gaps else held
         if held.depth == 0:
             return None
-        if held.depth == 1 and (field_name := _field_read_of_each_item(node)) is not None:
+        if held.depth == 1 and (field_name := _field_read_of_each_item(node=node)) is not None:
             self._record(held=held, path=f"{held.text} | {node.name}({field_name})")
             return None
         if node.name == "select" and held.depth == 1 and not node.args:
@@ -379,19 +379,19 @@ class _ItemGuardWalker:
         return None
 
 
-def _index_text(index: nodes.Node) -> str:
+def _index_text(*, index: nodes.Node) -> str:
     if isinstance(index, nodes.Const):
         return repr(index.value)
     return index.name if isinstance(index, nodes.Name) else "…"
 
 
-def _field_read_of_each_item(node: nodes.Filter) -> str | None:
+def _field_read_of_each_item(*, node: nodes.Filter) -> str | None:
     """How a filter applied to a list names the field it reads of each item, `None` when it reads none."""
     for keyword in node.kwargs:
         if keyword.key == "attribute":
-            return f"attribute={_index_text(keyword.value)}"
+            return f"attribute={_index_text(index=keyword.value)}"
     if node.name in _FIELD_FIRST_FILTERS and node.args:
-        return _index_text(node.args[0])
+        return _index_text(index=node.args[0])
     return None
 
 
@@ -424,5 +424,5 @@ def detect_unguarded_item_reads(
         raise Jinja2DetectVariablesError(msg) from syntax_error
 
     walker = _ItemGuardWalker(list_variable_names=list_variable_names)
-    walker.walk_body(parsed_ast.body)
+    walker.walk_body(body=parsed_ast.body)
     return walker.findings
