@@ -12,6 +12,8 @@ message names the resolved path and the OSError subclass, which must never reach
 the caller.
 """
 
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,7 @@ from pipelex.errors.problem import ProblemView
 from pipelex.pipeline.exceptions import PipelineInputContentError, PipelineInputUrlInvalidError, PipelineInputUrlMissingError
 from pipelex.pipeline.input_normalizer import prepare_file_inputs
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
+from pipelex.tools.uri.exceptions import UriContentTooLargeError
 
 
 def _memory_with_document(url: str) -> WorkingMemory:
@@ -175,3 +178,25 @@ class TestInputNormalizerUrlGuards:
             await prepare_file_inputs(
                 _memory_with_document(f"{tmp_path}/a\x00b.pdf"), storage_scope="test/scope", read_scope=None, is_relocation_enabled=True
             )
+
+    async def test_a_local_file_past_the_fetch_cap_is_refused_naming_the_input(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        """A local file is read whole to be stored, so it is held to `max_fetch_bytes`, as every reader of the stored copy is."""
+        _patch_storage_and_config(mocker)
+        mocker.patch("pipelex.pipeline.input_normalizer.fetch_max_bytes", return_value=10)
+        file_path = tmp_path / "report.pdf"
+        file_path.write_bytes(b"%PDF-1.7 a short report")
+
+        with pytest.raises(UriContentTooLargeError) as exc_info:
+            await prepare_file_inputs(_memory_with_document(str(file_path)), storage_scope="test/scope", read_scope=None, is_relocation_enabled=True)
+
+        caller = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert caller.code == CoreCode.INPUT_TOO_LARGE
+        assert caller.params is not None
+        assert caller.params.as_wire() == {"input": "document", "limit": 10, "size": 23, "unit": "bytes"}
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no null device in its file system")
+    async def test_a_path_that_is_not_a_regular_file_raises_input_error(self, mocker: MockerFixture) -> None:
+        _patch_storage_and_config(mocker)
+
+        with pytest.raises(PipelineInputContentError, match="cannot be read"):
+            await prepare_file_inputs(_memory_with_document(os.devnull), storage_scope="test/scope", read_scope=None, is_relocation_enabled=True)

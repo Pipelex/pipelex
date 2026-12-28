@@ -251,5 +251,7 @@ class RenderResources(Protocol):
             TemplateUrlRefusedError: the URI names no image, stylesheet or font of the document's method tree: it
                 climbs above the tree's root, names a file the tree does not hold or one of another kind, or the
                 document has no method tree to resolve it in.
+            UriContentTooLargeError: the stored or local file or the data URL is past `[runtime.network] max_fetch_bytes`.
+            RemoteFileTooLargeError: the URL serves a body past it.
         """
         ...
