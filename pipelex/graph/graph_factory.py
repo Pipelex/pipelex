@@ -75,6 +75,8 @@ def _graphspec_text(*, graph_spec: GraphSpec) -> str:
         ask_about_indenting(compact_json=compact_json, indent=2)
     except WorkRefusedError:
         return compact_json
+    # Let go of first, so that the two texts are never held together.
+    del compact_json
     return graph_spec.to_json()
 
 
