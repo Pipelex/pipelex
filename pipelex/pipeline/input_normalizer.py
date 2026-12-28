@@ -32,12 +32,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final, NamedTuple, TypeAlias, TypeVar, cast
 
-import aiofiles
 import shortuuid
 from mthds.protocol.problem.registry import CoreCode
 from pydantic import BaseModel, ConfigDict
 
-from pipelex.config import get_config
+from pipelex.config import fetch_max_bytes, get_config
 from pipelex.core.concepts.file_format_sites import (
     FILE_LIST_ITEM_SEGMENT,
     MIME_TYPE_SEGMENT,
@@ -94,6 +93,7 @@ from pipelex.tools.uri.data_url import ACCEPTED_DATA_URL_FORM, is_data_url, pars
 from pipelex.tools.uri.data_url_exceptions import DataUrlError
 from pipelex.tools.uri.exceptions import STORED_TEXT_FILE_TYPE
 from pipelex.tools.uri.resolved_uri import ResolvedBase64DataUrl, ResolvedHttpUrl, ResolvedLocalPath, ResolvedPipelexStorage, UriKind
+from pipelex.tools.uri.uri_bytes import load_bytes_from_any_uri
 from pipelex.tools.uri.uri_read_scope import authorize_uri_read
 from pipelex.tools.uri.uri_resolver import resolve_uri
 
@@ -961,11 +961,12 @@ async def _prepare_local_path(
 
     # Read the local file, identify it, upload it to storage. OSError covers
     # the caller-controllable failure surface (FileNotFoundError,
-    # IsADirectoryError, PermissionError, name-too-long, ...) and ValueError
-    # the one left, a NUL byte in the path — all of them mean the supplied
-    # path is unusable, an INPUT fault.
+    # IsADirectoryError, PermissionError, name-too-long, not a regular file,
+    # ...) and ValueError the one left, a NUL byte in the path — all of them
+    # mean the supplied path is unusable, an INPUT fault. A file past
+    # `max_fetch_bytes` is refused as every reader of the stored copy would.
     try:
-        raw_bytes = await load_binary_async(local_path)
+        raw_bytes = await load_bytes_from_any_uri(resolved_uri.original, max_bytes=fetch_max_bytes(), input_name=str(path[0]))
     except (OSError, ValueError) as exc:
         msg = f"Input file cannot be read: '{resolved_uri.path}' ({type(exc).__name__})"
         raise (
@@ -1148,8 +1149,7 @@ def _identify_file_input(
 
 async def _load_local_head(local_path: Path) -> bytes:
     """The first bytes of a local file, which is all identifying it needs."""
-    async with aiofiles.open(local_path, "rb") as file_handle:  # pyright: ignore[reportUnknownMemberType]
-        return await file_handle.read(FILE_HEAD_NB_BYTES)
+    return await load_binary_async(local_path, nb_bytes=FILE_HEAD_NB_BYTES)
 
 
 def _storage_key_extension(*, raw_bytes: bytes, mime_type: str | None, fallback_suffix: str | None) -> str:

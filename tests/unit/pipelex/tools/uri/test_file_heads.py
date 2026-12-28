@@ -32,7 +32,7 @@ class TestFileHeads:
         """The refused URL comes second: the first, which the scope allows, is not read either."""
         storage = mocker.Mock(spec=StorageProviderAbstract)
         storage.load_head_with_metadata = mocker.AsyncMock(return_value=StoredData(data=PDF_BYTES[:64]))
-        opened = mocker.patch("pipelex.tools.uri.file_heads.aiofiles.open")
+        opened = mocker.patch("pipelex.tools.uri.file_heads.load_binary_async")
         uri_references = [
             UriReference(uri="pipelex-storage://org_a/run_1/letter.pdf", position="the produced file 'mime_type'"),
             UriReference(uri=foreign_uri, position="the produced file 'contract.mime_type'"),

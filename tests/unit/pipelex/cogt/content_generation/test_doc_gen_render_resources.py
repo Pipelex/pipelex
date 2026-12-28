@@ -18,8 +18,9 @@ from pipelex.cogt.doc_gen.render_job import METHOD_FILE_URL_PREFIX, LoadedResour
 from pipelex.config import DOC_GEN_LIMITS_FALLBACK, fetch_max_bytes
 from pipelex.core.method_trees.method_file_store import HeldFile, LocalMethodFileStore
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, StorageProviderAbstract, StoredData
-from pipelex.tools.uri.exceptions import UriReadRefusedError
+from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
+from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, CappedStoredData, StorageProviderAbstract, StoredData
+from pipelex.tools.uri.exceptions import UriContentTooLargeError, UriReadRefusedError
 from pipelex.tools.uri.uri_bytes import UriBytes
 from tests.unit.pipelex.providers.reportlab.reportlab_test_helpers import png_bytes
 
@@ -266,7 +267,9 @@ class TestRunRenderResources:
         """An engine reading from its worker thread gets the file's bytes and the media type its source gave them."""
         storage_uri = f"{PIPELEX_STORAGE_SCHEME}scope/assets/theme"
         storage_provider = mocker.MagicMock(spec=StorageProviderAbstract)
-        storage_provider.load_with_metadata = mocker.AsyncMock(return_value=StoredData(data=b"body {}", mime_type="text/css; charset=utf-8"))
+        storage_provider.load_with_metadata_capped = mocker.AsyncMock(
+            return_value=CappedStoredData(stored=StoredData(data=b"body {}", mime_type="text/css; charset=utf-8"), size=7)
+        )
         resources = RunRenderResources(storage_provider=storage_provider, read_scope=None, loop=asyncio.get_running_loop())
 
         loaded = await asyncio.to_thread(resources.load, uri=storage_uri, position="stylesheet 1 of the document")
@@ -287,6 +290,15 @@ class TestRunRenderResources:
         loaded = await asyncio.to_thread(resources.load, uri="https://example.com/photo", position="image 1 of the document")
 
         assert loaded == LoadedResource(data=b"\x89PNG", mime_type=None)
+
+    async def test_a_stored_file_past_the_fetch_cap_is_refused(self, mocker: MockerFixture) -> None:
+        """A file an engine asks for from its thread is held to the cap of the images read before the print."""
+        mocker.patch.object(doc_gen_generate, "fetch_max_bytes", return_value=10)
+        storage_provider = InMemoryStorageProvider({"scope/assets/theme.css": b"body { color: navy; }"})
+        resources = RunRenderResources(storage_provider=storage_provider, read_scope=None, loop=asyncio.get_running_loop())
+
+        with pytest.raises(UriContentTooLargeError):
+            await asyncio.to_thread(resources.load, uri=f"{PIPELEX_STORAGE_SCHEME}scope/assets/theme.css", position="stylesheet 1 of the document")
 
     async def test_a_read_outside_the_scope_is_refused_before_loading(self, mocker: MockerFixture) -> None:
         loader = mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", new_callable=mocker.AsyncMock)

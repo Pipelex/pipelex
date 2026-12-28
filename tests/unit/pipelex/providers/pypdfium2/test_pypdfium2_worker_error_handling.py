@@ -13,6 +13,9 @@ if TYPE_CHECKING:
 from pipelex.cogt.exceptions import ExtractJobFailureError, find_inference_error_category_in_chain
 from pipelex.errors.problem import PipelexProblem, ProblemDiagnostics, ProblemView
 from pipelex.providers.pypdfium2.pypdfium2_worker import Pypdfium2Worker
+from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
+from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME
+from pipelex.tools.uri.exceptions import UriContentTooLargeError
 
 
 def _make_pypdfium2_worker(mocker: MockerFixture) -> Pypdfium2Worker:
@@ -98,3 +101,15 @@ class TestPypdfium2WorkerErrorHandling:
         assert find_inference_error_category_in_chain(error) == "unknown"
         assert problem.code == CoreCode.RUNTIME_UNEXPECTED
         assert problem.is_retryable is False
+
+    async def test_a_stored_pdf_past_the_fetch_cap_is_refused(self, mocker: MockerFixture) -> None:
+        """A stored PDF is held in memory whole, so it is held to the cap of a downloaded one."""
+        worker = _make_pypdfium2_worker(mocker)
+        storage_provider = InMemoryStorageProvider({"scope/assets/report.pdf": b"%PDF-1.7 a short report"})
+        mocker.patch("pipelex.providers.pypdfium2.pypdfium2_worker.get_storage_provider", return_value=storage_provider)
+        mocker.patch("pipelex.providers.pypdfium2.pypdfium2_worker.fetch_max_bytes", return_value=10)
+        extract_job = _make_extract_job(mocker)
+        extract_job.extract_input.document_uri = f"{PIPELEX_STORAGE_SCHEME}scope/assets/report.pdf"
+
+        with pytest.raises(UriContentTooLargeError):
+            await worker._extract_pages(extract_job=extract_job)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
