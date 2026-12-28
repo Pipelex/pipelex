@@ -285,6 +285,10 @@ _REPEATED_STEPS = [
     ),
     pytest.param(_NESTED + "{% for x in [ns.a, ns.b] %}{{ loop.changed(x) }}{% endfor %}", id="loop_changed"),
     pytest.param(_NESTED + "{{ ns.a is in(seq=[ns.b]) }}", id="in_test_named_argument"),
+    pytest.param(
+        "{% set ns = namespace(held=[1]) %}{% for i in range(170) %}{% set ns.held = [ns.held] %}{% endfor %}{{ ns.held | pprint | length }}",
+        id="pprint_each_level",
+    ),
     pytest.param(_NESTED + "{{ ns.a is in([ns.b] | reverse) }}", id="in_test_lazy"),
     pytest.param(_NESTED + "{{ ns.a in ([ns.b] | reverse) }}", id="in_lazy"),
     pytest.param(_NESTED + "{{ [1] in ([ns.b] | reverse) == true }}{{ [ns.a][0] in ([ns.b] | reverse) == true }}", id="in_lazy_chained"),
@@ -519,6 +523,9 @@ _UNCHANGED = [
         id="negative_indices",
     ),
     pytest.param("{{ row | attr(name='items') is callable }}|{{ [] | map(5) | list }}|{{ [] | select(5) | list }}|{{ 5 is filter }}", id="names"),
+    pytest.param(
+        "{{ [row] | selectattr('id', 'eq', 1) | list }}|{{ [0, 1] | select | list }}|{{ [row] | map(attribute='id') | list }}", id="named_tests"
+    ),
     pytest.param("{{ price | round(1, 'floor') }}|{{ price | round(1) }}|{{ true | round(1, 'ceil') }}", id="rounding_other_numbers"),
     pytest.param("{% set first = 1 %}{{ x[first:] }}|{{ x[:-first] }}|{{ [1, 2, 3][first::first] }}", id="slice_bounds"),
 ]
@@ -774,6 +781,12 @@ class TestRenderBudget:
         template_source = f"{{% for i in range(100) %}}{{% set s = big.{view}() | reject | first %}}{{% endfor %}}"
         with pytest.raises(RenderBudgetExceededError):
             _render(template_source, budget=_SMALL_BUDGET, big={number: number for number in range(1, 100_000)})
+
+    def test_included_names_are_drawn_up_to_the_first_template_found(self) -> None:
+        env = PipelexTemplateEnvironment(loader=DictLoader({"child": "found"}))
+        names = iter([1, "child", "other"])
+        assert env.from_string("{% include names %}").render(names=names) == "found"
+        assert list(names) == ["other"]
 
     def test_included_template_spends_from_the_includer_budget(self) -> None:
         env = PipelexTemplateEnvironment(loader=DictLoader({"child": "{{ big }}"}), render_budget_units=_SMALL_BUDGET)

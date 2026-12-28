@@ -32,6 +32,8 @@ from pipelex.tools.templating.text_format import TextFormat
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from pipelex.tools.jinja2.jinja2_sandbox import PipelexTemplateEnvironment
+
 # The argument holds its one part at 2,048 places, more than any operation reads of a plain argument.
 _NESTING_DEPTH = 11
 _FEWEST_UNITS_A_READ = 4
@@ -112,9 +114,7 @@ def _applied(*, application: str, function: Callable[..., Any]) -> Iterator[str]
 def _method_calls() -> Iterator[str]:
     for name, value in _VALUES.items():
         plain_type = next((klass for klass in type(value).__mro__ if klass in PLAIN_VALUE_METHOD_COSTS), None)
-        methods = ["get", "items", "keys", "values"] if plain_type is None else [*PLAIN_VALUE_METHOD_COSTS[plain_type]]
-        if isinstance(value, str):
-            methods += ["format", "format_map"]
+        methods = ["get", "items", "keys", "values"] if plain_type is None else PLAIN_VALUE_METHOD_COSTS[plain_type]
         for method in methods:
             for arguments in (*_ARGUMENTS[:4], "([nested])", "({'a': nested})"):
                 yield f"{{% set result = {name}.{method}{arguments} %}}"
@@ -133,10 +133,20 @@ def _operations() -> Iterator[str]:
             yield f"{{% set result = {name}{arguments} %}}"
 
 
+# By whether the category is HTML, and whether the environment is async: `tag` and our `format` exist only in an async one.
+_ENVIRONMENTS = {
+    (is_html, is_async): make_jinja2_env_without_loader(TemplateCategory.HTML if is_html else TemplateCategory.LLM_PROMPT, enable_async=is_async)
+    for is_html in (False, True)
+    for is_async in (False, True)
+}
+
 _STATEMENTS = [
     "{{ nested }}",
     "{% set result = {nested: 1} %}",
     "{% set result = '%s' is divisibleby([nested]) %}",
+    "{{ '{}'.format(nested) }}",
+    "{{ '{a}'.format_map({'a': nested}) }}",
+    "{{ '%s' % [nested] }}",
     "{% set tag_style = nested %}{{ text | tag('a') }}",
     "{% set text_format = nested %}{{ text | format }}",
     "{% set text_format = nested %}{{ items | with_images }}",
@@ -149,18 +159,27 @@ _STATEMENTS = [
     "{% import nested as imported %}",
     "{% from nested import imported %}",
     "{% macro apply(value) %}{{ kwargs[nested] }}{{ varargs[nested] }}{% endmacro %}{{ apply(nested) }}",
-    "{% for item in items %}{{ loop.cycle(nested, 1) is defined }}{{ loop.changed(nested) }}{% endfor %}",
+    "{% for item in items %}{{ loop.cycle(nested, 1) is defined }}{% endfor %}",
 ]
+
+
+def _environment_of(*, template_source: str) -> PipelexTemplateEnvironment:
+    """An environment holding the filters `template_source` applies.
+
+    A sync one wherever it can be, since a filter such as `map` hands a loop nothing to draw from in a sync render of an
+    async environment.
+    """
+    is_html = "| markdown" in template_source or "| escape_script_tag" in template_source
+    return _ENVIRONMENTS[is_html, "| tag" in template_source or "| format" in template_source]
 
 
 class TestNestedArguments:
     @staticmethod
     def _uncharged(*, templates: Iterator[str], container: type[list[Any] | tuple[Any, ...]]) -> list[str]:
         """The templates of `templates` that read the parts of a nested `container` for less than each read costs."""
-        env = make_jinja2_env_without_loader(template_category=TemplateCategory.LLM_PROMPT)
-        html_env = make_jinja2_env_without_loader(template_category=TemplateCategory.HTML)
         uncharged: list[str] = []
         for template_source in dict.fromkeys(templates):
+            env = _environment_of(template_source=template_source)
             part = _CountedPart()
             nested: Any = container((part,))
             for _ in range(_NESTING_DEPTH):
@@ -177,9 +196,7 @@ class TestNestedArguments:
             with contextlib.suppress(
                 TemplateError, PipelexError, TypeError, ValueError, LookupError, ArithmeticError, AttributeError, AssertionError
             ):
-                (html_env if "| markdown" in template_source or "| escape_script_tag" in template_source else env).from_string(
-                    template_source
-                ).render(context)
+                env.from_string(template_source).render(context)
             if part.read_count * _FEWEST_UNITS_A_READ > budget.total - budget.remaining:
                 uncharged.append(template_source)
         return uncharged

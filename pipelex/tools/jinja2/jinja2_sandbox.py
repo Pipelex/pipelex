@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import inspect
 import types
+from collections.abc import Collection
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn, cast
@@ -94,7 +95,7 @@ from pipelex.tools.jinja2.jinja2_render_rewrite import rewrite_for_render_budget
 from pipelex.tools.jinja2.template_surface import get_template_surface
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterable
+    from collections.abc import Callable, Iterable
 
     from jinja2 import nodes
 
@@ -474,8 +475,10 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
     @override
     def select_template(self, names: Any, *args: Any, **kwargs: Any) -> Template:
         # Called for the templates `include` names when it is given several. One that is no name reaches no template.
+        # Names drawn from a lazy value stay lazy: Jinja stops at the first template it finds.
         if not isinstance(names, Undefined):
-            names = [name for name in cast("Iterable[object]", names) if isinstance(name, (str, Undefined, Template))]
+            kept = (name for name in cast("Iterable[object]", names) if isinstance(name, (str, Undefined, Template)))
+            names = list(kept) if isinstance(names, Collection) else kept
         return super().select_template(names, *args, **kwargs)
 
     @override
