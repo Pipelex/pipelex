@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from mthds.protocol.problem.registry import RetryVerdict
+from pytest_mock import MockerFixture
 
 from pipelex.errors.error_codes import error_code_spec
 from pipelex.errors.problem import ProblemView
@@ -21,6 +22,8 @@ from pipelex.system.work_policy import (
     WorkRequest,
     check_work,
     has_work_policy,
+    is_work_policy_askable,
+    scoped_run_work_policy,
     work_policy_slot,
 )
 
@@ -136,3 +139,57 @@ class TestWorkPolicy:
         item_text = items[0].model_dump_json()
         assert _REFUSAL.reason in item_text
         assert _REFUSAL.advice in item_text
+
+    def test_workflow_code_asks_the_policy_its_run_carries_and_never_the_process(self, policy: RecordingPolicy, mocker: MockerFixture) -> None:
+        run_policy = RecordingPolicy()
+        mocker.patch("pipelex.system.work_policy.get_workflow_execution", return_value=mocker.MagicMock())
+
+        with scoped_run_work_policy(policy=run_policy):
+            assert is_work_policy_askable() is True
+            _ask(items=10)
+            with pytest.raises(WorkRefusedError):
+                _ask(items=11)
+
+        assert [request.amounts[WorkMeasure.ITEMS] for request in run_policy.requests] == [10, 11]
+        assert policy.requests == []
+
+    def test_workflow_code_never_asks_the_policy_of_its_process(self, policy: RecordingPolicy, mocker: MockerFixture) -> None:
+        mocker.patch("pipelex.system.work_policy.get_workflow_execution", return_value=mocker.MagicMock())
+
+        assert is_work_policy_askable() is False
+        _ask(items=11)
+
+        assert policy.requests == []
+
+    def test_a_run_policy_answers_workflow_code_in_a_process_that_holds_none(self, mocker: MockerFixture) -> None:
+        mocker.patch("pipelex.system.work_policy.get_workflow_execution", return_value=mocker.MagicMock())
+
+        with scoped_run_work_policy(policy=RecordingPolicy()), pytest.raises(WorkRefusedError):
+            _ask(items=11)
+        assert is_work_policy_askable() is False
+
+    def test_outside_workflow_code_the_process_answers_whatever_a_run_carries(self, policy: RecordingPolicy) -> None:
+        run_policy = RecordingPolicy()
+
+        with scoped_run_work_policy(policy=run_policy):
+            _ask(items=1)
+
+        assert len(policy.requests) == 1
+        assert run_policy.requests == []
+
+    @pytest.mark.asyncio
+    async def test_the_tasks_of_a_run_ask_its_policy_and_those_of_another_run_do_not(self, mocker: MockerFixture) -> None:
+        mocker.patch("pipelex.system.work_policy.get_workflow_execution", return_value=mocker.MagicMock())
+        run_policies = [RecordingPolicy(), RecordingPolicy()]
+
+        async def ask_from_a_run(*, run_policy: RecordingPolicy, items: int) -> None:
+            async def ask_in_a_branch() -> None:
+                await asyncio.sleep(0)
+                _ask(items=items)
+
+            with scoped_run_work_policy(policy=run_policy):
+                await asyncio.gather(ask_in_a_branch(), ask_in_a_branch())
+
+        await asyncio.gather(*(ask_from_a_run(run_policy=run_policy, items=index + 1) for index, run_policy in enumerate(run_policies)))
+
+        assert [[request.amounts[WorkMeasure.ITEMS] for request in run_policy.requests] for run_policy in run_policies] == [[1, 1], [2, 2]]

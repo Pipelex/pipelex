@@ -4,6 +4,13 @@
 
 ### Added
 
+- **A run can carry the work policy its workflow code asks**: a host whose orchestrator replays its workflow code opens `scoped_run_work_policy(policy=...)` around a run, and the bindings, branches, constructs, judgments and other places that ask the work policy from that code then ask this one, which answers from what the run carries so that a replay receives the same answers. Workflow code never asks the policy of its process, and activities and every other process ask it as before. See `docs/under-the-hood/work-policy-plugins.md`.
+- **`python_parse` states the size of the file about to be parsed**: the work policy receives it as the new measure `item_bytes`, beside the total of the files parsed.
+
+## [Unreleased]
+
+### Added
+
 - **An output declared `??` tolerates the pipe's failure**: a pipe whose output is written `Text??` turns its own failure into a recorded absence that carries the problem, and the run goes on and completes, where any failure ended the run. It works on a step, a parallel's branch, a condition's outcome and a whole controller. Only a failure about the run's content, or a provider or a service that did not serve, is tolerated: a key the provider refuses and a call that takes too long are tolerated, while a mistake in the method, a security refusal, a fault in Pipelex's configuration, a cancellation and the run's own time limit still end the run. A step asking the pipe for several items gets no tolerance. See `docs/building-methods/pipes/understanding-optionality.md`.
 - **Each error page says whether `??` tolerates the error**: the Pipelex error registry states `tolerable` for its codes, and the index of the error codes shows it.
 - **A plugin can answer before costly work is done**: a plugin may claim the new work policy with `registrar.claim_work_policy(...)`. The runtime asks it, with what the work is about to spend and for whom, and it lets the work pass or refuses it with a reason and advice, which the caller receives as `pipelex.deployment.work_refused`, HTTP 422. A runtime without such a plugin behaves as before. This adds the question alone: each place that asks it has its own entry when it starts asking. See `docs/under-the-hood/work-policy-plugins.md`.

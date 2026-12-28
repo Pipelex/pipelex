@@ -55,7 +55,7 @@ Publish the plugin under the `pipelex.plugins.kernel` entry-point group, since a
 | field | what it says |
 | --- | --- |
 | `place` | The place asking, a `WorkPlace`. |
-| `amounts` | What the work will have spent in all if it goes on, by `WorkMeasure` (`bytes`, `characters`, `items`, `seconds`, `values`). It is the total of the piece of work, what it already spent included, so a policy compares it with a limit and keeps no tally. |
+| `amounts` | What the work will have spent in all if it goes on, by `WorkMeasure` (`bytes`, `characters`, `items`, `item_bytes`, `seconds`, `values`). It is the total of the piece of work, what it already spent included, so a policy compares it with a limit and keeps no tally. `item_bytes` alone is no total: it is the size of the one item about to be worked on. |
 | `caller_identity` | The `CallerIdentity` the work is done for, its `user_id` and the `extras` the host attached to the run, or `None` when the host stated none. |
 
 Read an amount with `.get()`, since a place states only what it knows before it spends it. Let a place or a measure you do not know pass: a Pipelex release may add one without raising `PLUGIN_API_VERSION`.
@@ -74,7 +74,7 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 | `archive_entries` | Before the directory of a zip archive is read, as a spreadsheet or an Office template is opened, whether a run input, the host or the method gives it. `items` is the entries the directory lists, and may be a few more when the archive holds another one. |
 | `filled_formulas` | As a formula a workbook states once is written in the cells it fills, about every 100,000 bytes, and once they are all written. `bytes` is the text written, the next cell's included. |
 | `concept_classes` | Before the structure classes of a method's concepts are built, once for each package loaded with it and once for the method. A method whose classes the process kept from an earlier load asks nothing. `items`: the concepts built, each with the fields and hints it holds and the concepts it refines. A concept refining another holds its fields too, so they are counted again for it, and one that is only described holds those of a text. |
-| `python_parse` | Before each Python file a method ships is parsed, without being run: when it is checked for structure classes, which a sandbox-hosted deployment does to every method and any other to a package it fetches, when its syntax is checked, and when a `PipeFunc` step looks for its function. Each of the three adds up its own files. `bytes`: the source parsed. `items`: the files parsed. |
+| `python_parse` | Before each Python file a method ships is parsed, without being run: when it is checked for structure classes, which a sandbox-hosted deployment does to every method and any other to a package it fetches, when its syntax is checked, and when a `PipeFunc` step looks for its function. Each of the three adds up its own files. `bytes`: the source parsed. `items`: the files parsed. `item_bytes`: the source of the file about to be parsed, since its syntax tree is held whole. |
 | `close_names` | Before the declared names close to a name that names nothing are looked for, to suggest them. `items`: the pairs compared, each missing name with every declared one. |
 | `crate_normalization` | Before each concept is given what it inherits, in the crate that `/v1/resolve`, `/v1/codegen` and `/v1/pipe-io` read. `items`: the JSON values of the fields and hints copied to the concepts inheriting them, at each. `characters`: their texts and keys. |
 | `hint_warnings` | Before the misplaced hints of one concept, field, pipe or input are reported. `items`: the warnings of the method. `characters`: their messages and the names locating them. |
@@ -136,7 +136,7 @@ check_work(
 - **In a loop**, state the running total with the next step included, and ask before that step. When counting the amount is itself costly, guard the count with `has_work_policy()`, which is false when nobody will answer. In a tight loop, ask once every so many steps rather than at each.
 - **Before a subprocess**, ask in the parent, before starting it. The policy is held by the process that booted the runtime, and a child process does not hold it, so a question asked there passes. When only the child can measure the work, it reports the amount to the parent, which asks.
 - **In an activity of a distributed worker**, ask as anywhere else: the worker booted the runtime and holds the policy.
-- **Never in workflow code that an orchestrator replays**, as Temporal does. The replay may run on a worker whose policy holds another limit, and a refusal the first execution did not meet departs from the recorded history. Ask in the activity that does the work, whose outcome the orchestrator records.
+- **In workflow code that an orchestrator replays**, as Temporal does, the policy of the process is never asked. The replay may run on a worker whose policy holds another limit, and a refusal the first execution did not meet departs from the recorded history. There the question goes to [the policy the run carries](#a-policy-carried-by-a-run). Work done in an activity is asked about in the activity, whose outcome the orchestrator records.
 
 The caller is read from the ambient `CallerIdentity`, which is current during a pipe run, a run's setup and a validation, and which follows the work into `asyncio.to_thread`, a task and the method-load pool. A bare executor or thread does not copy the context, and a distributed leaf runs with no pipe around it: a place reached that way passes `caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata)`, or its host opens `scoped_caller_identity` around it. The delivery of a run's results is one: `PipeRun` opens the scope around it, and a host that delivers in an activity of its own opens it there.
 
@@ -144,7 +144,23 @@ The caller is read from the ambient `CallerIdentity`, which is current during a 
 
 **A place that only adds a reading of a result the run already has writes the refusal where the reader looks**, rather than fail a run that succeeded. `stored_output_rendering` puts the reason and the advice in the Markdown and HTML files, whose JSON keeps the references. `trace_events_read` reports them as the graph's and the usage's assembly error. `span_content` records them on the span in place of the content. When `structured_text` is refused for a run's output, its JSON is written without indentation, a Markdown or HTML made of that text holds the reason and the advice, and so does the print of a step's output on a terminal.
 
-**A place reached both from a process that runs a pipe and from workflow code**, such as a pipe controller or a construct, guards its count and its question with `is_work_policy_askable()`, which is false when nobody answers and in workflow code. A distributed host then bounds that work with its orchestrator's own limits.
+**A place reached both from a process that runs a pipe and from workflow code**, such as a pipe controller or a construct, guards its count and its question with `is_work_policy_askable()`, which is false when nobody answers the current code. `has_work_policy()` speaks of the process alone, so it guards only a place that no workflow code reaches.
+
+### A policy carried by a run
+
+A host whose orchestrator replays its workflow code opens `scoped_run_work_policy` around the run, in that code, with a policy that answers from what the run carries:
+
+```python
+from pipelex.system.work_policy import scoped_run_work_policy
+
+with scoped_run_work_policy(policy=make_policy_from(limits=workflow_argument.work_limits)):
+    ...  # run the pipe
+```
+
+- **It answers from the request and from what travels with the run**, such as its start argument, and never from the settings, the environment or the state of the process. A replay on another worker then receives the same answers at the same points.
+- **Workflow code asks it, and nothing else does.** Outside workflow code, activities included, the policy of the process answers, whether or not a run's policy is open.
+- **It answers one workflow.** A branch the host runs as a workflow of its own opens its own scope, from what its own start argument carries, and counts its own totals.
+- **A refusal is raised in the workflow code**, as `WorkRefusedError`. The host declares it as an error that ends the workflow, as it does for any `PipelexError`, so that the orchestrator does not retry it.
 
 ---
 

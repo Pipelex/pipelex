@@ -12,9 +12,10 @@ coroutine, from a worker thread and from an activity. A policy therefore answers
 in memory: it never blocks, awaits or reads a file, a socket or a clock, and it answers the same request the same way for
 as long as its process lives, since a place may ask again about the same work.
 
-**Never from replayed code.** An orchestrator that replays workflow code may replay it on a worker whose policy holds
-another limit, and a refusal the first execution did not meet would depart from the recorded history. Work a workflow
-starts is asked about in the activity that does it, whose outcome the orchestrator records.
+**In replayed code, only the run's own policy.** An orchestrator that replays workflow code may replay it on a worker
+whose policy holds another limit, and a refusal the first execution did not meet would depart from the recorded history.
+So workflow code never asks the policy of its process. It asks the one its host opened for the run with
+:func:`scoped_run_work_policy`, which answers from what the run carries.
 
 **One process.** The policy is installed at boot in the process that booted the runtime, and a child process does not
 hold it. A place that hands work to a subprocess asks before it starts it, in the parent.
@@ -24,7 +25,9 @@ every layer, ``pipelex.tools`` included. ``RuntimeBoot`` installs the claimed po
 paths.
 """
 
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from enum import StrEnum
 from typing import NamedTuple, Protocol
 
@@ -112,7 +115,8 @@ class WorkPlace(StrEnum):
     # fields and hints it holds and the concepts it refines, those it inherits counted again at each concept.
     CONCEPT_CLASSES = "concept_classes"
 
-    # Parsing the Python a method ships, without running it. BYTES: the source parsed. ITEMS: the files parsed.
+    # Parsing the Python a method ships, without running it. BYTES: the source parsed. ITEMS: the files parsed. ITEM_BYTES: the source of
+    # the file about to be parsed, whose syntax tree is held whole.
     PYTHON_PARSE = "python_parse"
 
     # Finding the declared names close to those that name nothing. ITEMS: the pairs of a missing name and a declared one.
@@ -166,6 +170,8 @@ class WorkMeasure(StrEnum):
     BYTES = "bytes"
     CHARACTERS = "characters"
     ITEMS = "items"
+    # The bytes of the one item about to be worked on, for work whose cost follows its largest item. The one measure that is no running total.
+    ITEM_BYTES = "item_bytes"
     # Whole seconds the work has already taken, for work whose end nothing tells beforehand.
     SECONDS = "seconds"
     # The values of a tree of values: each object, list, mapping, mapping key and scalar it holds.
@@ -178,8 +184,8 @@ class WorkRequest(NamedTuple):
     Attributes:
         place: The place asking.
         amounts: What the work will have spent in all if it goes on, by measure: the total of the piece of work, what it
-            already spent included, never the increment alone. A place states every amount it knows before it spends it,
-            so a measure may be absent.
+            already spent included, never the increment alone, `ITEM_BYTES` apart, which is one item's. A place states
+            every amount it knows before it spends it, so a measure may be absent.
         caller_identity: The caller the work is done for, or None when the host stated none.
     """
 
@@ -226,19 +232,44 @@ class WorkPolicySlot:
 
 work_policy_slot = WorkPolicySlot()
 
+_run_work_policy: ContextVar[WorkPolicyFn | None] = ContextVar("run_work_policy", default=None)
+
+
+@contextmanager
+def scoped_run_work_policy(*, policy: WorkPolicyFn) -> Generator[None, None, None]:
+    """Have `policy` answer the questions the workflow code of one run asks inside the block.
+
+    For a host whose orchestrator replays its workflow code, which opens it around the run. The policy answers from the
+    request and from what travels with the run, such as its start argument, and from nothing the process holds: a replay
+    of the run, on whichever worker, must receive the same answers. Outside workflow code it is never asked, and the
+    process's own policy answers as ever.
+    """
+    token = _run_work_policy.set(policy)
+    try:
+        yield
+    finally:
+        _run_work_policy.reset(token)
+
+
+def _policy_to_ask() -> WorkPolicyFn | None:
+    """The policy that answers the current code: in workflow code the run's own, anywhere else the process's."""
+    if get_workflow_execution() is None:
+        return work_policy_slot.current()
+    return _run_work_policy.get()
+
 
 def has_work_policy() -> bool:
-    """Whether a plugin answers in this process, so a place can skip measuring what only the question needs."""
+    """Whether a plugin answers in this process, so a place that no workflow code reaches can skip measuring what only the question needs."""
     return work_policy_slot.current() is not None
 
 
 def is_work_policy_askable() -> bool:
-    """Whether a plugin answers in this process and the current code may ask it, which workflow code that replays may not.
+    """Whether somebody answers the current code: in workflow code the run's own policy, anywhere else the process's.
 
     For a place reached both from a process that runs a pipe and from an orchestrator's workflow code, such as a pipe
     controller: it skips the count and the question together.
     """
-    return has_work_policy() and get_workflow_execution() is None
+    return _policy_to_ask() is not None
 
 
 def check_work(
@@ -259,7 +290,7 @@ def check_work(
     Raises:
         WorkRefusedError: The policy refuses the work.
     """
-    policy = work_policy_slot.current()
+    policy = _policy_to_ask()
     if policy is None:
         return
     request = WorkRequest(place=place, amounts=amounts, caller_identity=caller_identity or get_current_caller_identity())
