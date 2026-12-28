@@ -49,6 +49,7 @@ from pipelex.pipeline.validate_bundle_translation import (
     withholding_host_library_files_off_the_loop,
 )
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
+from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.python_parse_work import PythonParseWork
 from pipelex.tools.jinja2.jinja2_parsing import sharing_template_parses
 
@@ -747,10 +748,11 @@ def _method_entry_ref(*, tree: MethodTree) -> str | None:
     """The pipe a run of the method tree starts at when it names none, by the MTHDS protocol's rule, None when it has none.
 
     A tree with no entry pipe, which a run naming no pipe refuses, is validated as a library: every pipe of it is dry-run.
+    A `WorkRefusedError` is that same refusal, the work policy refusing only the close names it would have suggested.
     """
     try:
         return select_method_entry(tree=tree).pipe_ref
-    except MethodEntryError:
+    except (MethodEntryError, WorkRefusedError):
         return None
 
 
@@ -830,8 +832,9 @@ def _check_manifest_presentation(*, tree: MethodTree, member_blueprints: list[Pi
         entry = select_entry(
             candidates=loaded_entry_candidates(blueprints=member_blueprints), manifest=manifest, method_label=tree_method_label(tree=tree)
         )
-    except MethodEntryError:
+    except (MethodEntryError, WorkRefusedError):
         # A main pipe that names no single pipe is the entry rule's refusal, never this one's: its examples are then not judged.
+        # The work policy refuses only the close names that refusal would have suggested.
         main_pipe = None
     else:
         main_pipe = next((pipe for pipe in member_pipes if pipe.pipe_ref == entry.pipe_ref), None)

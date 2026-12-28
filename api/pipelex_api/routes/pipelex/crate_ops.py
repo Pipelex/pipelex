@@ -162,6 +162,9 @@ def _project_written_method(
             return resolution
         try:
             return project(ResolvedMethod(crate=resolution, request_method=request_method, method_label=method_label))
+        except ValidateBundleError as validate_error:
+            # What `project` finds invalid of the method, such as artifacts the work policy refuses, is its verdict too.
+            return validate_error
         finally:
             teardown_current_library()
 

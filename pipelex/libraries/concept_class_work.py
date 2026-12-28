@@ -16,6 +16,7 @@ from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_content import StuffContent
+from pipelex.core.stuffs.text_content import TextContent
 from pipelex.system.registries.class_registry_access import get_class_registry
 
 if TYPE_CHECKING:
@@ -65,7 +66,7 @@ def count_concept_class_items(*, concepts: Iterable[tuple[str, ConceptToBuild]])
 def _size_of(*, concept: ConceptToBuild, sizes: Mapping[str, _ClassSize]) -> _ClassSize:
     blueprint = concept.blueprint
     if isinstance(blueprint, str):
-        return _ClassSize(fields=0, hints=0, refined_concepts=0)
+        return _described_class_size()
     own_hints = len(blueprint.hints or {})
     if isinstance(blueprint.structure, dict):
         return _ClassSize(fields=len(blueprint.structure), hints=own_hints, refined_concepts=0)
@@ -73,12 +74,18 @@ def _size_of(*, concept: ConceptToBuild, sizes: Mapping[str, _ClassSize]) -> _Cl
         # The class exists already, so none is built for the concept, but a concept refining it inherits its fields.
         return _registered_class_size(class_name=blueprint.structure)._replace(hints=own_hints)
     if concept.refined_ref is None:
-        return _ClassSize(fields=0, hints=own_hints, refined_concepts=0)
+        return _described_class_size()._replace(hints=own_hints)
     base_size = sizes.get(concept.refined_ref) or _registered_class_size(
         class_name=concept.cross_package_base_class_name or _structure_class_name_of(concept_ref=concept.refined_ref)
     )
     # A hint the concept declares again is counted twice: the two declarations are merged, whatever the merge keeps.
     return _ClassSize(fields=base_size.fields, hints=base_size.hints + own_hints, refined_concepts=base_size.refined_concepts + 1)
+
+
+def _described_class_size() -> _ClassSize:
+    """The size of the class of a concept that is only described: it derives from the text content, as one refining `Text` does."""
+    text_size = _registered_class_size(class_name=TextContent.__name__)
+    return text_size._replace(refined_concepts=text_size.refined_concepts + 1)
 
 
 def _structure_class_name_of(*, concept_ref: str) -> str | None:

@@ -1,7 +1,10 @@
 """What building concepts' structure classes counts: every field and hint a class holds, inherited ones included."""
 
+import pytest
+
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
 from pipelex.core.stuffs.image_content import ImageContent
+from pipelex.core.stuffs.text_content import TextContent
 from pipelex.libraries.concept_class_work import ConceptToBuild, count_concept_class_items
 
 
@@ -11,8 +14,14 @@ def _refining(*, refined_ref: str, hints: dict[str, str] | None = None) -> Conce
 
 
 class TestConceptClassWork:
-    def test_a_described_concept_is_one_item(self):
-        assert count_concept_class_items(concepts=[("notes.Idea", ConceptToBuild("An idea", None, None))]) == 1
+    @pytest.mark.parametrize("blueprint", ["An idea", ConceptBlueprint(description="An idea")])
+    def test_a_described_concept_counts_as_one_refining_text(self, blueprint: ConceptBlueprint | str):
+        concepts = [("notes.Idea", ConceptToBuild(blueprint, None, None)), ("notes.BrightIdea", _refining(refined_ref="notes.Idea"))]
+        refining_text = count_concept_class_items(concepts=[("notes.Idea", _refining(refined_ref="native.Text"))])
+        assert refining_text > len(TextContent.model_fields)
+        assert count_concept_class_items(concepts=concepts[:1]) == refining_text
+        # The concept refining it holds the same fields, and derives from one concept more.
+        assert count_concept_class_items(concepts=concepts) == refining_text + refining_text + 1
 
     def test_a_refining_concept_holds_what_it_inherits(self):
         letter = ConceptBlueprint(description="A letter", structure={"sender": "Who", "body": "What"}, hints={"intent": "prose"})

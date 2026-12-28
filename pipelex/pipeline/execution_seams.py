@@ -602,11 +602,16 @@ async def prepare_pipe_job(
         file_inputs = collect_file_inputs(working_memory)
         # Refuse the run now, rather than at the step that would fail mid-run, when a file input is
         # certain to reach a pipe whose model cannot read its format.
-        foreseen_conversions = await run_method_derivation(
-            check_file_inputs_against_consumers,
-            consumers_by_slot=consumers_by_slot,
-            file_inputs=file_inputs,
-            can_convert_documents=get_optional_document_converter() is not None,
+        # A run given no file has nothing to check, so it waits for no thread.
+        foreseen_conversions = (
+            await run_method_derivation(
+                check_file_inputs_against_consumers,
+                consumers_by_slot=consumers_by_slot,
+                file_inputs=file_inputs,
+                can_convert_documents=get_optional_document_converter() is not None,
+            )
+            if file_inputs
+            else []
         )
         # Setup only says it: each step decides again when it runs, and converts then.
         for foreseen_conversion in foreseen_conversions:

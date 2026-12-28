@@ -924,16 +924,20 @@ def written_method(*, request_method: RequestMethod) -> Generator[WrittenMethod,
 
 
 @asynccontextmanager
-async def written_method_async(*, request_method: RequestMethod) -> AsyncGenerator[WrittenMethod, None]:
+async def written_method_async(*, request_method: RequestMethod, caller_identity: CallerIdentity) -> AsyncGenerator[WrittenMethod, None]:
     """`written_method` for asynchronous code: the trees are written, and removed, in the method-load pool, off the event loop.
 
     The directory is removed and its trees released whatever happens, a refusal while writing, a failure of the block
     and a cancellation included. `run_method_load` lets a cancellation through only once its call has ended, or at once
     when no thread has taken the call yet, so the removal never runs while the writing is still at work, and a
     cancellation repeated during the removal waits for it too.
+
+    `caller_identity` is the request's caller, told to the work policy when the Python of a dependency tree is parsed.
     """
     releases = ExitStack()
     try:
-        yield await run_method_load(_write_method, request_method=request_method, releases=releases)
+        with scoped_caller_identity(caller_identity=caller_identity):
+            written = await run_method_load(_write_method, request_method=request_method, releases=releases)
+        yield written
     finally:
         await run_method_load(releases.close)

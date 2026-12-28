@@ -509,7 +509,8 @@ fetch_on_miss = true
 # The structure classes this process builds for a crate it loads are kept and handed to every later
 # load of the same crate, which then builds none: a hosted worker loads one crate for every run of a
 # method and every batch branch. This bounds the classes kept over all crates, the least recently
-# used crate leaving first. A four-field class holds about 16 KB. Zero turns the cache off.
+# used crate leaving first. A four-field class holds about 16 KB, and a class of more than twenty
+# fields counts as several. Zero turns the cache off.
 max_classes = 1000
 
 ####################################################################################################

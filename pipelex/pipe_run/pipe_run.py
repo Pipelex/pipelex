@@ -23,6 +23,7 @@ from pipelex.pipe_run.tracing_assembly import RunTraceEvents, assemble_tracing_o
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
 from pipelex.pipeline.method_sources import set_method_sources_on_output
 from pipelex.pipeline.usage_stats_reporting import RunInputKinds, RunUsageFacts, input_kinds_of, report_run_usage
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.error_tracking.error_report import ErrorReportKind, operator_problem_of
 from pipelex.system.error_tracking.error_tracking import has_error_trackers, reaches_error_trackers, report_exception
 from pipelex.system.usage_stats.usage_stats_client import usage_stats_are_enabled
@@ -364,7 +365,9 @@ class PipeRun(PipeRunProtocol):
                 reports_incomplete_graph=self._reports_to_error_trackers(pipe_job=pipe_job),
             )
             if trace_context.describe_pipe_io and pipe_output.graph_spec is not None:
-                self._build_pipe_io_artifacts_on_output(pipe_output=pipe_output, pipeline_run_id=pipeline_run_id)
+                # The scope of the run's caller closed with its last pipe, and the builders tell the work policy who it is.
+                with scoped_caller_identity(caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=pipe_job.job_metadata.run_metadata)):
+                    self._build_pipe_io_artifacts_on_output(pipe_output=pipe_output, pipeline_run_id=pipeline_run_id)
             set_method_sources_on_output(pipe_output=pipe_output, entry_pipe=pipe_job.pipe)
 
         if usage_tally is not None:

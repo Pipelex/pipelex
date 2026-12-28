@@ -1,6 +1,7 @@
 """What a method's load, resolution and validation state to the work policy, and what a refusal of it becomes."""
 
 import json
+from collections.abc import Generator
 from pathlib import Path
 
 import pytest
@@ -8,7 +9,13 @@ from pytest_mock import MockerFixture
 
 from pipelex.errors.bundle_validation_failure import BundleValidationFailure
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.interpreter_hub import get_library_manager, get_own_pipes, scoped_current_library
+from pipelex.interpreter_hub import (
+    clear_current_library,
+    get_current_library_id_or_none,
+    get_library_manager,
+    get_own_pipes,
+    scoped_current_library,
+)
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
 from pipelex.pipeline.direct_bundle_validator import DirectBundleValidator
 from pipelex.pipeline.exceptions import ValidateBundleError
@@ -16,7 +23,6 @@ from pipelex.pipeline.hint_warnings import build_hint_warnings
 from pipelex.pipeline.input_form import qualify_current_library_crate
 from pipelex.pipeline.resolve_bundle import resolve_crate_from_method_dir
 from pipelex.system.caller_identity import CallerIdentity
-from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.misc.json_size import json_size_of
 from tests.helpers.recording_work_policy import REFUSAL, recording_work_policy
@@ -57,6 +63,12 @@ inputs = { complaint = "UrgentComplaint" }
 output = "Letter"
 prompt = "Answer $complaint"
 """
+
+# The same bundle, its two pipes taking a code whose example and longest length are written in its schema beside its concept's.
+_BUNDLE_WITH_SLOT_FACTS = _REFINING_BUNDLE.replace(
+    'inputs = { complaint = "UrgentComplaint" }',
+    'inputs = { complaint = "UrgentComplaint", code = { concept = "Text", max_length = 8, examples = ["ABC123"] } }',
+).replace("$complaint", "$complaint under $code")
 
 
 async def _validate(*, bundle: str | None = None, method_dir: Path | None = None) -> object:
@@ -155,6 +167,18 @@ function_name = "counting.count_words"
         _assert_refused_by_the_policy(verdict=verdict)
         assert len(policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.ITEMS)) == 1
 
+    async def test_a_main_pipe_that_names_nothing_leaves_the_verdict_valid_when_close_names_are_refused(self, tmp_path: Path) -> None:
+        """A validation needs no entry pipe, so it needs no suggestion for the one its manifest misspells."""
+        manifest = (
+            '[package]\naddress = "github.com/acme/letters"\nversion = "0.1.0"\ndescription = "Letters"\nmain_pipe = "summarise"\n\n'
+            '[exports.letters]\npipes = ["summarize", "summarise"]\n'
+        )
+        method_dir = _write_method(directory=tmp_path, files={"METHODS.toml": manifest, "main.mthds": _REFINING_BUNDLE})
+        with recording_work_policy(limits={WorkPlace.CLOSE_NAMES: 0}) as policy:
+            verdict = await _validate(method_dir=method_dir)
+        assert WorkPlace.CLOSE_NAMES in {request.place for request in policy.requests}
+        assert not isinstance(verdict, BundleValidationFailure)
+
     async def test_an_example_named_several_times_is_read_once(self, tmp_path: Path) -> None:
         example = json.dumps({"complaint": {"concept": "letters.UrgentComplaint", "content": {"sender": "Ada", "body": "Too loud"}}})
         manifest = """
@@ -181,6 +205,15 @@ pipes = ["summarize"]
 
 
 class TestMethodResolutionWorkPolicy:
+    @pytest.fixture(autouse=True)
+    def release_the_resolved_library(self) -> Generator[None, None, None]:
+        """A resolution leaves its library loaded and current on success, for its caller to release."""
+        yield
+        library_id = get_current_library_id_or_none()
+        if library_id is not None:
+            clear_current_library()
+            get_library_manager().teardown(library_id=library_id)
+
     def test_the_crate_states_what_its_concepts_inherit(self, tmp_path: Path) -> None:
         method_dir = _write_method(directory=tmp_path, files={"main.mthds": _REFINING_BUNDLE})
         with recording_work_policy() as policy:
@@ -198,13 +231,13 @@ class TestMethodResolutionWorkPolicy:
 
         with (
             recording_work_policy(limits={WorkPlace.CRATE_NORMALIZATION: 1}),
-            pytest.raises((WorkRefusedError, ValidateBundleError)) as exc_info,
+            pytest.raises(ValidateBundleError) as exc_info,
         ):
             resolve_crate_from_method_dir(method_dir=method_dir)
         assert REFUSAL.reason in str(exc_info.value)
 
     def test_the_forms_and_the_contracts_state_the_size_they_are_written_at(self, tmp_path: Path) -> None:
-        resolve_crate_from_method_dir(method_dir=_write_method(directory=tmp_path, files={"main.mthds": _REFINING_BUNDLE}))
+        resolve_crate_from_method_dir(method_dir=_write_method(directory=tmp_path, files={"main.mthds": _BUNDLE_WITH_SLOT_FACTS}))
         with recording_work_policy() as policy:
             artifacts = build_pipe_io_artifacts(get_own_pipes())
 

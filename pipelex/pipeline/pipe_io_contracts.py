@@ -147,7 +147,7 @@ class _SchemaWork:
 
     def __init__(self) -> None:
         self._size = NO_JSON
-        # By identity, of the schemas the builder's memos hold.
+        # By identity, of the schemas the builder's memos and the contracts already built hold.
         self._schema_sizes: dict[int, JsonSize] = {}
 
     def before_writing(self, *, json_schema: dict[str, Any]) -> None:
@@ -235,9 +235,9 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
                         concept=stuff_spec.concept.concept_ref, finding=SCHEMA_UNRENDERABLE_FINDING
                     ) from exc
                 schema_memo[memo_key] = json_schema
-            schema_work.before_writing(json_schema=json_schema)
-            # The memo holds the bare concept's schema; a slot's own facts and options are stated on a copy.
+            # The memo holds the bare concept's schema; a slot's own facts and options are stated on a copy, counted with them.
             json_schema = slot_schema_with_facts(json_schema=json_schema, facts=stuff_spec.contract_facts, choice_values=stuff_spec.choice_values)
+            schema_work.before_writing(json_schema=json_schema)
             input_multiplicity, input_item_count = make_io_multiplicity(multiplicity=stuff_spec.multiplicity)
             pipe_inputs[var_name] = PipeInputContract(
                 concept_ref=stuff_spec.concept.concept_ref,

@@ -35,7 +35,7 @@ from pipelex_api.api_config import ApiConfig
 from pipelex_api.exception_handlers import register_exception_handlers
 from pipelex_api.routes import router as api_router
 from pipelex_api.security import RequestUser
-from tests.unit._constants import STUB_METHOD_ADDRESS, VALID_MTHDS
+from tests.unit._constants import STUB_METHOD_ADDRESS, STUB_METHOD_MANIFEST, VALID_MTHDS
 from tests.unit._problems import assert_problem, problem_items_fields
 
 _PIPELINE_NS = "pipelex_api.routes.pipelex.pipeline"
@@ -48,6 +48,23 @@ _METHOD_REF = f"{STUB_METHOD_ADDRESS}@v0.1.0"
 # Names the base of structure classes without declaring one, so the check of a method's Python parses it and accepts it.
 _NOTES_MODULE = '"""Notes about StructuredContent."""\n'
 _NOTES_BASE64 = base64.b64encode(_NOTES_MODULE.encode()).decode("ascii")
+
+_DEPENDENCY_WITH_PYTHON = {
+    "files": {"main.mthds": VALID_MTHDS},
+    "dependencies": {
+        STUB_METHOD_ADDRESS: {
+            "METHODS.toml": STUB_METHOD_MANIFEST,
+            "lib.mthds": VALID_MTHDS.replace('"smoke"', '"library"'),
+            "notes.py": _NOTES_MODULE,
+        }
+    },
+}
+
+# A manifest whose `main_pipe` no bundle declares, so close names are looked for when the entry pipe is selected.
+_FILES_WITH_NO_ENTRY = {
+    "METHODS.toml": STUB_METHOD_MANIFEST.replace('"echo"', '"ecko"'),
+    "main.mthds": VALID_MTHDS,
+}
 
 _BAD_GROUPS = [
     pytest.param({"Organization": "org_acme"}, id="type-not-snake-case"),
@@ -225,6 +242,8 @@ class TestWorkPolicyCaller:
         [
             pytest.param("/v1/validate", {"files": {"main.mthds": VALID_MTHDS, "notes.py": _NOTES_MODULE}}, id="validate-a-tree"),
             pytest.param("/v1/validate", {"mthds_contents": [VALID_MTHDS], "resources": {"notes.py": _NOTES_BASE64}}, id="validate-contents"),
+            pytest.param("/v1/validate", _DEPENDENCY_WITH_PYTHON, id="validate-a-dependency"),
+            pytest.param("/v1/execute", _DEPENDENCY_WITH_PYTHON, id="execute-a-dependency"),
             pytest.param("/v1/resolve", {"files": {"main.mthds": VALID_MTHDS, "notes.py": _NOTES_MODULE}}, id="resolve"),
         ],
     )
@@ -233,3 +252,49 @@ class TestWorkPolicyCaller:
         _build_client(user_id=_USER_ID).post(path, json={**body, "analytics_groups": _GROUPS})
         assert any(request.place == WorkPlace.PYTHON_PARSE for request in requests)
         assert all(request.caller_identity == CallerIdentity(user_id=_USER_ID, extras=_GROUPS) for request in requests)
+
+    @pytest.mark.parametrize("path", ["/v1/validate", "/v1/execute"])
+    def test_the_names_close_to_an_entry_pipe_are_looked_for_as_the_requests_caller(self, requests: list[WorkRequest], path: str) -> None:
+        _build_client(user_id=_USER_ID).post(path, json={"files": _FILES_WITH_NO_ENTRY, "analytics_groups": _GROUPS})
+        assert any(request.place == WorkPlace.CLOSE_NAMES for request in requests)
+        assert all(request.caller_identity == CallerIdentity(user_id=_USER_ID, extras=_GROUPS) for request in requests)
+
+
+class TestWorkPolicyRefusal:
+    """What a route answers when the work policy refuses one place, whatever the amount."""
+
+    @pytest.fixture(name="refuse")
+    def refuse_fixture(self) -> Generator[Callable[[WorkPlace], None], None, None]:
+        previous = work_policy_slot.current()
+
+        def install(place: WorkPlace) -> None:
+            def judge(request: WorkRequest, /) -> WorkRefusal | None:
+                return WorkRefusal(reason="Too much here.", advice="Send less.") if request.place == place else None
+
+            work_policy_slot.install(policy=judge)
+
+        yield install
+        work_policy_slot.reset()
+        if previous is not None:
+            work_policy_slot.install(policy=previous)
+
+    @pytest.mark.parametrize("place", [WorkPlace.CONCEPT_CLASSES, WorkPlace.CRATE_NORMALIZATION, WorkPlace.PIPE_IO_CONTRACTS])
+    def test_a_refused_method_is_an_invalid_verdict_wherever_it_is_refused(self, refuse: Callable[[WorkPlace], None], place: WorkPlace) -> None:
+        refining = VALID_MTHDS + '\n[concept.Note]\ndescription = "A note"\nstructure = { body = "What it says" }\n'
+        refining += '\n[concept.Memo]\ndescription = "A memo"\nrefines = "Note"\n'
+        refuse(place)
+        response = _build_client(user_id=_USER_ID).post("/v1/pipe-io", json={"files": {"main.mthds": refining}})
+        assert response.status_code == 200, response.text
+        assert response.json()["is_valid"] is False
+        assert "Too much here." in response.text
+
+    @pytest.mark.parametrize(
+        ("path", "body"),
+        [pytest.param("/v1/validate", {}, id="validate"), pytest.param("/v1/pipe-io", {"pipe_ref": "smoke.echo"}, id="pipe-io-naming-its-pipe")],
+    )
+    def test_an_entry_the_request_does_not_need_is_left_unstated(self, refuse: Callable[[WorkPlace], None], path: str, body: dict[str, Any]) -> None:
+        refuse(WorkPlace.CLOSE_NAMES)
+        response = _build_client(user_id=_USER_ID).post(path, json={"files": _FILES_WITH_NO_ENTRY, **body})
+        assert response.status_code == 200, response.text
+        assert response.json()["is_valid"] is True
+        assert response.json().get("default_pipe_ref") is None

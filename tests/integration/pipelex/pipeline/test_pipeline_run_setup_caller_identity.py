@@ -6,7 +6,9 @@ import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.config import get_config
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.pipeline import pipeline_run_setup as pipeline_run_setup_module
+from pipelex.pipeline.file_input_consumers import check_file_inputs_against_consumers
 from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup
 from pipelex.system.caller_identity import CallerIdentity, get_current_caller_identity
 from pipelex.system.exceptions import WorkRefusedError
@@ -57,6 +59,19 @@ class TestPipelineRunSetupCallerIdentity:
         run_caller = CallerIdentity(user_id="user-42", extras={"organization": "org_acme"})
         assert callers == {"acquire_library_async": run_caller, "prepare_pipe_job": run_caller}
         assert get_current_caller_identity() is None
+
+    async def test_a_run_given_no_file_waits_for_no_check_of_its_files(self, mocker: MockerFixture) -> None:
+        derivation = mocker.patch("pipelex.pipeline.execution_seams.run_method_derivation", wraps=run_method_derivation)
+        await pipeline_run_setup(
+            storage_scope="test/scope",
+            read_scope=None,
+            user_id="user-42",
+            execution_config=get_config().interpreter.pipeline_execution.with_execution_overrides(generate_graph=False),
+            mthds_contents=[_MINIMAL_MTHDS],
+            pipe_code="echo_subject",
+            inputs={"subject": "a subject"},
+        )
+        assert check_file_inputs_against_consumers not in [call.args[0] for call in derivation.call_args_list]
 
     async def test_the_work_policy_is_asked_about_the_io_artifacts_before_the_run(self) -> None:
         """The artifacts are built once the run ended, too late to refuse them, so a run that writes them asks at its setup."""
