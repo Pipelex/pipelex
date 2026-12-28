@@ -86,7 +86,7 @@ class TestValidateExitCodes:
 
     def test_bare_pipe_ambiguous_code_is_no_verdict_exit_2(self, mocker: MockerFixture) -> None:
         """A bare code declared by several domains is an unresolvable target: clean exit 2, not a traceback."""
-        mocker.patch("pipelex.cli.commands.validate.pipe_cmd.resolve_pipe_from_exports", return_value=[])
+        mocker.patch("pipelex.cli.commands.validate.pipe_cmd.resolve_pipe_from_exports", return_value=None)
         mocker.patch(f"{BARE_VALIDATE_CORE}.make_pipelex_for_cli")
         mocker.patch(f"{BARE_VALIDATE_CORE}.Pipelex.teardown_if_needed")
         library_manager = mocker.Mock()
@@ -210,7 +210,7 @@ class TestValidateExitCodes:
     def test_agent_validate_pipe_dry_run_failure_is_negative_verdict_exit_1(self, mocker: MockerFixture) -> None:
         # Single-pipe validate_pipe_core sweeps through the same cascade.
         self._patch_pipe_boot(mocker)
-        mocker.patch(f"{AGENT_PIPE_MODULE}.resolve_pipe_from_exports", new=mocker.Mock(return_value=[]))
+        mocker.patch(f"{AGENT_PIPE_MODULE}.resolve_pipe_from_exports", new=mocker.Mock(return_value=None))
         mocker.patch(f"{AGENT_PIPE_MODULE}.validate_pipe_core", new=mocker.AsyncMock(side_effect=_make_dry_run_verdict()))
         with pytest.raises(typer.Exit) as exc_info:
             agent_validate_pipe_cmd(pipe_code="my_pipe", output_format=CliOutputFormat.JSON)

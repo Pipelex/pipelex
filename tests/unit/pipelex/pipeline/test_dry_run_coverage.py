@@ -1,4 +1,5 @@
-from collections.abc import Callable
+import random
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import pytest
@@ -17,7 +18,7 @@ from pipelex.interpreter_hub import get_native_concept
 from pipelex.pipe_run.dry_run_warning_collector import collecting_dry_run_warnings, report_dry_run_warning
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
-from pipelex.pipeline.dry_run_coverage import DryRunCoverage, ordered_callers_first, pipes_reached_from
+from pipelex.pipeline.dry_run_coverage import DryRunCoverage, PipeReachWalk, ordered_callers_first, pipes_reached_from
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.validation_error_types import TemplateCheckErrorType
 
@@ -48,6 +49,19 @@ def _composite_memory(**components: TextContent) -> WorkingMemory:
 
 def _dry_params(**kwargs: Any) -> PipeRunParams:
     return PipeRunParamsFactory.make_run_params(pipe_run_mode=PipeRunMode.DRY, **kwargs)
+
+
+def _ordered_by_separate_walks(*, pipes: Sequence[Any]) -> list[Any]:
+    """The pipes, callers first, by a walk of its own from each pipe no other one names, then the pipes left."""
+    called_refs = {pipe_ref for pipe in pipes for pipe_ref in pipe.pipe_dependencies() if pipe_ref != pipe.pipe_ref}
+    ordered: list[Any] = []
+    for pipe in pipes:
+        if pipe.pipe_ref in called_refs:
+            continue
+        for reached in pipes_reached_from(main_pipe=pipe, pipes=pipes):
+            ordered.extend(listed for listed in pipes if listed.pipe_ref == reached.pipe_ref and listed not in ordered)
+    ordered.extend(pipe for pipe in pipes if pipe not in ordered)
+    return ordered
 
 
 def _warning(*, message: str) -> ValidationErrorItem:
@@ -286,3 +300,46 @@ class TestDryRunCoverage:
         ordered = ordered_callers_first([shorten, translate, translate_then_shorten])
 
         assert [pipe.pipe_ref for pipe in ordered] == ["lib.translate_then_shorten", "lib.shorten", "lib.translate"]
+
+    def test_the_walk_of_several_entry_points_goes_through_each_pipe_once(self, mocker: MockerFixture) -> None:
+        shared = [_pipe(mocker, pipe_ref=f"desk.shared_{index}", runs=(f"desk.shared_{index + 1}",)) for index in range(20)]
+        roots = [_pipe(mocker, pipe_ref=f"desk.root_{index}", runs=("desk.shared_0",)) for index in range(10)]
+        pipes = [*roots, *shared]
+        walk = PipeReachWalk(pipes=pipes)
+
+        newly_reached = [[pipe.pipe_ref for pipe in walk.newly_reached_from(entry_pipe=root)] for root in roots]
+
+        assert newly_reached[0] == ["desk.root_0", *(pipe.pipe_ref for pipe in shared)]
+        assert newly_reached[1:] == [[root.pipe_ref] for root in roots[1:]]
+        assert [pipe.pipe_dependencies.call_count for pipe in pipes] == [1] * len(pipes)
+
+    def test_the_order_is_the_one_a_walk_from_each_uncalled_pipe_gives(self, mocker: MockerFixture) -> None:
+        """Whatever the pipes run, callers in a loop and pipes sharing a ref included."""
+        generator = random.Random(11)
+        for _ in range(60):
+            nb_pipes = generator.randrange(1, 9)
+            refs = [f"desk.pipe_{generator.randrange(8)}" for _ in range(nb_pipes)]
+            pipes = [_pipe(mocker, pipe_ref=ref, runs=tuple(generator.sample(refs, generator.randrange(min(nb_pipes, 3))))) for ref in refs]
+
+            assert [id(pipe) for pipe in ordered_callers_first(pipes)] == [id(pipe) for pipe in _ordered_by_separate_walks(pipes=pipes)]
+
+    def test_ending_a_pass_proves_what_succeeded_since_the_last_one(self, mocker: MockerFixture) -> None:
+        """A success taken back before its pass ends proves nothing, and one proven earlier stays proven."""
+        coverage = DryRunCoverage()
+        polish = _pipe(mocker, pipe_ref="desk.polish")
+        archive = _pipe(mocker, pipe_ref="desk.archive")
+        for pipe in (polish, archive):
+            with coverage.watch(pipe=pipe, working_memory=_text_memory(), pipe_run_params=_dry_params()):
+                pass
+        archive_signature = coverage.signature_of(pipe=archive, working_memory=_text_memory(), pipe_run_params=_dry_params())
+        coverage.forget(signature=archive_signature)
+        coverage.prove_succeeded_runs()
+
+        assert (coverage.is_proven(pipe=polish), coverage.is_proven(pipe=archive)) == (True, False)
+        assert coverage.has_succeeded_runs_of(pipe=archive) is False
+
+        with coverage.watch(pipe=archive, working_memory=_texts_memory("one", "two"), pipe_run_params=_dry_params()):
+            pass
+        coverage.prove_succeeded_runs()
+
+        assert coverage.proven_pipe_refs == {"desk.polish", "desk.archive"}

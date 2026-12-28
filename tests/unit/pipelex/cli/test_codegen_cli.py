@@ -166,3 +166,36 @@ class TestCodegenCli:
                 pipe="scoring.missing", paths=None, template_format=InputsTemplateFormat.JSON, explicit=False, output=None, library_dir=None
             )
         assert exc_info.value.exit_code == 1
+
+    def test_a_default_template_linked_out_of_the_folder_is_refused_and_an_explicit_one_written(
+        self, mocker: MockerFixture, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._neutralize_boot(mocker, module=INPUTS)
+        mocker.patch(f"{INPUTS}.load_normalized_crate_or_exit", return_value=LibraryCrate())
+        mocker.patch(f"{INPUTS}.get_required_entry_pipe")
+        mocker.patch(f"{INPUTS}.render_inputs", return_value='{"topic": "x"}')
+        notes = tmp_path / "notes.txt"
+        notes.write_text("my notes", encoding="utf-8")
+        results_dir = tmp_path / "project" / "results"
+        results_dir.mkdir(parents=True)
+        (results_dir / "inputs.json").symlink_to(notes)
+        monkeypatch.chdir(tmp_path / "project")
+
+        with pytest.raises(typer.Exit) as exc_info:
+            codegen_inputs_cmd(
+                pipe="scoring.run_scoring", paths=None, template_format=InputsTemplateFormat.JSON, explicit=False, output=None, library_dir=None
+            )
+
+        assert exc_info.value.exit_code == 1
+        assert notes.read_text(encoding="utf-8") == "my notes"
+
+        codegen_inputs_cmd(
+            pipe="scoring.run_scoring",
+            paths=None,
+            template_format=InputsTemplateFormat.JSON,
+            explicit=False,
+            output="results/inputs.json",
+            library_dir=None,
+        )
+
+        assert notes.read_text(encoding="utf-8") == '{"topic": "x"}'

@@ -19,6 +19,7 @@ from posthog import tag
 
 from pipelex.cli.cli_factory import make_pipelex_for_cli
 from pipelex.cli.commands.crate_loading import load_normalized_crate_or_exit
+from pipelex.cli.default_output_path import default_output_path_or_exit
 from pipelex.cli.error_handlers import ErrorContext
 from pipelex.codegen.contracts import DEFAULT_CONTRACTS_FILE_NAME, build_method_contracts, find_method_manifest
 from pipelex.interpreter_hub import resolve_library_dirs
@@ -42,9 +43,9 @@ def codegen_contracts_cmd(
         typer.Argument(help=".mthds bundles, or directories of them, to resolve into the closure (added to --library-dir)."),
     ] = None,
     output: Annotated[
-        str,
+        str | None,
         typer.Option("--output", "-o", help=f"Path of the contracts document to write (default: {DEFAULT_CONTRACTS_FILE_NAME})."),
-    ] = DEFAULT_CONTRACTS_FILE_NAME,
+    ] = None,
     library_dir: Annotated[
         list[Path] | None,
         typer.Option("--library-dir", "-L", help="Directory of .mthds bundles to load (repeatable)."),
@@ -52,7 +53,6 @@ def codegen_contracts_cmd(
 ) -> None:
     """Write the closure's I/O contracts, input form and output form, keyed by pipe ref, as one JSON document."""
     make_pipelex_for_cli(context=ErrorContext.VALIDATION, needs_inference=False)
-    destination = Path(output).expanduser()
 
     try:
         # The usage statistics vocabulary names no contracts artifact, so the generation is reported as `other`.
@@ -60,6 +60,15 @@ def codegen_contracts_cmd(
             tag(name=EventProperty.INTEGRATION, value=IntegrationMode.CLI)
             tag(name=EventProperty.PIPELEX_VERSION, value=get_package_version())
             tag(name=EventProperty.CLI_COMMAND, value=f"{COMMAND} {SUB_COMMAND}")
+
+            # Refused before the method loads, and with no verdict on it: the fault is in the folder the document goes to.
+            destination = (
+                Path(output).expanduser()
+                if output
+                else default_output_path_or_exit(
+                    base_dir=Path(), relative_path=Path(DEFAULT_CONTRACTS_FILE_NAME), command=f"{COMMAND} {SUB_COMMAND}", exit_code=2
+                )
+            )
 
             combined_dirs: list[Path] = [*(paths or []), *(library_dir or [])]
             # The closure's roots as the load resolves them: the paths given, else the default library directories.

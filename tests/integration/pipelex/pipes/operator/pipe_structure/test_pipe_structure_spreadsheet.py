@@ -17,6 +17,7 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.errors.problem import ProblemView
 from pipelex.interpreter_hub import get_native_concept, get_pipe_router
+from pipelex.language import contract_facts
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
 from pipelex.pipe_operators.structure import pipe_structure as pipe_structure_module
 from pipelex.pipe_operators.structure.pipe_structure import PipeStructure
@@ -28,6 +29,7 @@ from pipelex.system.job_metadata import JobMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.tabular.exceptions import CsvCoercionError, TableFileTypeUnsupportedError, TableRangeUnclearError
 from pipelex.validation_error_types import PipeValidationErrorType
+from tests.helpers.pattern_search_clock import SEARCH_SECONDS, SearchClock, codes_ending_in_x
 from tests.helpers.xlsx_workbooks import sheet_workbook, single_table_workbook, with_cached_values
 
 DOMAIN = "budget_read"
@@ -46,6 +48,11 @@ amount   = {{ type = "number", description = "What it costs" }}
 approved = {{ type = "boolean", description = "Whether it is approved" }}
 due      = {{ type = "date", description = "When it is due" }}
 label    = {{ type = "text", description = "A label" }}
+
+[concept.CodedLine]
+description = "A line with a code"
+[concept.CodedLine.structure]
+code = {{ type = "text", required = true, description = "The line's code", pattern = "^.*x$" }}
 
 [concept.Folder]
 description = "A folder of lines"
@@ -90,7 +97,7 @@ def _structure_pipe(
         domain_code=DOMAIN,
         pipe_code="read_budget",
         blueprint=blueprint,
-        concept_codes_from_the_same_domain=["BudgetLine", "Filing", "Folder", "Note", "Photo", "SignedWorkbook", "Workbook"],
+        concept_codes_from_the_same_domain=["BudgetLine", "CodedLine", "Filing", "Folder", "Note", "Photo", "SignedWorkbook", "Workbook"],
     )
 
 
@@ -288,6 +295,28 @@ class TestPipeStructureSpreadsheet:
         message = str(exc_info.value.__cause__)
         assert "data row 1 (row 2)" in message
         assert "field amount" in message
+
+    @pytest.mark.asyncio(loop_scope="class")
+    async def test_the_rows_of_one_table_share_one_pattern_search_budget(self, job_metadata: JobMetadata, mocker: MockerFixture) -> None:
+        """A table whose cells are each slow to search is refused at the first row past the output's shared budget."""
+        clock = SearchClock.install(mocker=mocker)
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 4 * SEARCH_SECONDS)
+        pipe = _structure_pipe(output="CodedLine[]", row_field=None)
+        codes = codes_ending_in_x(count=60)
+
+        def document_of(*, rows: list[str]) -> DocumentContent:
+            csv_bytes = "\n".join(["code", *rows, ""]).encode("utf-8")
+            return DocumentContent(url=_data_url(data=csv_bytes, mime_type="text/csv"), mime_type="text/csv", filename="codes.csv")
+
+        items = await _run(pipe=pipe, document=document_of(rows=codes[:4]), job_metadata=job_metadata, pipe_run_mode=PipeRunMode.LIVE)
+        assert [item.model_dump() for item in items] == [{"code": code} for code in codes[:4]]
+        clock.searched_texts.clear()
+        with pytest.raises(PipeRouterError) as exc_info:
+            await _run(pipe=pipe, document=document_of(rows=codes), job_metadata=job_metadata, pipe_run_mode=PipeRunMode.LIVE)
+
+        assert isinstance(exc_info.value.__cause__, CsvCoercionError)
+        assert "data row 5" in str(exc_info.value.__cause__)
+        assert clock.searched_texts == codes[:4]
 
     @pytest.mark.asyncio(loop_scope="class")
     async def test_a_pdf_document_is_refused_naming_the_input(self, job_metadata: JobMetadata) -> None:

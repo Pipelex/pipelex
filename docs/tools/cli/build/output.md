@@ -63,6 +63,8 @@ pipelex build output method <NAME> [OPTIONS]
 - `--output`, `-o` - Path to save the generated file
 - `--format`, `-f` - Output format (default: `json`): `json`, `python`, or `schema`
 
+A default file stays in the folder it is the default of, the method's, the bundle file's or the working directory: when a symbolic link there, on the file or on `results/`, leads out of it, the command refuses to write and names the link's target. A path given with `--output` is written as given.
+
 ## Examples
 
 **Generate output for a pipe by code:**
