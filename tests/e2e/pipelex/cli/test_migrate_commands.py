@@ -53,6 +53,7 @@ from pipelex.system.configuration.config_surface import (
     PIPELEX_CONFIG_SURFACE_ID,
     TELEMETRY_CONFIG_SURFACE_ID,
 )
+from pipelex.system.folder_trust import TRUSTED_FOLDERS_ENV_KEY
 from pipelex.tools.misc.toml_utils import load_toml_from_content, load_toml_from_path
 from tests.e2e.agent_cli.conftest import REPO_ROOT
 
@@ -352,7 +353,8 @@ def _run(*, args: list[str], env: dict[str, str], cwd: Path, answers: str | None
     # many there will be or what order they come in.
     return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         args,
-        env={**env, "COLUMNS": "400"},
+        # The project these commands stand in is the person's own: its `.pipelex/` applies.
+        env={**env, "COLUMNS": "400", TRUSTED_FOLDERS_ENV_KEY: str(cwd)},
         cwd=str(cwd),
         input=answers,
         capture_output=True,

@@ -25,9 +25,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 
+# Every job only reads the repository.
+permissions:
+  contents: read
+
 # No pipelex process a job starts reports anonymous usage statistics (docs/setup/usage-statistics.md).
 env:
   DO_NOT_TRACK: "1"
+  # The CLI steps run in the checkout, whose own `.pipelex/` applies only once its folder is trusted.
+  PIPELEX_TRUSTED_FOLDERS: ${{ github.workspace }}
 
 jobs:
   # 1. Resolve every dependency to the latest version still allowed by our
@@ -47,6 +53,8 @@ jobs:
       PIPELEX_NO_DECK_NOTICE: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install
         run: make install
@@ -80,6 +88,8 @@ jobs:
       PIPELEX_NO_DECK_NOTICE: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install
         run: make install

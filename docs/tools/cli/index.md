@@ -25,6 +25,7 @@ The Pipelex CLI is organized into several command groups:
 |---------|-------------|
 | [**init**](init.md) | Initialize Pipelex configuration and choose where your runs execute: the hosted Pipelex API or this machine |
 | [**login**](login.md) | Get a Pipelex API key through your browser, or paste one, and save it for runs on the hosted Pipelex API |
+| [**trust**](trust.md) | Trust a project folder, so that its `.pipelex/` and `.env` apply |
 | [**update**](update.md) | Refresh the model deck and `backends/internal.toml` to match the installed pipelex version |
 | [**migrate**](migrate.md) | Bring your configuration files up to the schema the installed version expects |
 | [**doctor**](doctor.md) | Check configuration health, judged by where your runs execute, and fix what can be fixed |

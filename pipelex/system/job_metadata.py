@@ -1,14 +1,16 @@
 import operator
 import re
+from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
+from typing_extensions import override
 
 from pipelex.core.pipes.declared_count_bounds import DECLARED_ITEM_COUNT_CEILING
-from pipelex.system.entry_file_reads import EntryFileRead
+from pipelex.system.entry_file_reads import EntryFileRead, EntryFileReads
 from pipelex.system.exceptions import RunParameterError
 from pipelex.system.fetched_file_constraints import FetchedFileConstraints
 from pipelex.system.run_extras import validate_run_extras
@@ -314,6 +316,39 @@ class RunMetadata(BaseModel):
     # the caller's rather than the method's (`pipelex.system.entry_file_reads`). Runtime-computed, never the host's.
     # `None` when no run setup prepared the run's files, such as a pipe run directly, whose files are all the caller's.
     entry_file_reads: list[EntryFileRead] | None = None
+
+    # The same record, looked up by URL (`entry_files`): made once, when the metadata is built, since every pipe of the
+    # run looks its files up in it. Private, so never serialized: a process that receives the metadata makes its own.
+    _entry_files: EntryFileReads = PrivateAttr()
+
+    @override
+    def model_post_init(self, context: Any, /) -> None:
+        self._entry_files = EntryFileReads(reads=self.entry_file_reads)
+
+    @property
+    def entry_files(self) -> EntryFileReads:
+        """The files the caller gave, looked up by URL."""
+        return self._entry_files
+
+    @override
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
+        """A copy that shares the record of the caller's files, which nothing changes once the run is set up.
+
+        Every pipe start deep-copies its job's metadata, and the record holds one entry per file the caller gave, so
+        copying it there would make a batch over many files cost the square of its width.
+        """
+        shared_memo: dict[int, Any] = {} if memo is None else memo
+        shared_memo[id(self.entry_file_reads)] = self.entry_file_reads
+        shared_memo[id(self._entry_files)] = self._entry_files
+        return super().__deepcopy__(shared_memo)
+
+    @override
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        """A copy of this metadata, whose lookup of the caller's files follows an update of their record."""
+        copied = super().model_copy(update=update, deep=deep)
+        if update is not None and "entry_file_reads" in update:
+            copied.model_post_init(None)
+        return copied
 
     @field_validator("template_bindings")
     @classmethod

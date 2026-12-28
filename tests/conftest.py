@@ -157,6 +157,28 @@ def no_pipelex_home(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(PIPELEX_HOME_ENV_KEY, raising=False)
 
 
+@pytest.fixture
+def every_folder_trusted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Trust every folder for a test that stands in a project of its own to check what its configuration does.
+
+    A project's `.pipelex/` and `.env` apply only in a folder the person trusts, which a temporary one never is. A
+    module of such tests opts in with `pytestmark = pytest.mark.usefixtures("every_folder_trusted")`. The rule itself is
+    tested in `tests/unit/pipelex/system/folder_trust/`, which does not. A test that starts a process sets
+    `PIPELEX_TRUSTED_FOLDERS` in its environment instead, which this fixture does not reach.
+    """
+
+    def trust_everything(*, folder: Path, home_dir: Path) -> bool:
+        _ = folder, home_dir
+        return True
+
+    for module_name in (
+        "pipelex.system.configuration.config_loader",
+        "pipelex.system.usage_stats.usage_stats_switches",
+        "pipelex.cli.commands.login.api_key_store",
+    ):
+        monkeypatch.setattr(f"{module_name}.is_folder_trusted", trust_everything)
+
+
 @pytest.fixture(scope="class")
 def load_test_library() -> Generator[Callable[[list[Path]], None], None, None]:
     library_id = None

@@ -224,14 +224,14 @@ The Pipelex runtime loads `.toml` config files in a layered, deep-merged order. 
 
 1. Package defaults (shipped inside the `pipelex` Python library)
 2. Global config — `~/.pipelex/pipelex.toml`
-3. Project config — `{cwd}/.pipelex/pipelex.toml` (if present and different from global)
+3. Project config — `{cwd}/.pipelex/pipelex.toml` (if present and different from global, and its folder is [trusted](../configuration/project-trust.md))
 4. `pipelex_local.toml`
 5. `pipelex_{PIPELEX_ENV}.toml` — picked from the `PIPELEX_ENV` env var (e.g. `pipelex_dev.toml`, `pipelex_prod.toml`)
 6. `pipelex_{run_mode}.toml`
 7. `pipelex_override.toml` — your final override
 8. `pipelex_temporary_override.toml` — ephemeral, safe for tools to write/delete
 
-In the official Docker image, the server's `.pipelex/` directory (`api/.pipelex/` in the pipelex repository) is copied to `/root/.pipelex` at build time, and the image holds no project-level `.pipelex/`. That means **`/root/.pipelex/` is the single config dir the runtime reads from**, and any file you mount there participates in the layering above. To override anything, you only need to provide the keys you want to change — the layering does the rest.
+In the official Docker image, the server's `.pipelex/` directory (`api/.pipelex/` in the pipelex repository) is copied to `/root/.pipelex` at build time, and the image holds no project-level `.pipelex/`. That means **`/root/.pipelex/` is the single config dir the image provides**, and any file you mount there participates in the layering above. The image also sets `PIPELEX_TRUSTED_FOLDERS=/app`, so a `.pipelex/` or a `.env` you add to its working directory, `/app`, applies as the project config. To override anything, you only need to provide the keys you want to change — the layering does the rest.
 
 **The inference tree the image ships is the defaults of the `pipelex` it runs.** The image is released together with `pipelex`, under the same version, and every file under `inference/backends/`, the routing profiles and the numbered model deck files are that release's defaults, unchanged, so the models an own-key backend offers are the ones that `pipelex` lists: read `api/.pipelex/inference/backends/<backend>.toml` in the pipelex repository at the image's tag to see them. Only two things are this image's own choice: the `enabled` switches in `inference/backends.toml`, which leave `openai` and the software-only `internal` backend on and every other backend off, and the `x_custom_*` deck overrides. A copy of `inference/backends.toml` you mount yourself therefore keeps the backend list of the release you took it from, so take it again when you move to a newer image. The numbered deck points its default language-model and image-generation tiers at OpenAI models. `azure_openai` serves the general, large-context and small language tiers and the small image tier too, but the premium language tiers and `best-gpt` name GPT-6.2 models and most image tiers GPT Image 2.6, which only `openai` serves, so a deployment on `azure_openai` alone repoints those, and a deployment on any other provider repoints every default alias, in `x_custom_*` deck overrides of its own.
 

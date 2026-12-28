@@ -100,6 +100,7 @@ from pipelex.system.configuration.config_loader import CONFIG_REFUSED, config_ma
 from pipelex.system.configuration.config_root import ConfigRoot
 from pipelex.system.configuration.config_surface import INFERENCE_BACKEND_CONFIG_SURFACE_ID, PIPELEX_CONFIG_SURFACE_ID
 from pipelex.system.configuration.configs import PipelexConfig
+from pipelex.system.configuration.ignored_project_files import log_ignored_project_files
 from pipelex.system.error_tracking.error_tracking import install_error_trackers, reset_error_trackers
 from pipelex.system.registries.class_registry_access import class_registry_scoping
 from pipelex.system.registries.singleton import MetaSingleton
@@ -113,6 +114,7 @@ from pipelex.system.telemetry.telemetry_manager_abstract import (
     TelemetryManagerAbstract,
 )
 from pipelex.system.telemetry.workflow_execution import workflow_execution_slot
+from pipelex.system.work_policy import work_policy_slot
 from pipelex.test_extras.registry_test_models import TestRegistryModels
 from pipelex.tools.audio_conversion.audio_converter_factory import make_optional_audio_converter_from_config
 from pipelex.tools.document_conversion.document_converter_factory import make_optional_document_converter_from_config
@@ -271,6 +273,7 @@ class RuntimeBoot(metaclass=MetaSingleton):
         self.runtime_hub.set_pretty_print_mode(mode=log_config.pretty_print_mode)
         if (stale_warning := config_manager.take_stale_configuration_warning()) is not None:
             stale_warning.emit()
+        log_ignored_project_files()
 
         # tools
         self.class_registry: ClassRegistryAbstract | None = None
@@ -726,6 +729,13 @@ If you need help, drop by our Discord: we're happy to assist: {URLs.discord}.
         if workflow_execution_probe_factory is not None:
             workflow_execution_slot.install(probe=workflow_execution_probe_factory())
 
+        # --- Work policy -----------------------------------------------------------------------
+        # The one plugin that answers the question costly work asks before it is done. Unclaimed, the slot stays empty
+        # and every question passes. Teardown resets it.
+        work_policy_factory = plugin_registrar.slot_claims.get(HubSlot.WORK_POLICY)
+        if work_policy_factory is not None:
+            work_policy_slot.install(policy=work_policy_factory())
+
         # --- Method file store -----------------------------------------------------------------
         # Where an activity reads a method file, by its tree's digest: a PipeFunc call's tree, a PipeDocGen step's
         # template file. Claimed by a host whose activities run apart from the process that listed the run's trees
@@ -840,6 +850,7 @@ If you need help, drop by our Discord: we're happy to assist: {URLs.discord}.
             self.runtime_hub.reset_boot_state()
             class_registry_scoping.reset()
             workflow_execution_slot.reset()
+            work_policy_slot.reset()
             # The same three ``_release_after_failed_boot`` releases, deliberately kept identical: these are
             # the ones that *poison* the next boot rather than merely dangle, so they must not sit above a
             # step that can raise. ``KajsonManager`` is the sharp one, and it is easy to get backwards — it
@@ -961,6 +972,7 @@ If you need help, drop by our Discord: we're happy to assist: {URLs.discord}.
             self.runtime_hub.reset_boot_state()
             class_registry_scoping.reset()
             workflow_execution_slot.reset()
+            work_policy_slot.reset()
             KajsonManager.teardown()
             TemplateLoader.reset()
             TemplateRegistry.clear()

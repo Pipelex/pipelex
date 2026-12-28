@@ -330,7 +330,7 @@ The `ConfigLoader` (singleton: `config_manager`) resolves where configuration fi
 | Property | Path | When it exists |
 |----------|------|----------------|
 | `global_config_dir` | `~/.pipelex/`, or `PIPELEX_HOME` | Always (created on first use) |
-| `project_config_dir` | `{project_root}/.pipelex/` | Only if the directory exists on disk |
+| `project_config_dir` | `{project_root}/.pipelex/` | Only if the directory exists on disk and its folder is [trusted](../configuration/project-trust.md) |
 | `pipelex_config_dir` | Project if exists, else global | Always (backward-compat alias) |
 
 ### Project Root Detection

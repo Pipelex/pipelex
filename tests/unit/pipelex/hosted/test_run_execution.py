@@ -17,6 +17,8 @@ from pipelex.system.configuration.configs import PipelexConfig
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 EXECUTION_MODULE = "pipelex.hosted.execution"
 
 

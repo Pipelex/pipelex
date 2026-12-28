@@ -46,6 +46,7 @@ from pipelex.plugins.plugin_model_declarations import PluginDocGenDefault, Plugi
 from pipelex.plugins.secrets_provider_registry import SecretsProviderFactoryFn
 from pipelex.plugins.storage_provider_registry import StorageProviderFactoryFn
 from pipelex.runtime_bridge.orchestration_mode import OrchestrationMode
+from pipelex.system.work_policy import WorkPolicyFn
 from pipelex.tools.audio_conversion.audio_conversion_config import RESERVED_AUDIO_CONVERSION_BACKENDS
 from pipelex.tools.audio_conversion.audio_converter_factory import AudioConverterFactoryFn
 
@@ -89,7 +90,7 @@ class _HttpErrorMapperContribution(NamedTuple):
 
 
 class HubSlot(StrEnum):
-    """A process-global capability slot a boot-orchestrator plugin may claim."""
+    """A process-global capability slot one plugin may claim, a boot-orchestrator plugin for every slot but the work policy."""
 
     CONTENT_GENERATOR = "content_generator"
     PIPE_FUNC_EXECUTOR = "pipe_func_executor"
@@ -99,6 +100,7 @@ class HubSlot(StrEnum):
     ISOLATED_EXECUTION_PROBE = "isolated_execution_probe"
     WORKFLOW_EXECUTION_PROBE = "workflow_execution_probe"
     METHOD_FILE_STORE = "method_file_store"
+    WORK_POLICY = "work_policy"
 
     @property
     def is_interpreter_layer(self) -> bool:
@@ -127,6 +129,7 @@ class HubSlot(StrEnum):
                 | HubSlot.ISOLATED_EXECUTION_PROBE
                 | HubSlot.WORKFLOW_EXECUTION_PROBE
                 | HubSlot.METHOD_FILE_STORE
+                | HubSlot.WORK_POLICY
             ):
                 return False
 
@@ -654,6 +657,16 @@ class PluginRegistrar:
         Temporal worker reading the hosted plane's blob store; unclaimed, a process reads the trees its own libraries hold.
         """
         self._claim(slot=HubSlot.METHOD_FILE_STORE, factory=factory)
+
+    def claim_work_policy(self, factory: Callable[[], WorkPolicyFn]) -> None:
+        """Claim the answer to the question costly work asks before it is done: the factory returns a ``WorkPolicyFn``.
+
+        The policy (``pipelex/system/work_policy.py``) receives a ``WorkRequest``, the place asking, what the work is
+        about to spend and for whom, and returns a ``WorkRefusal`` or ``None``, which lets the work pass. The factory runs
+        once at boot, after the secrets provider is up, so it reads the plugin's settings then. Any plugin may claim it,
+        in either group, whether or not it is the boot orchestrator; unclaimed, every question passes.
+        """
+        self._claim(slot=HubSlot.WORK_POLICY, factory=factory)
 
     def add_teardown(self, callback: Callable[[], None]) -> None:
         self.teardown_callbacks.append(callback)

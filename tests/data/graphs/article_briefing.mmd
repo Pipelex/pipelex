@@ -1,0 +1,81 @@
+flowchart TD
+
+    %% Pipe and stuff nodes within controller subgraphs
+    subgraph sg_n_87cc3a4739["article_briefing"]
+        n_f163bdea2d[/"search_result.sources"/]
+        s_2222d0ae66(["_bound_search_result_sources<br/>Document#91;#93;"]):::stuff
+        subgraph sg_n_8daf66a88a["fetch_and_review_batch"]
+            subgraph sg_n_05f9553ea9["fetch_and_review"]
+                n_babb242537["fetch_article"]
+                s_d364887895(["document<br/>Document"]):::stuff
+                s_f060252024(["pages<br/>Page#91;#93;"]):::stuff
+                n_7f7f4cc9a3["review_article"]
+                s_34ae28ddbe(["review<br/>ArticleReview"]):::stuff
+            end
+            subgraph sg_n_29b0687104["fetch_and_review"]
+                n_41fb6712e1["fetch_article"]
+                s_f5acade060(["document<br/>Document"]):::stuff
+                s_45475c20bd(["pages<br/>Page#91;#93;"]):::stuff
+                n_d1e7fb892f["review_article"]
+                s_2a32ae6cad(["review<br/>ArticleReview"]):::stuff
+            end
+            subgraph sg_n_159dbc83fb["fetch_and_review"]
+                n_572bfd780b["fetch_article"]
+                s_e7cf031556(["document<br/>Document"]):::stuff
+                s_7e2e86e38f(["pages<br/>Page#91;#93;"]):::stuff
+                n_046e8e5700["review_article"]
+                s_0af76ce5ff(["review<br/>ArticleReview"]):::stuff
+            end
+        end
+        n_a11ba83823["search_articles"]
+        s_e891cf9721(["search_result<br/>SearchResult"]):::stuff
+        n_d3602effa6["synthesize_reviews"]
+        s_5e26d26560(["synthesis<br/>Text"]):::stuff
+    end
+
+    %% Pipeline input stuff nodes (no producer)
+    s_bba221ffc2(["reviews<br/>ArticleReview#91;#93;"]):::stuff
+    s_9433bce1ae(["topic<br/>Text"]):::stuff
+
+    %% Data flow edges: producer -> stuff -> consumer
+    n_41fb6712e1 --> s_45475c20bd
+    n_572bfd780b --> s_7e2e86e38f
+    n_d3602effa6 --> s_5e26d26560
+    n_a11ba83823 --> s_e891cf9721
+    n_f163bdea2d --> s_2222d0ae66
+    n_7f7f4cc9a3 --> s_34ae28ddbe
+    n_d1e7fb892f --> s_2a32ae6cad
+    n_046e8e5700 --> s_0af76ce5ff
+    n_babb242537 --> s_f060252024
+    s_45475c20bd --> n_d1e7fb892f
+    s_7e2e86e38f --> n_046e8e5700
+    s_e891cf9721 --> n_f163bdea2d
+    s_d364887895 --> n_babb242537
+    s_f5acade060 --> n_41fb6712e1
+    s_e7cf031556 --> n_572bfd780b
+    s_f060252024 --> n_7f7f4cc9a3
+    s_9433bce1ae --> n_a11ba83823
+    s_bba221ffc2 --> n_d3602effa6
+
+    %% Batch edges: list-item relationships
+    s_2222d0ae66 -."[0]".-> s_d364887895
+    s_2222d0ae66 -."[0]".-> s_d364887895
+    s_2222d0ae66 -."[1]".-> s_f5acade060
+    s_2222d0ae66 -."[1]".-> s_f5acade060
+    s_2222d0ae66 -."[2]".-> s_e7cf031556
+    s_2222d0ae66 -."[2]".-> s_e7cf031556
+    s_34ae28ddbe -."[0]".-> s_bba221ffc2
+    s_2a32ae6cad -."[1]".-> s_bba221ffc2
+    s_0af76ce5ff -."[2]".-> s_bba221ffc2
+
+    %% Style definitions
+    classDef failed fill:#ffcccc,stroke:#cc0000
+    classDef stuff fill:#fff3e6,stroke:#cc6600,stroke-width:2px
+    classDef controller fill:#e6f3ff,stroke:#0066cc
+
+    %% Subgraph depth-based coloring
+    style sg_n_05f9553ea9 fill:#fffde6
+    style sg_n_159dbc83fb fill:#fffde6
+    style sg_n_29b0687104 fill:#fffde6
+    style sg_n_87cc3a4739 fill:#e6f3ff
+    style sg_n_8daf66a88a fill:#e6ffe6

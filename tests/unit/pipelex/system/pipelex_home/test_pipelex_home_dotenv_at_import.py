@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from pipelex.system.environment import PIPELEX_HOME_ENV_KEY
+from pipelex.system.folder_trust import TRUSTED_FOLDERS_ENV_KEY
 
 #: Wall-clock bound on each import subprocess, so an import that hangs presents as a failure.
 SUBPROCESS_TIMEOUT_SECONDS = 120
@@ -48,6 +49,8 @@ def _import_in_a_fresh_interpreter(*, home: Path, working_dir: Path, pipelex_hom
     env = {name: value for name, value in os.environ.items() if name != PIPELEX_HOME_ENV_KEY and name not in SENTINELS}
     env["HOME"] = str(home)
     env["USERPROFILE"] = str(home)
+    # The working directory's `.env` is read only in a trusted folder, which these cases take for granted.
+    env[TRUSTED_FOLDERS_ENV_KEY] = str(working_dir)
     if pipelex_home is not None:
         env[PIPELEX_HOME_ENV_KEY] = pipelex_home
     try:

@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
+pytestmark = pytest.mark.usefixtures("every_folder_trusted")
+
 
 class TestLoginWithPaste:
     def test_a_pasted_key_takes_the_same_check_and_save(self, mocker: MockerFixture, pipelex_home: Path, output: StringIO) -> None:
