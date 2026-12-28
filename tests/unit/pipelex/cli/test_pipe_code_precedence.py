@@ -94,6 +94,7 @@ class TestPipeCodePrecedence:
             pytest.param(_bundle(domain="mine", pipe_code="farewell"), id="another-pipe"),
             pytest.param(_bundle(domain="mine", pipe_code="farewell").replace("Say hello", "Not greet"), id="the-code-in-a-text"),
             pytest.param("domain = ", id="a-bundle-that-does-not-parse-nor-name-it"),
+            pytest.param('description = "Do not greet"\n# greet = nobody\noops = \n', id="a-bundle-that-does-not-parse-and-only-mentions-it"),
         ],
     )
     def test_an_installed_method_answers_for_a_pipe_the_library_lacks(self, tmp_path: Path, store: Path, content: str) -> None:
@@ -105,10 +106,23 @@ class TestPipeCodePrecedence:
         assert method is not None
         assert method.path == method_dir
 
-    def test_a_broken_bundle_naming_the_pipe_is_left_to_the_load(self, tmp_path: Path, store: Path) -> None:
+    def test_a_pipe_declared_with_an_escaped_key_is_the_library_s_own(self, tmp_path: Path, store: Path) -> None:
+        self._install(store=store, name="greetings")
+        library_dir = self._library(parent=tmp_path, content=_bundle(domain="mine", pipe_code='"gr\\u0065et"'))
+
+        assert resolve_pipe_from_exports("greet", library_dirs=[str(library_dir)]) is None
+
+    @pytest.mark.parametrize("missing", ["gone", "gone.mthds"])
+    def test_a_library_entry_that_does_not_exist_declares_nothing(self, tmp_path: Path, store: Path, missing: str) -> None:
+        self._install(store=store, name="greetings")
+
+        assert resolve_pipe_from_exports("greet", library_dirs=[str(tmp_path / missing)]) is not None
+
+    @pytest.mark.parametrize("content", ["[pipe.greet\n", '[pipe]\n"greet" = {\n', "pipe = { greet = {\n", "[pipe]\ngreet.type = \n"])
+    def test_a_broken_bundle_declaring_the_pipe_is_left_to_the_load(self, tmp_path: Path, store: Path, content: str) -> None:
         """The library may declare it, so the load reports what is wrong rather than another pipe running in its place."""
         self._install(store=store, name="greetings")
-        library_dir = self._library(parent=tmp_path, content="[pipe.greet\n")
+        library_dir = self._library(parent=tmp_path, content=content)
 
         assert resolve_pipe_from_exports("greet", library_dirs=[str(library_dir)]) is None
 

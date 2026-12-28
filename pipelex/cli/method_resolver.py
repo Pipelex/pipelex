@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import atexit
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -280,30 +281,41 @@ def method_output_base_dir(*, method: InstalledMethod) -> Path:
     return Path.cwd()
 
 
+def _may_declare_pipe(*, pipe_code: str, bundle_data: bytes) -> bool:
+    """Whether a bundle that does not parse seems to declare the pipe: its code stands where a table or a key is named.
+
+    A code only mentioned in a comment or a text declares nothing.
+    """
+    declaration = rf"""(?:^\s*\[*|[{{,])\s*(?:["']?pipe["']?\s*\.\s*)?["']?{re.escape(pipe_code)}["']?\s*(?:[\].=]|$)"""
+    return re.search(declaration.encode(), bundle_data, flags=re.MULTILINE) is not None
+
+
 def _library_defines_pipe(*, pipe_code: str, library_dirs: Sequence[str | Path]) -> bool:
     """Whether a bundle the library directories load declares the pipe, read from the files alone, before any boot.
 
-    A library that cannot be listed, or a bundle that names the pipe and does not parse, counts as declaring it: nothing
-    says the pipe is not there, so the caller loads the library, which reports the fault, rather than run another pipe
-    of the same code.
+    A library that cannot be listed or read, or a bundle that does not parse and seems to declare the pipe, counts as
+    declaring it: nothing says the pipe is not there, so the caller loads the library, which reports the fault, rather
+    than run another pipe of the same code. An entry that does not exist declares nothing, and the load skips it too.
     """
-    code_bytes = pipe_code.encode()
     try:
         bundle_paths: list[Path] = []
         for library_dir in library_dirs:
             library_path = Path(library_dir)
             if library_path.is_dir():
                 bundle_paths.extend(bundle_file.tree_bundle.location for bundle_file in list_library_bundle_files(library_dirs=[library_path]))
-            elif is_pipelex_file(library_path):
+            elif library_path.is_file() and is_pipelex_file(library_path):
                 bundle_paths.append(library_path)
         for bundle_path in bundle_paths:
             bundle_data = bundle_path.read_bytes()
-            if code_bytes not in bundle_data:
+            try:
+                declared_pipes = load_toml_from_bytes(data=bundle_data, source=bundle_path).get("pipe")
+            except (TomlError, UnicodeDecodeError):
+                if _may_declare_pipe(pipe_code=pipe_code, bundle_data=bundle_data):
+                    return True
                 continue
-            declared_pipes = load_toml_from_bytes(data=bundle_data, source=bundle_path).get("pipe")
             if isinstance(declared_pipes, dict) and pipe_code in declared_pipes:
                 return True
-    except (MethodTreeLoadError, PipelexConfigError, TomlError, UnicodeDecodeError, OSError):
+    except (MethodTreeLoadError, PipelexConfigError, OSError):
         return True
     return False
 
