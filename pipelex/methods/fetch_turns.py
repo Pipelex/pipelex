@@ -1,9 +1,9 @@
 """The turns the fetches on a miss of one process take, a few running at once, shared out between their callers.
 
 A fetch asks for a turn, waits until it is given one, and ends it. When a turn frees, it goes to the waiting caller with the
-fewest fetches running, among equals to the one given a turn the longest ago, and then to the one that asked first: a caller
-with many fetches waiting takes its turns between those of the others, never all of them first. Nothing is refused here: how many a caller has running or waiting is
-stated on each turn, for the work policy to be asked about.
+fewest fetches running, among equals to the one given a turn the longest ago, and then to the one that asked first: a
+caller with many fetches waiting takes its turns between those of the others, never all of them first. Nothing is refused
+here: how many a caller has running or waiting is stated on each turn, for the work policy to be asked about.
 """
 
 import asyncio

@@ -1,8 +1,8 @@
 contract = "cli-docs"
-digest = "sha256:61d7f47c0c7869cd96366d6e284cd70fea913b160edf862e424962b433086412"
+digest = "sha256:aeb05ab90c4d82162560c80792bf1bf2af0207c0f2038cef5cca4d36b4d1fe8d"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T01:26:35Z"
-rationale = "clean-pass: reviewed on the merge of dev; the commands present a refusal of the fetch by the work policy as any other coded problem, which both guides already describe, and run-by-address.md says in this change that only the package's own files are fetched and written"
+reviewed_at = "2026-12-28T02:03:18Z"
+rationale = "clean-pass: only a docstring of method_resolver.py changed since the last review; run-by-address.md states in this change what a fetch downloads and writes"
 
 [trigger_files]
 "pipelex/cli/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
@@ -136,7 +136,7 @@ rationale = "clean-pass: reviewed on the merge of dev; the commands present a re
 "pipelex/cli/exceptions.py" = "blob:f138362bebd57cedc91dc883d1624e9c0ac15016"
 "pipelex/cli/installed_methods.py" = "blob:2337be326027b119052edb2969a6d8f7c66bed2b"
 "pipelex/cli/judged_target.py" = "blob:626ccf65bc3b15e06422d9f16c0b1a8083041b59"
-"pipelex/cli/method_resolver.py" = "blob:d877687a98ece5e885d9516717eaa07c9b2542b9"
+"pipelex/cli/method_resolver.py" = "blob:115364b692d1bb0ba6e664861837e5aff628b07a"
 "pipelex/cli/project_trust.py" = "blob:63b0c4193712d8eebab99062bca82144e84cffad"
 "pipelex/cli/readiness.py" = "blob:6d185324ed0784663e1dc78d1194a28312c54798"
 "pipelex/cli/root_group.py" = "blob:18423a48c9569bccb874cdfc4c5aef3e9801caf8"
