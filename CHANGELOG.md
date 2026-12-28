@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A plugin can answer before costly work is done**: a plugin may claim the new work policy with `registrar.claim_work_policy(...)`. The runtime asks it, with what the work is about to spend and for whom, and it lets the work pass or refuses it with a reason and advice, which the caller receives as `pipelex.deployment.work_refused`, HTTP 422. A runtime without such a plugin behaves as before. This adds the question alone: each place that asks it has its own entry when it starts asking. See `docs/under-the-hood/work-policy-plugins.md`.
+
 ### Changed
 
 - **`instructor` 1.18 is required (Breaking)**: `pipelex` now requires `instructor` 1.18, where it accepted 1.17. An application that holds an older `instructor` upgrades it to install this version.
@@ -32,8 +36,15 @@
 - **Merged cells, links and filled formulas count toward the limits a workbook is read with**: the limits of `[runtime.table_reading]` were applied to the table alone, once the workbook was open. The cells that merged ranges and links over a range cover now count toward `max_table_cells`, and the text of a formula filled across cells toward `max_workbook_uncompressed_bytes`, as the workbook is opened, and a workbook past either is refused with `input.too_large`. A workbook that gives two sheets the same part of its file is refused as unreadable. A sheet with a link over exactly one whole column or row, which failed the read, is now read.
 - **A workbook opens faster, whatever its sheets show beside their cells**: the spreadsheet reader no longer loads pictures, charts, comments, pivot tables, links to other workbooks and print settings, none of which it reads, and long number formats and formulas take a time that follows their length. The rows read are the same. The `tabular` extra now installs `defusedxml`, which `openpyxl` parses a workbook through.
 - **Reading a large spreadsheet no longer holds up the other runs of a process**: a `PipeStructure` step now binds the rows to its output concept, and tells the file's format, on a worker thread, as does a `PipeDocGen` step for the file of its `template_input`.
+- **The release builds its packages with pinned tools**: `pipelex` and `pipelex-api` are built with one version of `build` and of `hatchling`, checked by hash, and a release ships only a commit merged into `main` or a `pre-release/v*` branch.
 - **More files read whole are held to `max_fetch_bytes`**: a stored PDF read by the built-in extraction or drawn as page views, a stored or local file sent to Mistral OCR, a file a document engine reads as it prints, other than one of the method's own folder, and a local file a run copies to storage are now read up to `[runtime.network] max_fetch_bytes`, 100 MB by default, as a downloaded file is. One past it fails with `input.too_large`, naming the limit and the size, where it was read whatever its size. Raise the setting if your methods read larger files.
 - **A local path that is not a regular file is refused**: a file input naming a device or a named pipe is reported as a file that cannot be read, as a directory is, where reading it did not end.
+- **The graph and the Mermaid diagram of a wide batch are built faster**: the time to build them grew with the square of the number of items of a `PipeBatch`, and now grows with the number of items. The graph and the diagram are the same as before.
+- **A batch over many files starts its branches faster**: each pipe of a run copied the record of every file the caller gave, and now shares it.
+- **The stack trace of a failed pipe is cut faster when its chain of exceptions is long**: the graph keeps the same part of it.
+- **A stored text that several values of a step name is loaded once**: the content generator's `load_stored_texts` and `check_input_contracts` now receive one reference per URL, where they received one per value, and the text is kept on every value naming the URL. A host runtime that records the leaf's answer to replay it, such as a workflow engine, takes this version while no run is in flight.
+- **A trace event with many values too large for its DynamoDB row is written faster**: the event was serialized again for each value left out of it. The values left out are the same.
+- **The Langfuse span of a pipe whose output repeats its shared parts past the limits ends as a failure**: the output is held to `max_repeated_values` and `max_repeated_characters` before the span records it. The span was marked as a success and held the whole output, while the pipe failed with `pipelex.deployment.repeated_values_over_limit`.
 
 ## [v0.148.1] - 2026-12-27
 

@@ -1,0 +1,109 @@
+---
+title: "Work Policy Plugins"
+description: "The question Pipelex asks before costly work, how a plugin answers it, how a place in the runtime asks it from any kind of code, and how a refusal reaches the caller."
+---
+
+# Work Policy Plugins
+
+Some work costs memory or time in proportion to what a method or its inputs ask for, such as fetching a method package. Before a place in the runtime does such work, it asks the process's **work policy** whether the work may go on, saying which place it is, what the work is about to spend and for whom it is done. One plugin may claim the policy. It lets the work pass, or refuses it with a reason and advice that reach the caller as a coded error.
+
+Pipelex defines the question and nothing else: which work to refuse, and past which amount, is the plugin's alone. When no plugin claims the policy, every question passes at once.
+
+The whole seam is in `pipelex/system/work_policy.py`. Installing a policy limits only the work whose code asks it, by calling `check_work`: the question and each place that asks it are separate changes, and the changelog names a place when it starts asking.
+
+---
+
+## Answering: write a policy
+
+A policy is a callable that takes a `WorkRequest` and returns a `WorkRefusal`, or `None` to let the work pass. A plugin claims it with `claim_work_policy`, giving a factory that boot calls once:
+
+```python
+from pipelex.plugins.registrar import PluginRegistrar
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, WorkPolicyFn, WorkRefusal, WorkRequest
+
+
+def make_work_policy() -> WorkPolicyFn:
+    max_package_bytes = read_my_settings().max_package_bytes
+
+    def policy(request: WorkRequest, /) -> WorkRefusal | None:
+        match request.place:
+            case WorkPlace.METHOD_PACKAGE_FETCH:
+                if request.amounts.get(WorkMeasure.BYTES, 0) > max_package_bytes:
+                    return WorkRefusal(
+                        reason=f"A method package may hold at most {max_package_bytes} bytes here.",
+                        advice="Remove the large files from the package, then publish it again.",
+                    )
+            case _:
+                pass
+        return None
+
+    return policy
+
+
+class MyWorkPolicyPlugin:
+    name = "my_work_policy"
+    targets_api = 19
+
+    def register(self, registrar: PluginRegistrar) -> None:
+        registrar.claim_work_policy(make_work_policy)
+```
+
+Publish the plugin under the `pipelex.plugins.kernel` entry-point group, since a policy names nothing of the interpreter layer. An interpreter-layer plugin may claim it too. The claim is a hub slot: one plugin holds it, a second claim stops the boot naming both plugins, and it does not depend on which orchestrator the process boots under.
+
+### What the request holds
+
+| field | what it says |
+| --- | --- |
+| `place` | The place asking, a `WorkPlace`. |
+| `amounts` | What the work will have spent in all if it goes on, by `WorkMeasure` (`bytes`, `characters`, `items`). It is the total of the piece of work, what it already spent included, so a policy compares it with a limit and keeps no tally. |
+| `caller_identity` | The `CallerIdentity` the work is done for, its `user_id` and the `extras` the host attached to the run, or `None` when the host stated none. |
+
+Read an amount with `.get()`, since a place states only what it knows before it spends it. Let a place or a measure you do not know pass: a Pipelex release may add one without raising `PLUGIN_API_VERSION`.
+
+### What a policy must hold to
+
+- **It answers from memory.** It is called synchronously, often on the event loop and sometimes from several threads at once, so it never blocks, awaits, or reads a file, a socket or a clock. The factory is where to read settings: it runs at boot, once the secrets provider is up.
+- **It answers the same request the same way for as long as the process lives**, and keeps no tally. A place may ask again about the same work, in a loop or on a retry.
+- **It returns a refusal, never raises one.** An exception it raises is a fault of the plugin: it reaches the place as it is, and the work does not go on.
+- **It writes for the caller.** `reason` says which limit was met and `advice` what to change, each as a complete sentence, and the caller reads both.
+
+---
+
+## Asking: check a place
+
+A place asks right before the work, once it has made that work as cheap as it can:
+
+```python
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
+
+check_work(
+    place=WorkPlace.METHOD_PACKAGE_FETCH,
+    amounts={WorkMeasure.BYTES: total_bytes, WorkMeasure.ITEMS: file_count},
+)
+```
+
+`check_work` returns when the work may go on and raises `WorkRefusedError` when it may not. It is one plain call everywhere:
+
+- **In synchronous and asynchronous code**, it is the same call, with nothing to await.
+- **In a loop**, state the running total with the next step included, and ask before that step. When counting the amount is itself costly, guard the count with `has_work_policy()`, which is false when nobody will answer. In a tight loop, ask once every so many steps rather than at each.
+- **Before a subprocess**, ask in the parent, before starting it. The policy is held by the process that booted the runtime, and a child process does not hold it, so a question asked there passes. When only the child can measure the work, it reports the amount to the parent, which asks.
+- **In an activity of a distributed worker**, ask as anywhere else: the worker booted the runtime and holds the policy.
+- **Never in workflow code that an orchestrator replays**, as Temporal does. The replay may run on a worker whose policy holds another limit, and a refusal the first execution did not meet departs from the recorded history. Ask in the activity that does the work, whose outcome the orchestrator records.
+
+The caller is read from the ambient `CallerIdentity`, which is current during a pipe run, a run's setup and a validation, and which follows the work into `asyncio.to_thread`, a task and the method-load pool. A bare executor or thread does not copy the context, and a distributed leaf runs with no pipe around it: a place reached that way passes `caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata)`, or its host opens `scoped_caller_identity` around it.
+
+**A new place adds its member to `WorkPlace` in the change that makes it ask**, with a comment saying what each amount counts, and a new unit is a member of `WorkMeasure`. A place never decides by itself: it states amounts and lets the refusal through.
+
+---
+
+## How a refusal reaches the caller
+
+`WorkRefusedError` (`pipelex/system/exceptions.py`) carries [`pipelex.deployment.work_refused`](../errors/pipelex/deployment/work_refused.md), an HTTP 422 that is never retried. Its parameters are the `place`, the policy's `reason` and its `advice`, and its sentence states both.
+
+Like every [coded error](error-model.md), it keeps its code through the wrappers that take their cause's code and across a worker boundary. Raised while a method loads or validates, it is the method's to fix, so it becomes an item of the invalid verdict, whose message holds the reason and the advice. A place that catches broad exceptions around its work lets this one through.
+
+## Related
+
+- [Error Model](error-model.md): how a coded error is built and reported.
+- [Orchestrator Plugins](orchestrator-plugins.md): the other hub slots, and what a distributed host provides.
+- [Hub Layering](../contribute/hub-layering.md): why the policy's slot sits below both hubs.

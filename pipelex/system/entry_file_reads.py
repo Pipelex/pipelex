@@ -19,6 +19,7 @@ import hashlib
 from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict
+from typing_extensions import override
 
 
 def entry_file_url_digest(*, url: str) -> str:
@@ -45,7 +46,7 @@ class EntryFileRead(BaseModel):
 
 
 class EntryFileReads:
-    """The files the caller gave, looked up by URL.
+    """The files the caller gave, looked up by URL. A run makes it once (`RunMetadata.entry_files`), never once per pipe.
 
     Args:
         reads: The run's record, `None` when the run's setup recorded none, such as a pipe run without a run's setup, whose
@@ -54,6 +55,13 @@ class EntryFileReads:
 
     def __init__(self, *, reads: Sequence[EntryFileRead] | None) -> None:
         self._reads = {read.url_digest: read for read in reads} if reads is not None else None
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        """Two lookups of the same record are equal, so two equal run metadata stay equal with the lookup each keeps."""
+        return isinstance(other, EntryFileReads) and self._reads == other._reads
+
+    __hash__ = None  # type: ignore[assignment]
 
     def read_of(self, *, url: str) -> EntryFileRead | None:
         """The setup's read of the file the caller gave at this URL, `None` for a file the caller did not give."""

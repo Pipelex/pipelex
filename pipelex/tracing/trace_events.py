@@ -8,9 +8,10 @@ for NDJSON file storage and cross-worker graph assembly.
 from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
+from functools import partial
 from typing import Annotated, Any, Literal, NamedTuple, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, TypeAdapter, ValidationError, field_validator
 from pydantic_core import to_json
 from typing_extensions import override
 
@@ -129,39 +130,44 @@ class TraceEvent(BaseModel):
         copied.model_post_init(None)
         return copied
 
-    def reduced_to_fit(self, *, fits: "TraceEventFitCheck") -> "ReducedTraceEvent":
-        """This event, or a copy of it with bulky values left out until `fits` accepts it.
+    def reduced_to_fit(self, *, excess_bytes: int) -> "ReducedTraceEvent":
+        """This event, or a copy of it with bulky values left out until its JSON is `excess_bytes` shorter.
 
         A store that limits the size of one record, such as DynamoDB's item limit, writes the copy instead of refusing
         the event. The values are left out largest first, the data values (an io item's `data`, an execution-data value,
         a condition's rendered value) before the registry entries (`pipe_data`, `concept_data`, `output_concept_data`),
-        and each one only while the copy still does not fit. A data value left out is replaced by a marker stating its
+        and each one only while the copy is still too long. A data value left out is replaced by a marker stating its
         size in bytes, the length of the JSON it serialized to: `extra["data_omitted_bytes"]` on an io item whose
         `data` becomes None, `execution_data["omitted_bytes"][key]` for an execution-data value whose key is removed,
         and a stated suffix after a condition's rendered value cut to its first characters. A registry entry left out
         is emptied, which the graph reads as an entry it does not have. The event's kind, ids, chain, sequence and
         timing never change, so the copy keeps the store key of the event.
 
+        What leaving each value out saves is known beforehand (`BulkyValueOmission.saved_bytes`), so the values to leave
+        out are chosen without writing the event out again for each of them, and left out in one copy.
+
         An event of a kind with no bulky value, and an event that fits, is returned unchanged. When every bulky value
-        is left out and the copy still does not fit, the fully reduced copy is returned, and the store decides.
+        is left out and the copy is still too long, the fully reduced copy is returned, and the store decides.
 
         Args:
-            fits: Whether a version of this event fits the store's record.
+            excess_bytes: How many bytes the event's JSON (`model_dump_json`, in UTF-8) must lose to fit the store's
+                record, 0 or less for an event that fits.
 
         Returns:
             The event that fits, or the fully reduced copy, and the fields that were left out, by their path in the event.
         """
-        if fits(event=self):
-            return ReducedTraceEvent(event=self, left_out=[])
-        reduced: TraceEvent = self
+        reduced_fields: dict[str, Any] = {}
         left_out: list[str] = []
-        omissions = sorted(self._bulky_value_omissions(), key=lambda omission: (omission.tier, -omission.size))
-        for omission in omissions:
-            reduced = omission.leave_out(event=reduced)
-            left_out.append(omission.field_path)
-            if fits(event=reduced):
-                break
-        return ReducedTraceEvent(event=reduced, left_out=left_out)
+        if excess_bytes > 0:
+            for omission in sorted(self._bulky_value_omissions(), key=lambda omission: (omission.tier, -omission.size)):
+                omission.leave_out(reduced_fields=reduced_fields)
+                left_out.append(omission.field_path)
+                excess_bytes -= omission.saved_bytes
+                if excess_bytes <= 0:
+                    break
+        if not left_out:
+            return ReducedTraceEvent(event=self, left_out=[])
+        return ReducedTraceEvent(event=self.model_copy(update=reduced_fields), left_out=left_out)
 
     def _bulky_value_omissions(self) -> list["BulkyValueOmission"]:
         """The values of this event that can be left out for size, each with the way to leave it out of a copy.
@@ -192,16 +198,24 @@ def json_size(*, value: Any) -> int:
     return len(to_json(value))
 
 
-class TraceEventFitCheck(Protocol):
-    """Whether a version of an event fits the record of the store writing it."""
+def _field_json_size(*, value: Any) -> int:
+    """The size in bytes of the JSON an event's field holding `value` serializes to when the event is dumped.
 
-    def __call__(self, *, event: "TraceEvent") -> bool: ...
+    Dumped as pydantic dumps a field, where `json_size` differs on the values JSON has no notation for, such as a NaN.
+    """
+    return len(_FIELD_ADAPTER.dump_json(value))
+
+
+_FIELD_ADAPTER: TypeAdapter[Any] = TypeAdapter(Any)
 
 
 class TraceEventValueLeaver(Protocol):
-    """A copy of an event with one of its bulky values left out and marked."""
+    """Leaves one bulky value of an event out of `reduced_fields`, the fields the reduced copy of the event changes.
 
-    def __call__(self, *, event: "TraceEvent") -> "TraceEvent": ...
+    A field several values are left out of, such as `input_specs`, is copied there by the first of them.
+    """
+
+    def __call__(self, *, reduced_fields: dict[str, Any]) -> None: ...
 
 
 class ReducedTraceEvent(NamedTuple):
@@ -212,59 +226,84 @@ class ReducedTraceEvent(NamedTuple):
 
 
 class BulkyValueOmission(NamedTuple):
-    """One value an event can leave out for size: its path, its size, its tier and the way to leave it out of a copy."""
+    """One value an event can leave out for size: its path, its size, its tier, how many bytes the event's JSON loses once
+    it is left out, its marker counted, which is negative where the marker is the longer, and the way to leave it out.
+    """
 
     field_path: str
     size: int
     tier: int
+    saved_bytes: int
     leave_out: TraceEventValueLeaver
 
 
-def _io_spec_without_data(*, io_spec: IOSpec) -> IOSpec:
-    """The io item with its data left out, and marked with the size of the JSON it held."""
-    extra = {**io_spec.extra, IO_DATA_OMITTED_BYTES_KEY: json_size(value=io_spec.data)}
-    return io_spec.model_copy(update={"data": None, "extra": extra})
+class _IOSpecReduction(NamedTuple):
+    """An io item with its data left out, the size of the JSON its data held, and the bytes the item's own JSON loses."""
+
+    io_spec: IOSpec
+    size: int
+    saved_bytes: int
 
 
-def _input_spec_omission(*, index_spec: int, io_spec: IOSpec) -> BulkyValueOmission:
+def _reduce_io_spec(*, io_spec: IOSpec) -> _IOSpecReduction:
+    """Leave an io item's data out, marking the item with the size of the JSON it held."""
+    size = json_size(value=io_spec.data)
+    reduced = io_spec.model_copy(update={"data": None, "extra": {**io_spec.extra, IO_DATA_OMITTED_BYTES_KEY: size}})
+    return _IOSpecReduction(io_spec=reduced, size=size, saved_bytes=_field_json_size(value=io_spec) - _field_json_size(value=reduced))
+
+
+def _input_spec_omission(*, input_specs: list[IOSpec], index_spec: int) -> BulkyValueOmission:
     """Leaving out the data of the input at `index_spec` of a start event."""
+    reduction = _reduce_io_spec(io_spec=input_specs[index_spec])
 
-    def leave_out(*, event: TraceEvent) -> TraceEvent:
-        if not isinstance(event, PipeStartEvent):
-            msg = f"An input's data can only be left out of a start event, not of a {type(event).__name__}"
-            raise TypeError(msg)
-        input_specs = list(event.input_specs)
-        input_specs[index_spec] = _io_spec_without_data(io_spec=input_specs[index_spec])
-        return event.model_copy(update={"input_specs": input_specs})
+    def leave_out(*, reduced_fields: dict[str, Any]) -> None:
+        if "input_specs" not in reduced_fields:
+            reduced_fields["input_specs"] = list(input_specs)
+        reduced_fields["input_specs"][index_spec] = reduction.io_spec
 
     return BulkyValueOmission(
         field_path=f"input_specs[{index_spec}].data",
-        size=json_size(value=io_spec.data),
+        size=reduction.size,
         tier=_DATA_VALUE_TIER,
+        saved_bytes=reduction.saved_bytes,
+        leave_out=leave_out,
+    )
+
+
+def _field_omission(*, field_name: str, field_path: str, value: Any, reduced_value: Any, size: int, tier: int) -> BulkyValueOmission:
+    """Replacing the whole value of the field `field_name` of an event with `reduced_value`."""
+
+    def leave_out(*, reduced_fields: dict[str, Any]) -> None:
+        reduced_fields[field_name] = reduced_value
+
+    return BulkyValueOmission(
+        field_path=field_path,
+        size=size,
+        tier=tier,
+        saved_bytes=_field_json_size(value=value) - _field_json_size(value=reduced_value),
         leave_out=leave_out,
     )
 
 
 def _output_spec_omission(*, io_spec: IOSpec) -> BulkyValueOmission:
     """Leaving out the data of the output an event carries in its `output_spec`."""
-
-    def leave_out(*, event: TraceEvent) -> TraceEvent:
-        if not isinstance(event, PipeEndSuccessEvent | PipeEndSkippedEvent | ControllerOutputEvent) or event.output_spec is None:
-            msg = f"An output's data can only be left out of an event carrying one, not of a {type(event).__name__}"
-            raise TypeError(msg)
-        return event.model_copy(update={"output_spec": _io_spec_without_data(io_spec=event.output_spec)})
-
-    return BulkyValueOmission(field_path="output_spec.data", size=json_size(value=io_spec.data), tier=_DATA_VALUE_TIER, leave_out=leave_out)
+    reduction = _reduce_io_spec(io_spec=io_spec)
+    return _field_omission(
+        field_name="output_spec",
+        field_path="output_spec.data",
+        value=io_spec,
+        reduced_value=reduction.io_spec,
+        size=reduction.size,
+        tier=_DATA_VALUE_TIER,
+    )
 
 
 def _registry_entry_omission(*, field_name: str, value: dict[str, Any] | list[dict[str, Any]]) -> BulkyValueOmission:
     """Emptying the registry entry an event carries in `field_name`."""
     emptied: dict[str, Any] | list[dict[str, Any]] = {} if isinstance(value, dict) else []
-
-    def leave_out(*, event: TraceEvent) -> TraceEvent:
-        return event.model_copy(update={field_name: emptied})
-
-    return BulkyValueOmission(field_path=field_name, size=json_size(value=value), tier=_REGISTRY_ENTRY_TIER, leave_out=leave_out)
+    return _field_omission(
+        field_name=field_name, field_path=field_name, value=value, reduced_value=emptied, size=json_size(value=value), tier=_REGISTRY_ENTRY_TIER
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -303,7 +342,7 @@ class PipeStartEvent(TraceEvent):
         omissions: list[BulkyValueOmission] = []
         for index_spec, io_spec in enumerate(self.input_specs):
             if io_spec.data is not None:
-                omissions.append(_input_spec_omission(index_spec=index_spec, io_spec=io_spec))
+                omissions.append(_input_spec_omission(input_specs=self.input_specs, index_spec=index_spec))
         if self.pipe_data:
             omissions.append(_registry_entry_omission(field_name="pipe_data", value=self.pipe_data))
         if self.concept_data:
@@ -488,11 +527,16 @@ class ConditionResolvedEvent(TraceEvent):
             return []
         omitted_bytes = json_size(value=self.rendered_value)
         cut_value = self.rendered_value[:MAX_PREVIEW_LENGTH] + RENDERED_VALUE_OMISSION_SUFFIX.format(omitted_bytes=omitted_bytes)
-
-        def leave_out(*, event: TraceEvent) -> TraceEvent:
-            return event.model_copy(update={"rendered_value": cut_value})
-
-        return [BulkyValueOmission(field_path="rendered_value", size=omitted_bytes, tier=_DATA_VALUE_TIER, leave_out=leave_out)]
+        return [
+            _field_omission(
+                field_name="rendered_value",
+                field_path="rendered_value",
+                value=self.rendered_value,
+                reduced_value=cut_value,
+                size=omitted_bytes,
+                tier=_DATA_VALUE_TIER,
+            )
+        ]
 
 
 class ExecutionDataEvent(TraceEvent):
@@ -504,28 +548,41 @@ class ExecutionDataEvent(TraceEvent):
 
     @override
     def _bulky_value_omissions(self) -> list[BulkyValueOmission]:
-        omissions: list[BulkyValueOmission] = []
-        for key, value in self.execution_data.items():
-            if key == EXECUTION_DATA_OMITTED_BYTES_KEY:
-                continue
-            omissions.append(_execution_data_omission(key=key, size=json_size(value=value)))
-        return omissions
+        return _execution_data_omissions(execution_data=self.execution_data)
 
 
-def _execution_data_omission(*, key: str, size: int) -> BulkyValueOmission:
-    """Leaving out the value an execution-data event carries under `key`, its size recorded under the marker key."""
+def _execution_data_omissions(*, execution_data: dict[str, Any]) -> list[BulkyValueOmission]:
+    """Leaving out each value an execution-data event carries, its size recorded by its key under the marker key."""
+    sizes = {key: json_size(value=value) for key, value in execution_data.items() if key != EXECUTION_DATA_OMITTED_BYTES_KEY}
+    if not sizes:
+        return []
 
-    def leave_out(*, event: TraceEvent) -> TraceEvent:
-        if not isinstance(event, ExecutionDataEvent):
-            msg = f"An execution-data value can only be left out of an execution-data event, not of a {type(event).__name__}"
-            raise TypeError(msg)
-        execution_data = {kept_key: value for kept_key, value in event.execution_data.items() if kept_key != key}
-        omitted_bytes: dict[str, int] = dict(event.execution_data.get(EXECUTION_DATA_OMITTED_BYTES_KEY) or {})
-        omitted_bytes[key] = size
-        execution_data[EXECUTION_DATA_OMITTED_BYTES_KEY] = omitted_bytes
-        return event.model_copy(update={"execution_data": execution_data})
+    def leave_out_value(*, key: str, reduced_fields: dict[str, Any]) -> None:
+        if "execution_data" not in reduced_fields:
+            omitted_bytes = dict(execution_data.get(EXECUTION_DATA_OMITTED_BYTES_KEY) or {})
+            reduced_fields["execution_data"] = {**execution_data, EXECUTION_DATA_OMITTED_BYTES_KEY: omitted_bytes}
+        reduced_data: dict[str, Any] = reduced_fields["execution_data"]
+        del reduced_data[key]
+        reduced_data[EXECUTION_DATA_OMITTED_BYTES_KEY][key] = sizes[key]
 
-    return BulkyValueOmission(field_path=f"execution_data.{key}", size=size, tier=_DATA_VALUE_TIER, leave_out=leave_out)
+    # A value left out loses its entry and gains the entry of its size, each with one comma. The first one left out, the
+    # largest, also writes the marker's own mapping, so what it saves is measured on the whole field.
+    saved_bytes = {key: _field_json_size(value={key: execution_data[key]}) - _field_json_size(value={key: size}) for key, size in sizes.items()}
+    first_key = max(sizes, key=lambda key: sizes[key])
+    first_reduction: dict[str, Any] = {}
+    leave_out_value(key=first_key, reduced_fields=first_reduction)
+    saved_bytes[first_key] = _field_json_size(value=execution_data) - _field_json_size(value=first_reduction["execution_data"])
+
+    return [
+        BulkyValueOmission(
+            field_path=f"execution_data.{key}",
+            size=size,
+            tier=_DATA_VALUE_TIER,
+            saved_bytes=saved_bytes[key],
+            leave_out=partial(leave_out_value, key=key),
+        )
+        for key, size in sizes.items()
+    ]
 
 
 def _output_omissions(*, output_spec: IOSpec | None, output_concept_data: dict[str, Any]) -> list[BulkyValueOmission]:

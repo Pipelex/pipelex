@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pytest_mock import MockerFixture
@@ -10,6 +11,7 @@ from pipelex.pipeline.exceptions import MethodEntryError, PipelineManagerAlready
 from pipelex.pipeline.ordered_run_setup import ordered_run_setup, running_runtime_version
 from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.pipeline.pipeline_run_setup import make_pipe_run_order
+from pipelex.system.caller_identity import CallerIdentity, get_current_caller_identity
 from pipelex.system.exceptions import RunParameterError
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.storage_scope import LOCAL_STORAGE_SCOPE
@@ -117,6 +119,25 @@ class TestOrderedRunSetup:
         # The setup is released with the body: the run id is free and no library is left current.
         assert get_pipeline_manager().get_optional_pipeline(user_id="ordered-user", pipeline_run_id=run_id) is None
         assert get_current_library_id_or_none() is None
+
+    async def test_the_steps_before_the_load_work_for_the_run_s_caller(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        """The requirements check and the entry pipe's selection read the order's caller as the ambient one, and the body reads none."""
+        callers: list[CallerIdentity | None] = []
+
+        def record_caller(*_args: Any, **_kwargs: Any) -> Any:
+            callers.append(get_current_caller_identity())
+            return mocker.DEFAULT
+
+        for function_name in ("ensure_served_method_requirements_met", "_select_tree_entry_pipe"):
+            original = getattr(ordered_run_setup_module, function_name)
+            mocker.patch.object(ordered_run_setup_module, function_name, wraps=original, side_effect=record_caller)
+        order = _order(run_id="ordered-caller", pipe_code=None, validated_runtime_version=running_runtime_version())
+
+        async with ordered_run_setup(order=order, method=_written_method(directory=tmp_path / "method", mthds=_MTHDS)):
+            assert get_current_caller_identity() is None
+
+        order_caller = CallerIdentity(user_id="ordered-user", extras={"org_id": "org_ordered"})
+        assert callers == [order_caller, order_caller]
 
     async def test_content_strings_are_set_up_at_their_main_pipe(self, mocker: MockerFixture) -> None:
         """Bundles sent as content strings load as sent, the run starting at the main_pipe they declare."""

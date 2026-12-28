@@ -19,7 +19,7 @@ from pipelex.system.execution_chain import ExecutionAttempt
 from pipelex.system.job_metadata import JobCategory, JobMetadata, RunMetadata, UnitJobId
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tracing.buffering_event_log import BufferingEventLog
-from pipelex.tracing.dynamodb_event_log import DynamoDBEventLog, dynamodb_item_size
+from pipelex.tracing.dynamodb_event_log import EVENTS_TABLE_ITEM_BUDGET_BYTES, DynamoDBEventLog, dynamodb_item_size
 from pipelex.tracing.event_log_factory import make_event_log
 from pipelex.tracing.event_log_protocol import EventLogProtocol
 from pipelex.tracing.exceptions import EventLogReadError, EventLogSchemaMismatchError, EventLogSetupError, TraceEventTooLargeError
@@ -257,6 +257,20 @@ def _reader_usage(*, sequence: int) -> UsageReportEvent:
 
 def _node_by_id(graph_spec: GraphSpec, *, node_id: str) -> NodeSpec:
     return next(node for node in graph_spec.nodes if node.node_id == node_id)
+
+
+# The successive reductions of a start event and of an end event: the sizes by input index, and the emptied registry entries.
+_START_EVENT_REDUCTIONS: list[dict[str, Any]] = [
+    {"input_specs": {2: 42}},
+    {"input_specs": {2: 42, 0: 27}},
+    {"input_specs": {2: 42, 0: 27, 1: 5}},
+    {"input_specs": {2: 42, 0: 27, 1: 5}, "concept_data": []},
+    {"input_specs": {2: 42, 0: 27, 1: 5}, "concept_data": [], "pipe_data": {}},
+]
+_END_EVENT_REDUCTIONS: list[dict[str, Any]] = [
+    {"output_spec": IOSpec(name="prix", extra={"data_omitted_bytes": 19})},
+    {"output_spec": IOSpec(name="prix", extra={"data_omitted_bytes": 19}), "output_concept_data": {}},
+]
 
 
 class TestDynamoDBEventLog:
@@ -685,6 +699,155 @@ class TestDynamoDBEventLog:
         whole_bytes = len(json.dumps(rendered_value, ensure_ascii=False).encode())
         assert read_back.rendered_value == rendered_value[:200] + f"… [left out for size: {whole_bytes} bytes]"
         assert read_back.selected_outcome == "long"
+
+    def test_a_start_event_with_thousands_of_inputs_leaves_out_the_fewest_values_without_writing_it_for_each(self, mocker: MockerFixture) -> None:
+        """Thousands of small inputs make a start event too large for its row: the values left out are the largest, as few
+        as fit, and the event is written out a fixed number of times, not once for each value.
+        """
+        event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
+        input_specs = [
+            IOSpec(
+                name=f"line_{index}", digest=f"digest_{index}", data={"text": "é" * (30 + index % 60)}, extra={"optional": True} if index % 2 else {}
+            )
+            for index in range(2_000)
+        ]
+        start_event = _step_start(
+            sequence=0, node_id=_READER_STEP_NODE_ID, parent_node_id=None, node_kind=NodeKind.OPERATOR, pipe_type="PipeLLM", input_specs=input_specs
+        )
+        items_made = mocker.spy(event_log, "_make_item")
+
+        event_log.emit(start_event)
+
+        assert items_made.call_count <= 3
+        [item] = size_limited_table.items.values()
+        assert dynamodb_item_size(item=item) <= EVENTS_TABLE_ITEM_BUDGET_BYTES
+        [read_back] = event_log.read_events(_BIG_RUN_ID)
+        assert isinstance(read_back, PipeStartEvent)
+        # Largest first, and among values of one size the first input's first.
+        left_out_order = sorted(range(len(input_specs)), key=lambda index: -(30 + index % 60))
+        left_out = [index for index in left_out_order if read_back.input_specs[index].data is None]
+        assert 1 < len(left_out) < len(input_specs)
+        assert left_out == left_out_order[: len(left_out)]
+        for index, (written_spec, original_spec) in enumerate(zip(read_back.input_specs, input_specs, strict=True)):
+            if written_spec.data is None:
+                assert written_spec.extra == {**original_spec.extra, "data_omitted_bytes": len('{"text":""}') + 2 * (30 + index % 60)}
+            else:
+                assert written_spec == original_spec
+        # One value fewer left out, and the event would not have fitted.
+        last_index = left_out[-1]
+        kept_one_more = [*read_back.input_specs]
+        kept_one_more[last_index] = input_specs[last_index]
+        payload = read_back.model_copy(update={"input_specs": kept_one_more}).model_dump_json()
+        assert dynamodb_item_size(item={**item, "payload": payload}) > EVENTS_TABLE_ITEM_BUDGET_BYTES
+
+    @pytest.mark.parametrize(
+        ("event", "reductions"),
+        [
+            pytest.param(
+                _step_start(
+                    sequence=0,
+                    node_id=_READER_STEP_NODE_ID,
+                    parent_node_id=None,
+                    node_kind=NodeKind.OPERATOR,
+                    pipe_type="PipeLLM",
+                    input_specs=[
+                        IOSpec(name="mesure", data={"valeur": math.nan, "écart": 1.5}, extra={"optional": True}),
+                        IOSpec(name="unité", data="€"),
+                        IOSpec(name="prix", data={"text": "Prix publics, tarif hors taxes."}),
+                    ],
+                    pipe_data={"code": "lire", "limite": math.inf},
+                    concept_data=[{"code": "Prix", "description": "Un prix relevé."}],
+                ),
+                _START_EVENT_REDUCTIONS,
+                id="start_event",
+            ),
+            pytest.param(
+                ExecutionDataEvent(
+                    **_big_base(sequence=0),
+                    node_id=_READER_STEP_NODE_ID,
+                    execution_data={
+                        "is_multiple_output": False,
+                        "température": math.nan,
+                        "rendered_user_prompt": "Relève chaque prix public.",
+                        "rendered_system_prompt": "Tu relèves les prix.",
+                    },
+                ),
+                [
+                    {
+                        "execution_data": {
+                            "is_multiple_output": False,
+                            "température": math.nan,
+                            "rendered_system_prompt": "Tu relèves les prix.",
+                            "omitted_bytes": {"rendered_user_prompt": 29},
+                        }
+                    },
+                    {
+                        "execution_data": {
+                            "is_multiple_output": False,
+                            "température": math.nan,
+                            "omitted_bytes": {"rendered_user_prompt": 29, "rendered_system_prompt": 23},
+                        }
+                    },
+                    {
+                        "execution_data": {
+                            "température": math.nan,
+                            "omitted_bytes": {"rendered_user_prompt": 29, "rendered_system_prompt": 23, "is_multiple_output": 5},
+                        }
+                    },
+                    {
+                        "execution_data": {
+                            "omitted_bytes": {
+                                "rendered_user_prompt": 29,
+                                "rendered_system_prompt": 23,
+                                "is_multiple_output": 5,
+                                "température": 3,
+                            },
+                        }
+                    },
+                ],
+                id="execution_data_event",
+            ),
+            pytest.param(
+                _step_end(sequence=0, node_id=_READER_STEP_NODE_ID, output_spec=IOSpec(name="prix", data=["12 €", "15 €"])).model_copy(
+                    update={"output_concept_data": {"code": "Prix"}}
+                ),
+                _END_EVENT_REDUCTIONS,
+                id="end_event",
+            ),
+        ],
+    )
+    def test_an_event_is_written_with_the_first_reduction_that_fits_at_every_budget(
+        self, mocker: MockerFixture, event: TraceEvent, reductions: list[dict[str, Any]]
+    ) -> None:
+        """At any budget, to the byte, an event is written as it is with the fewest values left out that make it fit, in
+        the order they are left out in, even where the marker of a small value is longer than the value.
+        """
+        event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
+        event_log.emit(event)
+        [whole_item] = size_limited_table.items.values()
+        payloads = [event.model_dump_json()]
+        for reduction in reductions:
+            update = dict(reduction)
+            if isinstance(event, PipeStartEvent):
+                update["input_specs"] = [
+                    spec.model_copy(update={"data": None, "extra": {**spec.extra, "data_omitted_bytes": reduction["input_specs"][index]}})
+                    if index in reduction["input_specs"]
+                    else spec
+                    for index, spec in enumerate(event.input_specs)
+                ]
+            payloads.append(event.model_copy(update=update).model_dump_json())
+        sizes = [dynamodb_item_size(item={**whole_item, "payload": payload}) for payload in payloads]
+
+        for budget in range(min(sizes) - 2, sizes[0] + 2):
+            mocker.patch("pipelex.tracing.dynamodb_event_log.EVENTS_TABLE_ITEM_BUDGET_BYTES", new=budget)
+            fitting_payload = next((payload for payload, size in zip(payloads, sizes, strict=True) if size <= budget), None)
+            if fitting_payload is None:
+                with pytest.raises(TraceEventTooLargeError):
+                    event_log.emit(event)
+                continue
+            event_log.emit(event)
+            [item] = size_limited_table.items.values()
+            assert item["payload"] == fitting_payload
 
     @pytest.mark.parametrize(
         ("item", "expected_bytes"),
