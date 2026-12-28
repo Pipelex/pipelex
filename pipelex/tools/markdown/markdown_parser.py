@@ -89,6 +89,14 @@ LINE_ENDING: Final = re.compile(r"\r\n?|\n")
 _LINKED_SCHEME: Final = re.compile(r"(?:^|[^a-z0-9.+-])(https?|ftp)$", re.IGNORECASE)
 _SCHEME_LOOK_BACK: Final = len("https") + 1
 
+# What no linked URL holds, the spaces and the control characters as linkify-it-py lists them, and the brackets one may hold a text between.
+_URL_END_OR_BRACKET: Final = re.compile(
+    r"(?P<end>[\x00-\x20\x7f-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000])|[()\[\]{}]",
+)
+_CLOSING_BRACKETS: Final = {"(": ")", "[": "]", "{": "}"}
+# Where the state of an inline parse keeps the text its URLs are matched in.
+_URL_TEXT_ATTRIBUTE: Final = "pipelex_url_text"
+
 # What a table's delimiter row is made of, once its container's indentation and `>` markers are left out.
 _DELIMITER_ROW_CHARACTERS: Final = frozenset("|-: \t")
 
@@ -116,7 +124,8 @@ def link_bare_url(state: "StateInline", silent: bool) -> bool:  # kw-only: ignor
 
     At each `://`, markdown-it's rule searches all the text read since the last token for a scheme at its end, and copies
     the rest of the text to match the URL in it, so a line of them takes time growing with the square of its length. Here
-    the search reads back no further than the longest scheme linked, and the URL is matched in place.
+    the search reads back no further than the longest scheme linked, and the URL is matched in place, in a text where no
+    bracket is searched for its closing one in vain (`_url_text`).
     """
     linkify = state.md.linkify
     if linkify is None or state.linkLevel > 0 or state.pos + 3 > state.posMax or not state.src.startswith("://", state.pos):
@@ -129,7 +138,7 @@ def link_bare_url(state: "StateInline", silent: bool) -> bool:  # kw-only: ignor
         # Inside a link's text, which is first read without keeping it, the pending text is the one before the link.
         return False
     after_colon = state.pos + 1
-    length = cast("int", linkify.test_schema_at(state.src, f"{scheme}:", after_colon))  # pyright: ignore[reportUnknownMemberType]
+    length = cast("int", linkify.test_schema_at(_url_text(state=state), f"{scheme}:", after_colon))  # pyright: ignore[reportUnknownMemberType]
     if not length:
         return False
     # A `*` at the end of a URL closes an emphasis.
@@ -150,6 +159,37 @@ def link_bare_url(state: "StateInline", silent: bool) -> bool:  # kw-only: ignor
         closing.info = "auto"
     state.pos += len(url) - len(scheme)
     return True
+
+
+def _url_text(*, state: "StateInline") -> str:
+    """The inline text as its URLs are matched in it, made once for all of them and kept with the state of the parse."""
+    url_text: str | None = getattr(state, _URL_TEXT_ATTRIBUTE, None)
+    if url_text is None:
+        url_text = _without_unclosed_brackets(text=state.src)
+        setattr(state, _URL_TEXT_ATTRIBUTE, url_text)
+    return url_text
+
+
+def _without_unclosed_brackets(*, text: str) -> str:
+    """A text of the same length in which linkify-it-py matches the same URLs, each bracket nothing closes written as its closing one.
+
+    A URL holds a bracket when its closing one comes before the next space, and ends at one that nothing closes, which
+    linkify-it-py finds out by reading on to that space, from each such bracket. A closing bracket ends a URL in the same
+    place at once, and its pattern tells the two apart nowhere else.
+    """
+    characters: list[str] | None = None
+    closed: set[str] = set()
+    for found in reversed(list(_URL_END_OR_BRACKET.finditer(text))):
+        character = found.group()
+        closing_bracket = _CLOSING_BRACKETS.get(character)
+        if found.group("end") is not None:
+            closed.clear()
+        elif closing_bracket is None:
+            closed.add(character)
+        elif closing_bracket not in closed:
+            characters = characters or list(text)
+            characters[found.start()] = closing_bracket
+    return text if characters is None else "".join(characters)
 
 
 def join_text_fragments(state: "StateInline") -> None:

@@ -2,17 +2,18 @@
 
 An engine prints in a thread, which waits while the event loop reads a file its document names. A print that waits so does
 no work, so when the file is slow to come it gives its turn up until the file is read, then takes one back before any print
-that has not started. It keeps its thread meanwhile, so others start while the pool the threads come from has one left.
-Nothing is refused here: how many prints a caller has working or waiting is stated on each turn, for the work policy to be
-asked about.
+that has not started. It keeps its thread meanwhile, so others start while the pool the threads come from has one left, and the
+prints of one caller hold part of the pool at most, the others waiting without a thread (`PrintThreads`).
+Nothing is refused here: how many prints a caller has working or waiting is stated on each turn, and what the files read for
+them hold is counted, for the work policy to be asked about.
 """
 
 import threading
 from collections import Counter, deque
-from collections.abc import Generator
-from concurrent.futures import CancelledError, Future
+from collections.abc import Callable, Generator
+from concurrent.futures import CancelledError, Executor, Future
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, NamedTuple
 
 
 class PrintTurn:
@@ -26,6 +27,8 @@ class PrintTurn:
         has_begun: Whether the engine's work has begun.
         is_over: Whether the print needs no turn any more.
         nb_reads: How many files are being read for the print.
+        nb_file_bytes: What the files read for the print hold.
+        is_counted: Whether the print is still counted among its caller's.
     """
 
     def __init__(self, *, caller_id: str | None, caller_print_count: int) -> None:
@@ -36,6 +39,8 @@ class PrintTurn:
         self.has_begun = False
         self.is_over = False
         self.nb_reads = 0
+        self.nb_file_bytes = 0
+        self.is_counted = True
 
 
 class PrintTurns:
@@ -49,6 +54,8 @@ class PrintTurns:
         self._resuming: deque[object] = deque()
         self._starting: deque[object] = deque()
         self._caller_print_counts: Counter[str | None] = Counter()
+        # What the files read for the prints of each caller hold, until each print ends.
+        self._caller_file_bytes: Counter[str | None] = Counter()
 
     @property
     def nb_waiting(self) -> int:
@@ -77,9 +84,24 @@ class PrintTurns:
 
     def _stop_counting(self, *, turn: PrintTurn) -> None:
         with self._condition:
+            turn.is_counted = False
+            self._caller_file_bytes[turn.caller_id] -= turn.nb_file_bytes
             self._caller_print_counts[turn.caller_id] -= 1
             if not self._caller_print_counts[turn.caller_id]:
                 del self._caller_print_counts[turn.caller_id]
+                del self._caller_file_bytes[turn.caller_id]
+
+    def caller_file_bytes(self, *, caller_id: str | None) -> int:
+        """What the files read for the caller's prints hold together, those of the prints that wait included."""
+        with self._condition:
+            return self._caller_file_bytes[caller_id]
+
+    def count_file_bytes(self, *, turn: PrintTurn, nb_bytes: int) -> None:
+        """Count a file read for a print among its caller's, until the print ends; one read after that is not kept."""
+        with self._condition:
+            if turn.is_counted:
+                turn.nb_file_bytes += nb_bytes
+                self._caller_file_bytes[turn.caller_id] += nb_bytes
 
     @contextmanager
     def working(self, *, turn: PrintTurn) -> Generator[None, None, None]:
@@ -144,3 +166,75 @@ class PrintTurns:
         if not is_settled():
             turn.is_working = True
             self._nb_working += 1
+
+
+class _AskedPrint(NamedTuple):
+    """The work of a print, and the future its caller waits on."""
+
+    future: Future[Any]
+    work: Callable[[], Any]
+
+
+class PrintThreads:
+    """The threads of a pool, shared so that the prints of one caller hold at most `max_caller_threads` of them at once.
+
+    A caller's further prints wait here, in the order they were given, and take a thread as its earlier ones end, so
+    however long its prints wait for their files, the rest of the pool stays for the other callers.
+    """
+
+    def __init__(self, *, executor: Executor, max_caller_threads: int) -> None:
+        self._executor = executor
+        self._max_caller_threads = max_caller_threads
+        self._lock = threading.Lock()
+        self._caller_thread_counts: Counter[str | None] = Counter()
+        self._waiting: dict[str | None, deque[_AskedPrint]] = {}
+
+    def submit(self, *, caller_id: str | None, work: Callable[[], Any]) -> Future[Any]:
+        """Have `work` called in a thread of the pool, once its caller may hold one more, as `Executor.submit` does."""
+        asked = _AskedPrint(future=Future(), work=work)
+        with self._lock:
+            if self._caller_thread_counts[caller_id] >= self._max_caller_threads:
+                self._waiting.setdefault(caller_id, deque()).append(asked)
+                has_thread = False
+            else:
+                self._caller_thread_counts[caller_id] += 1
+                has_thread = True
+        if has_thread:
+            self._executor.submit(self._run, caller_id=caller_id, asked=asked)
+        else:
+            # A print given up while it waits is let go at once, with all it holds.
+            asked.future.add_done_callback(lambda _: self._stop_waiting(caller_id=caller_id, asked=asked))
+        return asked.future
+
+    def _stop_waiting(self, *, caller_id: str | None, asked: _AskedPrint) -> None:
+        with self._lock:
+            waiting = self._waiting.get(caller_id)
+            if waiting is not None and asked in waiting:
+                waiting.remove(asked)
+
+    def _run(self, *, caller_id: str | None, asked: _AskedPrint) -> None:
+        try:
+            if asked.future.set_running_or_notify_cancel():
+                try:
+                    result = asked.work()
+                except BaseException as exc:  # ruff: ignore[blind-except] - as an executor does, whoever waits for the work receives it
+                    asked.future.set_exception(exc)
+                else:
+                    asked.future.set_result(result)
+        finally:
+            following = self._next_of(caller_id=caller_id)
+            if following is not None:
+                # Behind the prints of the other callers that already wait for a thread of the pool.
+                self._executor.submit(self._run, caller_id=caller_id, asked=following)
+
+    def _next_of(self, *, caller_id: str | None) -> _AskedPrint | None:
+        """The caller's next print, which takes over the thread of the one that ended, or None, which gives the thread back."""
+        with self._lock:
+            waiting = self._waiting.get(caller_id)
+            if waiting:
+                return waiting.popleft()
+            self._waiting.pop(caller_id, None)
+            self._caller_thread_counts[caller_id] -= 1
+            if not self._caller_thread_counts[caller_id]:
+                del self._caller_thread_counts[caller_id]
+            return None

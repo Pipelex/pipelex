@@ -308,6 +308,48 @@ class TestXlsxLoader:
 
         assert exc_info.value.size == expected_size
 
+    @pytest.mark.parametrize("reference", ["K1:J60", "K:J", "60:1", "K60:J1"])
+    def test_a_link_whose_last_column_or_row_comes_first_loads_as_openpyxl_loads_it(self, reference: str) -> None:
+        raw_bytes = _with_sheet_elements(
+            raw_bytes=single_table_workbook(header=["item"], rows=[["Paper"]]),
+            elements=f'<hyperlinks><hyperlink ref="{reference}" location="Expenses!A1"/></hyperlinks>',
+        )
+
+        loaded = _load(raw_bytes=raw_bytes, data_only=True)
+
+        assert _content(workbook=loaded) == _content(workbook=openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True))
+
+    def test_the_rows_of_a_link_whose_last_column_comes_first_are_counted(self) -> None:
+        raw_bytes = _with_sheet_elements(
+            raw_bytes=single_table_workbook(header=["item"], rows=[["Paper"]]),
+            elements='<hyperlinks><hyperlink ref="K1:J60" location="A1"/></hyperlinks>',
+        )
+
+        with pytest.raises(TableTooLargeError) as exc_info:
+            _read(raw_bytes=raw_bytes, limits=TableReadingConfig(max_workbook_uncompressed_bytes=10_000_000, max_table_cells=50))
+
+        assert exc_info.value.size == 60
+
+    def test_long_formulas_filled_side_by_side_are_each_read_once(self, mocker: MockerFixture) -> None:
+        prepare = mocker.patch.object(xlsx_loader, "FilledFormula", side_effect=FilledFormula)
+        texts = {"G": "SUM(" + "A1,A1," * 100_000 + "A1)", "H": "SUM(" + "B1,B1," * 100_000 + "B1)"}
+        cells = "".join(
+            f'<row r="{row}">'
+            + "".join(f'<c r="{column}{row}"><f t="shared" si="{column}">{text if row == 20 else ""}</f></c>' for column, text in texts.items())
+            + "</row>"
+            for row in range(20, 24)
+        )
+        raw_bytes = with_part_rewritten(
+            xlsx_bytes=sheet_workbook(cells={"A1": "item"}),
+            part_name=FIRST_SHEET,
+            rewrite=lambda content: content.replace(b"</sheetData>", cells.encode() + b"</sheetData>"),
+        )
+
+        worksheet = _load(raw_bytes=raw_bytes, data_only=False).worksheets[0]
+
+        assert [str(worksheet[address].value)[-6:] for address in ("G23", "H23")] == ["A4,A4)", "B4,B4)"]
+        assert prepare.call_count == 2
+
     def test_the_text_of_a_filled_formula_is_counted_in_bytes(self) -> None:
         raw_bytes = _with_filled_formula(
             raw_bytes=sheet_workbook(cells={"A1": "item", "A2": "Paper"}), formula=f'"{"é" * 1000}"&amp;A1', nb_cells=101

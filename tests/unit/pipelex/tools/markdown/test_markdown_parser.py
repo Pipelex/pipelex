@@ -1,4 +1,5 @@
 import random
+import re
 import time
 
 import pytest
@@ -184,7 +185,43 @@ class TestMarkdownParser:
             nb_linked += "<a " in html
         assert nb_linked > 1_000
 
-    @pytest.mark.parametrize("piece", ["://", "x://", "http:// ", 'http://"'])
+    def test_a_bare_url_ends_at_the_bracket_that_markdown_it_ends_it_at(self) -> None:
+        parser = get_markdown_parser()
+        expected_parser = MarkdownIt("commonmark", {"html": False, "linkify": True}).enable(["table", "strikethrough", "linkify"])
+        assert expected_parser.linkify is not None
+        expected_parser.linkify.set({"fuzzy_link": False, "fuzzy_email": False})  # pyright: ignore[reportUnknownMemberType]
+        pieces = [
+            *"()[]{}()[]{}",
+            "a",
+            "b.c",
+            "/",
+            "?",
+            ".",
+            "..",
+            ",",
+            "'",
+            '"',
+            "-",
+            "!",
+            "|",
+            "@",
+            ":80",
+            "é",
+            "\u00a0",
+            "\u2028",
+            " ",
+            "https://a.com/(",
+        ]
+        generator = random.Random(20_261_228)
+        nb_kept_brackets = 0
+        for _ in range(3_000):
+            text = "https://a.com" + generator.choice(["", "/"]) + "".join(generator.choice(pieces) for _ in range(generator.randint(1, 14)))
+            html = parser.render(text)
+            assert html == expected_parser.render(text), text
+            nb_kept_brackets += re.search(r'href="[^"]*[)}]', html) is not None
+        assert nb_kept_brackets > 100
+
+    @pytest.mark.parametrize("piece", ["://", "x://", "http:// ", 'http://"', "http://a.b/(", "http://a.b/[{"])
     def test_a_line_of_url_separators_parses_in_time_proportional_to_its_length(self, piece: str) -> None:
         started = time.perf_counter()
         get_markdown_parser().parse(piece * (200_000 // len(piece)))
