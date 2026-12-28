@@ -34,7 +34,7 @@ A file a bundle names, such as a [`PipeDocGen`](pipes/pipe-operators/PipeDocGen.
 
 ## Python modules
 
-A [`PipeFunc`](pipes/pipe-operators/PipeFunc.md) step names its function by its import path from the root of the tree, such as `funcs.totals.compute_totals` for the function `compute_totals` of `funcs/totals.py`, and its module is found among the tree's files. A run imports the tree's modules with the root first on the import path, refuses the import of a file the membership rule keeps out, such as a `.gitignore`d module, and writes no `__pycache__` into the tree. On a sandbox-hosted deployment, each call of the step receives every file of the tree except its `.mthds` files, read by the tree's digest where the call is made (see [Inside a run](#inside-a-run)).
+A [`PipeFunc`](pipes/pipe-operators/PipeFunc.md) step names its function by its import path from the root of the tree, such as `funcs.totals.compute_totals` for the function `compute_totals` of `funcs/totals.py`, and its module is found among the tree's files. A run imports the tree's modules with the root first on the import path, refuses the import of a file the membership rule keeps out, such as a `.gitignore`d module, compiles each module from its source, and neither reads nor writes a `__pycache__` in the tree. On a sandbox-hosted deployment, each call of the step receives every file of the tree except its `.mthds` files, read by the tree's digest where the call is made (see [Inside a run](#inside-a-run)).
 
 ## Library directories
 

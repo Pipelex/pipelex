@@ -825,9 +825,7 @@ def ensure_submitted_python_allowed(*, submitted_files: Mapping[str, bytes] | No
     ensure_no_structured_content_in_library_sources(sources_by_dir={Path(): _python_sources(contents=submitted_files)})
 
 
-async def ensure_submitted_python_allowed_async(
-    *, submitted_files: Mapping[str, bytes] | None, label: str, caller_identity: CallerIdentity
-) -> None:
+async def ensure_submitted_python_allowed_async(*, submitted_files: Mapping[str, bytes] | None, label: str, caller_identity: CallerIdentity) -> None:
     """`ensure_submitted_python_allowed` for a request's caller, off the event loop when files are submitted, whose Python the check may parse."""
     if not submitted_files:
         return

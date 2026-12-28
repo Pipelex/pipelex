@@ -1,7 +1,9 @@
 """IDE extension detection and installation for Pipelex."""
 
-import shutil
+import os
+import pathlib
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
+import sys
 
 from rich.console import Console
 from rich.markup import escape
@@ -23,11 +25,31 @@ _IDE_INFO: dict[str, dict[str, str]] = {
 }
 
 
+def _find_on_path(*, cmd: str) -> str | None:
+    """The absolute path of a command, looked up in the folders PATH names and nowhere else.
+
+    On Windows, `shutil.which` looks in the current folder before PATH, and so does the system when it starts a program
+    by its bare name. `pipelex init` runs in a project's folder, whose files are not the user's editor, so each PATH
+    folder is searched by its own path, a relative one, which would name the current folder again, is skipped, and the
+    editor is started by the path found.
+    """
+    # Windows names a program with one of these suffixes; the file with none beside `code.cmd` is a shell script.
+    suffixes = [suffix for suffix in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if suffix] if sys.platform == "win32" else [""]
+    for folder in os.get_exec_path():
+        if not pathlib.Path(folder).is_absolute():
+            continue
+        for suffix in suffixes:
+            candidate = os.path.join(folder, f"{cmd}{suffix}")
+            if pathlib.Path(candidate).is_file() and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
 def _is_extension_installed(cmd: str) -> bool:
     """Check if the Pipelex extension is installed using the IDE CLI.
 
     Args:
-        cmd: CLI command for the IDE (e.g. "code" or "cursor").
+        cmd: Path of the IDE's CLI, as `_find_on_path` found it.
 
     Returns:
         True if the extension is listed by --list-extensions, False otherwise.
@@ -49,8 +71,13 @@ def _is_extension_installed(cmd: str) -> bool:
 
 
 def _get_available_ide_commands() -> dict[str, dict[str, str]]:
-    """Return IDE info dicts for IDEs whose CLI is available on PATH."""
-    return {ide_name: info for ide_name, info in _IDE_INFO.items() if shutil.which(info["cmd"]) is not None}
+    """Return IDE info dicts for IDEs whose CLI is available on PATH, each with the CLI's absolute path as its `cmd`."""
+    available: dict[str, dict[str, str]] = {}
+    for ide_name, info in _IDE_INFO.items():
+        cmd_path = _find_on_path(cmd=info["cmd"])
+        if cmd_path is not None:
+            available[ide_name] = {**info, "cmd": cmd_path}
+    return available
 
 
 def _install_extension(ide_name: str, *, cmd: str, console: Console) -> bool:
@@ -58,7 +85,7 @@ def _install_extension(ide_name: str, *, cmd: str, console: Console) -> bool:
 
     Args:
         ide_name: Human-readable IDE name (e.g. "VS Code").
-        cmd: CLI command for the IDE (e.g. "code").
+        cmd: Path of the IDE's CLI, as `_find_on_path` found it.
         console: Rich Console instance for output.
 
     Returns:

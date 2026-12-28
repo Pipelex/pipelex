@@ -16,6 +16,7 @@ from posthog import tag
 
 from pipelex.cli.cli_factory import make_pipelex_for_cli
 from pipelex.cli.commands.crate_loading import load_normalized_crate_or_exit
+from pipelex.cli.default_output_path import default_output_path_or_exit
 from pipelex.cli.error_handlers import ErrorContext
 from pipelex.interpreter_hub import get_required_entry_pipe
 from pipelex.libraries.library_crate import LibraryCrate
@@ -90,7 +91,13 @@ def codegen_inputs_cmd(
                 generation_report.declare_succeeded()
                 raise typer.Exit(0) from exc
 
-            destination = Path(output).expanduser() if output else Path("results") / default_file_name
+            destination = (
+                Path(output).expanduser()
+                if output
+                else default_output_path_or_exit(
+                    base_dir=Path(), relative_path=Path("results") / default_file_name, command=f"{COMMAND} {SUB_COMMAND}"
+                )
+            )
             # Write-if-changed, like `codegen types`: no mtime churn and a truthful console verdict
             # when the committed template is already current.
             if destination.is_file() and destination.read_text(encoding="utf-8") == content:
