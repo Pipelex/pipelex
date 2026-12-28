@@ -21,6 +21,7 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.runtime_bridge.primitives.hydration import hydrate_content, hydrate_working_memory
+from pipelex.runtime_hub import get_class_registry
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateRenderError
 from pipelex.tools.jinja2.jinja2_rendering import render_jinja2_sync
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -31,6 +32,12 @@ _GAP = GapContent(
         variable_name="captions", kind=AbsenceKind.SKIPPED, reason="Skipped: 'kept' is absent.", producing_pipe="caption", upstream=_ORIGIN
     )
 )
+
+
+class _Basket(ListContent[TextContent]):
+    """A structure class that is itself a list, with a field of its own."""
+
+    label: str
 
 
 def _stuff(content: StuffContent, *, name: str = "captions", concept_code: NativeConceptCode = NativeConceptCode.TEXT) -> Stuff:
@@ -100,6 +107,20 @@ class TestListWithGaps:
 
         assert hydrated.items[1] == _GAP
         assert cast("ListContent[StuffContent]", hydrated.items[0]).items == _list_with_a_gap().items
+
+    def test_a_structure_class_that_is_a_list_reaches_a_worker_as_itself(self) -> None:
+        get_class_registry().register_class(_Basket)
+        basket = _Basket(items=[TextContent(text="one")], label="first pick")
+        memory = WorkingMemory()
+        memory.add_new_stuff(
+            name="baskets", stuff=_stuff(ListContent[StuffContent](items=[basket]), name="baskets", concept_code=NativeConceptCode.ANYTHING)
+        )
+        try:
+            hydrated = cast("ListContent[StuffContent]", hydrate_working_memory(memory.dump_for_transport()).get_stuff("baskets").content)
+        finally:
+            get_class_registry().unregister_class_by_name(_Basket.__name__)
+
+        assert hydrated.items == [basket]
 
     def test_a_document_breaking_the_standard_is_no_gap(self) -> None:
         with pytest.raises(ValidationError):

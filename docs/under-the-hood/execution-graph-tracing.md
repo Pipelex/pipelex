@@ -269,7 +269,7 @@ Each builder takes the mode from the run itself, never from a default. The in-pr
 | `DATA` | Data flow (stuff passed between pipes) |
 | `CONTAINS` | Parent-child containment (controller → children) |
 | `SELECTED_OUTCOME` | From a live `PipeCondition` to the pipe of the outcome it chose, labelled with the outcome-map key the value matched, unlabelled when the default outcome was taken. Both builders derive it from the condition's `condition_resolved` event and the start of the chosen pipe (see [Decisions at Decision Time](#decisions-at-decision-time)) |
-| `BATCH_ITEM` | Batch fan-out: input list → item extracted for each batch iteration |
+| `BATCH_ITEM` | Batch fan-out: input list → item extracted for each batch iteration, labelled with the item's place among those the batch reads. A batch reading as `X[]` a list with missing items counts the items that exist, while the graph records the list with its gaps |
 | `BATCH_AGGREGATE` | Batch fan-in: item outputs → aggregated output list, one edge per branch, also when the branch gave a list whose items the output list holds. Also the one value → the list of one item a `PipeCondition` or a `PipeSequence` makes of it |
 | `PARALLEL_COMBINE` | Branch outputs → combined output in PipeParallel |
 

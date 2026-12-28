@@ -331,11 +331,12 @@ class PipeBatch(PipeController):
                 branch_count=item_count, copied_values=_count_branch_values(shared_values=shared_values, items=input_content.items)
             )
 
+        # A list read as `X[]` comes without its gaps, under the code of the list that has them. Its items are counted
+        # otherwise, so they have codes of their own: the graph keeps one value per code.
+        input_items_code = f"{input_stuff.stuff_code}-with-gaps" if input_content.has_gaps else input_stuff.stuff_code
+
         def _branch_input_item_code(*, branch_index: int) -> str:
-            # A list read as `X[]` comes without its gaps, under the code of the list that has them. Its items are counted
-            # otherwise, so they have codes of their own: the graph keeps one value per code.
-            view_suffix = "-with-gaps" if input_content.has_gaps else ""
-            return f"{input_stuff.stuff_code}{view_suffix}-branch-{branch_index}"
+            return f"{input_items_code}-branch-{branch_index}"
 
         # The absences every run is given, beside its own item: those of the values the batched pipe reads.
         shared_absences = [
