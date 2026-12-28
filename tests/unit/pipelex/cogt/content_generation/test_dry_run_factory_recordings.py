@@ -9,6 +9,7 @@ from pipelex.cogt.content_generation.schema_to_model_factory import SchemaToMode
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.transcript_content import TranscriptContent, TranscriptSegmentContent
+from tests.helpers.mock_scopes import separate_mock_scopes
 
 
 class Meeting(StructuredContent):
@@ -29,7 +30,7 @@ class TestDryRunFactoryRecordings:
             assert wav_file.getnframes() / wav_file.getframerate() == MOCK_AUDIO_DURATION_SECONDS
 
     def test_a_mocked_transcript_holds_its_invariants(self) -> None:
-        for _ in range(5):
+        for _ in separate_mock_scopes(count=5):
             transcript = DryRunFactory.make_dry_run_factory(TranscriptContent).build()
             TranscriptContent.model_validate(transcript.model_dump())
             assert "".join(segment.text for segment in transcript.segments) == transcript.text

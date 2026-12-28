@@ -5,6 +5,7 @@ from typing_extensions import override
 
 from pipelex import log
 from pipelex.cogt.content_generation.dry_mock import build_mock_object
+from pipelex.cogt.content_generation.mock_draws import scoped_mock_draws
 from pipelex.cogt.doc_gen.sheet_range import SheetRange
 from pipelex.cogt.exceptions import LLMCompletionError, ModelChoiceNotFoundError
 from pipelex.cogt.llm.llm_setting import LLMModelChoice, LLMSetting
@@ -56,15 +57,19 @@ SPREADSHEET_STRUCTURING_PATH: Final[str] = "table_read"
 STRUCTURING_PROMPT_SOURCE_NAME: Final[str] = "text"
 
 
-def _mock_records(*, row_model: RowModel, row_field: str | None, nb_records: int) -> list[StuffContent]:
+def _mock_records(
+    *, pipe_code: str, dry_run_place: tuple[str, ...], row_model: RowModel, row_field: str | None, nb_records: int
+) -> list[StuffContent]:
     """The dry run's mock records of a spreadsheet read, each pinning its position in `row_field` when the pipe names one.
 
-    Built in the dry-run mock pool, off the event loop (`run_dry_run_mock_build`).
+    Built in the dry-run mock pool, off the event loop (`run_dry_run_mock_build`). The records draw one after the other from
+    the seed of the pipe's place (`mock_draws`).
     """
     mock_records: list[StuffContent] = []
-    for position in range(1, nb_records + 1):
-        pinned_values: dict[str, Any] = {row_field: position} if row_field is not None else {}
-        mock_records.append(build_mock_object(row_model, **pinned_values))
+    with scoped_mock_draws(pipe_code=pipe_code, dry_run_place=dry_run_place, slot="a spreadsheet's records", type_name=row_model.__name__):
+        for position in range(1, nb_records + 1):
+            pinned_values: dict[str, Any] = {row_field: position} if row_field is not None else {}
+            mock_records.append(build_mock_object(row_model, **pinned_values))
     return mock_records
 
 
@@ -312,7 +317,14 @@ class PipeStructure(PipeOperator[PipeStructureOutput]):
         row_model = self.row_model()
         # The dry run's own number of records, declared by no one: shortened to the maximum in force, never refused.
         nb_records = capped_synthetic_mock_count(default=get_config().inference.dry_run.nb_list_items)
-        mock_records = await run_dry_run_mock_build(_mock_records, row_model=row_model, row_field=self.row_field, nb_records=nb_records)
+        mock_records = await run_dry_run_mock_build(
+            _mock_records,
+            pipe_code=self.code,
+            dry_run_place=job_metadata.dry_run_place,
+            row_model=row_model,
+            row_field=self.row_field,
+            nb_records=nb_records,
+        )
         working_memory = store_result(
             memory=working_memory,
             concept=self.output.concept,

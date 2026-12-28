@@ -267,7 +267,7 @@ class TestInvocationPaths:
         path, and the tracer logs the fault, which fails every other test (`tests/conftest.py`), while the run completes.
         """
 
-        def _forget_the_place(self: JobMetadata, *, segment: str) -> JobMetadata:  # ruff: ignore[unused-function-argument]
+        def _forget_the_place(self: JobMetadata, *, segment: str, run_mode: PipeRunMode) -> JobMetadata:  # ruff: ignore[unused-function-argument]
             return self
 
         mocker.patch.object(JobMetadata, "for_child_at", _forget_the_place)

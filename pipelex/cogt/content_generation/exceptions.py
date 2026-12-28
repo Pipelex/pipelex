@@ -98,8 +98,9 @@ class DryRunMockBuildError(PipelexError):
     real class in-process, the schema-reconstructed one on a worker. In-process is the common trigger,
     because the real class carries every invariant the schema round-trip would have dropped — so a
     constraint polyfactory cannot satisfy fails here rather than surviving into
-    :class:`DryRunObjectFidelityError`. A build failure
-    here is deterministic — retrying it (e.g. Temporal activity retries) can never succeed — so it is
+    :class:`DryRunObjectFidelityError`. The build
+    already tried its few other mocks, the same on every call, so running it again (e.g. Temporal
+    activity retries) can never succeed: it is
     surfaced as a typed ``PipelexError``, which the activity error boundary converts to a terminal
     ``ApplicationError``. The message names the class and the remedy: declare ``examples`` or
     ``mock_format`` on fields whose constraints polyfactory cannot satisfy from the schema alone.

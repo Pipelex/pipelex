@@ -1,14 +1,19 @@
 import gc
 import weakref
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
 
+import pytest
 from polyfactory.factories.base import BaseFactory
-from pydantic import create_model
+from pydantic import Json, create_model
 from pytest_mock import MockerFixture
 
 from pipelex.cogt.content_generation.dry_mock import build_mock_object
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
 from pipelex.core.pipes.declared_item_count_scope import scoped_dry_run_mock_budget
 from pipelex.core.stuffs.structured_content import StructuredContent
+from tests.helpers.mock_scopes import separate_mock_scopes
 
 
 class _Leaf(StructuredContent):
@@ -43,6 +48,33 @@ class TestDryRunFactoryCache:
             for branch in mock.branches:
                 assert isinstance(branch, _Branch)
                 assert all(isinstance(leaf, _Leaf) for leaf in branch.leaves)
+
+    @pytest.mark.parametrize(
+        "annotation",
+        [
+            pytest.param(Json[int], id="integer"),
+            pytest.param(Json[UUID], id="identifier"),
+            pytest.param(Json[Decimal], id="decimal"),
+            pytest.param(Json[dict[str, int]], id="dictionary"),
+            pytest.param(Json[_Leaf], id="model"),
+            pytest.param(Json[int] | None, id="optional"),
+        ],
+    )
+    def test_a_field_read_from_json_builds_every_time(self, annotation: Any) -> None:
+        """Polyfactory takes the constraint asking for JSON off the field it keeps, so a second build would miss it."""
+        model = create_model("JsonModel", __base__=StructuredContent, value=(annotation, ...))
+        assert build_mock_object(model) == build_mock_object(model)
+        for _ in separate_mock_scopes(count=20):
+            build_mock_object(model)
+
+    def test_a_mock_built_without_validation_holds_what_the_json_reads_as(self) -> None:
+        """A run's mock input skips validation, which reads the JSON text, so a template would meet the text itself."""
+        model = create_model("JsonInputModel", __base__=StructuredContent, count=(Json[int], ...), leaves=(Json[list[_Leaf]], ...))
+        factory = DryRunFactory.make_dry_run_factory(model)
+        for _ in range(2):
+            mock = DryRunFactory.build_mock(factory, factory_use_construct=True).model_dump()
+            assert isinstance(mock["count"], int)
+            assert isinstance(mock["leaves"], list)
 
     def test_a_kept_factory_still_counts_every_nested_object(self) -> None:
         """Reusing a factory changes nothing to the budget: each build counts the objects it holds."""

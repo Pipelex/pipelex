@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A method gets the same dry-run verdict every time**: a dry run gives the same method the same mock values on every validation, in every process and on every day, where they were drawn at random and a method could be valid once and refused the next time. Some methods that passed by chance are now refused, since the dry run reaches on every call a fault it reached on some, such as a call the template sandbox refuses inside a loop between two dates. See `docs/features/validation-dry-run.md`.
+- **Dry-run numbers and dates are ones a template can use**: numbers are small, whole and positive unless the bounds or the examples of the field say otherwise, and numbers and dates increase in the order a structure or the inputs of a method declare them. A valid method that loops up to a number, divides by it or iterates between two dates is no longer refused because its mock was negative, fractional or huge.
+- **A dry run builds mocks it could not**: a text whose `min_length` asks for many repeats of its `pattern`, such as `^[0-9]+$` with at least twelve digits, has a mock that satisfies it, where its method was refused on every dry run, and a Python class whose validator refuses its first mock is given a few others. A set or a dictionary asking for more distinct values than its type holds is refused with `method.mock_unsatisfiable`, where the validation never ended.
+
 ## [v0.151.0] - 2026-12-28
 
 ### Added
