@@ -4,10 +4,11 @@
 
 ### Fixed
 
-- **The graph files ask the work policy about their indentation**: `graphspec.json` and the graph embedded in `reactflow.html` state their length at `structured_text` as they are written, like the run's other JSON files. When the policy refuses, the same JSON is written without indentation.
+- **The graph files ask the work policy about their indentation**: `graphspec.json` and the graph embedded in `reactflow.html` state the length of their indented text at `structured_text`, like the run's other JSON files. When the policy refuses, the same JSON is written without indentation.
 - **A template with `| with_images` references loads with less memory**: references to the same structure share the list of its image fields.
 - **Dry runs draw the mock texts of some patterns faster**: a repeated part of a `pattern` that adds no character to the text is no longer drawn turn by turn.
 - **A `PipeDocGen` step that updates a Table or fills a sheet range loads with less memory**: the check of `match_on`, `match_row` and `sheet_range` writes out the paths of the step's lists only in a refusal, whose text it states to the work policy at `input_shapes`.
+- **The publish checks name the exact branches a release ships from**: `publish-pypi.yml` and `publish-docker-hub.yml` accept `main` and a `pre-release/v*` branch whose name holds no further slash, such as `pre-release/v1.2.3rc1`.
 
 ## [v0.150.0] - 2026-12-28
 
