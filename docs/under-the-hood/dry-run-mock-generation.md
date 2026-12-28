@@ -145,7 +145,7 @@ A set, and the keys of a dictionary, take as many distinct values as their `min_
 Each mock draws from a random generator of its own (`mock_draws.py`), seeded from the place where the mock stands:
 
 - the code of the pipe it is an output of, for any mock but a run's input;
-- where that pipe runs in the dry run, `JobMetadata.dry_run_place`: the segments its controllers gave it, such as `step_3` and `item_2` (see [Invocation Paths](./execution-graph-tracing.md#invocation-paths));
+- where that pipe runs in the dry run, `JobMetadata.dry_run_place`: the segments its controllers gave it, such as `step_3` and `item_2` (see [Invocation Paths](./execution-graph-tracing.md#invocation-paths)). A host running steps through `PipelexKernel` has a place per step, numbered in the order it calls them, so a replay making the same calls gets the same mocks;
 - its slot, such as the name of an input;
 - its concept or its class.
 
