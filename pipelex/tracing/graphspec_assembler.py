@@ -34,6 +34,7 @@ from pipelex.graph.graphspec import (
     NodeUsageSpec,
     PipelineRef,
     TimingSpec,
+    index_reader_node_ids,
     lift_io_data,
     make_graphspec_meta,
     output_digest_is_optional,
@@ -660,37 +661,31 @@ class _AssemblerState:
 
         Mirrors GraphTracer._generate_batch_item_edges() (graph_tracer.py:224-267).
         """
+        if not self._batch_item_map:
+            return
+        reader_node_ids = index_reader_node_ids(input_specs_by_node=((node_id, node_data.input_specs) for node_id, node_data in self._nodes.items()))
         for list_stuff_code, (batch_controller_node_id, item_entries) in self._batch_item_map.items():
-            list_producer_node_id = self._stuff_producer_map.get(list_stuff_code)
-            source_node_id = batch_controller_node_id or list_producer_node_id
-
+            # Determine source node: prefer batch controller, fall back to list producer
+            source_node_id = batch_controller_node_id or self._stuff_producer_map.get(list_stuff_code)
             if not source_node_id:
-                # Legacy fallback: scan all nodes for a consumer of the list
-                for node_id, node_data in self._nodes.items():
-                    for input_spec in node_data.input_specs:
-                        if input_spec.digest == list_stuff_code:
-                            source_node_id = node_id
-                            break
-                    if source_node_id:
-                        break
-
+                # Legacy fallback: the first node reading the list
+                source_node_id = next(iter(reader_node_ids.get(list_stuff_code, [])), None)
             if not source_node_id:
                 continue
 
             for item_stuff_code, item_index in item_entries:
-                for consumer_node_id, node_data in self._nodes.items():
-                    for input_spec in node_data.input_specs:
-                        if input_spec.digest == item_stuff_code:
-                            if source_node_id != consumer_node_id:
-                                self._add_generated_edge(
-                                    source_node_id=source_node_id,
-                                    target_node_id=consumer_node_id,
-                                    edge_kind=EdgeKind.BATCH_ITEM,
-                                    label=f"[{item_index}]",
-                                    source_stuff_digest=list_stuff_code,
-                                    target_stuff_digest=item_stuff_code,
-                                )
-                            break
+                # The nodes reading this item (the branch pipes)
+                for reader_node_id in reader_node_ids.get(item_stuff_code, []):
+                    if reader_node_id == source_node_id:
+                        continue
+                    self._add_generated_edge(
+                        source_node_id=source_node_id,
+                        target_node_id=reader_node_id,
+                        edge_kind=EdgeKind.BATCH_ITEM,
+                        label=f"[{item_index}]",
+                        source_stuff_digest=list_stuff_code,
+                        target_stuff_digest=item_stuff_code,
+                    )
 
     def _generate_batch_aggregate_edges(self) -> None:
         """Generate BATCH_AGGREGATE edges from item producers to output list.
