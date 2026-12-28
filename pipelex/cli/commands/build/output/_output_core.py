@@ -7,6 +7,7 @@ import typer
 from posthog import tag
 
 from pipelex.cli.cli_factory import make_pipelex_for_cli
+from pipelex.cli.default_output_path import default_output_path_or_exit
 from pipelex.cli.error_handlers import (
     ErrorContext,
     handle_model_availability_error,
@@ -33,6 +34,17 @@ COMMAND = "build"
 SUB_COMMAND_OUTPUT = "output"
 
 
+def default_output_file_name(*, output_format: ConceptRepresentationFormat) -> str:
+    """The file an output representation goes to when the caller names none."""
+    match output_format:
+        case ConceptRepresentationFormat.JSON:
+            return "output.json"
+        case ConceptRepresentationFormat.PYTHON:
+            return "output.py"
+        case ConceptRepresentationFormat.SCHEMA:
+            return "output_schema.json"
+
+
 async def _generate_output_core(
     *,
     pipe_code: str | None = None,
@@ -45,7 +57,7 @@ async def _generate_output_core(
     """Core logic for generating output representation for a pipe.
 
     The file goes to ``output_path``, else into ``default_output_dir`` (a method's folder), else beside the bundle,
-    else under ``results/``.
+    else under ``results/``. A default path a symbolic link takes out of its folder is refused.
     """
     if bundle_path:
         try:
@@ -109,22 +121,13 @@ async def _generate_output_core(
     output_dir = default_output_dir or (bundle_path.parent if bundle_path else None)
     if output_path:
         final_output_path = output_path
-    elif output_dir:
-        match output_format:
-            case ConceptRepresentationFormat.JSON:
-                final_output_path = output_dir / "output.json"
-            case ConceptRepresentationFormat.PYTHON:
-                final_output_path = output_dir / "output.py"
-            case ConceptRepresentationFormat.SCHEMA:
-                final_output_path = output_dir / "output_schema.json"
     else:
-        match output_format:
-            case ConceptRepresentationFormat.JSON:
-                final_output_path = Path("results/output.json")
-            case ConceptRepresentationFormat.PYTHON:
-                final_output_path = Path("results/output.py")
-            case ConceptRepresentationFormat.SCHEMA:
-                final_output_path = Path("results/output_schema.json")
+        default_file_name = default_output_file_name(output_format=output_format)
+        final_output_path = default_output_path_or_exit(
+            base_dir=output_dir or Path(),
+            relative_path=Path(default_file_name) if output_dir else Path("results") / default_file_name,
+            command=f"{COMMAND} {SUB_COMMAND_OUTPUT}",
+        )
 
     try:
         ensure_directory_for_file_path(file_path=final_output_path)

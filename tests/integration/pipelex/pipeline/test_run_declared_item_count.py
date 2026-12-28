@@ -102,6 +102,16 @@ class TestRunDeclaredItemCount:
         assert str(exc_info.value).startswith(f"The run asks for {output_multiplicity} items")
         acquire_spy.assert_not_called()
 
+    @pytest.mark.parametrize("output_multiplicity", [0, -4])
+    async def test_an_output_multiplicity_below_one_is_refused_before_the_run_starts(self, mocker: MockerFixture, output_multiplicity: int) -> None:
+        acquire_spy = mocker.spy(pipeline_run_setup, "acquire_library_async")
+        runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.DRY)
+
+        with pytest.raises(RunParameterError, match="at least 1"):
+            await runner.execute(pipe_code="make_ideas", mthds_contents=[_declaring(2)], inputs=_INPUTS, output_multiplicity=output_multiplicity)
+
+        acquire_spy.assert_not_called()
+
     async def test_an_output_multiplicity_within_the_maximum_runs(self) -> None:
         runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.DRY, max_declared_item_count=4)
 

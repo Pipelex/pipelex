@@ -95,9 +95,12 @@ def revalidate_leaf_data(
     That gap cannot occur when the mock was built from the real class — an unsatisfiable invariant fails
     earlier and louder, as ``DryRunMockBuildError`` out of ``build_mock_object``. The guard is scoped to
     the dry path only: a LIVE provider's invalid output keeps its existing ``ValidationError``.
+
+    The pattern searches of the data's fields, list items included, share one budget, as an input's do.
     """
     try:
-        return object_class.model_validate(raw_data)
+        with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+            return object_class.model_validate(raw_data)
     except ValidationError as exc:
         if is_mock_built:
             raise DryRunObjectFidelityError.for_object_class(object_class.__name__) from exc

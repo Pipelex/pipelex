@@ -7,6 +7,7 @@ import typer
 from posthog import tag
 
 from pipelex.cli.cli_factory import make_pipelex_for_cli
+from pipelex.cli.default_output_path import default_output_path_or_exit
 from pipelex.cli.error_handlers import (
     ErrorContext,
     handle_model_availability_error,
@@ -46,7 +47,7 @@ async def _generate_inputs_core(
     """Core logic for generating an inputs template file for a pipe.
 
     The file goes to ``output_path``, else into ``default_output_dir`` (a method's folder, where ``run bundle`` finds
-    it), else beside the bundle, else under ``results/``.
+    it), else beside the bundle, else under ``results/``. A default path a symbolic link takes out of its folder is refused.
     """
     if bundle_path:
         try:
@@ -117,10 +118,12 @@ async def _generate_inputs_core(
     output_dir = default_output_dir or (bundle_path.parent if bundle_path else None)
     if output_path:
         final_output_path = output_path
-    elif output_dir:
-        final_output_path = output_dir / default_file_name
     else:
-        final_output_path = Path("results") / default_file_name
+        final_output_path = default_output_path_or_exit(
+            base_dir=output_dir or Path(),
+            relative_path=Path(default_file_name) if output_dir else Path("results") / default_file_name,
+            command=f"{COMMAND} {SUB_COMMAND_INPUTS}",
+        )
 
     try:
         ensure_directory_for_file_path(file_path=final_output_path)

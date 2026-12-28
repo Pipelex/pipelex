@@ -31,13 +31,14 @@ maximum rather than refused (:func:`capped_synthetic_mock_count`).
 **One budget per process's share of a dry run.** The per-slot maximum leaves the sum and the products of the slots
 unbounded, so every mock builder also adds what it builds to one tally (:func:`spend_dry_run_mock_items`), refused past
 `[interpreter.method_limits] max_dry_run_mock_items` with :class:`~pipelex.core.pipes.exceptions.DryRunMockBudgetError`.
+A mock object with many fields counts as several items (`pipelex.cogt.content_generation.dry_run_factory`).
 The tally covers one in-process validation, the hosted validation sweep included since it runs in one activity, and one
 in-process dry run, its mock inputs and its pipes together. It lives in one process, so a distributed dry run, whose
 pipes run in worker activities, counts each activity against a budget of its own: the bound holds per activity there,
 not per run.
 """
 
-from collections.abc import Generator
+from collections.abc import Generator, Hashable
 from contextlib import contextmanager
 from enum import StrEnum
 
@@ -109,7 +110,10 @@ def validate_requested_max_declared_item_count(*, value: int) -> int:
 
 
 def ensure_declared_item_count_allowed(*, count: int, slot: str, maximum: int, source: ItemCountSource) -> None:
-    """Refuse `count` items for `slot` when it passes `maximum`.
+    """Refuse `count` items for `slot` when it passes `maximum`, or when it is negative, which no number of items is.
+
+    Every spelling of a count refuses one below 1 where it is written, so a negative one here names a path that skipped
+    that check. Zero passes: a dry leaf may be asked for a list of no item.
 
     Args:
         count: The count asked for.
@@ -119,7 +123,11 @@ def ensure_declared_item_count_allowed(*, count: int, slot: str, maximum: int, s
 
     Raises:
         DeclaredItemCountLimitError: The count passes the maximum.
+        RunParameterError: The count is negative.
     """
+    if count < 0:
+        msg = f"{source.asks_for(count=count, slot=slot)}: a number of items is never negative."
+        raise RunParameterError(msg)
     if count <= maximum:
         return
     msg = (
@@ -146,11 +154,15 @@ def ensure_mock_item_count_allowed(*, count: int, slot: str) -> None:
 
 
 def ensure_run_item_count_allowed(*, count: int, slot: str) -> None:
-    """Refuse a count a run asks for itself, such as its `output_multiplicity`, past the maximum in force.
+    """Refuse a count a run asks for itself, such as its `output_multiplicity`, below 1 or past the maximum in force.
 
     Raises:
         DeclaredItemCountLimitError: The count passes the maximum in force.
+        RunParameterError: The count is below 1.
     """
+    if count < 1:
+        msg = f"{ItemCountSource.RUN.asks_for(count=count, slot=slot)}: a run asks for at least 1."
+        raise RunParameterError(msg)
     ensure_declared_item_count_allowed(count=count, slot=slot, maximum=get_max_declared_item_count(), source=ItemCountSource.RUN)
 
 
@@ -220,6 +232,32 @@ def spend_dry_run_mock_text_characters(*, count: int, slot: str) -> None:
         "under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`."
     )
     raise DryRunMockTextBudgetError(msg, slot=slot, budget=budget)
+
+
+def spend_dry_run_mock_draw_steps(*, site: Hashable, count: int) -> None:
+    """Add `count` steps about to be taken to draw a mock text for `site` from its `pattern` to the dry run's tally,
+    refused when it would pass the budget.
+
+    A draw takes work whatever the length of the text it gives, none included, which the count of its characters does
+    not see. So the steps of a dry run's draws are held to the budget its mock characters are, on a count of their own,
+    in the scope of :func:`spend_dry_run_mock_items`.
+
+    Raises:
+        DryRunMockTextBudgetError: The steps would pass `max_dry_run_mock_text_characters`; nothing is added.
+    """
+    budget = get_max_dry_run_mock_text_characters()
+    tally = get_scoped_dry_run_mock_tally()
+    already_taken = tally.draw_steps if tally is not None else 0
+    is_within = tally.add_draw_steps_within(site=site, count=count, budget=budget) if tally is not None else count <= budget
+    if is_within:
+        return
+    msg = (
+        f"A dry run would take {count} more steps to draw a mock text from a `pattern`, after {already_taken} already taken, past "
+        f"the {budget} this runtime takes for one dry run. Write simpler patterns on the text fields of the method's concepts, "
+        "such as with smaller repeat counts, or give those fields `examples`, or raise `max_dry_run_mock_text_characters` "
+        "under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`."
+    )
+    raise DryRunMockTextBudgetError(msg, slot="a dry run's draws of mock texts from a pattern", budget=budget)
 
 
 @contextmanager

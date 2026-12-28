@@ -1,5 +1,6 @@
 import base64
 import io
+import math
 import random
 import string
 import types
@@ -138,21 +139,40 @@ _NESTED_FACTORIES_ATTRIBUTE = "__pipelex_nested_factories__"
 _DRY_RUN_FACTORIES_ATTRIBUTE = "__pipelex_dry_run_factories__"
 
 
-class _NestedMockCounting:
-    """Counts each object a nested factory builds against the dry run's budget of mock items, before it builds it.
+# How many fields of a mock object one item of the dry run's budget covers. Each field is a value the dry run builds and
+# holds, so an object with more fields counts as several items, while one of an ordinary number of fields counts as one.
+MOCK_FIELDS_PER_ITEM = 20
+
+
+def mock_item_count(*, model_class: type[BaseModel]) -> int:
+    """How many items of the dry run's budget one mock object of a class counts as, the objects nested in it left out: one
+    for every `MOCK_FIELDS_PER_ITEM` of its fields, the last ones rounded up, and one at least.
+    """
+    return max(1, math.ceil(len(model_class.model_fields) / MOCK_FIELDS_PER_ITEM))
+
+
+class _MockCounting:
+    """Counts each object a factory builds against the dry run's budget of mock items, before it builds it.
 
     A builder spends one item for each top-level mock it asks a factory for, while the factory fills every field of the
     object, optional ones included, with a nested object of the field's class, at any depth and in every list: a few lines
     of a concept structure nesting its classes make one mock hold thousands of objects. So every nested factory spends
-    one item for each object it builds, and a mock object counts as many items as it holds objects. Mixed in before
-    `ModelFactory`, never a polyfactory base factory itself, which polyfactory would pick for every model of the process.
+    the items of each object it builds (`mock_item_count`), and the factory of a top-level mock those past the one its
+    builder spent: a mock object counts as many items as it holds objects, and more for those with many fields. Mixed in
+    before `ModelFactory`, never a polyfactory base factory itself, which polyfactory would pick for every model of the
+    process.
     """
 
     __model__: type[BaseModel]
 
+    # The items the caller asking for an object spent on it already.
+    _nb_items_spent_by_builder: int = 0
+
     @classmethod
     def build(cls, *args: Any, **kwargs: Any) -> Any:
-        spend_dry_run_mock_items(count=1, slot=f"a dry run's mock '{cls.__model__.__name__}' object nested in another")
+        nb_items = mock_item_count(model_class=cls.__model__) - cls._nb_items_spent_by_builder
+        if nb_items > 0:
+            spend_dry_run_mock_items(count=nb_items, slot=f"a dry run's mock '{cls.__model__.__name__}' object")
         return super().build(*args, **kwargs)  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
 
 
@@ -599,7 +619,7 @@ class DryRunFactory:
         nested_class: type[BaseModel],
     ) -> type[ModelFactory[Any]]:
         """Create a factory for a nested BaseModel class with examples enabled, each object it builds counting against the
-        dry run's budget of mock items (`_NestedMockCounting`).
+        dry run's budget of mock items (`_MockCounting`).
         """
         # Build class attributes for the nested factory
         class_attrs: dict[str, Any] = {
@@ -656,7 +676,7 @@ class DryRunFactory:
         # Create the factory class using ModelFactory directly
         factory: type[ModelFactory[Any]] = type(
             f"DryRunFactory_{nested_class.__name__}",
-            (_NestedMockCounting, _FactoryPartsKept, ModelFactory),
+            (_MockCounting, _FactoryPartsKept, ModelFactory),
             class_attrs,
         )
         return factory
@@ -746,6 +766,7 @@ class DryRunFactory:
         # Build class attributes dict with field providers
         class_attrs: dict[str, Any] = {
             "__model__": object_class,
+            "_nb_items_spent_by_builder": 1,
             "__check_model__": True,
             "__use_examples__": True,
             "__allow_none_optionals__": False,
@@ -826,7 +847,7 @@ class DryRunFactory:
         # Dynamically create the factory class using ModelFactory as the parent
         dry_run_factory: type[ModelFactory[BaseModelTypeVar]] = type(  # type: ignore[assignment]
             f"DryRunFactory_{object_class.__name__}",
-            (_FactoryPartsKept, ModelFactory),
+            (_MockCounting, _FactoryPartsKept, ModelFactory),
             class_attrs,
         )
 

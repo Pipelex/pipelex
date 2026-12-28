@@ -19,11 +19,11 @@ description: "A dry run of the method would build more mock text than this runti
 
 ## What it means
 
-A validation dry-runs the method, building a mock value for every field of every object it mocks. A text field that states a min_length gets a mock text at least that long, so a method whose concepts hold long texts, nested in other concepts or in lists, makes one dry run build a great deal of text. The method is valid, but this runtime refuses to finish its dry run once the mock text it built would pass the budget. The budget covers one in-process validation or dry run, its mock inputs and its pipes together; a distributed dry run counts each of its worker activities against a budget of its own.
+A validation dry-runs the method, building a mock value for every field of every object it mocks. A text field that states a min_length gets a mock text at least that long, so a method whose concepts hold long texts, nested in other concepts or in lists, makes one dry run build a great deal of text. The steps taken to draw texts from the patterns of its fields are held to the same number. The method is valid, but this runtime refuses to finish its dry run once the mock text it built would pass the budget. The budget covers one in-process validation or dry run, its mock inputs and its pipes together; a distributed dry run counts each of its worker activities against a budget of its own.
 
 ## What to do
 
-Ask for shorter texts across the method: a smaller min_length on the text fields of the concepts it builds, or fewer of those objects in lists. On your own runtime, the budget is `max_dry_run_mock_text_characters` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.
+Ask for shorter texts across the method: a smaller min_length on the text fields of the concepts it builds, or fewer of those objects in lists. When it is the draws from patterns that pass the budget, write simpler patterns or give their fields examples. On your own runtime, the budget is `max_dry_run_mock_text_characters` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.
 
 ## Next steps
 

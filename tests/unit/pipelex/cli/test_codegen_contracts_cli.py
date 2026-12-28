@@ -180,3 +180,26 @@ class TestCodegenContractsCli:
 
         assert exc_info.value.exit_code == exit_code
         assert not destination.exists()
+
+    def test_a_default_document_linked_out_of_the_folder_is_refused_and_an_explicit_one_written(
+        self, mocker: MockerFixture, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._neutralize_boot(mocker)
+        mocker.patch(f"{CONTRACTS}.load_normalized_crate_or_exit", return_value=LibraryCrate())
+        mocker.patch(f"{CONTRACTS}.build_method_contracts", return_value=_contracts())
+        notes = tmp_path / "notes.txt"
+        notes.write_text("my notes", encoding="utf-8")
+        project_dir = tmp_path / "project"
+        project_dir.mkdir()
+        (project_dir / DEFAULT_CONTRACTS_FILE_NAME).symlink_to(notes)
+        monkeypatch.chdir(project_dir)
+
+        with pytest.raises(typer.Exit) as exc_info:
+            codegen_contracts_cmd(paths=None, library_dir=None)
+
+        assert exc_info.value.exit_code == 2
+        assert notes.read_text(encoding="utf-8") == "my notes"
+
+        codegen_contracts_cmd(paths=None, output=DEFAULT_CONTRACTS_FILE_NAME, library_dir=None)
+
+        assert notes.read_text(encoding="utf-8") == _contracts().render()

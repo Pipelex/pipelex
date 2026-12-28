@@ -5,8 +5,9 @@ send the same thing for the same arguments:
 
 - `run bundle` sends the bundle file, then every `.mthds` file in the library directories a local run would load
   (the bundle's own directory when the target is one, then `-L`; with neither, `PIPELEXPATH`), each file once.
-- `run pipe` sends every `.mthds` file in its library directories: the installed method exporting the pipe and
-  `-L`, else `PIPELEXPATH`. With none of them there is nothing to send, and the run is refused.
+- `run pipe` sends every `.mthds` file in its library directories: `-L`, else `PIPELEXPATH`, or, when they do not
+  declare the pipe, the installed method exporting it and `-L`. With none of them there is nothing to send, and the run
+  is refused.
 - `run method` names a published address as `method_ref` and a stored method's catalog id (`mt_…`) as `method_id`,
   both resolved by the hosted API, so nothing is fetched or read here. An installed method's name or a local
   method directory is resolved as a local run resolves it, and its files are sent; an installed method wins over a
