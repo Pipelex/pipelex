@@ -50,7 +50,8 @@ threads at most, so that others print however long its own wait for their files.
 
 The work policy is asked how many prints the caller has working or waiting in the process, as each one starts, and about
 the files one print reads, before each is read and once it is, whether the layout or the engine names it. As each file is
-read, it is also asked about what the files of all the caller's prints hold together, those of the prints that wait included.
+read, the template included, it is also asked about what the files of all the caller's prints hold together, those of the
+prints that wait included.
 """
 
 import asyncio
@@ -118,6 +119,17 @@ _MAX_CALLER_STARTED_PRINTS = 6
 _PRINT_THREADS = PrintThreads(executor=_PRINT_EXECUTOR, max_caller_threads=_MAX_CALLER_STARTED_PRINTS)
 
 
+def _hold_file(*, print_turn: PrintTurn, nb_bytes: int, caller_identity: CallerIdentity | None) -> None:
+    """Count a file just read for a print among those its caller's prints hold, once the work policy lets them hold it.
+
+    Raises:
+        WorkRefusedError: The work policy refuses what they hold with this file.
+    """
+    caller_file_bytes = _PRINT_TURNS.caller_file_bytes(caller_id=print_turn.caller_id) + nb_bytes
+    check_work(place=WorkPlace.DOCUMENT_PRINTS, amounts={WorkMeasure.BYTES: caller_file_bytes}, caller_identity=caller_identity)
+    _PRINT_TURNS.count_file_bytes(turn=print_turn, nb_bytes=nb_bytes)
+
+
 class RunRenderResources(RenderResources):
     """The `RenderResources` of one print: files read through the run's storage provider, under its read scope.
 
@@ -176,7 +188,8 @@ class RunRenderResources(RenderResources):
         loaded = await self._load_file(uri=uri, position=position, max_bytes=max_bytes)
         self._nb_file_bytes += len(loaded.data)
         self._ask_for_files()
-        self._hold_file(nb_bytes=len(loaded.data))
+        if self._print_turn is not None:
+            _hold_file(print_turn=self._print_turn, nb_bytes=len(loaded.data), caller_identity=self._caller_identity)
         return loaded
 
     def _ask_for_files(self) -> None:
@@ -185,14 +198,6 @@ class RunRenderResources(RenderResources):
             amounts={WorkMeasure.ITEMS: self._nb_files, WorkMeasure.BYTES: self._nb_file_bytes},
             caller_identity=self._caller_identity,
         )
-
-    def _hold_file(self, *, nb_bytes: int) -> None:
-        """Count a file just read among those the caller's prints hold, once the work policy lets them hold it."""
-        if self._print_turn is None:
-            return
-        caller_file_bytes = _PRINT_TURNS.caller_file_bytes(caller_id=self._print_turn.caller_id) + nb_bytes
-        check_work(place=WorkPlace.DOCUMENT_PRINTS, amounts={WorkMeasure.BYTES: caller_file_bytes}, caller_identity=self._caller_identity)
-        _PRINT_TURNS.count_file_bytes(turn=self._print_turn, nb_bytes=nb_bytes)
 
     def leave_out_of_reads(self, *, seconds: float) -> None:
         """Give the reads of the print more time, for as long as it waited without reading anything."""
@@ -694,6 +699,9 @@ async def _print_document(*, render_assignment: RenderDocumentAssignment, storag
             engine_name = inference_model.name
             worker = DocGenWorkerFactory.make_doc_gen_worker(inference_model=inference_model, reporting_delegate=get_report_delegate())
             read_template = await read_template_file(render_assignment=render_assignment, storage_provider=storage_provider)
+            template_size = len(read_template.template or read_template.html or "")
+            if template_size:
+                _hold_file(print_turn=print_turn, nb_bytes=template_size, caller_identity=caller_identity)
             if composition.template_file is not None and composition.template_file.input_file is not None and read_template.template is not None:
                 # A template a run input supplies is the run's, unknown when the method loaded: it is checked before it is
                 # filled, which catches one an earlier step produced, as run setup caught one the caller gave.

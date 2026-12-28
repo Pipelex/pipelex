@@ -5,7 +5,7 @@
 ### Fixed
 
 - **The built-in PDF extraction reads the embedded images one page at a time**: the other PDF work of the process goes on between two pages, as it already did while the text is read. The work policy is asked about `extracted_images` before each page as well as before each image.
-- **The work policy knows what the files of a caller's prints hold together**: `document_prints` now also states `bytes`, as a print starts and as each of its files is read, for all the prints the caller has working or waiting in the process. See `docs/under-the-hood/work-policy-plugins.md`.
+- **The work policy knows what the files of a caller's prints hold together**: `document_prints` now also states `bytes`, as a print starts and as its template and each of its files is read, for all the prints the caller has working or waiting in the process. See `docs/under-the-hood/work-policy-plugins.md`.
 - **The document prints of one caller leave room for those of the others**: they hold part of the print threads at most, and the caller's further prints wait for one of them to end. The time a print waits to start is no longer taken from the time its files may take to be read.
 - **An image printed several times in a PDF is opened once**: the built-in PDF engine reads its file again neither to lay it out nor to draw it at each place.
 - **JPEG 2000 images in a PDF**: the number of components an embedded image holds is taken into account when it is counted toward the pixel limits of `[runtime.pdf_reading]`.

@@ -103,7 +103,8 @@ class WorkPlace(StrEnum):
     PRINT_FILES = "print_files"
 
     # Printing a document. ITEMS: how many prints this caller has working or waiting in the process, this one included, stated as
-    # the print starts. BYTES: what the files read for those prints hold together, stated then and as each file is read, it included.
+    # the print starts. BYTES: what the files read for those prints hold together, stated then and as each file is read,
+    # its template or one it names, with it.
     DOCUMENT_PRINTS = "document_prints"
 
     # Opening a zip archive, such as an Office file. ITEMS: the entries its directory lists, or a few more.

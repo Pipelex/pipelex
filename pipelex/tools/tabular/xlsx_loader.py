@@ -314,6 +314,7 @@ class _BoundedSheetParser(WorkSheetParser):
         self._shared_texts: dict[str | None, tuple[str, int, int]] = {}
         # The formulas written in several cells, by their text: each is read once, however many others are written between its cells.
         self._filled_formulas: dict[str, FilledFormula] = {}
+        self._last_filled_formula: FilledFormula | None = None
 
     @override
     def parse_formula(self, element: Any) -> Any:
@@ -338,10 +339,16 @@ class _BoundedSheetParser(WorkSheetParser):
         return moved_text
 
     def _filled_formula_of(self, *, formula: str) -> FilledFormula:
-        """The formula ready to be written in other cells, kept for the next cells of the sheet it fills."""
+        """The formula ready to be written in other cells, kept for the next cells of the sheet it fills.
+
+        Only the last one keeps what the cells of a column share, so that each of the others takes less memory.
+        """
         filled_formula = self._filled_formulas.get(formula)
         if filled_formula is None:
             filled_formula = self._filled_formulas[formula] = FilledFormula(formula=formula)
+        if self._last_filled_formula is not None and self._last_filled_formula is not filled_formula:
+            self._last_filled_formula.forget_column()
+        self._last_filled_formula = filled_formula
         return filled_formula
 
 

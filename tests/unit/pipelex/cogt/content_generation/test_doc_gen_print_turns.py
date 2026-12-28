@@ -12,7 +12,7 @@ from typing_extensions import override
 from pipelex.cogt.content_generation import doc_gen_generate
 from pipelex.cogt.content_generation.assignment_models import RenderDocumentAssignment
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
-from pipelex.cogt.content_generation.doc_gen_generate import RunRenderResources, render_document_and_store
+from pipelex.cogt.content_generation.doc_gen_generate import RunRenderResources, TemplateFileForPrint, render_document_and_store
 from pipelex.cogt.doc_gen.doc_gen_format import DocGenFormat, DocGenSource
 from pipelex.cogt.doc_gen.doc_gen_setting import DocGenSetting
 from pipelex.cogt.doc_gen.doc_gen_worker_abstract import DocGenWorkerAbstract
@@ -63,6 +63,10 @@ def _assignment(*, title: str, user_id: str, image_url: str | None) -> RenderDoc
         ),
         doc_gen_setting=DocGenSetting(model="reportlab-pdf"),
     )
+
+
+def _render_job_without_template(*, composition: DocumentComposition, read_template: TemplateFileForPrint) -> RenderJob:  # ruff: ignore[unused-function-argument]
+    return composition.make_render_job(html=None, template=None)
 
 
 async def _wait_until(condition: Callable[[], bool]) -> None:
@@ -163,6 +167,27 @@ class TestDocGenPrintTurns:
 
         assert max(policy.amounts_at(place=WorkPlace.DOCUMENT_PRINTS, measure=WorkMeasure.BYTES)) == 3 * len(photo)
         assert sorted(engine.ended) == ["First", "Fourth", "Of another caller", "Second"]
+
+    async def test_the_template_of_a_print_that_waits_counts_among_the_files_its_caller_holds(
+        self, mocker: MockerFixture, engine: _ReadingEngine
+    ) -> None:
+        turns = PrintTurns(max_working=1)
+        mocker.patch.object(doc_gen_generate, "_PRINT_TURNS", turns)
+        template = TemplateFileForPrint(html=None, template=b"PK letter")
+        mocker.patch.object(doc_gen_generate, "read_template_file", mocker.AsyncMock(return_value=template))
+        # The engine of these tests prints a layout, whose job carries no template.
+        mocker.patch.object(doc_gen_generate, "_render_job_of", _render_job_without_template)
+
+        with recording_work_policy(limits={WorkPlace.DOCUMENT_PRINTS: 10}, limited_measure=WorkMeasure.BYTES) as policy:
+            with turns.asked_for(caller_id="bob") as other_turn, turns.working(turn=other_turn):
+                waiting = asyncio.create_task(self._print(mocker=mocker, title="First"))
+                await _wait_until(lambda: turns.nb_waiting == 1)
+                with pytest.raises(WorkRefusedError):
+                    await self._print(mocker=mocker, title="Second")
+            await asyncio.wait_for(waiting, timeout=WAIT_SECONDS)
+
+        assert policy.amounts_at(place=WorkPlace.DOCUMENT_PRINTS, measure=WorkMeasure.BYTES) == [0, 9, 9, 18]
+        assert engine.ended == ["First"]
 
     async def test_the_prints_of_one_caller_leave_threads_to_another_while_they_wait_for_files(
         self, mocker: MockerFixture, engine: _ReadingEngine

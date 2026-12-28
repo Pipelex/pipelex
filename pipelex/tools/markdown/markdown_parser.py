@@ -89,11 +89,9 @@ LINE_ENDING: Final = re.compile(r"\r\n?|\n")
 _LINKED_SCHEME: Final = re.compile(r"(?:^|[^a-z0-9.+-])(https?|ftp)$", re.IGNORECASE)
 _SCHEME_LOOK_BACK: Final = len("https") + 1
 
-# What no linked URL holds, the spaces and the control characters as linkify-it-py lists them, and the brackets one may hold a text between.
-_URL_END_OR_BRACKET: Final = re.compile(
-    r"(?P<end>[\x00-\x20\x7f-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000])|[()\[\]{}]",
-)
-_CLOSING_BRACKETS: Final = {"(": ")", "[": "]", "{": "}"}
+# An opening bracket and the text after it up to what no linked URL holds: a space or a control character, as linkify-it-py lists them.
+_TEXT_FROM_BRACKET: Final = re.compile(r"[(\[{][^\x00-\x20\x7f-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*")
+_BRACKET_PAIRS: Final = (("(", ")"), ("[", "]"), ("{", "}"))
 # Where the state of an inline parse keeps the text its URLs are matched in.
 _URL_TEXT_ATTRIBUTE: Final = "pipelex_url_text"
 
@@ -177,19 +175,17 @@ def _without_unclosed_brackets(*, text: str) -> str:
     linkify-it-py finds out by reading on to that space, from each such bracket. A closing bracket ends a URL in the same
     place at once, and its pattern tells the two apart nowhere else.
     """
-    characters: list[str] | None = None
-    closed: set[str] = set()
-    for found in reversed(list(_URL_END_OR_BRACKET.finditer(text))):
-        character = found.group()
-        closing_bracket = _CLOSING_BRACKETS.get(character)
-        if found.group("end") is not None:
-            closed.clear()
-        elif closing_bracket is None:
-            closed.add(character)
-        elif closing_bracket not in closed:
-            characters = characters or list(text)
-            characters[found.start()] = closing_bracket
-    return text if characters is None else "".join(characters)
+    return _TEXT_FROM_BRACKET.sub(_with_its_brackets_closed, text)
+
+
+def _with_its_brackets_closed(found: re.Match[str]) -> str:  # kw-only: ignore - re.sub passes the match by position
+    text = found.group()
+    for opening, closing in _BRACKET_PAIRS:
+        # Nothing closes the brackets opened after the last closing one.
+        after_last = text.rfind(closing) + 1
+        if text.find(opening, after_last) != -1:
+            text = text[:after_last] + text[after_last:].replace(opening, closing)
+    return text
 
 
 def join_text_fragments(state: "StateInline") -> None:
