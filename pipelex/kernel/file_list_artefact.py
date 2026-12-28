@@ -23,7 +23,7 @@ class FileListArtefact(StuffArtefact):
         object.__setattr__(self, "_token", token)
 
     @classmethod
-    def make_from_artefact(cls, artefact: StuffArtefact, *, token: str) -> Self:
+    def make_from_artefact(cls, *, artefact: StuffArtefact, token: str) -> Self:
         """Make the file list of a list input's artefact, printed as the given tokens."""
         return cls(stuff=artefact._stuff, token=token)  # ruff: ignore[private-member-access] - another artefact of the same stuff
 
