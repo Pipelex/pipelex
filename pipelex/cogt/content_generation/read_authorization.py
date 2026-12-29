@@ -7,7 +7,8 @@ every hand-off to another reader share. Each leaf authorizes the URLs its assign
 (``referenced_uris()``) as its first statement, before the dry-run branch, so a dry run refuses the
 method a live run would, and before any worker is built. The document print authorizes first in each
 branch instead, its live branch inside the summary event the print ends with, so a print the scope
-refuses ends with that event too. See :mod:`pipelex.tools.uri.uri_read_scope` for the rule.
+refuses ends with that event too. A validation's dry run works on stand-ins, which need no
+authorization (:mod:`pipelex.system.read_stand_ins`). See :mod:`pipelex.tools.uri.uri_read_scope` for the rule.
 
 A refusal here is the method's, ``security.method_url_refused``. The run's inputs, the files nested in their lists
 and structures included, were checked against the same read scope when the run took them, and refused there as the

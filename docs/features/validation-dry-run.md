@@ -76,6 +76,16 @@ A field with `examples` takes one of them, so a single example is the value the 
 
 How the values are chosen is described in [Dry Run Mock Generation](../under-the-hood/dry-run-mock-generation.md).
 
+## Values That Name a File
+
+A step can produce a `Text`, `Markdown`, `Html` or `JSON` value that names a file rather than holding its text, such as a `PipeCompose` whose construct sets `url`, and a later step reads the text at that address when the method runs. Validation judges the later step on a stand-in: the mock a declared `Text` input gets, or, for a `JSON` value, the mock a declared `JSON` input gets. So the verdict is about the method alone, and is the same on every machine.
+
+A step that depends on what such a file holds is therefore judged on the stand-in, as it is judged when the same value is a declared input. A template that reads a nested key of the JSON, or a given position of a split text, does not find it in the stand-in and is reported as failing its dry run. Such a step reads what may be missing with a condition or the `default` filter, which also serves a live run whose file differs. Whether the file is there does not change the verdict: a run is what tells.
+
+The files of the method itself, such as a `PipeDocGen` step's template, are loaded and checked from its [method tree](../building-methods/method-trees.md). A live run reads its values, and so does a run with `--dry-run` alone.
+
+With `--dry-run --mock-inputs`, a run on the direct orchestrator uses the same stand-ins for the files the method names. You may still give some of the inputs, and those are read: an address is yours when it stands, whole, somewhere in the inputs you gave, so a step that copies it into another value reads it too, while a step that builds a new address from it, or takes one from the content of a file you gave, gets a stand-in.
+
 ## Allowed-to-Fail Pipes
 
 List pipes in `inference.dry_run.allowed_to_fail_pipes` so dry-run validation can tolerate expected failures without failing the overall validation pass. Name each one by its namespaced ref, `<domain>.<pipe_code>`, such as `invoicing.extract_totals`: a bare pipe code matches nothing.
@@ -85,7 +95,7 @@ List pipes in `inference.dry_run.allowed_to_fail_pipes` so dry-run validation ca
 - `pipelex validate bundle my_bundle.mthds` — Static validation, then a dry run of every pipe in the bundle
 - `pipelex validate pipe my_pipe` — The same for one pipe
 - `pipelex run pipe my_pipe --dry-run` — Dry run execution
-- `pipelex run pipe my_pipe --dry-run --mock-inputs` — Generate synthetic inputs
+- `pipelex run pipe my_pipe --dry-run --mock-inputs` — Generate synthetic inputs for those you do not give ([what the run reads](#values-that-name-a-file))
 
 For configuration details, see [Dry Run Configuration](../configuration/config-pipeline-validation/dry-run-config.md).
 

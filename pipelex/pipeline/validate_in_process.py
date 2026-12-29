@@ -50,6 +50,7 @@ from pipelex.pipeline.validation_report import PipelexValidationReport, build_va
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.job_metadata import validate_request_id
+from pipelex.system.storage_scope import validate_read_scope
 from pipelex.tools.jinja2.jinja2_parsing import sharing_template_parses
 from pipelex.tools.log.error_fields import error_fields
 
@@ -129,6 +130,7 @@ async def validate_bundles_in_process(
     tree_listing: MethodTreeListing | None = None,
     request_id: str | None = None,
     max_declared_item_count: int | None = None,
+    read_scope: str | None = None,
 ) -> PipelexValidationReport:
     """Parse, validate, and dry-run MTHDS bundles in-process; assemble the canonical report.
 
@@ -189,6 +191,12 @@ async def validate_bundles_in_process(
             characters of mock text filled to a field's constraints, past which it is
             ``pipelex.deployment.dry_run_mock_text_budget_exceeded``.
 
+        read_scope: The read scope the host gave the validation (`pipelex.system.storage_scope`), ``None`` when it gave
+            none, which every dry run's job carries.
+
+    In every dry run of the pass, a step reading the text at an address that a value of the method names gets the mock a
+    declared input gets (`pipelex.system.read_stand_ins`).
+
     The dry runs of the whole pass, the sweep's and the graph arm's, take at most
     ``[interpreter.method_limits] max_validation_dry_run_seconds`` together, its loads not counted, past which the dry
     run under way is stopped and the pass is the invalid verdict ``pipelex.deployment.validation_deadline_exceeded``
@@ -198,8 +206,9 @@ async def validate_bundles_in_process(
         PipelexValidationReport with the structural artifacts of a valid bundle.
 
     Raises:
-        RunParameterError: When `request_id` breaks the request id rule, or `max_declared_item_count` is not a count
-            from one to the deployment's `max_declared_item_count_ceiling`: the host's bug, refused before any work.
+        RunParameterError: When `request_id` breaks the request id rule, `read_scope` is not a read scope, or
+            `max_declared_item_count` is not a count from one to the deployment's `max_declared_item_count_ceiling`:
+            the host's bug, refused before any work.
         PipelexError: When the bundle is invalid (parse, static validation, or dry-run failure).
     """
     # Refused before any work, as a run refuses it before its setup: an id that breaks the rule is the host's bug, never
@@ -208,6 +217,8 @@ async def validate_bundles_in_process(
         validate_request_id(value=request_id)
     if max_declared_item_count is not None:
         validate_requested_max_declared_item_count(value=max_declared_item_count)
+    if read_scope is not None:
+        validate_read_scope(value=read_scope)
     with (
         log.context(request_id=request_id),
         scoped_caller_identity(caller_identity=caller_identity),
@@ -233,6 +244,7 @@ async def validate_bundles_in_process(
             methods_dirs=methods_dirs,
             tree_listing=tree_listing or get_scoped_tree_listing() or MethodTreeListing(),
             validation_report=validation_report,
+            read_scope=read_scope,
         )
 
 
@@ -250,6 +262,7 @@ async def _validate_bundles_in_scope(
     methods_dirs: Sequence[Path] | None,
     tree_listing: MethodTreeListing,
     validation_report: MethodValidationReport,
+    read_scope: str | None,
 ) -> PipelexValidationReport:
     """The body of :func:`validate_bundles_in_process`, run inside the caller's scope and timed by `validation_report`."""
     # `validate_bundle` deliberately leaves its validation library OPEN and current on
@@ -282,6 +295,7 @@ async def _validate_bundles_in_scope(
             tree_listing=tree_listing,
             # The main pipe's dry run in the sweep draws its graph, which serves unless the caller names another target.
             traces_graph=True,
+            read_scope=read_scope,
         )
         # Capture the validation library id ONCE, right after validate_bundle leaves it
         # current — the graph arm and the finally must target the SAME library even if
@@ -321,6 +335,7 @@ async def _validate_bundles_in_scope(
                             pipe_ref=graph_pipe_code or result.main_pipe_ref,
                             library_id=validation_library_id,
                             log_context=log_context,
+                            read_scope=read_scope,
                         )
             except ValidationDeadlineError:
                 with translate_to_validate_bundle_error():

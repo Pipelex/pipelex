@@ -38,7 +38,7 @@ Runs a pipe by code from your project's pipe library: the `-L` directories, else
 - `--graph` / `--no-graph` - Enable/disable execution graph visualization
 - `--graph-full-data` / `--graph-no-data` - Include full data in the graph visualization
 - `--dry-run` - Dry-run the pipeline without calling AI providers; no inference credentials are needed
-- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`)
+- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`). On the direct orchestrator, the run reads the files in the inputs you give and uses stand-in texts for those the method names: see [Values That Name a File](../../features/validation-dry-run.md#values-that-name-a-file)
 - `--costs` / `--no-costs` - Emit usage (cost) tracing events and render the end-of-run cost report, on by default (see [Cost Tracking](../../features/cost-tracking.md))
 - `--orchestrator NAME` - Boot this process under the named orchestrator plugin, such as `temporal`; without it, the run executes in-process (see [Durable Execution](../../reliability/durable-execution.md))
 - `--dynamic-output-concept`, `-O` - The concept ref, such as `document_qa.ReferenceCount`, that resolves a pipe whose output is declared `Dynamic`
@@ -102,7 +102,7 @@ The run prints the digest of the tree it read with its recap, listed once, befor
 - `--graph` / `--no-graph` - Enable/disable execution graph visualization
 - `--graph-full-data` / `--graph-no-data` - Include full data in the graph visualization
 - `--dry-run` - Dry-run the pipeline without calling AI providers; no inference credentials are needed
-- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`)
+- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`). On the direct orchestrator, the run reads the files in the inputs you give and uses stand-in texts for those the method names: see [Values That Name a File](../../features/validation-dry-run.md#values-that-name-a-file)
 - `--costs` / `--no-costs` - Emit usage (cost) tracing events and render the end-of-run cost report, on by default (see [Cost Tracking](../../features/cost-tracking.md))
 - `--orchestrator NAME` - Boot this process under the named orchestrator plugin, such as `temporal`; without it, the run executes in-process (see [Durable Execution](../../reliability/durable-execution.md))
 - `--dynamic-output-concept`, `-O` - The concept ref, such as `document_qa.ReferenceCount`, that resolves a pipe whose output is declared `Dynamic`
@@ -158,7 +158,7 @@ Runs a pipeline from a method package: an installed one, one in a local director
 - `--graph` / `--no-graph` - Enable/disable execution graph visualization
 - `--graph-full-data` / `--graph-no-data` - Include full data in the graph visualization
 - `--dry-run` - Dry-run the pipeline without calling AI providers; no inference credentials are needed
-- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`)
+- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`). On the direct orchestrator, the run reads the files in the inputs you give and uses stand-in texts for those the method names: see [Values That Name a File](../../features/validation-dry-run.md#values-that-name-a-file)
 - `--costs` / `--no-costs` - Emit usage (cost) tracing events and render the end-of-run cost report, on by default (see [Cost Tracking](../../features/cost-tracking.md))
 - `--orchestrator NAME` - Boot this process under the named orchestrator plugin, such as `temporal`; without it, the run executes in-process (see [Durable Execution](../../reliability/durable-execution.md))
 - `--dynamic-output-concept`, `-O` - The concept ref, such as `document_qa.ReferenceCount`, that resolves a pipe whose output is declared `Dynamic`
