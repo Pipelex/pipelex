@@ -36,6 +36,7 @@ from typing import Annotated, Any, Final, Literal, NamedTuple, TypeAlias, Union,
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from pipelex.cogt.doc_gen.header_matching import column_fields
+from pipelex.core.concepts.refused_search import refused_search_items_of
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_content import StuffContentType
 from pipelex.tools.tabular.exceptions import CsvCoercionError, CsvColumnError
@@ -383,7 +384,11 @@ def list_content_from_table_records(
                 "; ".join(sorted({refusal_reason_without_input(error=located_error.error) for located_error in located_errors})) or "invalid value"
             )
             msg = f"Could not coerce {row_name} of {subject} for concept {row_model.__name__!r}: field(s) {fields_label} — {reasons}"
-            raise CsvCoercionError(msg).with_params(field=located_errors[0].location if located_errors else None) from exc
+            raise (
+                CsvCoercionError(msg)
+                .with_params(field=located_errors[0].location if located_errors else None)
+                .with_items(items=refused_search_items_of(validation_error=exc, validated_type=row_model, input_name=None))
+            ) from exc
         items.append(item)
     return ListContent(items=items)
 

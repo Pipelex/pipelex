@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pydantic import ValidationError
 from tenacity import AsyncRetrying, RetryCallState, retry_if_exception, retry_if_exception_type, stop_after_attempt
 
+from pipelex.core.concepts.refused_search import work_refusal_under
 from pipelex.language.contract_facts import renew_answer_pattern_search_budgets
 
 
@@ -15,6 +16,9 @@ def make_instructor_schema_retrying(*, max_attempts: int, may_reask: Callable[[]
     or API error, whose retry belongs to the SDK client alone (Tier 1): such an error ends the loop
     at once, ``instructor`` raises an ``InstructorRetryException`` from it, and the worker unwraps
     it with ``extract_underlying_sdk_exception`` to classify the SDK exception.
+
+    An answer its class refuses because the work policy refused to search a text it holds is not re-asked either: the
+    model is not told the limit the text met, while the caller is, by the refusal itself (``LLMWorkerAbstract.gen_object``).
 
     Each attempt is a new answer, so before it the pattern-search budget of the output it gives is renewed: a first
     answer whose searches spent it never leaves the next answer's values unchecked.
@@ -30,7 +34,7 @@ def make_instructor_schema_retrying(*, max_attempts: int, may_reask: Callable[[]
             such as a refusal.
 
     Returns:
-        A fresh ``AsyncRetrying`` whose retry predicate matches only validation failures, while ``may_reask`` holds.
+        A fresh ``AsyncRetrying`` whose retry predicate matches only validation failures a new answer may mend, while ``may_reask`` holds.
     """
     # Mirror the exact set `instructor` itself re-asks (`_RETRYABLE_PARSE_ERRORS` in
     # `instructor.v2.core.retry`), so a genuine schema failure is re-asked whichever type it surfaces as:
@@ -40,7 +44,7 @@ def make_instructor_schema_retrying(*, max_attempts: int, may_reask: Callable[[]
 
     is_schema_failure = retry_if_exception_type((ValidationError, json.JSONDecodeError, AsyncValidationError, ResponseParsingError))
     return AsyncRetrying(
-        retry=is_schema_failure & retry_if_exception(lambda _exc: may_reask()),
+        retry=is_schema_failure & retry_if_exception(lambda exc: may_reask() and work_refusal_under(exc=exc) is None),
         stop=stop_after_attempt(max_attempts),
         before=_renew_answer_budgets,
     )

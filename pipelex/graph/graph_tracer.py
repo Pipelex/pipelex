@@ -22,6 +22,7 @@ from pipelex.graph.graphspec import (
     PipelineRef,
     TimingSpec,
     index_reader_node_ids,
+    is_list_with_gaps,
     lift_io_data,
     make_graphspec_meta,
     output_digest_is_optional,
@@ -222,10 +223,10 @@ class GraphTracer(GraphTracerProtocol):
         self._pipe_registry: dict[str, dict[str, Any]] = {}
         self._concept_registry: dict[str, dict[str, Any]] = {}
         # Each distinct value the run's io items carried, once, by stuff digest: the nodes keep their items without it
-        # (`lift_io_data`), while the events still carry each item whole, since a reader of one event has no other
+        # (`lift_io_data`), and the event of the first node to record a value carries it
         self._stuff_data: dict[str, IOData] = {}
         # The values the run's graph records, held together to the run's repetition limits as the recording sites
-        # admit them, before they write each one out (`make_stuff_io_spec`)
+        # admit them, before they write each one out, once (`make_stuff_io_spec`)
         self._graph_values = GraphValuesMeter()
         self._run_mode: PipeRunMode = PipeRunMode.LIVE
         # The live conditions that have chosen their outcome, by condition node id, each with the outcome-map key it
@@ -286,6 +287,12 @@ class GraphTracer(GraphTracerProtocol):
         if node_data is None:
             return None
         return node_data.path
+
+    def _record_io_spec(self, *, io_spec: IOSpec) -> IOSpec:
+        """The io item as this tracer's node keeps it, its value, when it carries one, recorded once and noted as written."""
+        if io_spec.data is not None and io_spec.digest is not None:
+            self._graph_values.confirm_written(digest=io_spec.digest, has_gaps=is_list_with_gaps(data=io_spec.data))
+        return lift_io_data(io_spec=io_spec, stuff_data=self._stuff_data)
 
     def _make_node_id(self) -> str:
         """Generate a node ID, unique to this attempt's chain: the prefix names the trace and the chain."""
@@ -368,6 +375,8 @@ class GraphTracer(GraphTracerProtocol):
         self._event_sequence = 0
         self._pipe_registry = {}
         self._concept_registry = {}
+        self._stuff_data = {}
+        self._graph_values = GraphValuesMeter(run_mode=run_mode)
         self._run_mode = run_mode
         self._condition_resolutions = {}
 
@@ -914,7 +923,7 @@ class GraphTracer(GraphTracerProtocol):
             node_kind=node_kind,
             started_at=started_at,
             parent_node_id=trace_context.parent_node_id,
-            input_specs=[lift_io_data(io_spec=input_spec, stuff_data=self._stuff_data) for input_spec in input_specs or []],
+            input_specs=[self._record_io_spec(io_spec=input_spec) for input_spec in input_specs or []],
             description=description,
             activity=activity,
             action=action,
@@ -1142,7 +1151,7 @@ class GraphTracer(GraphTracerProtocol):
                 # Pass-through: don't register as output or producer
                 pass
             else:
-                node_data.output_specs.append(lift_io_data(io_spec=output_spec, stuff_data=self._stuff_data))
+                node_data.output_specs.append(self._record_io_spec(io_spec=output_spec))
                 # Register this node as the producer of this stuff_code (digest)
                 if output_spec.digest:
                     self._stuff_producer_map[output_spec.digest] = node_id
@@ -1195,7 +1204,7 @@ class GraphTracer(GraphTracerProtocol):
         if node_data is None:
             return
 
-        node_data.output_specs.append(lift_io_data(io_spec=output_spec, stuff_data=self._stuff_data))
+        node_data.output_specs.append(self._record_io_spec(io_spec=output_spec))
         if output_spec.digest:
             self._stuff_producer_map[output_spec.digest] = node_id
 
@@ -1300,7 +1309,7 @@ class GraphTracer(GraphTracerProtocol):
         if output_spec is not None:
             input_digests = {spec.digest for spec in node_data.input_specs if spec.digest is not None}
             if output_spec.digest not in input_digests:
-                node_data.output_specs.append(lift_io_data(io_spec=output_spec, stuff_data=self._stuff_data))
+                node_data.output_specs.append(self._record_io_spec(io_spec=output_spec))
                 if output_spec.digest:
                     self._stuff_producer_map[output_spec.digest] = node_id
 

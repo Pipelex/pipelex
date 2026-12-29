@@ -337,10 +337,10 @@ class IOSpec(BaseModel):
     accidental storage of large payloads or sensitive data.
 
     The optional `data` field holds the stuff's full serialized content when full data capture is
-    enabled (`stuff_json_content`, the `--graph-full-data` CLI option), on the io items a trace
-    event carries. A GraphSpec records each distinct value once, in `GraphSpec.stuff_data` under
-    the item's `digest`, and its nodes' items never carry `data`: both graph builders move it there
-    with `lift_io_data`.
+    enabled (`stuff_json_content`, the `--graph-full-data` CLI option), on the first io item of
+    the trace events to record the stuff; the later ones name it by `digest`. A GraphSpec records
+    each distinct value once, in `GraphSpec.stuff_data` under the item's `digest`, and its nodes'
+    items never carry `data`: both graph builders move it there with `lift_io_data`.
 
     `concept` is always the bare concept code; whether the stuff is a list is `multiplicity`,
     in the encoding the pipe registry uses for a stuff spec's multiplicity: `True` for a
@@ -424,6 +424,11 @@ def _items_of(*, data: IOData | None) -> list[Any] | None:
     return cast("list[Any]", items) if isinstance(items, list) else None
 
 
+def is_list_with_gaps(*, data: IOData) -> bool:
+    """Whether a recorded value is a list that keeps the gaps of its missing items."""
+    return any(is_absence_document(item) for item in _items_of(data=data) or [])
+
+
 def _is_list_without_gaps_of(*, data: IOData, held_data: IOData | None) -> bool:
     """Whether a recorded value is a list as a pipe reading or giving it as ``X[]`` has it, without the gaps the held one keeps."""
     held_items = _items_of(data=held_data) or []
@@ -431,20 +436,29 @@ def _is_list_without_gaps_of(*, data: IOData, held_data: IOData | None) -> bool:
     return len(existing_items) < len(held_items) and existing_items == _items_of(data=data)
 
 
+def keep_stuff_data(*, digest: str, data: IOData, stuff_data: dict[str, IOData]) -> None:
+    """Record a value in ``stuff_data`` under its digest: the last one written is kept, as `lift_io_data` says, save that a
+    list never loses its gaps to its copy without them.
+    """
+    if not _is_list_without_gaps_of(data=data, held_data=stuff_data.get(digest)):
+        stuff_data[digest] = data
+
+
 def lift_io_data(*, io_spec: IOSpec, stuff_data: dict[str, IOData]) -> IOSpec:
     """The io item as a graph node keeps it: its data recorded once in ``stuff_data``, under its digest.
 
     A run reads and writes one stuff on many nodes, a value consumed by every step of a sequence
-    included, and each of those io items arrives with its own dump of the same content. The graph
-    keeps one value per digest, so a value is recorded once per run however many nodes refer to
-    it, and every node's item reaches it through its ``digest``. The value kept is the last one
-    written: a live run's stuff keeps one content, so every copy is the same, but a dry run
-    writes a condition's one stuff from each of its outcomes in turn, and the condition, which
-    ends after them, writes the value it returns last. One pair of copies differs in a live run:
-    a list that keeps the gaps of its missing items is handed without them to a pipe reading or
-    giving it as ``X[]``. The list with its gaps is the one kept, whichever was written last, since
-    it alone says which items are missing and why. An item with data but no digest names no
-    entry to keep it under, which no recording site writes; its data is dropped.
+    included. The first of those io items carries the content and the others name it by their
+    digest, and events written before this was so carry it on each of them. The graph keeps one
+    value per digest, so a value is recorded once per run however many nodes refer to it, and
+    every node's item reaches it through its ``digest``. The value kept is the last one written: a
+    live run's stuff keeps one content, but a dry run writes a condition's one stuff from each of
+    its outcomes in turn, and the last to run is the one the condition returns. One pair of copies
+    differs in a live run: a list that keeps the gaps of its missing items is handed without them
+    to a pipe reading or giving it as ``X[]``. The list with its gaps is the one kept, whichever
+    was written last, since it alone says which items are missing and why. An item with data but
+    no digest names no entry to keep it under, which no recording site writes; its data is
+    dropped.
 
     One helper for both graph builders (the in-process GraphTracer and the event-replay assembler),
     so what a graph keeps of a value cannot drift between them.
@@ -459,8 +473,7 @@ def lift_io_data(*, io_spec: IOSpec, stuff_data: dict[str, IOData]) -> IOSpec:
     if io_spec.data is None:
         return io_spec
     if io_spec.digest is not None:
-        if not _is_list_without_gaps_of(data=io_spec.data, held_data=stuff_data.get(io_spec.digest)):
-            stuff_data[io_spec.digest] = io_spec.data
+        keep_stuff_data(digest=io_spec.digest, data=io_spec.data, stuff_data=stuff_data)
     return io_spec.model_copy(update={"data": None})
 
 

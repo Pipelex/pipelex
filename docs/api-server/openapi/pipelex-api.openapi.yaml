@@ -14,7 +14,7 @@ info:
   license:
     name: Elastic License 2.0
     identifier: Elastic-2.0
-  version: 0.151.1
+  version: 0.151.2
 paths:
   /health:
     get:
@@ -5028,13 +5028,13 @@ components:
 
         The optional `data` field holds the stuff''s full serialized content when full data capture is
 
-        enabled (`stuff_json_content`, the `--graph-full-data` CLI option), on the io items a trace
+        enabled (`stuff_json_content`, the `--graph-full-data` CLI option), on the first io item of
 
-        event carries. A GraphSpec records each distinct value once, in `GraphSpec.stuff_data` under
+        the trace events to record the stuff; the later ones name it by `digest`. A GraphSpec records
 
-        the item''s `digest`, and its nodes'' items never carry `data`: both graph builders move it there
+        each distinct value once, in `GraphSpec.stuff_data` under the item''s `digest`, and its nodes''
 
-        with `lift_io_data`.
+        items never carry `data`: both graph builders move it there with `lift_io_data`.
 
 
         `concept` is always the bare concept code; whether the stuff is a list is `multiplicity`,

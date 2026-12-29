@@ -16,6 +16,7 @@ from pipelex import log
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.concepts.published_shape import PublishedJsonSchema
+from pipelex.core.concepts.refused_search import refused_search_item
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import MAIN_STUFF_NAME, WorkingMemory
 from pipelex.core.method_trees.tree_file_reads import TreeFileRead
@@ -797,7 +798,7 @@ class PipeAbstract(ABC, BaseModel):
         workflow code runs the leaf where wall time is allowed, and records its verdict. The texts the leaf read are kept
         on the contents, so code in this process reads them without reading them again; a leaf handed a content in
         another process still gets its reference. A value that still cannot be read is refused rather than let through
-        unchecked.
+        unchecked. A value the work policy refused to search adds the policy's words as the problem's one item.
         """
         constrained_specs = {
             variable_name: stuff_spec
@@ -817,6 +818,12 @@ class PipeAbstract(ABC, BaseModel):
         if found_break is None:
             return
         msg = f"Input '{found_break.input_name}' of pipe '{self.code}' breaks its contract: {found_break.message}"
+        work_refusal = found_break.work_refusal
+        refused_search_items = (
+            [refused_search_item(reason=work_refusal.reason, advice=work_refusal.advice, input_name=found_break.input_name, field=found_break.field)]
+            if work_refusal is not None
+            else []
+        )
         raise (
             PipeRunInputsError(
                 message=msg,
@@ -826,6 +833,7 @@ class PipeAbstract(ABC, BaseModel):
             )
             .with_error_code(CoreCode.INPUT_INVALID)
             .with_params(input=found_break.input_name, field=found_break.field)
+            .with_items(items=refused_search_items)
         )
 
     async def _check_input_contracts_through_leaf(
@@ -1091,6 +1099,8 @@ class PipeAbstract(ABC, BaseModel):
         # The meter of the values the run's graph records, when this pipe's node writes its values out: each value is
         # admitted to it before it is written, so the graph's values are held together to the run's repetition limits.
         graph_values: GraphValuesMeter | None = None
+        # The stuffs this pipe reads, by digest, as its graph node records them.
+        input_digests: set[str] = set()
 
         parent_trace_context = job_metadata.trace_context
         if parent_trace_context is not None:
@@ -1102,18 +1112,25 @@ class PipeAbstract(ABC, BaseModel):
 
                 # Capture input specs from working memory for data flow tracking
                 input_specs: list[IOSpec] = []
-                for var_name in self.needed_inputs().declared_names:
-                    stuff = working_memory.get_optional_stuff(var_name)
+                read_stuffs = {name: working_memory.get_optional_stuff(name) for name in self.needed_inputs().declared_names}
+                digests_read_with_gaps = {stuff.stuff_code for stuff in read_stuffs.values() if stuff is not None and stuff.has_gaps}
+                for var_name, stuff in read_stuffs.items():
                     if stuff is not None:
                         # E1: gate the expensive payload serialization on emit_graph_events too — in
                         # costs-only mode the GraphSpec is never assembled, so these dumps would be built
                         # then discarded. The lightweight IOSpec (name/concept/content_type/digest) is kept
                         # so node ids and usage-event correlation are unaffected.
-                        include_graph_data = parent_trace_context.emit_graph_events
+                        # Two names of one stuff write its value once, on the first, or on the first that holds the gaps
+                        # of a list another name reads without them.
+                        is_value_name = stuff.stuff_code not in input_digests and stuff.has_gaps == (stuff.stuff_code in digests_read_with_gaps)
+                        include_graph_data = parent_trace_context.emit_graph_events and is_value_name
+                        if is_value_name:
+                            input_digests.add(stuff.stuff_code)
                         input_spec = make_stuff_io_spec(
                             name=var_name,
                             stuff=stuff,
                             include_data=include_graph_data and parent_trace_context.data_inclusion.stuff_json_content,
+                            is_output=False,
                             graph_values=graph_values,
                         )
                         input_specs.append(input_spec)
@@ -1242,6 +1259,7 @@ class PipeAbstract(ABC, BaseModel):
                     name=output_name or main_stuff.stuff_name or "main_stuff",
                     stuff=main_stuff,
                     include_data=include_graph_data and parent_trace_context.data_inclusion.stuff_json_content,
+                    is_output=main_stuff.stuff_code not in input_digests,
                     graph_values=graph_values,
                     # The optional-edge marker (D8): a data edge fed by this output reports that the
                     # value may be absent in other runs.
@@ -1278,6 +1296,7 @@ class PipeAbstract(ABC, BaseModel):
                                 name=companion_slot.slot_name,
                                 stuff=companion_stuff,
                                 include_data=False,
+                                is_output=True,
                                 graph_values=None,
                             ),
                         )
