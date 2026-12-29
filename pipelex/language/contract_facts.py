@@ -562,10 +562,9 @@ form or a record means comes near this bound, which also keeps a pattern within 
 """
 
 # The digits of a count are ASCII, as both engines read them: braces around any other digit are characters.
-_QUANTIFIER_COUNT = re.compile(r"\{([0-9]+)(?:,[0-9]*)?\}")
-_VERBOSE_QUANTIFIER_COUNT = re.compile(r"([0-9]+)(?:,[0-9]*)?")
+_QUANTIFIER_COUNT = re.compile(r"\{([0-9]+)(?:,([0-9]*))?\}")
+_VERBOSE_QUANTIFIER_COUNT = re.compile(r"([0-9]+)(?:,([0-9]*))?")
 _COUNT_CHARACTERS = frozenset("0123456789,")
-_COUNTS_OF_ONE = frozenset({"{1}", "{1,1}"})
 """The counts that repeat nothing, which the `regex` engine drops."""
 _MAX_COUNT_DIGITS = 7
 
@@ -646,9 +645,17 @@ def _group_body_start(*, pattern: str, start: int) -> int:
     return index
 
 
-def _count_at(*, pattern: str, start: int, is_verbose: bool) -> tuple[str, int] | None:
-    """The digits of the lower count of the counted repetition whose `{` is at `start`, and the index just past its `}`,
-    or `None` when the braces hold no count.
+def _is_count_of_one(*, count_match: re.Match[str]) -> bool:
+    """Whether the counts of a counted repetition ask for one repeat exactly, an upper count left out being the lower one
+    and an empty one, as in `{1,}`, no bound.
+    """
+    least, most = count_match.group(1), count_match.group(2)
+    return least.lstrip("0") == "1" and (most is None or most.lstrip("0") == "1")
+
+
+def _count_at(*, pattern: str, start: int, is_verbose: bool) -> tuple[str, bool, int] | None:
+    """The digits of the lower count of the counted repetition whose `{` is at `start`, whether its counts ask for the part
+    once and no more, as `{1}` and `{01,1}` do, and the index just past its `}`, or `None` when the braces hold no count.
 
     In verbose mode the `regex` engine ignores whitespace and `#` comments inside the braces, so `{ 1 000 }` counts a
     thousand there, and so do the same braces with a comment line before or after the digits. The braces are read no
@@ -657,14 +664,14 @@ def _count_at(*, pattern: str, start: int, is_verbose: bool) -> tuple[str, int] 
     """
     if not is_verbose:
         count_match = _QUANTIFIER_COUNT.match(pattern, start)
-        return None if count_match is None else (count_match.group(1), count_match.end())
+        return None if count_match is None else (count_match.group(1), _is_count_of_one(count_match=count_match), count_match.end())
     count_characters: list[str] = []
     index = start + 1
     while index < len(pattern):
         character = pattern[index]
         if character == "}":
             count_match = _VERBOSE_QUANTIFIER_COUNT.fullmatch("".join(count_characters))
-            return None if count_match is None else (count_match.group(1), index + 1)
+            return None if count_match is None else (count_match.group(1), _is_count_of_one(count_match=count_match), index + 1)
         if character == "#":
             line_end = pattern.find("\n", index)
             if line_end < 0:
@@ -793,13 +800,12 @@ def _expanded_size(
         is_verbose = group_verbose_modes[-1]
         count = _count_at(pattern=pattern, start=index, is_verbose=is_verbose) if character == "{" and last_atom else None
         if count is not None:
-            count_start = index
-            digits, index = count
+            digits, is_count_of_one, index = count
             if len(digits) > _MAX_COUNT_DIGITS:
                 return over_limit
             if not is_written_as_compiled:
                 group_totals[-1] += last_atom * max(int(digits) - 1, 0)
-            elif pattern[count_start:index] not in _COUNTS_OF_ONE:
+            elif not is_count_of_one:
                 group_totals[-1] += last_atom * int(digits) + position_weight
             last_atom = 0
         elif is_written_as_compiled and character == "+" and last_atom:
