@@ -30,6 +30,8 @@ class PromptFileRegistrations(BaseModel):
         list_image_paths: The variable paths of the image lists the prompt references.
         documents: Each referenced document keyed by its variable path, in the order its token numbers it.
         list_document_paths: The variable paths of the document lists the prompt references.
+        missing_item_reasons: Why each missing item of a referenced list is missing, keyed by its place as the items are,
+            `album[2]`: the list's token prints it there.
         dynamic_input_names: The inputs declared `Dynamic`, whose files no reference names and the render refuses to print.
         referenced_file_count: How many files the references name, one counted at each reference: the maps above hold a path
             once, even when both the system prompt and the prompt reference it.
@@ -42,6 +44,7 @@ class PromptFileRegistrations(BaseModel):
     list_image_paths: list[str] = Field(default_factory=list)
     documents: dict[str, PromptDocument] = Field(default_factory=dict)
     list_document_paths: list[str] = Field(default_factory=list)
+    missing_item_reasons: dict[str, str] = Field(default_factory=dict)
     dynamic_input_names: list[str] = Field(default_factory=list)
     referenced_file_count: int = 0
 

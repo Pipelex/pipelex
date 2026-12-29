@@ -79,6 +79,7 @@ from pipelex.libraries.pipe.exceptions import PipeNotFoundError
 from pipelex.observer.observer_protocol import ObserverNoOp
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_run.dry_run_in_process import graph_dry_run_execution_config, tracing_graph_in_memory
+from pipelex.pipe_run.dry_run_read_stand_ins import standing_in_for_reads
 from pipelex.pipe_run.dry_run_warning_collector import DryRunWarningCollector, collecting_dry_run_warnings, report_dry_run_warning
 from pipelex.pipe_run.exceptions import DryRunError
 from pipelex.pipe_run.located_failure import find_foreign_fault, find_root_fault
@@ -303,6 +304,7 @@ class _SweepRoots(NamedTuple):
     caller_identity: CallerIdentity | None
     source_pipe_refs: frozenset[str] | None
     collect_dry_run_warnings: bool
+    read_scope: str | None
 
 
 class _RootDryRun(NamedTuple):
@@ -431,6 +433,7 @@ class BundleValidator:
         main_pipe_ref: str | None = None,
         exported_pipe_refs: frozenset[str] | None = None,
         traces_main_pipe_graph: bool = False,
+        read_scope: str | None = None,
     ) -> DryRunSweep:
         """Classify each pipe ``SUCCESS / FAILURE / SKIPPED`` against an already-open library, and draw the main pipe's graph.
 
@@ -505,6 +508,10 @@ class BundleValidator:
         is dropped unseen. A sweep that raises keeps none: an invalid verdict carries its errors alone, as it
         carries none of the static lints.
 
+        A step reading the text at an address that a value of the method names gets the mock a declared input gets
+        (`pipelex.system.read_stand_ins`). ``read_scope`` is the scope the host gave
+        the validation, which every dry run's job carries.
+
         Returns the per-pipe status map (carrying allowed failures + skips) and the main pipe's graph. Raises
         ``DryRunError`` on ≥1 unexpected failure.
         """
@@ -520,6 +527,7 @@ class BundleValidator:
                 main_pipe_ref=main_pipe_ref,
                 exported_pipe_refs=exported_pipe_refs or frozenset(),
                 traces_main_pipe_graph=traces_main_pipe_graph,
+                read_scope=read_scope,
             )
             self._aggregate(results=sweep.results, start_time=start_time)
             return sweep
@@ -536,6 +544,7 @@ class BundleValidator:
         main_pipe_ref: str | None,
         exported_pipe_refs: frozenset[str],
         traces_main_pipe_graph: bool,
+        read_scope: str | None,
     ) -> DryRunSweep:
         """Steps 1 to 3 of :meth:`sweep_pipes`, run inside the caller's scope: every pipe classified, nothing judged yet."""
         # allow_signatures is the sweep-mechanics flag (D-B): in strict mode signature pipes are
@@ -602,6 +611,8 @@ class BundleValidator:
         # generator's leaves mock without dispatching and without touching storage.
         # scoped_dry_run_coverage: the sweep watches every pipe run its dry runs make, so a pipe already run with the
         # inputs and settings of its own dry run takes that run's verdict (`pipelex.pipeline.dry_run_coverage`).
+        # standing_in_for_reads: a step reading the text at an address the method's own values name gets the mock a
+        # declared input gets (`pipelex.system.read_stand_ins`).
         # The sweep runs under the deadline of the in-process validation in scope, when one is: past it, the validation
         # is refused rather than any pipe classified (`pipelex.pipeline.validation_deadline`).
         roots = _SweepRoots(
@@ -611,8 +622,14 @@ class BundleValidator:
             caller_identity=caller_identity,
             source_pipe_refs=source_pipe_refs,
             collect_dry_run_warnings=collect_dry_run_warnings,
+            read_scope=read_scope,
         )
-        with scoped_pipe_router(self._pipe_router), scoped_content_generator(ContentGenerator.make_inline()), scoped_dry_run_coverage() as coverage:
+        with (
+            scoped_pipe_router(self._pipe_router),
+            scoped_content_generator(ContentGenerator.make_inline()),
+            standing_in_for_reads(),
+            scoped_dry_run_coverage() as coverage,
+        ):
             async with within_validation_deadline():
                 outputs, graph_spec = await self._dry_run_roots(
                     sweepable_pipes=sweepable_pipes,
@@ -858,8 +875,8 @@ class BundleValidator:
                     # prefix for every run. If `dry-run-no-storage` ever appears as
                     # an S3 prefix, a dry run stored something and that is the bug.
                     storage_scope=DRY_RUN_STORAGE_SCOPE,
-                    # A validation sweep runs on mock inputs and reads nothing a caller named, so it is unscoped.
-                    read_scope=None,
+                    # The scope the host gave the validation, as every job of its request carries it.
+                    read_scope=roots.read_scope,
                     trace_context=trace_context,
                 )
                 # A dry run tracing the graph always runs: the graph is drawn from its own pipe runs.

@@ -221,6 +221,27 @@ class OfflineRunExpectations:
             MAIN_STUFF_NAME: Bound(concept_ref="bakery_orders.OrderSheet", content={"cake": "Lemon tart", "allergy_notice": None}),
             "allergy_notice": Absent(kind=AbsenceKind.DECLARED_ABSENT),
         },
+        # A pitch nobody rents and a stall that stays closed each keep their place, with the reason nothing is there.
+        "feature_optionals_market_stalls": {
+            MAIN_STUFF_NAME: Bound(
+                concept_ref="native.Text",
+                content={
+                    "items": [
+                        {"text": "* Stall of Anaïs *"},
+                        {"_absent": True, "kind": "skipped", "upstream": {"kind": "skipped", "upstream": {"kind": "not_provided"}}},
+                        {"_absent": True, "kind": "skipped", "upstream": {"kind": "declared_absent"}},
+                        {"text": "* Stall of Yann *"},
+                    ]
+                },
+            ),
+        },
+        # The vacant place keeps its number, and its reason is printed in it.
+        "feature_optionals_choir_roll": {
+            MAIN_STUFF_NAME: Bound(
+                concept_ref="choir_roll.Roll",
+                content={"places": "1. Inès; 2. vacant: The tenor is on tour.; 3. Paul; ", "voices": "alto, bass"},
+            ),
+        },
         # The batch's pipe gives a list for each shelf, an empty one included: the batch joins them into one list of books.
         "controller_batch_shelf_books": {
             "books": Bound(

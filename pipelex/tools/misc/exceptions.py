@@ -191,6 +191,34 @@ class RemoteFileTooLargeError(RemoteFileFetchError):
         return {**super().problem_params(), "limit": self.limit, "size": self.size, "unit": InputTooLargeUnit.BYTES}
 
 
+class RemoteFilePastHostBoundError(RemoteFileFetchError):
+    """A remote file is past the most bytes the host lets the download of its URL take, and within what a fetch reads.
+
+    The host sets that bound for one URL (:func:`pipelex.tools.misc.fetched_byte_bounds.bounding_fetched_bytes`), usually
+    from the length the server gave when asked, so the server sent more than it had said. It is deliberately not a
+    :class:`RemoteFileTooLargeError`: the file is not too large for the runtime, and a host that catches this one can give
+    the download more room.
+
+    It is ``input.url_unreachable`` (the default), which invites a retry: a file that changed between the two requests may
+    pass at the next attempt, for which the host sets its bound again. A file a provider's answer pointed at is
+    ``provider.response_invalid``, which the provider's catch site chooses.
+    """
+
+    error_code = ErrorCodeSet(default=CoreCode.INPUT_URL_UNREACHABLE, others=(CoreCode.PROVIDER_RESPONSE_INVALID,))
+    user_action = UserAction(
+        kind=UserActionKind.WAIT_AND_RETRY,
+        detail="Try again, or upload the file and reference it instead: its server sent more bytes than expected.",
+    )
+
+    def __init__(self, message: str, *, host: str | None, limit: int, size: int):
+        super().__init__(message, host=host)
+        # The most bytes the host lets the download take, once decoded.
+        self.limit = limit
+        # The length the response declared, or the bytes received when the read stopped, compressed ones for a compressed
+        # body stopped by what it sent rather than by what it decodes to.
+        self.size = size
+
+
 class SemVerError(ToolError):
     """Raised when a version or a version constraint a method package declares does not parse."""
 

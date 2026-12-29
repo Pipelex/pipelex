@@ -5,12 +5,14 @@ from typing import Any
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode, ProblemDomain
-from pydantic import ValidationError
+from pydantic import ValidationError, create_model
 from pytest_mock import MockerFixture
 
 from pipelex.base_exceptions import PipelexError
+from pipelex.core.concepts.contract_fact_projection import constrained_annotation
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.errors.problem import MAX_PROBLEM_TEXT_LENGTH, ProblemDiagnostics, ProblemView, make_problem, problem_metadata
+from pipelex.language.contract_facts import ContractFactKey
 from pipelex.pipe_operators.func.direct_pipe_func_executor import DirectPipeFuncExecutor
 from pipelex.pipe_operators.func.exceptions import PipeFuncRaisedError
 from pipelex.pipe_operators.func.pipe_func_execution_dtos import PipeFuncExecutionRequest, PipeFuncExecutionResponse, PipeFuncRaisedReport
@@ -103,6 +105,25 @@ class TestPipeFuncTransportedEntrypoint:
         # A reader of the response alone refuses the report rather than misread it.
         with pytest.raises(ValidationError, match="output_memory_raw"):
             PipeFuncExecutionResponse.model_validate_json(result_json)
+
+    def test_a_value_the_work_policy_refuses_to_search_is_reported_as_what_the_function_raised(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """The call's process tells its caller what the function raised, whatever refused the value the function built."""
+        note_class = create_model("Note", word=(constrained_annotation(annotation=str, facts={ContractFactKey.PATTERN: "^[a-z]+$"}), ...))
+
+        def build_note(**_kwargs: Any) -> None:
+            note_class.model_validate({"word": "abc"})
+
+        mocker.patch("pipelex.pipe_operators.func.direct_pipe_func_executor.invoke_function", side_effect=build_note)
+        with (
+            recording_work_policy(limits={WorkPlace.PATTERN_SEARCH: 1}),
+            _note_request(tmp_path=tmp_path) as request,
+            pytest.raises(PipeFuncRaisedError),
+        ):
+            run_entrypoint(mocker=mocker, request=request, work_dir=tmp_path)
+
+        problem = read_pipe_func_raised_report(result_json=(tmp_path / "result.json").read_text(encoding="utf-8"))
+        assert problem is not None
+        assert problem.code == CoreCode.PIPE_FUNCTION_RAISED
 
     @pytest.mark.parametrize(
         ("request_update", "times_out"),

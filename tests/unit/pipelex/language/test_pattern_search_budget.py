@@ -41,6 +41,14 @@ class TestPatternSearchBudget:
             assert search_pattern(text=text, pattern="^[a-z]+$", budget=budget) is True
         assert budget.remaining == 2 * SEARCH_SECONDS
 
+    def test_a_search_that_ends_is_charged_its_own_processor_time(self, mocker: MockerFixture) -> None:
+        """The time a search waits for the process's other threads is not charged: ordinary values spend no budget on it."""
+        clock = SearchClock.install(mocker=mocker)
+        mocker.patch.object(contract_facts, "thread_time", side_effect=lambda: clock.now / 4)
+        budget = PatternSearchBudget(seconds=SEARCH_SECONDS, holder="one method load")
+        assert search_pattern(text="abc", pattern="^[a-z]+$", budget=budget) is True
+        assert budget.remaining == 3 * SEARCH_SECONDS / 4
+
     def test_an_inner_budget_never_takes_more_than_the_outer_block_has_left(self) -> None:
         """A fresh budget for one input still stops searching once the block around it is spent."""
         outer = PatternSearchBudget(seconds=0.0, holder="one run's inputs")

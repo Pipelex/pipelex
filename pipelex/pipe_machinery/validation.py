@@ -64,9 +64,9 @@ PARALLEL_BRANCH_BATCH_OVER_PATTERN = r"^[^.]*$"
 RESERVED_NAME_PATTERN = f"^{re.escape(PRIVATE_BINDING_NAME_PREFIX)}"
 
 # The marker of an input declaration as `_input_marker` writes it after the concept: an optional multiplicity
-# suffix (`[]` or `[N]`), then an optional presence symbol (`?`, `??` or `!`). Group 1 is the bracket content, group 2
-# the presence symbol.
-_INPUT_MARKER_PATTERN = r"^(?:\[(\d*)\])?(\?\??|!)?$"
+# suffix (`[]` or `[N]`), then an optional presence symbol (`?`, `??` or `!`), or `?[]` alone. Group 1 is `?[]`, group 2
+# the bracket content, group 3 the presence symbol.
+_INPUT_MARKER_PATTERN = r"^(?:(\?\[\])|(?:\[(\d*)\])?(\?\??|!)?)$"
 
 
 def is_input_used_by_variables(input_name: str, *, variable_paths: set[str]) -> bool:
@@ -197,11 +197,12 @@ class _InputMarkerParts(NamedTuple):
 
     multiplicity: VariableMultiplicity | None
     presence: AuthoredPresence
+    optional_items: bool = False
 
     @property
     def multiplicity_suffix(self) -> str:
-        """The multiplicity part as MTHDS writes it: the empty string for a single value, else `[]` or `[N]`."""
-        return format_concept_with_multiplicity("", multiplicity=self.multiplicity)
+        """The multiplicity part as MTHDS writes it: the empty string for a single value, else `[]`, `?[]` or `[N]`."""
+        return format_concept_with_multiplicity("", multiplicity=self.multiplicity, optional_items=self.optional_items)
 
     @property
     def presence_suffix(self) -> str:
@@ -220,9 +221,11 @@ def _parse_input_marker(*, input_marker: str) -> _InputMarkerParts:
     if marker_match is None:
         msg = f"Invalid input marker '{input_marker}': expected an optional multiplicity suffix (`[]` or `[N]`), then an optional `?`, `??` or `!`."
         raise PipeVariableMultiplicityError(msg)
+    if marker_match.group(1) is not None:
+        return _InputMarkerParts(multiplicity=True, presence=AuthoredPresence.PLAIN, optional_items=True)
     return _InputMarkerParts(
-        multiplicity=multiplicity_from_bracket_content(bracket_content=marker_match.group(1)),
-        presence=presence_from_symbol(symbol=marker_match.group(2)),
+        multiplicity=multiplicity_from_bracket_content(bracket_content=marker_match.group(2)),
+        presence=presence_from_symbol(symbol=marker_match.group(3)),
     )
 
 
@@ -369,7 +372,9 @@ def _input_marker(*, input_spec: str) -> str:
     of one is the single form, so ``Text[1]!`` carries ``!`` as ``Text!`` does.
     """
     parsed_spec = parse_concept_with_multiplicity(input_spec)
-    return format_concept_with_multiplicity("", multiplicity=parsed_spec.multiplicity, presence=parsed_spec.presence)
+    return format_concept_with_multiplicity(
+        "", multiplicity=parsed_spec.multiplicity, presence=parsed_spec.presence, optional_items=parsed_spec.optional_items
+    )
 
 
 def _last_names_by_root(*, input_specs: Mapping[str, str]) -> dict[str, tuple[str | None, str]]:

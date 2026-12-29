@@ -57,7 +57,7 @@ Raising a floor is the same work, plus a changelog entry: an application holding
 
 ## When the canary is red
 
-A scheduled run that fails posts to `#alerting-github`, with the failed jobs and a link to the run. It has two jobs.
+A scheduled run that fails posts to `#alerting-github`, with the failed jobs and a link to the run. It has three jobs.
 
 **`Latest deps within ranges`** resolves every dependency to the newest version our ranges allow, then runs the suite and a few real commands. When it is red, a fresh install is probably broken today, so treat it as a defect users already have:
 
@@ -66,9 +66,11 @@ A scheduled run that fails posts to `#alerting-github`, with the failed jobs and
 3. Decide between capping and adapting, as above. When the repair will take more than a day, cap first: a cap can be released at once.
 4. Release. Versions already published keep their ranges, so only a new release repairs a fresh install.
 
-A test that fails on the locked versions as well has nothing to do with a dependency. The canary runs the suite in one piece while pull request CI splits it, so it is often a test that leaves something behind for the ones after it.
+A test that fails on the locked versions as well has nothing to do with a dependency. The canary runs the suite in one piece while pull request CI splits it, so it is often a test that leaves something behind for the ones after it. It also runs the slow tests, which pull request CI into `dev` leaves out ([The Test Duration Map](test-duration-map.md)), so it can be the first to run one that a merged change broke.
 
 **`Beyond typer cap`** installs the newest typer, cap or not, and runs the tests of what we build on typer's classes. When it is red nobody is affected yet, since the cap holds: it says what to fix before raising the bound. The scheduled run posts it all the same.
+
+**`API server, latest deps within ranges`** does the same for the server in `api/`: it runs the server's own tests on the newest versions, then installs the `pipelex` and `pipelex-api` wheels into a bare environment and imports the server. When it alone is red, look first at what only the server uses. A repair ships with a release of `pipelex`, since both are published together.
 
 ### Running it by hand
 

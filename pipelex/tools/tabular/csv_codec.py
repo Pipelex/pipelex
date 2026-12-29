@@ -28,6 +28,7 @@ from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
 from pipelex.config import table_reading_limits
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_content import StuffContent, StuffContentType
+from pipelex.system.read_stand_ins import ensure_reads_not_stood_in
 from pipelex.tools.tabular.exceptions import (
     CsvColumnError,
     CsvError,
@@ -172,6 +173,7 @@ def _validate_header(header: list[str], *, subject: str) -> None:
 
 def _read_csv_bytes(*, path: Path, subject: str) -> bytes:
     """Read a CSV file's bytes, wrapping an ``OSError`` as ``CsvReadError`` written by its reason alone, never its path."""
+    ensure_reads_not_stood_in(what="a local CSV file")
     try:
         return path.read_bytes()
     except OSError as exc:

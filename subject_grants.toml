@@ -1216,6 +1216,10 @@ rationale = "Keyed accessor by the field_info; single operand."
 param = "examples"
 rationale = "Factory from source: builds the result from the examples; single operand."
 
+["pipelex/cogt/content_generation/dry_run_factory.py::DryRunFactory.build_mock"]
+param = "factory"
+rationale = "builds one mock from this factory; positional so that a pinned field may be named factory"
+
 ["pipelex/cogt/content_generation/dry_run_factory.py::DryRunFactory.make_dry_run_factory"]
 param = "object_class"
 rationale = "Factory from source: builds the result from the object_class; single operand."
@@ -2731,6 +2735,10 @@ rationale = "Memory getter keyed by the stuff name; single operand."
 ["pipelex/core/memory/working_memory.py::WorkingMemory.get_stuff_as_list"]
 param = "name"
 rationale = "Memory getter keyed by the stuff name; item type stays keyword."
+
+["pipelex/core/memory/working_memory.py::WorkingMemory.get_stuff_as_list_with_gaps"]
+param = "name"
+rationale = "Same call shape as get_stuff_as_list: the name read is the subject of the call."
 
 ["pipelex/core/memory/working_memory.py::WorkingMemory.get_stuff_as_mermaid"]
 param = "name"

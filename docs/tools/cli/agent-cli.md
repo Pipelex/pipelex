@@ -39,7 +39,7 @@ pipelex-agent run method <NAME> [OPTIONS]
 
 - `--inputs`, `-i` - Path to a JSON or TOML inputs file (discriminated by file extension: `.toml` → TOML, everything else → JSON). Inline JSON (a value starting with `{`) stays JSON-only.
 - `--dry-run` - Dry-run without calling AI providers
-- `--mock-inputs` - Use mock inputs (requires `--dry-run`)
+- `--mock-inputs` - Use mock inputs (requires `--dry-run`). On the direct orchestrator, the run reads the files in the inputs you give and uses stand-in texts for those the method names: see [Values That Name a File](../../features/validation-dry-run.md#values-that-name-a-file)
 - `--graph` / `--no-graph` - Enable/disable execution graph (enabled by default); refused on a hosted run
 - `--costs` / `--no-costs` - Enable/disable the usage (cost) tracing events (enabled by default, see [Cost Tracking](../../features/cost-tracking.md)); refused on a hosted run
 - `--library-dir`, `-L` - Additional library directory

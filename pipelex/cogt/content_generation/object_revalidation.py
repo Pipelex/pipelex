@@ -99,10 +99,11 @@ def revalidate_leaf_data(
 
     The data is a model's answer, so it is validated under :func:`generation_schema`, as the leaf that asked for it
     validates one: a stored-value content holds its value, and one holding a ``url`` is refused. The pattern searches of
-    the data's fields, list items included, share one budget, as an input's do.
+    the data's fields, list items included, share one budget, as an input's do. A text the work policy refuses to search
+    ends the step with the policy's `WorkRefusedError`, except in a mock, which is refused as any other mock is.
     """
     try:
-        with generation_schema(), charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+        with generation_schema(), charging_pattern_searches_to(budget=PatternSearchBudget.for_output(lets_work_refusals_out=not is_mock_built)):
             return object_class.model_validate(raw_data)
     except ValidationError as exc:
         if is_mock_built:

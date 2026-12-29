@@ -13,6 +13,7 @@ only run-scoped identity plus the one seam that identity needs:
 - ``step_id_source`` — where a step's ``pipe_run_id`` comes from, defaulting to ``uuid4``. A caller
   hosting the kernel inside a replay-based executor injects a replay-safe source; see
   :meth:`make`. It is a seam, not state — the kernel never inspects what it returns.
+- how many steps a dry run has made, which gives each step's mocks a place of their own.
 
 What it deliberately does **not** hold is anything derived from config or the model deck — resolved
 LLM settings, prompting style. Those are computed per call and never cached here, exactly as
@@ -62,6 +63,7 @@ from pipelex.kernel.llm_prompt_content import LlmPromptContent
 from pipelex.kernel.llm_results import LlmObjectResult, LlmTextResult
 from pipelex.kernel.templating_style_ops import resolve_templating_style
 from pipelex.runtime_hub import resolve_effective_run_mode
+from pipelex.system.invocation_path import step_segment
 from pipelex.system.job_metadata import JobMetadata, RunMetadata, validate_pipeline_run_id
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.trace_context import TraceContext
@@ -87,6 +89,7 @@ class PipelexKernel:
         self.job_metadata = job_metadata
         self.cogt_run_params = cogt_run_params
         self.step_id_source = step_id_source or _mint_step_id
+        self._nb_dry_steps = 0
 
     @classmethod
     def make(
@@ -257,6 +260,10 @@ class PipelexKernel:
         overwrite a run-level ``pipe_code`` with ``None`` — turning an optional enrichment into a
         silent erasure for every caller that never asked for it.
 
+        In a dry run the copy also names the step's place, its number among the steps of this kernel, so each step's
+        mocks differ (``JobMetadata.dry_run_place``). A host that replays its calls in the same order through a new
+        kernel gets the same mocks.
+
         **The façade's own callers below stay anonymous, and that is the honest answer rather than
         an oversight**: ``llm_text`` and ``llm_object`` are the direct-call form, where there is no
         pipe because the caller did not run one. Do not "finish the job" by inventing a name there.
@@ -264,6 +271,9 @@ class PipelexKernel:
         updates: dict[str, Any] = {"pipe_run_id": self.step_id_source()}
         if pipe_code is not None:
             updates["pipe_code"] = pipe_code
+        if self.cogt_run_params.run_mode.is_dry:
+            self._nb_dry_steps += 1
+            updates["dry_run_place"] = (*self.job_metadata.dry_run_place, step_segment(step_number=self._nb_dry_steps))
         return self.job_metadata.copy_with_update(otel_context=None, **updates)
 
     async def llm_text(

@@ -9,6 +9,7 @@ from pydantic import BaseModel, ValidationError
 from pipelex.cogt.templating.template_rendering import render_template
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.date_content import DateContent
+from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.non_null_any import field_admits_none
 from pipelex.core.stuffs.number_content import NumberContent
@@ -26,6 +27,7 @@ from pipelex.pipe_operators.compose.exceptions import (
     StructuredContentComposerValidationError,
     StructuredContentComposerValueError,
 )
+from pipelex.pipe_run.missing_item_failure import values_for_a_field
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateSecurityError
 from pipelex.tools.jinja2.jinja2_rendering import locating_template_refusal
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -60,6 +62,19 @@ def get_structure_class(*, annotation: Any) -> type[BaseModel] | None:
     """
     held_type = unwrap_optional_and_annotated(annotation=annotation)
     return held_type if inspect.isclass(held_type) and issubclass(held_type, BaseModel) else None
+
+
+def list_available_fields(*, value: Any) -> list[str]:
+    """The declared fields a path can name on a value, for the refusal of a segment it lacks.
+
+    Returns:
+        The names of the fields, or an empty list when the value has none to name: a plain value, a dictionary, whose keys
+        are the caller's data and not part of the method, or a native holding a single value, whose fields are not parts of
+        that value. A concept with only a description, whose content is a text, is among the latter.
+    """
+    if not isinstance(value, BaseModel) or isinstance(value, (TextContent, NumberContent, TimeContent, JSONContent)):
+        return []
+    return list(type(value).model_fields)
 
 
 class NativeScalarExtraction(NamedTuple):
@@ -324,10 +339,21 @@ class StructuredContentComposer:
         if field_blueprint.list_to_dict_keyed_by:
             return self._convert_list_to_dict_keyed_by(
                 value=resolved_value,
+                path=path,
                 key_attr=field_blueprint.list_to_dict_keyed_by,
             )
 
         return resolved_value
+
+    def _make_unresolved_path_error(
+        self, *, message: str, path: str, segment: str, available_fields: list[str]
+    ) -> StructuredContentComposerValueError:
+        """The refusal of a path that names a field its value lacks, with the facts its sentence is rendered from."""
+        return (
+            StructuredContentComposerValueError(message)
+            .with_error_code(CoreCode.METHOD_FIELD_PATH_UNRESOLVED)
+            .with_params(path=path, segment=segment, available_fields=available_fields)
+        )
 
     def _is_root_absent(self, *, path: str) -> bool:
         """Whether the name a path starts with holds no value and has a recorded absence.
@@ -338,7 +364,7 @@ class StructuredContentComposer:
         root_name = get_root_from_dotted_path(path)
         return self.working_memory.get_optional_stuff(root_name) is None and self.working_memory.get_optional_absence(root_name) is not None
 
-    def _convert_list_to_dict_keyed_by(self, value: Any, *, key_attr: str) -> dict[str, Any]:
+    def _convert_list_to_dict_keyed_by(self, value: Any, *, path: str, key_attr: str) -> dict[str, Any]:
         """Convert a ListContent or list to a dict keyed by a specified attribute.
 
         Items are converted to dicts to allow Pydantic's discriminated union validation
@@ -346,6 +372,7 @@ class StructuredContentComposer:
 
         Args:
             value: The value to convert (must be ListContent or list)
+            path: The path the value was read from, which a refusal names
             key_attr: The attribute name to use as the dict key
 
         Returns:
@@ -359,7 +386,7 @@ class StructuredContentComposer:
         items: list[Any]
         if isinstance(value, ListContent):
             list_content = cast("ListContent[StuffContent]", value)
-            items = list_content.items
+            items = values_for_a_field(content=list_content, list_label="the list a construct reads").items
         elif isinstance(value, list):
             items = cast("list[Any]", value)
         else:
@@ -368,7 +395,7 @@ class StructuredContentComposer:
 
         if find_private_path_segment(path=key_attr):
             msg = f"list_to_dict_keyed_by names '{key_attr}', which starts with an underscore: it names a public field only"
-            raise StructuredContentComposerValueError(msg).with_error_code(CoreCode.METHOD_FIELD_PATH_UNRESOLVED)
+            raise self._make_unresolved_path_error(message=msg, path=path, segment=key_attr, available_fields=[])
 
         self.construct_work.before_copies(values=(item for item in items if isinstance(item, StuffContent)))
         result: dict[str, Any] = {}
@@ -380,7 +407,7 @@ class StructuredContentComposer:
                 key = item[key_attr]  # pyright: ignore[reportUnknownVariableType]
             else:
                 msg = f"Item at index {idx} does not have attribute '{key_attr}'"
-                raise StructuredContentComposerValueError(msg).with_error_code(CoreCode.METHOD_FIELD_PATH_UNRESOLVED)
+                raise self._make_unresolved_path_error(message=msg, path=path, segment=key_attr, available_fields=list_available_fields(value=item))
 
             if not isinstance(key, str):
                 msg = f"Key attribute '{key_attr}' at index {idx} must be a string, got {type(key).__name__}"  # pyright: ignore[reportUnknownArgumentType]
@@ -417,7 +444,7 @@ class StructuredContentComposer:
         # The blueprint refuses these at load; the walk below is raw `getattr`, so it refuses them again.
         if private_segment := find_private_path_segment(path=path):
             msg = f"Cannot resolve path '{path}': '{private_segment}' starts with an underscore, and a path reads public fields only"
-            raise StructuredContentComposerValueError(msg).with_error_code(CoreCode.METHOD_FIELD_PATH_UNRESOLVED)
+            raise self._make_unresolved_path_error(message=msg, path=path, segment=private_segment, available_fields=[])
         parts = path.split(".", 1)
         base_name = parts[0]
         attr_path = parts[1]
@@ -440,7 +467,9 @@ class StructuredContentComposer:
                 current_value = current_value[attr]  # pyright: ignore[reportUnknownVariableType]
             else:
                 msg = f"Cannot resolve path '{path}': attribute '{attr}' not found"
-                raise StructuredContentComposerValueError(msg).with_error_code(CoreCode.METHOD_FIELD_PATH_UNRESOLVED)
+                raise self._make_unresolved_path_error(
+                    message=msg, path=path, segment=attr, available_fields=list_available_fields(value=current_value)
+                )
 
         # Apply type conversion if the resolved value is a StuffContent
         if isinstance(current_value, StuffContent):
@@ -587,6 +616,8 @@ class StructuredContentComposer:
         Returns:
             Either a list of dicts, a list of native scalars, or a ListContent object with converted items
         """
+        # A construct reads no input declared `X?[]`, but a list held in a composite, or given to a single `Anything`, may have gaps.
+        list_content = values_for_a_field(content=list_content, list_label="the list a construct reads")
         expected_item_type: type[Any] | None
         if expected_type and self._expects_list_content_type(expected_type=expected_type):
             # Target field expects ListContent[X], check item compatibility and return as ListContent

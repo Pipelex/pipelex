@@ -10,15 +10,15 @@ class InferenceJobAbstract(ABC, BaseModel):
 
     @field_validator("job_metadata", mode="after")
     @classmethod
-    def _leave_the_file_constraints_to_the_call(cls, job_metadata: JobMetadata) -> JobMetadata:
-        """The job's metadata without its constraints on fetched files, which the call making the job already put in force.
+    def _keep_what_a_usage_record_states(cls, job_metadata: JobMetadata) -> JobMetadata:
+        """The job's metadata without its constraints on fetched files, which the call making the job already put in force,
+        nor its place in a dry run, which the call's mock already drew from.
 
-        A job's metadata goes on into every usage record and event the job leaves, and the constraints on the run's files
-        have no place there.
+        A job's metadata goes on into every usage record and event the job leaves, and neither has a place there.
         """
-        if not job_metadata.fetched_file_constraints:
+        if not job_metadata.fetched_file_constraints and not job_metadata.dry_run_place:
             return job_metadata
-        return job_metadata.model_copy(update={"fetched_file_constraints": ()})
+        return job_metadata.model_copy(update={"fetched_file_constraints": (), "dry_run_place": ()})
 
     @abstractmethod
     def validate_before_execution(self):

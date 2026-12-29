@@ -12,6 +12,7 @@ from pipelex.core.pipes.exceptions import PipeVariableMultiplicityError
 
 __all__ = [
     "MULTIPLICITY_PATTERN",
+    "OPTIONAL_ITEMS_SUFFIX",
     "AuthoredPresence",
     "MultiplicityParseResult",
     "VariableMultiplicity",
@@ -34,15 +35,24 @@ VariableMultiplicity = bool | int
 
 # The io-ref suffix grammar: an optional multiplicity suffix ("[]" or "[N]") followed by an
 # optional presence marker ("?" optional / "??" tolerant / "!" force). Order is fixed: multiplicity then presence.
-# Group 1: concept ref or code; group 2: bracket content (None / "" / digits); group 3: presence
+# Group `concept`: concept ref or code; group `brackets`: bracket content (None / "" / digits); group `marker`: presence
 # marker symbol (None / "?" / "??" / "!"). The pattern reads "??" on either side of a pipe, so that the checks which
 # know the side can say where it belongs.
-MULTIPLICITY_PATTERN = r"^([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)(?:\[(\d*)\])?(\?\??|!)?$"
+# "?[]" is the one suffix that puts a marker before brackets, and it stands alone: it says of the items, not of the value,
+# that they may be missing (group `optional_items`). "?[N]", "??[]" and "?[]?" are not read.
+MULTIPLICITY_PATTERN = (
+    r"^(?P<concept>[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)"
+    r"(?:(?P<optional_items>\?\[\])|(?:\[(?P<brackets>\d*)\])?(?P<marker>\?\??|!)?)$"
+)
+
+
+OPTIONAL_ITEMS_SUFFIX = "?[]"
+"""The suffix of an open list whose items may be missing."""
 
 
 # A concept reference followed by any run of brackets and presence symbols, which `MULTIPLICITY_PATTERN` reads only when it
 # is one multiplicity suffix then one marker. What this matches and that pattern does not is a marker written twice or
-# before the brackets, such as `Text?!` or `Text??[]`.
+# before the brackets, such as `Text?!` or `Text??[]`, `Text?[]` aside.
 # One group reads the whole run, so that a reference of any length is read in one pass: whether it holds a marker is asked apart.
 _SUFFIX_RUN_PATTERN = r"^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*((?:\[\d*\]|[?!])+)$"
 
@@ -324,6 +334,8 @@ class MultiplicityParseResult(BaseModel):
     concept_ref_or_code: str
     multiplicity: int | bool | None
     presence: AuthoredPresence = AuthoredPresence.PLAIN
+    optional_items: bool = False
+    """Whether the reference is written `X?[]`, an open list whose items may be missing. Its presence is plain: the list itself never is."""
 
 
 def parse_concept_with_multiplicity(concept_ref_or_code: str) -> MultiplicityParseResult:
@@ -337,6 +349,7 @@ def parse_concept_with_multiplicity(concept_ref_or_code: str) -> MultiplicityPar
     - "ConceptName?" -> (ConceptName, None, optional)
     - "ConceptName??" -> (ConceptName, None, tolerant)
     - "ConceptName!" -> (ConceptName, None, force)
+    - "ConceptName?[]" -> (ConceptName, True, plain), with `optional_items`: an open list whose items may be missing
     - "domain.ConceptName" and any of the suffixes above on a qualified ref
 
     The parser accepts multiplicity + presence combinations ("ConceptName[]?") so that callers with
@@ -366,15 +379,18 @@ def parse_concept_with_multiplicity(concept_ref_or_code: str) -> MultiplicityPar
             f"Invalid concept specification syntax: '{concept_ref_or_code}'. "
             f"Expected format: 'ConceptName' or 'domain.ConceptName' with an optional multiplicity "
             f"suffix ('[]' or '[N]') and/or an optional presence marker ('?', '??' or '!') after it, "
+            f"or with '?[]' for a list whose items may be missing, "
             f"where concept and domain names must start with a letter or underscore."
         )
         raise PipeVariableMultiplicityError(msg)
 
-    extracted_concept = match.group(1)
-    bracket_content = match.group(2)
-    marker_symbol = match.group(3)
+    extracted_concept = match.group("concept")
+    if match.group("optional_items") is not None:
+        return MultiplicityParseResult(concept_ref_or_code=extracted_concept, multiplicity=True, optional_items=True)
+    bracket_content = match.group("brackets")
+    marker_symbol = match.group("marker")
 
-    # Group 2 is `\d*`: None (no brackets), "" (`[]`), or digits (`[N]`). Only the digit arm can be out
+    # The bracket content is `\d*`: None (no brackets), "" (`[]`), or digits (`[N]`). Only the digit arm can be out
     # of range, and it is refused before the suffix is projected onto a multiplicity: first a count written with more
     # digits than any runtime allows, on the string, then a count below one.
     if bracket_content and fixed_count_from_digits(digits=bracket_content, slot=f"'{extracted_concept}'") <= 0:
@@ -464,6 +480,7 @@ def format_concept_with_multiplicity(
     *,
     multiplicity: VariableMultiplicity | None,
     presence: AuthoredPresence = AuthoredPresence.PLAIN,
+    optional_items: bool = False,
 ) -> str:
     """Format a concept code or string with multiplicity and presence notation.
 
@@ -476,6 +493,7 @@ def format_concept_with_multiplicity(
             - True: variable-length list (empty brackets [])
             - int: fixed-length list (brackets with number [N])
         presence: The presence marker, rendered after the multiplicity suffix ("" / "?" / "??" / "!")
+        optional_items: Whether the items of an open list may be missing, rendered as "?[]"
 
     Returns:
         Formatted concept specification string with multiplicity and presence notation
@@ -491,7 +509,11 @@ def format_concept_with_multiplicity(
         "Text?"
         >>> format_concept_with_multiplicity("domain.Text", multiplicity=None, presence=AuthoredPresence.FORCE)
         "domain.Text!"
+        >>> format_concept_with_multiplicity("Text", multiplicity=True, optional_items=True)
+        "Text?[]"
     """
+    if optional_items:
+        return f"{concept_code_or_string}{OPTIONAL_ITEMS_SUFFIX}"
     multiplicity_suffix: str
     if multiplicity is None:
         # Single item - no brackets

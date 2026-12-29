@@ -20,11 +20,12 @@ the caller lists them, and the templates render in that same order, so the neste
 
 **References come in three shapes.** A direct reference names one file (`photo`), a list reference
 names a list of them (`album`, whose token is every item's token joined), and a dotted reference
-reaches a file through a structure (`page.page_view`). A direct or list image is substituted as a
+reaches a file through a structure (`page.page_view`). A direct image or document is substituted as a
 template parameter; a dotted image cannot be, since it lives inside an immutable artefact, so the
 registry's `finalize` hook turns it into its token as Jinja2 prints it. A document reached by a dotted
 path (`claim.form`, or the list `claim.annexes`) is printed as its token the same way, through the
-render's `DocumentTokens`. A field that holds no document in this run, being optional in its
+render's `DocumentTokens`. A list that is an input itself stays in the context too, since a template may loop over its files,
+as a `FileListArtefact`, whose text is the list's token. A field that holds no document in this run, being optional in its
 structure or typed by a union whose other member it holds, is no file: it takes no number, and the template
 prints it as it prints any other value.
 
@@ -40,6 +41,7 @@ registry (`to_registrations`), and hands the snapshot to its leaf, which rebuild
 nested images a `with_images` filter registers while rendering still come after every direct one.
 """
 
+from collections import ChainMap
 from collections.abc import Mapping, Sequence
 from typing import Any, Self, TypeVar, cast
 
@@ -54,9 +56,12 @@ from pipelex.cogt.templating.prompt_file_registrations import PromptFileRegistra
 from pipelex.cogt.templating.template_blueprint import TemplateBlueprint
 from pipelex.cogt.templating.template_rendering import render_template
 from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.stuff_artefact import StuffArtefact
 from pipelex.kernel.exceptions import PromptContentError
+from pipelex.kernel.file_list_artefact import FileListArtefact
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
 from pipelex.kernel.undeclared_prompt_files import PresentedFiles, UndeclaredFileGuard
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
@@ -145,6 +150,8 @@ class PromptFiles:
         # order their references were registered, which is the order their tokens number them.
         self._documents: dict[str, PromptDocument] = {}
         self._list_document_paths: list[str] = []
+        # Why each missing item of a referenced list is missing, keyed by its place as the items are, `album[2]`.
+        self._missing_item_reasons: dict[str, str] = {}
         # What the prompt references, counted for the work policy: its files, and how many distinct images they registered.
         self._referenced_file_count = 0
         self._referenced_image_count = 0
@@ -220,6 +227,7 @@ class PromptFiles:
         prompt_files._list_image_paths = list(registrations.list_image_paths)
         prompt_files._documents = dict(registrations.documents)
         prompt_files._list_document_paths = list(registrations.list_document_paths)
+        prompt_files._missing_item_reasons = dict(registrations.missing_item_reasons)
         return prompt_files
 
     def to_registrations(self) -> PromptFileRegistrations:
@@ -234,56 +242,88 @@ class PromptFiles:
             list_image_paths=list(self._list_image_paths),
             documents=dict(self._documents),
             list_document_paths=list(self._list_document_paths),
+            missing_item_reasons=dict(self._missing_item_reasons),
             dynamic_input_names=list(self._dynamic_input_names),
             referenced_file_count=self._referenced_file_count,
         )
 
     def template_params(self, *, extra_params: dict[str, Any] | None) -> dict[str, Any]:
-        """The caller's parameters, plus the token each direct and list reference to an input renders as.
+        """The caller's parameters, plus the token each direct reference to an input holding one file renders as.
 
-        The caller's dict is copied, never written to. A dotted path gets no parameter: its token is
-        printed where the template prints the value, by the image registry or the render's document tokens.
+        The caller's dict is copied, never written to. A list gets no parameter, and neither does a dotted path: a template
+        may loop over the one and read a field of the other, so the value stays in the context (`_put_file_lists`), and its
+        token is printed where the template prints it.
         """
         params = dict(extra_params) if extra_params else {}
-        list_image_paths = set(self._list_image_paths)
         for image_path, registry_index in self._image_registry_indices.items():
-            # A list's items are rendered through the list's own parameter below, a dotted path through finalize.
-            if "[" in image_path or "." in image_path or image_path in list_image_paths:
+            if "[" in image_path or "." in image_path:
                 continue
             params[image_path] = _image_token(registry_index=registry_index)
-        for list_path in self._list_image_paths:
-            list_tokens = [
-                _image_token(registry_index=registry_index)
-                for registry_index in _items_by_position(list_path=list_path, by_path=self._image_registry_indices)
-            ]
-            if list_tokens:
-                params[list_path] = ", ".join(list_tokens)
-
         for document_path, document_token in self._document_tokens_by_path().items():
-            if "." not in document_path:
-                params[document_path] = document_token
+            if "[" in document_path or "." in document_path or document_path in self._list_document_paths:
+                continue
+            params[document_path] = document_token
         return params
 
+    def _image_list_tokens(self) -> dict[str, str]:
+        """The token of each referenced list of images: its items' tokens joined, the reason of a missing one in its place."""
+        tokens_by_path = {image_path: _image_token(registry_index=index) for image_path, index in self._image_registry_indices.items()}
+        tokens_by_path |= self._missing_item_reasons
+        return {
+            list_path: ", ".join(list_tokens)
+            for list_path in self._list_image_paths
+            if (list_tokens := _items_by_position(list_path=list_path, by_path=tokens_by_path))
+        }
+
     def _document_tokens_by_path(self) -> dict[str, str]:
-        """The token of each referenced document, and of each referenced list of them, its items' tokens joined."""
+        """The token of each referenced document, and of each referenced list of them, its items' tokens joined, the reason of
+        a missing one in its place.
+        """
         tokens_by_path = {document_path: f"[Document {document_index}]" for document_index, document_path in enumerate(self._documents, start=1)}
+        printed_by_path = ChainMap(tokens_by_path, self._missing_item_reasons)
         for list_path in self._list_document_paths:
-            list_tokens = _items_by_position(list_path=list_path, by_path=tokens_by_path)
+            list_tokens = _items_by_position(list_path=list_path, by_path=printed_by_path)
             if list_tokens:
                 tokens_by_path[list_path] = "\n".join(list_tokens)
         return tokens_by_path
 
-    def _document_field_tokens(self, *, context_provider: ContextProviderAbstract) -> DocumentTokens:
-        """The tokens of the documents read through a dotted path, each found by the value the context holds there."""
+    def _put_file_lists(self, *, context: dict[str, Any]) -> list[tuple[FileListArtefact, str]]:
+        """Have the context hold each referenced list input as its files' tokens print it, and return each with its token."""
+        document_tokens_by_path = self._document_tokens_by_path()
+        image_list_tokens = self._image_list_tokens()
+        # An empty list has no token, and its text is empty.
+        tokens_by_list = {list_path: image_list_tokens.get(list_path, "") for list_path in self._list_image_paths}
+        tokens_by_list |= {list_path: document_tokens_by_path.get(list_path, "") for list_path in self._list_document_paths}
+        file_lists: list[tuple[FileListArtefact, str]] = []
+        for list_path, list_token in tokens_by_list.items():
+            artefact = context.get(list_path)
+            if isinstance(artefact, StuffArtefact):
+                file_list = FileListArtefact.make_from_artefact(artefact=artefact, token=list_token)
+                context[list_path] = file_list
+                file_lists.append((file_list, list_token))
+        return file_lists
+
+    def _tokens_of_held_values(self, *, context_provider: ContextProviderAbstract, file_lists: list[tuple[FileListArtefact, str]]) -> DocumentTokens:
+        """The tokens of the values the context keeps: the referenced lists, the documents in them, and those read through a dotted
+        path, each found by the value itself.
+        """
         document_tokens = DocumentTokens()
+        for file_list, list_token in file_lists:
+            document_tokens.add(value=file_list, token=list_token)
         tokens_by_path = self._document_tokens_by_path()
         for list_path in self._list_document_paths:
-            if "." not in list_path or list_path not in tokens_by_path:
+            if list_path not in tokens_by_path:
                 continue
-            list_value = context_provider.get_typed_object_or_attribute(name=list_path, accept_list=True)
-            document_tokens.add(value=list_value, token=tokens_by_path[list_path])
-            for list_position, document_item in enumerate(_items_of_list(list_value=list_value), start=1):
-                document_tokens.add(value=document_item, token=tokens_by_path[f"{list_path}[{list_position}]"])
+            if "." in list_path:
+                list_value = context_provider.get_typed_object_or_attribute(name=list_path, accept_list=True)
+                document_tokens.add(value=list_value, token=tokens_by_path[list_path])
+                document_items = _items_of_list(list_value=list_value)
+            else:
+                document_items = _slots_of_list_input(name=list_path, context_provider=context_provider)
+            for list_position, document_item in enumerate(document_items, start=1):
+                document_token = tokens_by_path.get(f"{list_path}[{list_position}]")
+                if document_token is not None:
+                    document_tokens.add(value=document_item, token=document_token)
         for document_path in self._documents:
             if "." in document_path and "[" not in document_path:
                 document_tokens.add(value=context_provider.get_typed_object_or_attribute(name=document_path), token=tokens_by_path[document_path])
@@ -312,15 +352,19 @@ class PromptFiles:
         effective_style = template_blueprint.templating_style or templating_style
 
         context: dict[str, Any] = context_provider.generate_context()
+        file_lists = self._put_file_lists(context=context)
         if extra_params:
-            context = substitute_nested_in_context(context=context, extra_params=extra_params)
+            # A referenced list is what its name says, as a referenced file is, whatever parameter has the same name.
+            list_names = {list_path for list_path in (*self._list_image_paths, *self._list_document_paths) if "." not in list_path}
+            other_params = {name: value for name, value in extra_params.items() if name not in list_names}
+            context = substitute_nested_in_context(context=context, extra_params=other_params)
         if template_blueprint.extra_context:
             context.update(**template_blueprint.extra_context)
         # The registry rides in the context for the `with_images`, `format` and `tag` filters.
         context[Jinja2ContextKey.IMAGE_REGISTRY] = self._image_registry
 
         finalize = self._image_registry.make_finalize() if self._image_registry.images else None
-        document_tokens = self._document_field_tokens(context_provider=context_provider)
+        document_tokens = self._tokens_of_held_values(context_provider=context_provider, file_lists=file_lists)
         if document_tokens:
             context[Jinja2ContextKey.DOCUMENT_TOKENS] = document_tokens
             finalize = document_tokens.make_finalize(next_finalize=finalize)
@@ -397,11 +441,13 @@ class PromptFiles:
 
     def _register_direct_list_images(self, *, image_reference: ImageReference, context_provider: ContextProviderAbstract) -> None:
         try:
-            image_items = context_provider.get_typed_object_or_attribute(
-                name=image_reference.variable_path,
-                wanted_type=ImageContent,
-                accept_list=True,
-            )
+            image_items = _slots_when_some_are_missing(name=image_reference.variable_path, context_provider=context_provider)
+            if image_items is None:
+                image_items = context_provider.get_typed_object_or_attribute(
+                    name=image_reference.variable_path,
+                    wanted_type=ImageContent,
+                    accept_list=True,
+                )
         except ContextProviderError as exc:
             msg = f"Could not find image list '{image_reference.variable_path}' in context: {exc}"
             raise PromptContentError(msg).with_error_code(CoreCode.RUNTIME_UNEXPECTED) from exc
@@ -412,8 +458,11 @@ class PromptFiles:
             )
             raise PromptContentError(msg).with_error_code(CoreCode.METHOD_WIRING_INVALID)
         listed_images = cast("list[Any] | tuple[Any, ...]", image_items)
-        self._count_referenced_files(added=len(listed_images))
+        self._count_referenced_files(added=len([image_item for image_item in listed_images if not isinstance(image_item, GapContent)]))
         for list_position, image_item in enumerate(listed_images, start=1):
+            if isinstance(image_item, GapContent):
+                self._missing_item_reasons[f"{image_reference.variable_path}[{list_position}]"] = image_item.reason
+                continue
             if not isinstance(image_item, ImageContent):
                 msg = f"Item of '{image_reference.variable_path}' is of type '{type(image_item).__name__}', expected ImageContent"
                 raise PromptContentError(msg).with_error_code(CoreCode.METHOD_WIRING_INVALID)
@@ -447,12 +496,15 @@ class PromptFiles:
         try:
             if _is_field_without_document(document_reference=document_reference, context_provider=context_provider):
                 return
-            document_items = context_provider.get_typed_object_or_attribute(
-                name=document_reference.variable_path,
-                # A field is checked against the type given as a whole, so a list held in one is asked for untyped: its items are checked below.
-                wanted_type=None if is_field else DocumentContent,
-                accept_list=True,
-            )
+            document_items = _slots_when_some_are_missing(name=document_reference.variable_path, context_provider=context_provider)
+            if document_items is None:
+                document_items = context_provider.get_typed_object_or_attribute(
+                    name=document_reference.variable_path,
+                    # A field is checked against the type given as a whole, so a list held in one is asked for untyped: its items are
+                    # checked below.
+                    wanted_type=None if is_field else DocumentContent,
+                    accept_list=True,
+                )
             if is_field:
                 document_items = _items_of_list(list_value=document_items)
         except ContextProviderError as exc:
@@ -465,8 +517,11 @@ class PromptFiles:
             )
             raise PromptContentError(msg).with_error_code(CoreCode.METHOD_WIRING_INVALID)
         listed_documents = cast("list[Any] | tuple[Any, ...]", document_items)
-        self._count_referenced_files(added=len(listed_documents))
+        self._count_referenced_files(added=len([document_item for document_item in listed_documents if not isinstance(document_item, GapContent)]))
         for list_position, document_item in enumerate(listed_documents, start=1):
+            if isinstance(document_item, GapContent):
+                self._missing_item_reasons[f"{document_reference.variable_path}[{list_position}]"] = document_item.reason
+                continue
             if not isinstance(document_item, DocumentContent):
                 msg = f"Item of '{document_reference.variable_path}' is of type '{type(document_item).__name__}', expected DocumentContent"
                 raise PromptContentError(msg).with_error_code(CoreCode.METHOD_WIRING_INVALID)
@@ -490,9 +545,31 @@ def _items_by_position(*, list_path: str, by_path: Mapping[str, _ItemT]) -> list
     return held_items
 
 
+def _slots_of_list_input(*, name: str, context_provider: ContextProviderAbstract) -> list[Any]:
+    """Every slot of a list that is an input itself, a missing item's gap included. Any other value has none."""
+    content = context_provider.get_typed_object_or_attribute(name=name, wanted_type=ListContent, accept_list=True)
+    return cast("list[Any]", content) if isinstance(content, list) else []
+
+
+def _slots_when_some_are_missing(*, name: str, context_provider: ContextProviderAbstract) -> list[Any] | None:
+    """Every slot of a list input when some of its items are missing, or when it has none, which names no file. `None` for any
+    other input and for a field of one.
+    """
+    if "." in name:
+        return None
+    try:
+        content = context_provider.get_typed_object_or_attribute(name=name, wanted_type=ListContent, accept_list=True)
+    except ContextProviderError:
+        return None
+    if not isinstance(content, list):
+        return None
+    slots = cast("list[Any]", content)
+    return slots if not slots or any(isinstance(slot, GapContent) for slot in slots) else None
+
+
 def _items_of_list(*, list_value: Any) -> Any:
-    """The items of a list held in a field, as a plain list whether the field holds one or a `ListContent`."""
-    return cast("ListContent[Any]", list_value).items if isinstance(list_value, ListContent) else list_value
+    """The items that exist of a list held in a field, as a plain list whether the field holds one or a `ListContent`."""
+    return cast("ListContent[Any]", list_value).values if isinstance(list_value, ListContent) else list_value
 
 
 def _is_field_without_document(*, document_reference: DocumentReference, context_provider: ContextProviderAbstract) -> bool:

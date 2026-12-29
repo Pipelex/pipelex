@@ -34,7 +34,6 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import httpx
 import pytest
 from fastapi import Depends, FastAPI
-from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from mthds.protocol.protocol import PROTOCOL_VERSION
 from pipelex.pipe_run.caller_webhook_delivery import CALLER_WEBHOOK_SECRET_ENV
@@ -50,6 +49,7 @@ from pipelex_api.routes.version import router as version_router
 from pipelex_api.run_webhooks import COMPLETION_CALLBACK_URL_ENV
 from pipelex_api.security import verify_api_key
 from tests.unit._constants import VALID_MTHDS
+from tests.unit._routes import served_api_routes
 from tests.unit.cases import ProblemCases
 
 if TYPE_CHECKING:
@@ -108,7 +108,7 @@ class TestProtocolConformance:
         # Imported in-test so a bad env var fails THIS test, not collection of the whole module.
         from pipelex_api.main import fastapi_app  # noqa: PLC0415
 
-        served_paths = {route.path for route in fastapi_app.routes if isinstance(route, APIRoute)}
+        served_paths = set(served_api_routes(fastapi_app.routes))
         for protocol_path in PROTOCOL_PATHS:
             assert protocol_path in served_paths, f"protocol route {protocol_path} is not served"
         legacy = [path for path in served_paths if path.startswith("/api/v1") or "/pipeline/" in path or "_version" in path]

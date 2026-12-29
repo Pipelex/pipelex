@@ -8,6 +8,7 @@ from pipelex.core.method_trees.exceptions import MethodFileUnavailableError
 from pipelex.core.method_trees.method_file_store import HeldFile, LocalMethodFileStore
 from pipelex.core.method_trees.method_files import StoredTree, TreeListing, read_method_file, read_stored_trees, read_tree_files, read_tree_listing
 from pipelex.core.method_trees.tree_bundle import MethodFileRef
+from pipelex.system.read_stand_ins import ReadStandIns, scoped_read_stand_ins
 
 _FILES = {"main.mthds": b'domain = "letters"\n', "templates/letter.html": b"<p>{{ name }}</p>\n", "logo.png": bytes(range(64))}
 
@@ -115,3 +116,17 @@ class TestMethodFiles:
     async def test_a_tree_no_library_holds_cannot_be_copied(self) -> None:
         with pytest.raises(MethodFileUnavailableError, match="holds no tree"):
             await read_stored_trees(tree_digests=[digest_of_contents({"gone.txt": b"gone"})], read_scope=None)
+
+    @pytest.mark.asyncio
+    async def test_a_validation_reads_the_method_s_files_from_the_trees_of_its_own_process(self, mocker: MockerFixture) -> None:
+        validating_process_files = LocalMethodFileStore()
+        tree = validating_process_files.hold_files(holder="library", files=_held(_FILES))
+        mocker.patch("pipelex.core.method_trees.method_files.LOCAL_METHOD_FILES", validating_process_files)
+        file_ref = MethodFileRef(tree_digest=tree.digest, tree_path="templates/letter.html")
+
+        with scoped_read_stand_ins(read_stand_ins=ReadStandIns(text="a stand-in", json_text="{}")):
+            data = await read_method_file(file_ref=file_ref, read_scope="org/acme")
+
+        assert data == _FILES["templates/letter.html"]
+        with pytest.raises(MethodFileUnavailableError):
+            await read_method_file(file_ref=file_ref, read_scope="org/acme")

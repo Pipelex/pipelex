@@ -59,8 +59,9 @@ class InputStuffSpecs(RootModel[PipeInputsRoot]):
         concept: Concept,
         multiplicity: VariableMultiplicity | None = None,
         presence: AuthoredPresence = AuthoredPresence.PLAIN,
+        optional_items: bool = False,
     ):
-        self.root[variable_name] = StuffSpec(concept=concept, multiplicity=multiplicity, presence=presence)
+        self.root[variable_name] = StuffSpec(concept=concept, multiplicity=multiplicity, presence=presence, optional_items=optional_items)
 
     @property
     def items(self) -> list[tuple[str, StuffSpec]]:
@@ -104,6 +105,7 @@ class InputStuffSpecs(RootModel[PipeInputsRoot]):
                 concept=stuff_spec.concept,
                 multiplicity=stuff_spec.multiplicity,
                 presence=stuff_spec.presence,
+                optional_items=stuff_spec.optional_items,
             )
             for input_name, stuff_spec in self.root.items()
         ]

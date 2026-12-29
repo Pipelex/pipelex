@@ -7,7 +7,7 @@ from typing_extensions import override
 from pipelex.base_exceptions import PipelexError
 from pipelex.cogt.inference.error_classification import UserAction, UserActionKind
 from pipelex.errors.error_code_declaration import ABSTRACT_ERROR, ErrorCodeDeclaration
-from pipelex.errors.problem import PipelexProblem, make_location
+from pipelex.errors.problem import make_location
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
 
@@ -134,28 +134,6 @@ class PipeBatchTooWideError(PipeControllerError):
     @override
     def problem_location(self) -> ProblemLocation | None:
         return make_location(input_name=self.input_list_label)
-
-
-class BatchedItemFailureError(PipeControllerError):
-    """The failure of a batched item that a pipe run for that item had tolerated, raised again so that it fails the batch.
-
-    A batched pipe declared ``X?`` may contain a step declared ``X??``, whose tolerated failure leaves the item's result
-    absent. A list cannot show that one of its items failed, so the batch fails with that failure rather than leave the item out
-    as it leaves out an ordinary absence.
-
-    It stands for the failure the absence recorded: it carries the recorded problem, and its own class's code is never the one
-    reported (``PipelexError.recovered_problem``).
-    """
-
-    error_code = CoreCode.RUNTIME_UNEXPECTED
-
-    def __init__(self, message: str, *, problem: PipelexProblem):
-        super().__init__(message)
-        self.problem = problem
-
-    @override
-    def recovered_problem(self) -> PipelexProblem | None:
-        return self.problem
 
 
 class NeededInputsWalkBudgetError(PipeControllerError):

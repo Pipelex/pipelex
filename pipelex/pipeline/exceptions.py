@@ -197,7 +197,7 @@ class ValidationDeadlineError(PipelexError):
     validation is refused with `pipelex.deployment.validation_deadline_exceeded`. A run has no such deadline.
 
     Attributes:
-        limit_seconds: The most time this runtime gives one validation's dry runs.
+        limit_seconds: The most time this runtime gives one validation's dry runs, or their pattern searches when those spent theirs.
     """
 
     error_code = PipelexErrorCode.DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED

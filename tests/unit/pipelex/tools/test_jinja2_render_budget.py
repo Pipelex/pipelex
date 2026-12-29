@@ -19,6 +19,7 @@ import jinja2.filters
 import jinja2.tests
 import pytest
 from jinja2 import DictLoader
+from jinja2.exceptions import FilterArgumentError
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 from markupsafe import Markup
 from mthds.protocol.problem.registry import CoreCode, ProblemDomain
@@ -284,6 +285,10 @@ _REPEATED_STEPS = [
     ),
     pytest.param(_NESTED + "{% for x in [ns.a, ns.b] %}{{ loop.changed(x) }}{% endfor %}", id="loop_changed"),
     pytest.param(_NESTED + "{{ ns.a is in(seq=[ns.b]) }}", id="in_test_named_argument"),
+    pytest.param(
+        "{% set ns = namespace(held=[1]) %}{% for i in range(170) %}{% set ns.held = [ns.held] %}{% endfor %}{{ ns.held | pprint | length }}",
+        id="pprint_each_level",
+    ),
     pytest.param(_NESTED + "{{ ns.a is in([ns.b] | reverse) }}", id="in_test_lazy"),
     pytest.param(_NESTED + "{{ ns.a in ([ns.b] | reverse) }}", id="in_lazy"),
     pytest.param(_NESTED + "{{ [1] in ([ns.b] | reverse) == true }}{{ [ns.a][0] in ([ns.b] | reverse) == true }}", id="in_lazy_chained"),
@@ -517,6 +522,12 @@ _UNCHANGED = [
         "{% for key, rows in [[1], [2, 3]] | groupby(-2, default=0) %}{{ key }}{{ rows }}{% endfor %}|{{ [[2, 1], [1, 2]] | sort(attribute=-1) }}",
         id="negative_indices",
     ),
+    pytest.param("{{ row | attr(name='items') is callable }}|{{ [] | map(5) | list }}|{{ [] | select(5) | list }}|{{ 5 is filter }}", id="names"),
+    pytest.param(
+        "{{ [row] | selectattr('id', 'eq', 1) | list }}|{{ [0, 1] | select | list }}|{{ [row] | map(attribute='id') | list }}", id="named_tests"
+    ),
+    pytest.param("{{ price | round(1, 'floor') }}|{{ price | round(1) }}|{{ true | round(1, 'ceil') }}", id="rounding_other_numbers"),
+    pytest.param("{% set first = 1 %}{{ x[first:] }}|{{ x[:-first] }}|{{ [1, 2, 3][first::first] }}", id="slice_bounds"),
 ]
 
 # Operations on values close to the small budget, each costing about what it reads or writes.
@@ -771,6 +782,12 @@ class TestRenderBudget:
         with pytest.raises(RenderBudgetExceededError):
             _render(template_source, budget=_SMALL_BUDGET, big={number: number for number in range(1, 100_000)})
 
+    def test_included_names_are_drawn_up_to_the_first_template_found(self) -> None:
+        env = PipelexTemplateEnvironment(loader=DictLoader({"child": "found"}))
+        names = iter([1, "child", "other"])
+        assert env.from_string("{% include names %}").render(names=names) == "found"
+        assert list(names) == ["other"]
+
     def test_included_template_spends_from_the_includer_budget(self) -> None:
         env = PipelexTemplateEnvironment(loader=DictLoader({"child": "{{ big }}"}), render_budget_units=_SMALL_BUDGET)
         template = env.from_string("{% for i in range(1000) %}{% include 'child' %}{% endfor %}")
@@ -897,7 +914,7 @@ class TestRenderBudget:
     @pytest.mark.parametrize("autoescape", [False, True])
     @pytest.mark.parametrize("is_async", [False, True])
     def test_renders_as_the_stock_sandbox(self, template_source: str, autoescape: bool, is_async: bool) -> None:
-        context: dict[str, Any] = {"x": "<&>"}
+        context: dict[str, Any] = {"x": "<&>", "row": {"id": 1}, "price": Decimal("12.34")}
         assert _render(template_source, autoescape=autoescape, is_async=is_async, **context) == _render_stock(
             template_source, autoescape=autoescape, is_async=is_async, **context
         )
@@ -918,6 +935,12 @@ class TestRenderBudget:
 
     def test_a_sequence_too_long_for_the_budget_is_not_gone_through(self) -> None:
         assert comparison_units(operator="in", left=[1], right=_Unread([None] * 1000), limit=100) > 100
+
+    @pytest.mark.parametrize("method", ["ceil", "floor"])
+    @pytest.mark.parametrize("value", ["12", Markup("12"), b"12", [1, 2], (1, 2)])
+    def test_a_sequence_is_not_rounded(self, value: Any, method: str) -> None:
+        with pytest.raises(FilterArgumentError, match="'round' takes a number"):
+            _render("{{ value | round(3, method) }}", value=value, method=method)
 
     @pytest.mark.parametrize("template_source", _LINEAR_OPERATIONS)
     def test_a_linear_operation_costs_about_what_it_reads(self, template_source: str) -> None:

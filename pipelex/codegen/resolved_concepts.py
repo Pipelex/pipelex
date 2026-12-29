@@ -115,8 +115,11 @@ def resolve_concepts_from_crate(crate: LibraryCrate) -> ResolvedLibrary:
     Collision detection is crate-wide: a bare code that appears in more than one domain forces
     domain-qualified naming for *every* concept carrying that code, in every target — so the
     definition and every reference agree on the spelling.
+
+    Raises:
+        QualifiedRefError: If a concept of the crate is not named by a concept ref, which every type is named from
     """
-    code_counts = Counter(QualifiedRef.parse(concept_ref).local_code for concept_ref in crate.concepts)
+    code_counts = Counter(QualifiedRef.parse_concept_ref(concept_ref).local_code for concept_ref in crate.concepts)
     available_refs = set(crate.concepts)
     concepts = [
         _resolve_concept(

@@ -267,6 +267,16 @@ class TestPipelexKernelRunState:
         # Computed fresh per step by whoever opens the span, and a kernel call opens none.
         assert first_step.otel_context is None
 
+    def test_each_step_of_a_dry_run_has_a_place_of_its_own_the_same_on_a_replay(self) -> None:
+        """Two steps giving the same class get different mocks, and a host replaying its calls gets the same ones."""
+
+        def places(*, run_mode: PipeRunMode) -> list[tuple[str, ...]]:
+            kernel = PipelexKernel.make(storage_scope="test/scope", read_scope=None, run_mode=run_mode, user_id="test-user")
+            return [kernel.make_step_metadata().dry_run_place for _ in range(3)]
+
+        assert len(set(places(run_mode=PipeRunMode.DRY))) == 3
+        assert places(run_mode=PipeRunMode.DRY) == places(run_mode=PipeRunMode.DRY)
+
     def test_a_step_names_the_pipe_it_is_running_when_told_which(self) -> None:
         """The kernel tier's half of what the interpreter already does in `pipe_abstract`.
 

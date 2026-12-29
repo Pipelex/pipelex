@@ -1,6 +1,7 @@
 from typing import Any, Final
 
 from jinja2.exceptions import SecurityError as JinjaSecurityError
+from jinja2.exceptions import TemplateRuntimeError
 from jinja2.exceptions import TemplateSyntaxError as JinjaTemplateSyntaxError
 from mthds.protocol.problem.models import ProblemLocation
 from mthds.protocol.problem.registry import CoreCode
@@ -239,6 +240,19 @@ class Jinja2DetectVariablesError(ToolError):
     """A template whose variables cannot be read because it does not parse; its callers report the method's syntax."""
 
     error_code = CoreCode.METHOD_SYNTAX
+
+
+class MissingItemReadError(TemplateRuntimeError):
+    """A template read a field of an item missing from its list, which has none.
+
+    Its message is fixed: it names no field, which a template reading ``obj[key]`` takes from the run's data.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "the template reads a field of an item that is missing from its list. Test the item first, with `{% if item %}`, or keep the "
+            "items that exist with the `select` filter."
+        )
 
 
 class SandboxRefusalError(JinjaSecurityError):

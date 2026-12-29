@@ -102,7 +102,10 @@ class BundleValidatorProtocol(Protocol):
     who belongs to no organization: no blob store is then scoped to the caller, so a worker-dispatched
     arm has none to hand the method through and must not make one up, such as one under the caller's
     id, where nothing lists or erases what a validation would leave.
-    The in-process arm reads every file in its own process and ignores it. It is required for the
+    Whichever arm validates, the jobs of its dry runs carry the scope: the in-process one hands it to
+    ``validate_bundles_in_process``, and a dispatched arm's worker does the same with the scope it
+    received. The method's own files are read from the trees the validating process holds, and
+    the texts its values name by an address have stand-ins (``pipelex.system.read_stand_ins``). It is required for the
     same reason as ``caller_identity``: a validator that dropped it would read the method under no
     scope.
 
