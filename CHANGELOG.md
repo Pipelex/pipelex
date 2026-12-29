@@ -1,10 +1,12 @@
 # Changelog
 
-## [v0.151.1] - 2026-12-29
+## [Unreleased]
 
 ### Added
 
 - **A host can bound the bytes of one download**: `bounding_fetched_bytes`, in `pipelex.tools.misc.fetched_byte_bounds`, holds the fetch of a URL to the bytes a host gives it, under `[runtime.network] max_fetch_bytes`, for the steps it runs in the block. A body past it is refused with `RemoteFilePastHostBoundError`, whose code `input.url_unreachable` invites a retry. Nothing changes where no host sets a bound. See `docs/under-the-hood/distributed-content-generation.md`.
+
+## [v0.151.1] - 2026-12-29
 
 ### Changed
 
