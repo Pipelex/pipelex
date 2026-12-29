@@ -5,6 +5,7 @@
 ### Added
 
 - **The work policy place `pattern_search`**: the work policy can be asked before a pattern is searched. It states the characters of the one text about to be searched, and a refusal refuses a run's input as any other broken constraint does, naming the input and the field, with the policy's reason and advice in an item `pipelex.deployment.work_refused` of the problem's `errors`. A value a step makes, such as an object a model writes or a structure a `construct` builds, ends the run with `pipelex.deployment.work_refused` itself, and the model is not asked again. See `docs/under-the-hood/work-policy-plugins.md`.
+- **The work policy place `pattern_compile`**: the work policy can be asked before the `pattern` facts of a method are compiled, as the method loads. It states how many different patterns the load holds and their length together with their repeats written out. A refusal is `pipelex.deployment.work_refused`, an item of the invalid verdict when the method is validated. Without a policy nothing changes. See `docs/under-the-hood/work-policy-plugins.md`.
 
 ### Changed
 
@@ -18,6 +19,7 @@
 - **A dry run builds mocks it could not**: a text whose `min_length` asks for many repeats of its `pattern`, such as `^[0-9]+$` with at least twelve digits, has a mock that satisfies it, where its method was refused on every dry run, and a Python class whose validator refuses its first mock is given a few others. A set or a dictionary asking for more distinct values than its type holds is refused with `method.mock_unsatisfiable`, where the validation never ended.
 - **The pattern searches of a run's memory, of combined results and of a validation's mocks share a budget**: the values of a memory typed again in another process share one second, as the values of one input do, and so do the results a `PipeParallel` combines into its output; a value searched past it is refused as not checked. The dry runs of one validation have the time of `[interpreter.method_limits] max_method_load_pattern_search_seconds`, past which the validation is refused with `pipelex.deployment.validation_deadline_exceeded`. See `docs/configuration/config-technical/library-config.md`.
 - **A busy process no longer spends a pattern budget on ordinary values**: a search that ends counts the processor time it took, where the time it waited for the other threads of the process counted too.
+- **The compiled patterns a process keeps are counted with the copies their repeats make**: the bound on the memory they hold together took a pattern such as `(?:ab)+` for one copy of its group, where the search engine makes two.
 
 ## [v0.151.0] - 2026-12-28
 

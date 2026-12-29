@@ -21,6 +21,8 @@ hosted validation, for minutes on a value of a few dozen characters. The `regex`
 guards many catastrophic shapes itself, and stops a search that passes `PATTERN_SEARCH_TIMEOUT_SECONDS`, which the
 judgments below read as a value they could not check. How long a text may be searched is not decided here: before it searches
 a value, a judgment asks the work policy (`WorkPlace.PATTERN_SEARCH`), and a refusal breaks the `pattern` in the policy's words.
+Nor is how much a pattern may write out once compiled: before the engine compiles one, the work policy is asked too
+(`WorkPlace.PATTERN_COMPILE`).
 """
 
 import importlib
@@ -563,6 +565,8 @@ form or a record means comes near this bound, which also keeps a pattern within 
 _QUANTIFIER_COUNT = re.compile(r"\{([0-9]+)(?:,[0-9]*)?\}")
 _VERBOSE_QUANTIFIER_COUNT = re.compile(r"([0-9]+)(?:,[0-9]*)?")
 _COUNT_CHARACTERS = frozenset("0123456789,")
+_COUNTS_OF_ONE = frozenset({"{1}", "{1,1}"})
+"""The counts that repeat nothing, which the `regex` engine drops."""
 _MAX_COUNT_DIGITS = 7
 
 # What the braces of a fuzzy constraint hold as the `regex` engine reads one, such as `e<=0` or `0<=i<1,2i+1d<4`: bounds on
@@ -753,7 +757,16 @@ def _verbose_inside_group(*, pattern: str, start: int, is_verbose: bool) -> tupl
     return (is_verbose or _VERBOSE_FLAG in turned_on) and _VERBOSE_FLAG not in turned_off, False
 
 
-def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_position_weight: int, class_character_weight: int) -> int:
+def _expanded_size(
+    *,
+    pattern: str,
+    limit: int,
+    position_weight: int,
+    class_position_weight: int,
+    class_character_weight: int,
+    group_weight: int = 0,
+    is_written_as_compiled: bool = False,
+) -> int:
     """The size a pattern holds once each counted repetition is written out at its lower count, or `limit + 1` as soon as it
     passes `limit`.
 
@@ -765,6 +778,10 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_posi
     read as the `regex` engine reads it in verbose mode (the `x` flag), where whitespace and `#` comments are no part of
     the pattern and a count may hold whitespace and comments. The few shapes a lexical reading takes for more, such as a
     backreference's digits, only ever overestimate.
+
+    `is_written_as_compiled` reads the copies the `regex` engine makes instead: it writes a repeated part out once for each
+    repeat its lower count asks for and once more for the further ones, so `a+` holds two copies of `a`, `a{3}` four, and
+    `a*`, `a?` and `a{1}` one. Each repeat then weighs one position more, and each group `group_weight` more than its contents.
     """
     over_limit = limit + 1
     group_totals: list[int] = [0]
@@ -776,11 +793,19 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_posi
         is_verbose = group_verbose_modes[-1]
         count = _count_at(pattern=pattern, start=index, is_verbose=is_verbose) if character == "{" and last_atom else None
         if count is not None:
+            count_start = index
             digits, index = count
             if len(digits) > _MAX_COUNT_DIGITS:
                 return over_limit
-            group_totals[-1] += last_atom * max(int(digits) - 1, 0)
+            if not is_written_as_compiled:
+                group_totals[-1] += last_atom * max(int(digits) - 1, 0)
+            elif pattern[count_start:index] not in _COUNTS_OF_ONE:
+                group_totals[-1] += last_atom * int(digits) + position_weight
             last_atom = 0
+        elif is_written_as_compiled and character == "+" and last_atom:
+            group_totals[-1] += last_atom + position_weight
+            last_atom = 0
+            index += 1
         elif pattern.startswith("(?#", index):
             # An inline comment is no part of the pattern: a count after it repeats the atom before it.
             index = _inline_comment_end(pattern=pattern, start=index)
@@ -804,7 +829,7 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_posi
             index = _group_body_start(pattern=pattern, start=index)
             continue
         elif character == ")" and len(group_totals) > 1:
-            last_atom = max(group_totals.pop(), position_weight)
+            last_atom = max(group_totals.pop(), position_weight) + group_weight
             group_verbose_modes.pop()
             group_totals[-1] += last_atom
             index += 1
@@ -863,6 +888,95 @@ def pattern_expanded_positions(*, pattern: str) -> int:
     backreference's digits, only ever overestimate.
     """
     return _expanded_size(pattern=pattern, limit=MAX_PATTERN_EXPANDED_POSITIONS, position_weight=1, class_position_weight=0, class_character_weight=1)
+
+
+_COMPILED_SIZE_COUNTED = 10_000_000
+"""How far the written-out size of a pattern is counted. A larger one is stated as one more than this."""
+
+_SQUARED_GROUPS_PER_CHARACTER = 150
+"""How much of the square of a pattern's written-out groups counts as one character: the engine goes through the groups that
+follow one another once for each of them. The groups of an ordinary pattern add a few characters at most."""
+
+
+def pattern_compile_characters(*, pattern: str) -> int:
+    """The characters a pattern that compiles holds once the `regex` engine wrote it out, at least in proportion to the time it
+    takes to compile it. Read in time proportional to the pattern's length, whatever it writes out.
+
+    A character, an escape, a group or a repeat counts one, a character class the characters it is written with, and a repeated
+    part counts once for each copy the engine makes of it (`_expanded_size`), the copies of nested repeats multiplied. A pattern
+    counts its own length at least, and more for groups written out by the thousand (`_SQUARED_GROUPS_PER_CHARACTER`).
+    """
+    written_out = _expanded_size(
+        pattern=pattern,
+        limit=_COMPILED_SIZE_COUNTED,
+        position_weight=1,
+        class_position_weight=0,
+        class_character_weight=1,
+        group_weight=1,
+        is_written_as_compiled=True,
+    )
+    groups = _expanded_size(
+        pattern=pattern,
+        limit=_COMPILED_SIZE_COUNTED,
+        position_weight=0,
+        class_position_weight=0,
+        class_character_weight=0,
+        group_weight=1,
+        is_written_as_compiled=True,
+    )
+    return max(len(pattern), written_out) + groups * groups // _SQUARED_GROUPS_PER_CHARACTER
+
+
+class PatternCompileTally:
+    """The different patterns one piece of work compiled, such as one method load, and what they hold written out together, stated
+    to the work policy before each new one is compiled. Shared by the threads of the work.
+    """
+
+    def __init__(self) -> None:
+        self._patterns: set[str] = set()
+        self._characters = 0
+        self._lock = threading.Lock()
+
+    def before_compile(self, *, pattern: str, characters: int) -> None:
+        """Ask whether a pattern may be compiled beside those the work compiled. One it already compiled asks nothing more.
+
+        Raises:
+            WorkRefusedError: The work policy refuses it, which is then not counted.
+        """
+        with self._lock:
+            if pattern in self._patterns:
+                return
+            total = self._characters + characters
+            check_work(place=WorkPlace.PATTERN_COMPILE, amounts={WorkMeasure.ITEMS: len(self._patterns) + 1, WorkMeasure.CHARACTERS: total})
+            self._patterns.add(pattern)
+            self._characters = total
+
+
+_scoped_pattern_compile_tally: ContextVar[PatternCompileTally | None] = ContextVar("scoped_pattern_compile_tally", default=None)
+
+
+@contextmanager
+def adding_up_pattern_compiles() -> Generator[None, None, None]:
+    """State the patterns compiled inside the block to the work policy as one total. A block inside another adds to its total."""
+    if _scoped_pattern_compile_tally.get() is not None:
+        yield
+        return
+    token = _scoped_pattern_compile_tally.set(PatternCompileTally())
+    try:
+        yield
+    finally:
+        _scoped_pattern_compile_tally.reset(token)
+
+
+def _ask_to_compile(*, pattern: str, characters: int) -> None:
+    """Ask the work policy whether the `regex` engine may compile a pattern: beside the others of the block that adds them up
+    (`adding_up_pattern_compiles`), or alone where none does.
+
+    Raises:
+        WorkRefusedError: The work policy refuses it.
+    """
+    tally = _scoped_pattern_compile_tally.get() or PatternCompileTally()
+    tally.before_compile(pattern=pattern, characters=characters)
 
 
 # ---- Compile caches -----------------------------------------------------------------------------------------------------
@@ -962,7 +1076,15 @@ class _SizedCache(Generic[_CachedValue]):
             self._size = 0
 
 
-_COMPILE_VERDICTS: _SizedCache[str | None] = _SizedCache(max_entries=_COMPILE_VERDICT_CACHE_ENTRIES, max_size=_COMPILE_VERDICT_CACHE_CHARACTERS)
+class _CompileVerdict(NamedTuple):
+    """Why a pattern does not compile, or `None` when it does, with what the work policy is asked about it."""
+
+    error: str | None
+    compile_characters: int | None
+    """The pattern's `pattern_compile_characters`, or `None` when it is refused before the `regex` engine compiles it."""
+
+
+_COMPILE_VERDICTS: _SizedCache[_CompileVerdict] = _SizedCache(max_entries=_COMPILE_VERDICT_CACHE_ENTRIES, max_size=_COMPILE_VERDICT_CACHE_CHARACTERS)
 _COMPILED_PATTERNS: "_SizedCache[regex.Pattern[str]]" = _SizedCache(
     max_entries=_COMPILED_PATTERN_CACHE_ENTRIES, max_size=_COMPILED_PATTERN_CACHE_BYTES
 )
@@ -970,7 +1092,7 @@ _COMPILED_PATTERNS: "_SizedCache[regex.Pattern[str]]" = _SizedCache(
 
 def _estimated_compiled_bytes(*, pattern: str) -> int:
     """About how many bytes a compiling pattern holds once the `regex` engine compiled it, never less, past
-    `_COMPILED_PATTERN_CACHE_BYTES` read as just past it.
+    `_COMPILED_PATTERN_CACHE_BYTES` read as just past it. The copies the engine makes of a repeated part are counted.
     """
     return _expanded_size(
         pattern=pattern,
@@ -978,6 +1100,8 @@ def _estimated_compiled_bytes(*, pattern: str) -> int:
         position_weight=_ESTIMATED_BYTES_PER_POSITION,
         class_position_weight=_ESTIMATED_BYTES_PER_POSITION,
         class_character_weight=_ESTIMATED_BYTES_PER_CLASS_CHARACTER,
+        group_weight=_ESTIMATED_BYTES_PER_POSITION,
+        is_written_as_compiled=True,
     )
 
 
@@ -1003,8 +1127,8 @@ def _standard_library_compile(*, pattern: str) -> None:
     _STANDARD_LIBRARY_COMPILER.compile(syntax_tree, 0)
 
 
-def _compile_error(*, pattern: str) -> str | None:
-    """Why a pattern does not compile, judged without the caches (`pattern_compile_error`)."""
+def _error_before_compile(*, pattern: str) -> str | None:
+    """Why a pattern is refused before the `regex` engine compiles it, or `None` when that engine is the one left to judge it."""
     try:
         _standard_library_compile(pattern=pattern)
     except re.error as exc:
@@ -1014,6 +1138,11 @@ def _compile_error(*, pattern: str) -> str | None:
             f"its counted repetitions write out past {MAX_PATTERN_EXPANDED_POSITIONS} positions, each character class counting "
             "the characters it is written with, which no pattern a value is checked against needs: lower the counts"
         )
+    return None
+
+
+def _engine_compile_error(*, pattern: str) -> str | None:
+    """Why the `regex` engine does not compile a pattern the work policy let through, or `None` when it does."""
     try:
         regex.compile(pattern, cache_pattern=False)
     except regex.error as exc:
@@ -1030,20 +1159,34 @@ def pattern_compile_error(*, pattern: str) -> str | None:
     reads it, and is not kept, and one whose counted repetitions write out past `MAX_PATTERN_EXPANDED_POSITIONS` is refused
     before the `regex` engine compiles it. The verdict is kept for the next site stating the same pattern, within a bound
     on the characters the kept patterns hold.
+
+    The work policy is asked before that engine compiles the pattern, about what it writes out (`pattern_compile_characters`),
+    and asked the same when the verdict is kept, so that its answer never depends on what the process compiled before. Every
+    judgment that searches a pattern calls this first, so none is compiled for a search (`_compiled_pattern`) without it.
+
+    Raises:
+        WorkRefusedError: The work policy refuses to compile the pattern, whose verdict is then not known.
     """
     if len(pattern) > MAX_PATTERN_SOURCE_CHARACTERS:
         return f"it is written with {len(pattern)} characters, past the {MAX_PATTERN_SOURCE_CHARACTERS} a pattern may hold: shorten it"
     cached = _COMPILE_VERDICTS.get(key=pattern)
     if not isinstance(cached, _CacheMiss):
-        return cached
-    verdict = _compile_error(pattern=pattern)
-    _COMPILE_VERDICTS.put(key=pattern, value=verdict, size=len(pattern))
-    return verdict
+        if cached.compile_characters is not None:
+            _ask_to_compile(pattern=pattern, characters=cached.compile_characters)
+        return cached.error
+    error = _error_before_compile(pattern=pattern)
+    compile_characters: int | None = None
+    if error is None:
+        compile_characters = pattern_compile_characters(pattern=pattern)
+        _ask_to_compile(pattern=pattern, characters=compile_characters)
+        error = _engine_compile_error(pattern=pattern)
+    _COMPILE_VERDICTS.put(key=pattern, value=_CompileVerdict(error=error, compile_characters=compile_characters), size=len(pattern))
+    return error
 
 
 def _compiled_pattern(*, pattern: str) -> "regex.Pattern[str]":
-    """A compiling pattern compiled by the `regex` engine, kept for the next search within a bound on the bytes the kept
-    patterns hold, so a pattern searched in many values is compiled once.
+    """A pattern judged to compile (`pattern_compile_error`) compiled by the `regex` engine, kept for the next search within a
+    bound on the bytes the kept patterns hold, so a pattern searched in many values is compiled once.
     """
     cached = _COMPILED_PATTERNS.get(key=pattern)
     if not isinstance(cached, _CacheMiss):
@@ -1126,7 +1269,12 @@ def is_plain_number(*, value: Any) -> bool:
 
 
 def malformed_fact_message(*, key: ContractFactKey, value: Any) -> str | None:
-    """Why a fact's own value breaks the rules for its key, whatever site carries it, or `None` when it does not."""
+    """Why a fact's own value breaks the rules for its key, whatever site carries it, or `None` when it does not.
+
+    Raises:
+        WorkRefusedError: The work policy refuses to compile a `pattern`. It is no `ValueError`, so a blueprint's validator lets it
+            through and the method is refused with it, in the policy's words.
+    """
     match key:
         case ContractFactKey.MINIMUM | ContractFactKey.MAXIMUM | ContractFactKey.EXCLUSIVE_MINIMUM | ContractFactKey.EXCLUSIVE_MAXIMUM:
             if not is_plain_number(value=value) or not math.isfinite(value):

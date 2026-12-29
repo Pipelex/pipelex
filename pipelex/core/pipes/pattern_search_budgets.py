@@ -27,7 +27,12 @@ from collections.abc import Generator
 from contextlib import contextmanager
 
 from pipelex.config import get_config
-from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to, is_charging_pattern_searches
+from pipelex.language.contract_facts import (
+    PatternSearchBudget,
+    adding_up_pattern_compiles,
+    charging_pattern_searches_to,
+    is_charging_pattern_searches,
+)
 
 
 def get_max_method_load_pattern_search_seconds() -> float:
@@ -42,12 +47,14 @@ def get_max_run_input_pattern_search_seconds() -> float:
 
 @contextmanager
 def method_load_pattern_searches() -> Generator[PatternSearchBudget, None, None]:
-    """Charge the pattern searches made inside the block, a method load's, to one budget for the load.
+    """Charge the pattern searches made inside the block, a method load's, to one budget for the load, and state the patterns
+    it compiles to the work policy as one total.
 
-    A load opened inside another one's block is charged to both, so it never takes more than the outer load has left.
+    A load opened inside another one's block is charged to both, so it never takes more than the outer load has left, and its
+    patterns add to the outer load's total.
     """
     budget = PatternSearchBudget(seconds=get_max_method_load_pattern_search_seconds(), holder="one method load")
-    with charging_pattern_searches_to(budget=budget):
+    with charging_pattern_searches_to(budget=budget), adding_up_pattern_compiles():
         yield budget
 
 
