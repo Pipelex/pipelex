@@ -614,7 +614,7 @@ class PipeParallel(PipeController):
             with copied_values_tally.live_branch(copied_values=memory_values):
                 pipe_output = await sub_pipe.run_pipe(
                     calling_pipe_code=self.code,
-                    job_metadata=job_metadata.for_child_at(segment=branch_segment(branch_number=branch_index + 1)),
+                    job_metadata=job_metadata.for_child_at(segment=branch_segment(branch_number=branch_index + 1), run_mode=pipe_run_params.run_mode),
                     working_memory=working_memory.make_deep_copy(),
                     sub_pipe_run_params=branch_run_params,
                     library_crate=library_crate,

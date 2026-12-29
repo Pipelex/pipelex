@@ -520,6 +520,11 @@ async def prepare_pipe_job(
     if execution_config.is_mock_inputs:
         needed_inputs_spec = pipe.needed_inputs()
         needed_inputs_for_factory = WorkingMemoryFactory.convert_to_working_memory_format(needed_inputs_spec=needed_inputs_spec)
+        # In the order the pipe declares them, which their mocks increase in: a controller's needs come in the order its pipes read them.
+        declared_names = pipe.inputs.declared_names
+        needed_inputs_for_factory.sort(
+            key=lambda spec: declared_names.index(spec.variable_name) if spec.variable_name in declared_names else len(declared_names)
+        )
 
         # Filter out inputs that were already provided by the user.
         if working_memory:

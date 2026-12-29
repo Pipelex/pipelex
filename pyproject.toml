@@ -1,6 +1,6 @@
 [project]
 name = "pipelex"
-version = "0.151.0"
+version = "0.151.1"
 description = "Execute composable AI methods declared in the MTHDS open standard"
 authors = [{ name = "Evotis S.A.S.", email = "oss@pipelex.com" }]
 maintainers = [{ name = "Pipelex staff", email = "oss@pipelex.com" }]
@@ -22,6 +22,7 @@ dependencies = [
   # The migration fingerprint reads constraint objects from it by type. A zero-dependency
   # interchange vocabulary, declared directly rather than borrowed from pydantic's own tree.
   "annotated-types>=0.7.0",
+  "faker>=40.15.0",                 # the plausible values a dry run mocks texts with; polyfactory brings it too
   "filetype>=1.2.0",
   "httpx>=0.23.0,<1.0.0",
   "idna>=3.15",
