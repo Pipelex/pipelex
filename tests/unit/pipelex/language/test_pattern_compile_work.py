@@ -5,6 +5,7 @@ from pytest_mock import MockerFixture
 
 from pipelex.language import contract_facts
 from pipelex.language.contract_facts import (
+    _CACHE_MISS,  # pyright: ignore[reportPrivateUsage]
     _COMPILE_VERDICTS,  # pyright: ignore[reportPrivateUsage]
     _COMPILED_PATTERNS,  # pyright: ignore[reportPrivateUsage]
     ContractFactKey,
@@ -140,4 +141,12 @@ class TestPatternCompileWork:
         one_copy = _COMPILED_PATTERNS.size  # pyright: ignore[reportPrivateUsage]
         _COMPILED_PATTERNS.clear()  # pyright: ignore[reportPrivateUsage]
         assert search_pattern(text="abcdefgh", pattern="(?:abcdefgh)+") is True
-        assert _COMPILED_PATTERNS.size > 1.4 * one_copy  # pyright: ignore[reportPrivateUsage]
+        assert _COMPILED_PATTERNS.size > 1.2 * one_copy  # pyright: ignore[reportPrivateUsage]
+
+    def test_a_long_pattern_is_kept_for_the_next_search(self) -> None:
+        """A pattern is charged what it holds once compiled, so one whose written-out length is large and whose compiled form
+        is small stays kept, and the next search does not compile it again.
+        """
+        pattern = "(?:" * 5 + "(?:abcdefghij){900}" + ")+" * 5
+        assert search_pattern(text="abc", pattern=pattern) is False
+        assert _COMPILED_PATTERNS.get(key=pattern) is not _CACHE_MISS  # pyright: ignore[reportPrivateUsage]

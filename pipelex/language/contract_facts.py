@@ -993,17 +993,10 @@ def _ask_to_compile(*, pattern: str, characters: int) -> None:
 # entries alone would keep as much as its largest patterns hold for the life of the process. Neither compile goes through
 # the engines' own caches (`re`'s and `regex`'s), which are bounded by entries alone.
 
-_ESTIMATED_BYTES_PER_POSITION = 256
-"""What one position of a pattern, written out, holds once the `regex` engine compiled it, rounded up: between about 30
-bytes for a plain character and 240 for a short character class repeated."""
-
-_ESTIMATED_BYTES_PER_CLASS_CHARACTER = 8
-"""What each character a character class is written with adds to the class's position, rounded up from about four."""
-
 _COMPILED_PATTERN_CACHE_ENTRIES = 1024
 _COMPILED_PATTERN_CACHE_BYTES = 64 * 1024 * 1024
-"""The most the compiled patterns kept for searches hold together, each charged `_estimated_compiled_bytes` and the size
-of its source text, which the cache keeps as its key."""
+"""The most the compiled patterns kept for searches hold together, each charged the size the `regex` engine states for it and
+the size of its source text, which the cache keeps as its key."""
 
 _COMPILE_VERDICT_CACHE_ENTRIES = 1024
 _COMPILE_VERDICT_CACHE_CHARACTERS = 1024 * 1024
@@ -1096,21 +1089,6 @@ _COMPILED_PATTERNS: "_SizedCache[regex.Pattern[str]]" = _SizedCache(
 )
 
 
-def _estimated_compiled_bytes(*, pattern: str) -> int:
-    """About how many bytes a compiling pattern holds once the `regex` engine compiled it, never less, past
-    `_COMPILED_PATTERN_CACHE_BYTES` read as just past it. The copies the engine makes of a repeated part are counted.
-    """
-    return _expanded_size(
-        pattern=pattern,
-        limit=_COMPILED_PATTERN_CACHE_BYTES,
-        position_weight=_ESTIMATED_BYTES_PER_POSITION,
-        class_position_weight=_ESTIMATED_BYTES_PER_POSITION,
-        class_character_weight=_ESTIMATED_BYTES_PER_CLASS_CHARACTER,
-        group_weight=_ESTIMATED_BYTES_PER_POSITION,
-        is_written_as_compiled=True,
-    )
-
-
 def _standard_library_compile(*, pattern: str) -> None:
     """Compile a pattern with Python's `re` to judge it alone, its character classes parsed but not compiled.
 
@@ -1198,7 +1176,7 @@ def _compiled_pattern(*, pattern: str) -> "regex.Pattern[str]":
     if not isinstance(cached, _CacheMiss):
         return cached
     compiled = regex.compile(pattern, cache_pattern=False)
-    _COMPILED_PATTERNS.put(key=pattern, value=compiled, size=_estimated_compiled_bytes(pattern=pattern) + sys.getsizeof(pattern))
+    _COMPILED_PATTERNS.put(key=pattern, value=compiled, size=sys.getsizeof(compiled) + sys.getsizeof(pattern))
     return compiled
 
 
