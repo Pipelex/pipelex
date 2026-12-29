@@ -17,11 +17,11 @@ from uuid import UUID
 
 from polyfactory.exceptions import FactoryException, ParameterException
 from polyfactory.factories.pydantic_factory import ModelFactory
-from polyfactory.field_meta import FieldMeta
+from polyfactory.field_meta import FieldMeta, Null
 from polyfactory.fields import Ignore, PostGenerated, Use
 from polyfactory.utils.helpers import get_collection_type, unwrap_annotation  # pyright: ignore[reportUnknownVariableType]
 from polyfactory.utils.predicates import is_union
-from pydantic import BaseModel, ValidationError, create_model
+from pydantic import BaseModel, Json, ValidationError, create_model
 from pydantic.fields import FieldInfo
 from pydantic_core import to_json
 
@@ -177,14 +177,12 @@ class _SeededUsableValues:
     def get_field_value(  # kw-only: ignore -- polyfactory's own method, overridden as it is declared
         cls, field_meta: FieldMeta, field_build_parameters: Any | None = None, build_context: Any | None = None
     ) -> Any:
-        constraints = cast("dict[str, Any]", field_meta.constraints or {})
-        if constraints.get("json"):
-            # Polyfactory takes this constraint off the field it keeps, and the next build then misses it.
-            field_meta = copy.copy(field_meta)
-            field_meta.constraints = cast("Any", {name: constraint for name, constraint in constraints.items() if name != "json"})
-            value = cls.get_field_value(field_meta, field_build_parameters=field_build_parameters, build_context=build_context)
-            # Validation reads the JSON text, so a mock built without it holds what the text reads as.
-            return value if build_context and build_context.get("factory_use_construct") else to_json(value)
+        read_as = _read_from_json_as(field_meta=field_meta)
+        if read_as is not None:
+            value = cls.get_field_value(read_as, field_build_parameters=field_build_parameters, build_context=build_context)
+            # Validation reads the JSON text, so a mock built without it holds what the text reads as. `Null` is no value: it is
+            # what polyfactory gives for a class it is already building, and validation refuses it.
+            return value if value is Null or (build_context and build_context.get("factory_use_construct")) else to_json(value)
         return super().get_field_value(  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
             _with_one_number_type(field_meta=field_meta), field_build_parameters=field_build_parameters, build_context=build_context
         )
@@ -303,6 +301,26 @@ def _bounds(*, constraints: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _read_from_json_as(*, field_meta: FieldMeta) -> FieldMeta | None:
+    """The field that a JSON text is read as, for a field declared `Json[...]`, or `None` for any other.
+
+    Polyfactory states a field's `Json` as a constraint, which it takes off the field it keeps up to 3.5.0, so a second build
+    would miss it. It states no such constraint for the item of a collection, nor from 3.5.1 for the member of a union,
+    whose annotation still holds the `Json`.
+    """
+    constraints = cast("dict[str, Any]", field_meta.constraints or {})
+    if constraints.get("json"):
+        read_as = copy.copy(field_meta)
+        read_as.constraints = cast("Any", {name: constraint for name, constraint in constraints.items() if name != "json"})
+        return read_as
+    annotation: Any = field_meta.annotation
+    # `Json` is a class at run time, though type checkers read it as an alias.
+    json_class: type[Any] = cast("Any", Json)
+    if get_origin(annotation) is not typing.Annotated or not any(note is Json or isinstance(note, json_class) for note in annotation.__metadata__):
+        return None
+    return type(field_meta).from_type(annotation=get_args(annotation)[0], name=field_meta.name, constraints=field_meta.constraints)
+
+
 def _with_one_number_type(*, field_meta: FieldMeta) -> FieldMeta:
     """A field taking either a whole or a fractional number, as the `number` of a `Number` does, as one taking one of them alone.
 
@@ -331,7 +349,7 @@ class _FactoryPartsKept:
     the class, and are made again when what they are made of changes: the factory's Faker and random instances, its
     extra providers, or the providers registered on every factory. Polyfactory only reads the map, so the same one is
     handed to every caller. Mixed in before `ModelFactory`. `_get_or_create_factory` is polyfactory's own hook, which
-    the pinned polyfactory calls with `model` as its only argument.
+    polyfactory calls with `model` alone up to 3.5.0, and with the context of the build too from 3.5.1.
     """
 
     @classmethod
@@ -351,7 +369,7 @@ class _FactoryPartsKept:
         return provider_map
 
     @classmethod
-    def _get_or_create_factory(cls, model: type[Any]) -> type[Any]:  # kw-only: ignore -- polyfactory's own hook, overridden as it is declared
+    def _get_or_create_factory(cls, model: type[Any], **build_context: Any) -> type[Any]:  # kw-only: ignore -- polyfactory's own hook
         # The factory polyfactory made is configured from this factory's provider map, so it is kept as long as that map is.
         provider_map = cls.get_provider_map()
         kept_factories: dict[type[Any], tuple[dict[Any, Callable[[], Any]], type[Any]]] | None = cls.__dict__.get(_NESTED_FACTORIES_ATTRIBUTE)
@@ -361,7 +379,7 @@ class _FactoryPartsKept:
         kept = kept_factories.get(model)
         if kept is not None and kept[0] is provider_map:
             return kept[1]
-        factory = cast("type[Any]", super()._get_or_create_factory(model=model))  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType]
+        factory = cast("type[Any]", super()._get_or_create_factory(model=model, **build_context))  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType]
         kept_factories[model] = (provider_map, factory)
         return factory
 
