@@ -39,6 +39,7 @@ from pipelex.tracing.trace_events import (
     PipeEndSkippedEvent,
     PipeEndSuccessEvent,
     PipeStartEvent,
+    StuffDataEvent,
     TraceEvent,
     TraceEventKind,
     UsageReportEvent,
@@ -295,6 +296,11 @@ class TestTraceEvents:
                 "conversion_seconds": 0.75,
             },
         ),
+        (
+            "stuff_data",
+            TraceEventKind.STUFF_DATA,
+            {"rank": 0, "stuff_data": {"d_report": {"title": "A report"}, "d_note": "a note"}},
+        ),
     ]
 
     EVENT_CLASSES: ClassVar[dict[TraceEventKind, type[TraceEvent]]] = {
@@ -314,6 +320,7 @@ class TestTraceEvents:
         TraceEventKind.USAGE_REPORT: UsageReportEvent,
         TraceEventKind.FILE_CONVERTED: FileConvertedEvent,
         TraceEventKind.AUDIO_CONVERTED: AudioConvertedEvent,
+        TraceEventKind.STUFF_DATA: StuffDataEvent,
     }
 
     @pytest.mark.parametrize(

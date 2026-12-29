@@ -11,10 +11,8 @@
 
 - **The pattern searches of a run's memory, of combined results and of a validation's mocks share a budget**: the values of a memory typed again in another process share one second, as the values of one input do, and so do the results a `PipeParallel` combines into its output; a value searched past it is refused as not checked. The dry runs of one validation have the time of `[interpreter.method_limits] max_method_load_pattern_search_seconds`, past which the validation is refused with `pipelex.deployment.validation_deadline_exceeded`. See `docs/configuration/config-technical/library-config.md`.
 - **A busy process no longer spends a pattern budget on ordinary values**: a search that ends counts the processor time it took, where the time it waited for the other threads of the process counted too.
-
-### Fixed
-
 - **The API server answers alike on every FastAPI release it supports**: with FastAPI 0.137.0 and later, a request whose credential is missing or refused and whose body is malformed was answered `422`. It is answered `401`, as with earlier releases.
+- **A run's trace events write each value once**: the first event to record a value carries it, and the later ones name it by its digest, where every step reading a value wrote it out again. The graph is the same, and the events of earlier runs are still read. In the DynamoDB event log, the inputs left out of an event too large for its row are written in rows of their own, the new `stuff_data` event kind, which an earlier version of pipelex does not read. See `docs/under-the-hood/execution-graph-tracing.md`.
 
 ## [v0.151.2] - 2026-12-29
 

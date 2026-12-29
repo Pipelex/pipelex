@@ -179,6 +179,34 @@ class TestGraphSpecAssembler:
         assert result.concept_registry["sourceful.InputConcept"]["source"] == input_concept_source
         assert result.concept_registry["sourceful.OutputConcept"]["source"] == output_concept_source
 
+    def test_an_output_value_is_kept_when_the_start_of_its_node_is_missing(self) -> None:
+        """The steps reading the value name it by its digest, so the event that carries it counts even without its node."""
+        consumer_node = _node_id(_WF_A, 1)
+        output_data = {"text": "a report"}
+        end_event = PipeEndSuccessEvent(
+            pipe_code="producer",
+            pipe_ref=None,
+            pipe_type="PipeLLM",
+            **_base(_WF_A, 1),
+            node_id=_node_id(_WF_A, 0),
+            ended_at=_time_at(1),
+            output_spec=IOSpec(name="report", digest="stuff-report", data=output_data),
+        )
+        consumer_start_event = PipeStartEvent(
+            pipe_ref=None,
+            **_base(_WF_A, 2),
+            node_id=consumer_node,
+            pipe_code="consumer",
+            pipe_type="PipeLLM",
+            node_kind=NodeKind.OPERATOR,
+            input_specs=[_io_spec("report", "stuff-report")],
+        )
+
+        graph_spec = GraphSpecAssembler.assemble(events=[end_event, consumer_start_event], graph_id=_GRAPH_ID)
+
+        assert [node.node_id for node in graph_spec.nodes] == [consumer_node]
+        assert graph_spec.stuff_data == {"stuff-report": output_data}
+
     def test_skipped_plural_output_still_produces_data_edge(self) -> None:
         """A PipeEndSkippedEvent carrying the lifted pipe's real empty-list output spec (D4)
         registers the digest in the producer map, so the downstream DATA edge resolves —
