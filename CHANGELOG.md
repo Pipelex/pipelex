@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A host can bound the bytes of one download**: `bounding_fetched_bytes`, in `pipelex.tools.misc.fetched_byte_bounds`, holds the fetch of a URL to the bytes a host gives it, under `[runtime.network] max_fetch_bytes`, for the steps it runs in the block. A body past it is refused with `RemoteFilePastHostBoundError`, whose code `input.url_unreachable` invites a retry. Nothing changes where no host sets a bound. See `docs/under-the-hood/distributed-content-generation.md`.
+
 ### Fixed
 
 - **The API server answers alike on every FastAPI release it supports**: with FastAPI 0.137.0 and later, a request whose credential is missing or refused and whose body is malformed was answered `422`. It is answered `401`, as with earlier releases.
