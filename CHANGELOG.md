@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A host can bound the bytes of one download**: `bounding_fetched_bytes`, in `pipelex.tools.misc.fetched_byte_bounds`, holds the fetch of a URL to the bytes a host gives it, under `[runtime.network] max_fetch_bytes`, for the steps it runs in the block. A body past it is refused with `RemoteFilePastHostBoundError`, whose code `input.url_unreachable` invites a retry. Nothing changes where no host sets a bound. See `docs/under-the-hood/distributed-content-generation.md`.
+
 ### Changed
 
 - **`is_mock_inputs = true` no longer makes a construct with a wrong path valid**: with that setting in a configuration, a dry run replaced the whole output of a `PipeCompose` with a mock when a `from` path could not be followed, so a misspelled field passed validation and failed in a live run. The path is now refused whatever the setting says. Nothing changes under the default setting.
