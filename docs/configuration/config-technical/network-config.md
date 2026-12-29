@@ -67,6 +67,8 @@ The same cap bounds a file that is not downloaded, where a step reads it whole: 
 
 A step with a limit of its own downloads under the smaller of that limit and `max_fetch_bytes`: a step's limit can tighten the cap, never loosen it. The conversion of an Office file to PDF downloads a source at a URL under the smaller of its `max_source_bytes`, described in [Document conversion](document-conversion-config.md), and `max_fetch_bytes`, and reports a source past it as a conversion that is too large, naming the limit that applied and, in its message and in the advice a local run prints, the setting that set it.
 
+A host that runs Pipelex as a library can also hold the download of one URL to fewer bytes than the cap, for the steps it runs in a block: see [A host can bound one download](../../under-the-hood/distributed-content-generation.md#a-host-can-bound-one-download).
+
 Raise the cap on a self-hosted deployment whose methods read larger files from sources you trust:
 
 ```toml

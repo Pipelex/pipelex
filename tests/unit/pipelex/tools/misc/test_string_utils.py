@@ -205,6 +205,7 @@ def test_is_snake_case(word: str, expected: bool) -> None:
         ("HELLO_WORLD", False),  # Contains underscore
         ("Hello$World", False),  # Contains special character
         ("Hello@World", False),  # Contains special character
+        ("Hello\n", False),  # Ends with a line break
     ],
 )
 def test_is_pascal_case(word: str, expected: bool) -> None:

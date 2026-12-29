@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 from typing import Final, NamedTuple
 
+from pipelex.system.read_stand_ins import ensure_reads_not_stood_in, reading_if_given
 from pipelex.tools.misc.file_fetch_utils import fetch_file_and_content_type_from_url_httpx, fetching_for_input
 from pipelex.tools.misc.file_utils import load_binary_async
 from pipelex.tools.misc.filetype_utils import base_mime_type
@@ -81,9 +82,18 @@ async def load_bytes_and_mime_type_from_any_uri(
         RemoteFileFetchError: The server answered with an error status, refused the connection, or did not answer in time.
         SsrfBlockedError: The destination, or a redirect hop's, is a private, loopback, link-local or metadata address.
     """
+    with reading_if_given(address=uri):
+        return await _load_bytes_and_mime_type(uri=uri, storage_provider=storage_provider, max_bytes=max_bytes, input_name=input_name)
+
+
+async def _load_bytes_and_mime_type(
+    *, uri: str, storage_provider: StorageProviderAbstract | None, max_bytes: int | None, input_name: str | None
+) -> UriBytes:
     raw_bytes: bytes
     declared_mime_type: str | None
     resolved_uri = resolve_uri(uri)
+    if not isinstance(resolved_uri, ResolvedBase64DataUrl):
+        ensure_reads_not_stood_in(what="the bytes at an address")
     if max_bytes is not None:
         size = await _size_without_reading(resolved_uri=resolved_uri)
         if size is not None and size > max_bytes:

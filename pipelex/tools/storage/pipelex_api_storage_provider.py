@@ -306,7 +306,7 @@ class PipelexApiStorageProvider(StorageProviderAbstract):
     @override
     async def load_with_metadata_capped(self, uri: str, *, max_bytes: int) -> CappedStoredData:
         """Load a file unless it is past ``max_bytes``, with one link and one request: a larger one is refused by its size, unread."""
-        read = await self._read(key=self._strip_scheme(uri), max_bytes=max_bytes)
+        read = await self._read(key=self._key_to_read(uri=uri), max_bytes=max_bytes)
         if read.is_cut:
             is_size_exact = read.size is not None
             return CappedStoredData(stored=None, size=max_bytes + 1 if read.size is None else read.size, is_size_exact=is_size_exact)

@@ -279,7 +279,7 @@ def is_field_path(*, path: str) -> bool:
 
 
 def is_pascal_case(word: str) -> bool:
-    return re.match(r"^[A-Z][a-zA-Z0-9]*$", word) is not None
+    return re.fullmatch(r"[A-Z][a-zA-Z0-9]*", word) is not None
 
 
 def get_root_from_dotted_path(dotted_path: str) -> str:

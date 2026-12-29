@@ -9,6 +9,7 @@ from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_run.exceptions import PipeJobError
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.system.read_stand_ins import ReadStandIns
 
 
 class PipeJob(BaseModel):
@@ -32,6 +33,19 @@ class PipeJob(BaseModel):
     def carry_dry_run_mock_tally(self, *, tally: DryRunMockTally) -> None:
         """Carry the budget of mock items the run's setup opened to the run, so the setup and the run spend one budget."""
         self._dry_run_mock_tally = tally
+
+    # The stand-ins of a dry run on mock inputs, made by its setup, which knows the inputs given from the mocks. Private,
+    # like the tally.
+    _read_stand_ins: ReadStandIns | None = PrivateAttr(default=None)
+
+    @property
+    def read_stand_ins(self) -> ReadStandIns | None:
+        """What the steps of a dry run on mock inputs read in place of the addresses its method names, `None` for any other run."""
+        return self._read_stand_ins
+
+    def carry_read_stand_ins(self, *, read_stand_ins: ReadStandIns) -> None:
+        """Carry the stand-ins the run's setup made to the run (`PipeRun.run`)."""
+        self._read_stand_ins = read_stand_ins
 
     @property
     def pipe_type(self) -> str:

@@ -5,6 +5,9 @@ so a method file travels as a `MethodFileRef` and its bytes are read only where 
 the method file store the runtime hub holds (`pipelex.core.method_trees.method_file_store`). Every read is checked: the
 listing against the digest that names it, and each file against the hash the listing names, so a store serving the
 wrong bytes is refused rather than trusted.
+
+A validation's dry run reads a method file from the trees this process's libraries hold: the validation
+loaded the method here, so its files are here.
 """
 
 from collections.abc import Callable, Iterable
@@ -15,8 +18,10 @@ from mthds.protocol.problem.registry import CoreCode
 from pydantic import BaseModel, ConfigDict
 
 from pipelex.core.method_trees.exceptions import MethodFileUnavailableError
+from pipelex.core.method_trees.method_file_store import LOCAL_METHOD_FILES, MethodFileStoreProtocol
 from pipelex.core.method_trees.tree_bundle import MethodFileRef
 from pipelex.runtime_hub import get_method_file_store
+from pipelex.system.read_stand_ins import get_read_stand_ins
 
 #: The separator between a file's hash and its tree path on a line of a tree's listing.
 _LISTING_SEPARATOR = "  "
@@ -62,13 +67,18 @@ class TreeListing(BaseModel):
         return cls(tree_digest=tree_digest, files=files)
 
 
+def _store_to_read() -> MethodFileStoreProtocol:
+    """The store a method file is read through: the hub's, or this process's own trees in a validation's dry run."""
+    return LOCAL_METHOD_FILES if get_read_stand_ins() is not None else get_method_file_store()
+
+
 async def read_tree_listing(*, tree_digest: str, read_scope: str | None) -> TreeListing:
     """The listing of the tree `tree_digest` names, read through the method file store under the run's read scope.
 
     Raises:
         MethodFileUnavailableError: The store does not hold the tree, or serves a listing its digest does not name.
     """
-    listing = await get_method_file_store().read_tree_listing(tree_digest=tree_digest, read_scope=read_scope)
+    listing = await _store_to_read().read_tree_listing(tree_digest=tree_digest, read_scope=read_scope)
     if listing is None:
         msg = f"The method file store holds no tree '{tree_digest}' for this run."
         raise MethodFileUnavailableError(msg)
@@ -86,7 +96,7 @@ async def read_listed_file(*, listing: TreeListing, tree_path: str, read_scope: 
     if sha256 is None:
         msg = f"The tree '{listing.tree_digest}' holds no file '{tree_path}'."
         raise MethodFileUnavailableError(msg).with_error_code(CoreCode.METHOD_RESOURCE_MISSING)
-    data = await get_method_file_store().read_blob(sha256=sha256, read_scope=read_scope)
+    data = await _store_to_read().read_blob(sha256=sha256, read_scope=read_scope)
     if data is None:
         msg = f"The method file store does not hold the file '{tree_path}' of the tree '{listing.tree_digest}' for this run."
         raise MethodFileUnavailableError(msg)

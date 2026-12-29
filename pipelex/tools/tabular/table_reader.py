@@ -19,6 +19,7 @@ from pipelex.config import table_reading_limits
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_content import StuffContentType
 from pipelex.errors.error_codes import error_code_spec
+from pipelex.system.read_stand_ins import ensure_reads_not_stood_in
 from pipelex.tools.misc.filetype_utils import format_key_from_mime_type, guess_file_type_from_bytes, identify_mime_type, mime_type_of_file_name
 from pipelex.tools.tabular.csv_codec import csv_subject, flat_field_names, list_content_from_csv, read_csv_raw_table
 from pipelex.tools.tabular.exceptions import CsvError, CsvReadError, TableSelectionError
@@ -168,6 +169,7 @@ def list_content_from_table_file(
         return list_content_from_csv(path, row_model=row_model, input_name=input_name)
     field_names = flat_field_names(row_model)
     subject = xlsx_subject(input_name=input_name)
+    ensure_reads_not_stood_in(what="a local workbook")
     try:
         raw_bytes = path.read_bytes()
     except OSError as exc:

@@ -5,6 +5,7 @@ from typing import ClassVar, Literal, NamedTuple
 
 from mthds.protocol.problem.registry import CoreCode
 
+from pipelex.system.read_stand_ins import ensure_reads_not_stood_in
 from pipelex.tools.misc.filetype_utils import is_single_media_type
 from pipelex.tools.storage.exceptions import (
     StorageChecksumMismatchError,
@@ -125,6 +126,11 @@ class StorageProviderAbstract(ABC):
             raise StorageFileNotFoundError(msg).with_error_code(CoreCode.RUNTIME_UNEXPECTED)
         return uri.removeprefix(PIPELEX_STORAGE_SCHEME)
 
+    def _key_to_read(self, *, uri: str) -> str:
+        """The key of an object about to be read, for which a validation's dry run has a stand-in (`pipelex.system.read_stand_ins`)."""
+        ensure_reads_not_stood_in(what="a stored object")
+        return self._strip_scheme(uri)
+
     def _add_scheme(self, key: str) -> str:
         """Build URI from key, raising error if key already has scheme.
 
@@ -163,7 +169,7 @@ class StorageProviderAbstract(ABC):
         Returns:
             StoredData containing bytes and optional MIME type.
         """
-        key = self._strip_scheme(uri)
+        key = self._key_to_read(uri=uri)
         return await self._load_with_metadata(key)
 
     @abstractmethod
@@ -187,7 +193,7 @@ class StorageProviderAbstract(ABC):
         Returns:
             At most `nb_bytes` leading bytes of the object.
         """
-        key = self._strip_scheme(uri)
+        key = self._key_to_read(uri=uri)
         return await self._load_head(key, nb_bytes=nb_bytes)
 
     async def _load_head(self, key: str, *, nb_bytes: int) -> bytes:
@@ -218,7 +224,7 @@ class StorageProviderAbstract(ABC):
             At most `nb_bytes` leading bytes of the object, and its recorded media type, `None` when the provider reports
             none in the read.
         """
-        key = self._strip_scheme(uri)
+        key = self._key_to_read(uri=uri)
         return await self._load_head_with_metadata(key, nb_bytes=nb_bytes)
 
     async def _load_head_with_metadata(self, key: str, *, nb_bytes: int) -> StoredData:
@@ -283,7 +289,7 @@ class StorageProviderAbstract(ABC):
         Returns:
             The object's length in bytes.
         """
-        key = self._strip_scheme(uri)
+        key = self._key_to_read(uri=uri)
         return await self._load_size(key)
 
     async def _load_size(self, key: str) -> int:
@@ -518,7 +524,7 @@ class StorageProviderAbstract(ABC):
         Raises:
             StorageFileNotFoundError: If no object exists at the URI.
         """
-        key = self._strip_scheme(uri)
+        key = self._key_to_read(uri=uri)
         return await self._load_metadata(key)
 
     async def _load_metadata(self, key: str) -> Mapping[str, str] | None:
