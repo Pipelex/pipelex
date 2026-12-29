@@ -136,7 +136,7 @@ prompt = "An illustration of $section"
 
 A refused image then leaves a gap holding the refusal, and the other images are made. A failure that `??` [does not tolerate](../understanding-optionality.md#tolerating-a-failure), such as a mistake in the method, still fails the batch.
 
-A list that may hold failed items never leaves as a plain list without a word. Declared `X[]` over a branch pipe declared `??`, the batch is refused when the method loads, with `optional_not_handled`. A failure the declarations do not show, such as one tolerated by a step inside a branch pipe declared `X?`, fails at run time the pipe that gives the list as `X[]`, with that failure. A pipe that only reads the list as `X[]` goes on with the items that exist, as it does with any gap.
+A list that may hold failed items never leaves as a plain list without a word. Declared `X[]` over a branch pipe declared `??`, the batch is refused when the method loads, with `optional_not_handled`. A failure the declarations do not show, such as one tolerated by a step inside a branch pipe declared `X?`, fails at run time the pipe that gives the list as `X[]`, with that failure. When that pipe is the batch itself, no further item starts, as after any failure of an item. A pipe that only reads the list as `X[]` goes on with the items that exist, as it does with any gap.
 
 Two rules bound what a batch goes through before it gives up:
 

@@ -204,6 +204,8 @@ A required field cannot do without its value, so validation refuses a `from` pat
 
 Validation reads the input's declaration, so an input marked `?` is refused in these places even when every run happens to supply it. A Python class field typed `X | None` holds nothing even when it is required, so it may be fed from an optional input.
 
+An input declared `X?[]`, a list [whose items may be missing](../understanding-optionality.md#reading-a-list-whose-items-may-be-missing), feeds no `from` field: declare it `X[]` to copy the items that exist, or write a text field with a template, which prints the reason of each missing item.
+
 A template field reading an optional input must guard it, as `{ template = "To $destination{% if note %}, note: $note{% endif %}" }` does: validation refuses an unguarded reference as `optional_input_unguarded` (see [Guarding Templates Over Optional Inputs](../understanding-optionality.md#guarding-templates-over-optional-inputs)).
 
 A `Text`, `Markdown`, `Html` or `JSON` input whose value is held in storage, as a large text is, is read in full by a `from` field that takes its value: a whole `Text` copied into a `text` field, or a path ending on the value, such as `{ from = "report.text" }`. A `from` field copying the input into a field typed by its concept keeps it as it is, its value still in storage.

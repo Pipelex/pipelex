@@ -98,6 +98,15 @@ _BATCH_READ = '{ pipe = "read", batch_over = "words", batch_as = "word", result 
 _BATCH_RESTATE = '{ pipe = "restate", batch_over = "readings", batch_as = "reading", result = "restated" }'
 
 
+_PEEK = """
+[pipe.peek]
+type = "PipeLLM"
+description = "Reads whatever it is given, if anything"
+inputs = { readings = "Anything?" }
+output = "Text"
+prompt = "Say what this is: {% if readings %}$readings{% endif %}"
+"""
+
 _INNER = _sequence(inputs='words = "Text?[]"', output="Reading?[]", steps=[_BATCH_READ]).replace("pipe.main", "pipe.inner")
 
 
@@ -147,24 +156,67 @@ output = "Reading?[]"
 prompt = "List the readings of $word"
 """
 
-_OPERATOR_READING_GAPS = """
+_EXTRACT_READING_GAPS = """
 [pipe.main]
-type = "PipeLLM"
-description = "Reads the gaps of a list"
-inputs = { readings = "Reading?[]" }
-output = "Text"
-prompt = "Read $readings"
+type = "PipeExtract"
+description = "Extracts the pages of a list of documents"
+inputs = { files = "Document?[]" }
+output = "Page[]"
 """
 
-_EXPRESSION_READING_GAPS = """
+
+def _reading(*, prompt: str) -> str:
+    return f"""
+[pipe.main]
+type = "PipeLLM"
+description = "Reads a list and what it is missing"
+inputs = {{ readings = "Reading?[]" }}
+output = "Text"
+prompt = \"\"\"{prompt}\"\"\"
+"""
+
+
+def _choosing(*, expression: str) -> str:
+    return f"""
 [pipe.main]
 type = "PipeCondition"
-description = "Chooses on a list with gaps"
-inputs = { readings = "Reading?[]" }
+description = "Chooses on a list and what it is missing"
+inputs = {{ readings = "Reading?[]" }}
 output = "Text"
-expression = "readings | length"
+expression = "{expression}"
 default_outcome = "summarize"
-outcomes = { "0" = "summarize" }
+outcomes = {{ "0" = "summarize" }}
+"""
+
+
+_DRAWING = """
+[pipe.main]
+type = "PipeImgGen"
+description = "Draws a list and what it is missing"
+inputs = { readings = "Reading?[]" }
+output = "Image"
+prompt = "Draw $readings"
+output_filename = "{{ readings[0].value }}.png"
+"""
+
+
+def _composing(*, construct: str) -> str:
+    return f"""
+[concept.Digest]
+description = "A digest of a list"
+
+[concept.Digest.structure]
+summary = {{ type = "text", description = "What the list says" }}
+report = {{ type = "concept", concept_ref = "Report", description = "The readings" }}
+
+[pipe.main]
+type = "PipeCompose"
+description = "Writes a digest"
+inputs = {{ readings = "Reading?[]" }}
+output = "Digest"
+
+[pipe.main.construct]
+{construct}
 """
 
 
@@ -204,6 +256,11 @@ class TestListsWithGapsValidation:
             ("a condition declared a single Anything", _condition(output="Anything")),
             ("a batch over a pipe that may skip", _batch(output="Reading[]", batched="read_or_skip")),
             ("a batch keeping the places of skipped items", _batch(output="Reading?[]", batched="read_or_skip")),
+            (
+                "a step reading the list as an optional Anything",
+                _sequence(inputs='readings = "Reading?[]"', output="Text", steps=['{ pipe = "peek", result = "peeked" }']) + _PEEK,
+            ),
+            ("a construct writing the list with a template", _composing(construct='summary = { template = "Read: $readings" }')),
         ],
     )
     async def test_accepted(self, topic: str, main: str):
@@ -267,8 +324,7 @@ class TestListsWithGapsValidation:
         [
             ("a fixed count of items that may be missing", _sequence(output="Reading?[3]", steps=[_BATCH_READ]), "write '?[]' alone"),
             ("an operator's output", _OPERATOR_GIVING_GAPS, "Reading??"),
-            ("an operator that cannot read gaps yet", _OPERATOR_READING_GAPS, "Reading[]"),
-            ("a condition whose expression reads gaps", _EXPRESSION_READING_GAPS, "Reading[]"),
+            ("an operator reading one file", _EXTRACT_READING_GAPS, "Document[]"),
         ],
     )
     async def test_a_marker_where_it_says_nothing_is_refused_with_the_declaration_to_write(self, topic: str, main: str, expected_advice: str):
@@ -276,6 +332,45 @@ class TestListsWithGapsValidation:
 
         assert code == CoreCode.METHOD_OPTIONAL_MARKER_INVALID, topic
         assert expected_advice in message, topic
+
+    @pytest.mark.parametrize(
+        ("topic", "main", "site", "expected_message_parts"),
+        [
+            (
+                "a loop reading a field",
+                _reading(prompt="{% for item in readings %}{{ item.value }}{% endfor %}"),
+                "template",
+                ["prompt", "'item.value'", "{% if item %}", "'gaps_validation.Reading[]'"],
+            ),
+            (
+                "a filter reading the field of every item",
+                _reading(prompt="{{ readings | map(attribute='value') | join }}"),
+                "template",
+                ["filter `select`"],
+            ),
+            ("an expression reading a field", _choosing(expression="readings[0].value"), "template", ["expression", "'readings[0].value'"]),
+            (
+                "a construct template reading a field",
+                _composing(construct='summary = { template = "First: {{ readings[0].value }}" }'),
+                "template",
+                ["construct", "'readings[0].value'"],
+            ),
+            ("a file name reading a field", _DRAWING, "template", ["output_filename", "'readings[0].value'", "Reading?[]"]),
+            (
+                "a construct copying the list",
+                _composing(construct="report = { readings = { from = 'readings' } }"),
+                "construct_field",
+                ["'report.readings'", "'gaps_validation.Reading[]'"],
+            ),
+        ],
+    )
+    async def test_a_reader_that_ignores_the_gaps_is_refused(self, topic: str, main: str, site: str, expected_message_parts: list[str]):
+        code, message, params = await _refusal(main)
+
+        assert code == CoreCode.METHOD_OPTIONAL_UNHANDLED, topic
+        assert (params["pipe"], params["site"], params["input"]) == ("main", site, "readings"), topic
+        for message_part in expected_message_parts:
+            assert message_part in message, topic
 
     async def test_the_contract_and_the_forms_state_that_items_may_be_missing(self):
         main = """

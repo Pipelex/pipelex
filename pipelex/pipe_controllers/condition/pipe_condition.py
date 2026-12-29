@@ -409,30 +409,6 @@ class PipeCondition(PipeController):
             template_category=TemplateCategory.EXPRESSION,
             template_label=self.expression_field,
         )
-        self._refuse_expression_over_missing_items()
-
-    def _refuse_expression_over_missing_items(self) -> None:
-        """Refuse an expression that reads an input declared `X?[]`: no check says yet whether it reads a field of a missing item.
-
-        Raises:
-            PipeValidationError: ``OPTIONAL_MARKER_INVALID`` naming the input.
-        """
-        read_names = {get_root_from_dotted_path(path) for path in self.expression_read_paths}
-        for input_name, stuff_spec in self.inputs.items:
-            if not stuff_spec.optional_items or input_name not in read_names:
-                continue
-            concept_ref = stuff_spec.concept.concept_ref
-            msg = (
-                f"The {self.expression_field} of PipeCondition '{self.code}' reads '{input_name}', declared '{concept_ref}?[]', and an expression "
-                f"cannot read a list whose items may be missing yet. Declare the input '{concept_ref}[]' to read the items that exist."
-            )
-            raise PipeValidationError(
-                message=msg,
-                error_type=PipeValidationErrorType.OPTIONAL_MARKER_INVALID,
-                domain_code=self.domain_code,
-                pipe_code=self.code,
-                variable_names=[input_name],
-            )
 
     @override
     def validate_inputs_with_library(self):

@@ -141,5 +141,5 @@ def _not_attempted_reason(*, results: Sequence[Stuff | AbsenceRecord | None], en
     """Why the items left were never started: the first failure, in the order of the list, that stops the batch."""
     for slot_index, (result, end) in enumerate(zip(results, ends, strict=True)):
         if end is ItemEnd.FAILED and isinstance(result, AbsenceRecord) and is_failure_stopping_batch(absence=result):
-            return f"This item was not started, because item {slot_index + 1} of the list failed: {result.origin().reason}"
-    return "This item was not started, because the batch stopped before it."
+            return f"Item {slot_index + 1} failed and stopped the list: {result.origin().reason}"
+    return "The list was stopped before this item."

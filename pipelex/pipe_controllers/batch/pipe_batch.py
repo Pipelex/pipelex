@@ -443,6 +443,8 @@ class PipeBatch(PipeController):
         # Joining follows what the batched pipe declares, never the value a branch returns, so the result is known before any
         # run: a pipe declaring one `Anything` gives one item, also when the value it returns is a list.
         is_joining_lists = sub_pipe.output.is_multiple()
+        # The batch built for a step's or a branch's `batch_over` declares no list: the list it gathers keeps its gaps.
+        is_giving_plain_list = self.output.is_multiple() and not self.output.optional_items
         is_stopped = False
 
         def _end_of_item(*, branch_index: int, branch_result: Stuff | AbsenceRecord) -> ItemEnd:
@@ -493,6 +495,17 @@ class PipeBatch(PipeController):
                     raise_missing_item_failure(
                         absence=branch_result,
                         preamble=f"Item {branch_index + 1} of '{batch_params.input_list_label}' gave no list because a pipe it ran failed",
+                        giving_pipe_code=sub_pipe.code,
+                        pipe_run_params=pipe_run_params,
+                    )
+                if is_giving_plain_list:
+                    # The list this batch declares cannot hold the failure, so no further item is worth starting.
+                    raise_missing_item_failure(
+                        absence=branch_result,
+                        preamble=(
+                            f"Item {branch_index + 1} of '{batch_params.input_list_label}' gave nothing because a pipe it ran failed, "
+                            f"and pipe '{self.code}' gives a list without missing items"
+                        ),
                         giving_pipe_code=sub_pipe.code,
                         pipe_run_params=pipe_run_params,
                     )

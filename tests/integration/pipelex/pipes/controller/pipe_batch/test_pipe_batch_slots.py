@@ -286,7 +286,29 @@ steps = [
         left = slots[3]
         assert isinstance(left, GapContent)
         assert left.record.as_document().keys() == {"_absent", "variable_name", "kind", "reason", "producing_pipe"}
-        assert "item 2" in left.reason
+        assert left.reason.startswith("Item 2 failed and stopped the list: ")
+
+    @pytest.mark.usefixtures("one_at_a_time")
+    async def test_a_batch_giving_a_plain_list_starts_no_item_after_a_failure_its_pipe_does_not_declare(self, words_read: list[str]):
+        main = """
+[pipe.read_quietly]
+type = "PipeSequence"
+description = "Reads a word, whose failure its output does not say"
+inputs = { word = "Text" }
+output = "Text?"
+steps = [{ pipe = "read_word", result = "reading" }]
+
+[pipe.main]
+type = "PipeBatch"
+description = "Reads every word, all of which its reader needs"
+inputs = { words = "Text[]" }
+output = "Text[]"
+branch_pipe_code = "read_quietly"
+input_list_name = "words"
+input_item_name = "word"
+"""
+        assert await _failure_of(main, words=["one", "bad", "three", "four"]) == (CoreCode.PIPE_FUNCTION_RAISED, "read_word")
+        assert words_read == ["one", "bad"]
 
     @pytest.mark.usefixtures("one_at_a_time")
     async def test_credit_spent_on_the_first_item_fails_the_batch(self, words_read: list[str]):
@@ -403,9 +425,135 @@ steps = [
 ]
 """
 
+# Each condition names the readings `fast`, so the second one to run finds the alias there.
+_TWO_CONDITIONS_SHARING_AN_ALIAS = """
+[pipe.main]
+type = "PipeSequence"
+description = "Counts the readings twice"
+inputs = { words = "Text[]" }
+output = "Text"
+steps = [
+    { pipe = "read_word", batch_over = "words", batch_as = "word", result = "readings" },
+    { pipe = "count_twice", result = "first" },
+    { pipe = "count_twice", result = "second" },
+]
+
+[pipe.count_twice]
+type = "PipeSequence"
+description = "Counts the readings, twice"
+inputs = { readings = "Text?[]" }
+output = "Text"
+steps = [
+    { pipe = "count_fast", result = "one_count" },
+    { pipe = "count_fast", result = "other_count" },
+]
+
+[pipe.count_fast]
+type = "PipeCondition"
+description = "Counts the readings that exist"
+inputs = { readings = "Text[]" }
+output = "Text"
+expression = "'fast'"
+add_alias_from_expression_to = "readings"
+default_outcome = "fail"
+outcomes = { fast = "count_plain" }
+
+[pipe.count_plain]
+type = "PipeSequence"
+description = "Reads the list without its gaps"
+inputs = { readings = "Text[]" }
+output = "Text"
+steps = [
+    { from = "readings", result = "words" },
+    { pipe = "count", result = "count" },
+]
+"""
+
+# `fast` is an alias of `word` before the batch gives that name to each of its items.
+_AN_ALIAS_OF_THE_ITEM = """
+[pipe.main]
+type = "PipeSequence"
+description = "Says what `fast` reads in the run of each reading"
+inputs = { words = "Text[]", word = "Text", fast = "Text?" }
+output = "Text[]"
+steps = [
+    { pipe = "read_word", batch_over = "words", batch_as = "word", result = "readings" },
+    { pipe = "name_word", result = "named" },
+    { pipe = "read_fast_twice", batch_over = "readings", batch_as = "word", result = "said" },
+]
+
+[pipe.name_word]
+type = "PipeCondition"
+description = "Names the word `fast`"
+inputs = { word = "Text" }
+output = "Text"
+expression = "'fast' if word else 'fail'"
+add_alias_from_expression_to = "word"
+default_outcome = "fail"
+outcomes = { fast = "shout" }
+
+[pipe.read_fast_twice]
+type = "PipeSequence"
+description = "Reads `fast` before and after a step writes under the name of the item"
+inputs = { word = "Text?", fast = "Text?" }
+output = "Text"
+steps = [
+    { pipe = "say_fast", result = "before" },
+    { pipe = "write_word", result = "word" },
+    { pipe = "say_fast", result = "after" },
+    { pipe = "say_both", result = "both" },
+]
+
+[pipe.say_fast]
+type = "PipeCompose"
+description = "Says what `fast` reads"
+inputs = { fast = "Text?" }
+output = "Text"
+template = "{% if fast %}{{ fast.text }}{% else %}nothing{% endif %}"
+
+[pipe.write_word]
+type = "PipeCompose"
+description = "Writes over the word"
+inputs = { word = "Text?" }
+output = "Text"
+template = "written over {% if word %}{{ word.text }}{% else %}nothing{% endif %}"
+
+[pipe.say_both]
+type = "PipeCompose"
+description = "Says both readings"
+inputs = { before = "Text", after = "Text" }
+output = "Text"
+template = "{{ before.text }}, then {{ after.text }}"
+"""
+
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestListsWithGapsBetweenPipes:
+    @pytest.mark.parametrize("written_name", ["word", "fast"])
+    async def test_an_alias_of_the_item_follows_a_missing_one_as_one_that_exists(self, written_name: str):
+        """A step of the run writes under the name of the item, or under its alias."""
+        inputs: dict[str, Any] = {"words": ["one", "bad"], "word": "from before the batch"}
+        written = '{ pipe = "write_word", result = "word" }'
+        bundle = _BUNDLE + _AN_ALIAS_OF_THE_ITEM.replace(written, written.replace('result = "word"', f'result = "{written_name}"'))
+        response = await PipelexMTHDSProtocol().execute(mthds_contents=[bundle], inputs=inputs)
+
+        assert _describe(_slots(response)) == ["read one, then written over read one", "nothing, then written over nothing"]
+
+    @pytest.mark.parametrize("sequence_input", ["Text?[]", "Text[]"])
+    async def test_conditions_reading_a_plain_list_share_an_alias_over_it(self, sequence_input: str):
+        main = _TWO_CONDITIONS_SHARING_AN_ALIAS.replace("Text?[]", sequence_input)
+        response = await _execute(main, words=["one", "bad", "three"])
+
+        assert response.pipe_output.main_stuff_as_str == "2"
+        memory = response.pipe_output.working_memory
+        assert memory.aliases["fast"] == "readings"
+        assert _describe(memory.get_stuff_as_list_with_gaps("fast", item_type=TextContent).items) == ["read one", "failed<failed", "read three"]
+
+    async def test_a_condition_never_takes_the_name_of_another_value(self):
+        main = _TWO_CONDITIONS_SHARING_AN_ALIAS.replace("'fast'", "'words'").replace("{ fast =", "{ words =")
+        with pytest.raises(PipelineExecutionError, match="Cannot add alias 'words'"):
+            await _execute(main, words=["one", "bad", "three"])
+
     async def test_a_pipe_reading_a_plain_list_gets_the_items_that_exist_and_the_stored_list_keeps_its_gaps(self):
         response = await _execute(_COUNT_READINGS, words=["one", "bad", "three"])
 

@@ -86,18 +86,20 @@ class WorkingMemorySnapshot(NamedTuple):
 
 
 class KeptList(NamedTuple):
-    """A list with gaps set aside while a pipe reads it without them: its name, the target the name was an alias of, if any,
-    and the names that were aliases of it, which hold the list with its gaps meanwhile.
+    """A list with gaps set aside while a pipe reads it without them: its name, whether the name is an alias, which stored no
+    value of its own before, and the aliases of the name that store the list with its gaps meanwhile.
     """
 
     name: str
     stuff: Stuff
-    alias_target: str | None
-    detached_aliases: list[str]
+    is_alias: bool
+    storing_aliases: list[str]
 
 
 class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     root: StuffDict = Field(default_factory=dict)
+    # Each alias and the name it reads. An alias found in `root` too is still one: it reads the value stored there for as long
+    # as a pipe reads its target, a list with gaps, without them (`hand_over_without_gaps`).
     aliases: dict[str, str] = Field(default_factory=dict)
     # The absence ledger (D2): recorded facts that a named slot holds no value, with provenance.
     # A name may carry both a value and a record (D4 plural normalization note); the value wins
@@ -212,14 +214,11 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             if (target_record := self.absences.get(target)) is not None:
                 absences[target] = target_record
         for name in absent_names or {}:
-            # Nothing stays under a name that holds an absence, whose readers would find it first. An alias keeps reading what it
-            # did: the value the name held before.
+            # Nothing stays under a name that holds an absence, whose readers would find it first. An alias of the name reads the
+            # absence, as it reads the item in the run of an item that exists, and then whatever the run writes under the name.
             aliases.pop(name, None)
-            if (replaced_stuff := root.pop(name, None)) is None:
-                continue
-            for alias in [alias for alias, target in aliases.items() if target == name]:
-                del aliases[alias]
-                root[alias] = replaced_stuff
+            for replaced_name in [name, *(alias for alias, target in aliases.items() if target == name)]:
+                root.pop(replaced_name, None)
         # A shallow copy holding only the parent's own objects for those names, built without validation, then deep-copied as
         # one: the copy is the caller's alone, and a stuff reached under two names stays one object in it, as it was here.
         partial_copy = self.model_copy(update={"root": root, "aliases": aliases, "absences": {}})
@@ -496,12 +495,15 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
 
     def remove_stuff(self, name: str):
         self.root.pop(name, None)
+        self._clear_values_stored_by(aliases=self.get_aliases_for(name))
 
     def remove_main_stuff(self):
-        if MAIN_STUFF_NAME in self.root:
-            del self.root[MAIN_STUFF_NAME]
+        self.remove_stuff(name=MAIN_STUFF_NAME)
 
     def set_stuff(self, *, name: str, stuff: Stuff):
+        # A name given a value of its own is no longer an alias, and its aliases read that value.
+        self.aliases.pop(name, None)
+        self._clear_values_stored_by(aliases=self.get_aliases_for(name))
         self.root[name] = stuff
         # A value written under a name supersedes its absence record.
         self.absences.pop(name, None)
@@ -514,8 +516,8 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         if self.is_stuff_code_used(stuff_code=stuff.stuff_code):
             msg = f"Stuff code '{stuff.stuff_code}' is already used by another stuff"
             raise WorkingMemoryConsistencyError(msg)
-        if name in self.root or name in self.aliases:
-            existing_stuff = self.get_stuff(name=name)
+        # An alias of an absent name holds nothing yet, so it is written like a new name.
+        if existing_stuff := self.get_optional_stuff(name=name):
             if existing_stuff == stuff and name != TEST_DUMMY_NAME:
                 log.debug("A stuff is added under a name it is already bound to, so working memory is unchanged", fields={"stuff_name": name})
                 return
@@ -567,11 +569,12 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             content = cast("ListContent[StuffContent]", stuff.content)
             if not content.has_gaps:
                 continue
-            # The one name is given the shorter list: an alias stops being one meanwhile, so its target keeps its gaps, and so
-            # do the aliases of the name, each of which reads the list as its own declaration says.
-            alias_target = None if name in self.root else self.aliases.pop(name)
-            detached_aliases = self._detach_aliases_of(name=name)
-            kept_lists.append(KeptList(name=name, stuff=stuff, alias_target=alias_target, detached_aliases=detached_aliases))
+            # The one name is given the shorter list. If it is an alias, its target keeps its gaps, and so do the aliases of the
+            # name, each of which reads the list as its own declaration says: each stores a value, and stays the alias it was.
+            storing_aliases = [alias for alias in self.get_aliases_for(name) if alias not in self.root]
+            kept_lists.append(KeptList(name=name, stuff=stuff, is_alias=name not in self.root, storing_aliases=storing_aliases))
+            for alias in storing_aliases:
+                self.root[alias] = stuff
             self.root[name] = stuff.model_copy(update={"content": content.without_gaps()})
         return kept_lists
 
@@ -582,32 +585,34 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         """
         for kept_list in kept_lists:
             held_stuff = self.root.get(kept_list.name)
-            for alias in kept_list.detached_aliases:
-                aliased_stuff = self.root.get(alias)
-                if held_stuff is not None and aliased_stuff is not None and aliased_stuff.stuff_code == kept_list.stuff.stuff_code:
-                    self.remove_stuff(name=alias)
-                    self.set_alias(alias, target=kept_list.name)
             if held_stuff is None or held_stuff.stuff_code != kept_list.stuff.stuff_code:
+                # Written, made absent or linked again meanwhile, and its aliases with it.
                 continue
-            if kept_list.alias_target is not None and kept_list.alias_target in self.root:
-                self.remove_stuff(name=kept_list.name)
-                self.set_alias(kept_list.name, target=kept_list.alias_target)
+            if kept_list.is_alias and kept_list.name in self.aliases:
+                del self.root[kept_list.name]
             else:
                 self.root[kept_list.name] = kept_list.stuff
+            still_aliases = self.get_aliases_for(kept_list.name)
+            self._clear_values_stored_by(aliases=[alias for alias in kept_list.storing_aliases if alias in still_aliases])
 
     def set_alias(self, alias: str, *, target: str) -> None:
         """Add an alias pointing to a target name."""
         if alias == target:
             msg = f"Cannot create alias '{alias}' pointing to itself"
             raise WorkingMemoryConsistencyError(msg)
-        if target not in self.root:
+        if target not in self.root or target in self.aliases:
             msg = f"Cannot create alias to non-existent target '{target}'"
             raise WorkingMemoryConsistencyError(msg)
+        self.remove_stuff(name=alias)
         self.aliases[alias] = target
 
     def add_alias(self, alias: str, *, target: str) -> None:
-        """Add an alias pointing to a target name."""
-        if alias in self.root:
+        """Add an alias pointing to a target name, or link an alias again, to the same target or another.
+
+        Raises:
+            WorkingMemoryConsistencyError: The name holds a value of its own, which the alias would hide.
+        """
+        if alias in self.root and alias not in self.aliases:
             msg = f"Cannot add alias '{alias}' as it already exists"
             raise WorkingMemoryConsistencyError(msg)
         self.set_alias(alias=alias, target=target)
@@ -616,25 +621,23 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         """Remove an alias if it exists."""
         if alias in self.aliases:
             del self.aliases[alias]
+            self.remove_stuff(name=alias)
 
     def remove_alias_to_main_stuff(self) -> None:
         """Remove the alias pointing to the main stuff if it exists."""
         self.remove_alias(alias=MAIN_STUFF_NAME)
 
-    def _detach_aliases_of(self, *, name: str) -> list[str]:
-        """Have every alias of a name hold the name's stuff itself, so that what the name is given next leaves them as they are."""
-        aliases = self.get_aliases_for(name)
+    def _clear_values_stored_by(self, *, aliases: list[str]) -> None:
+        """Have each of these aliases read its target again rather than the value it stores, if it stores one."""
         for alias in aliases:
-            del self.aliases[alias]
-            self.root[alias] = self.root[name]
-        return aliases
+            self.root.pop(alias, None)
 
     def get_aliases_for(self, target: str) -> list[str]:
         """Get all aliases pointing to a target name."""
         return [alias for alias, t in self.aliases.items() if t == target]
 
     def list_keys(self) -> list[str]:
-        return list(self.root.keys()) + list(self.aliases.keys())
+        return list(self.root.keys()) + [alias for alias in self.aliases if alias not in self.root]
 
     ################################################################################################
     # ContextProviderAbstract
@@ -647,7 +650,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             artefact_dict[name] = stuff.make_artefact()
         for alias, target in self.aliases.items():
             # An alias outlives its target's resolution as an absence (`record_resolved_absence`), and then names nothing.
-            if target in artefact_dict:
+            if alias not in self.root and target in artefact_dict:
                 artefact_dict[alias] = artefact_dict[target]
         return artefact_dict
 

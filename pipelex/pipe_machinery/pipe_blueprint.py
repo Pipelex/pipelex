@@ -240,21 +240,21 @@ class PipeType(StrEnum):
     def may_read_optional_items(self) -> bool:
         """Whether a pipe of this type may declare an input `X?[]`, and so be handed a list with its gaps."""
         match self:
-            case PipeType.PIPE_BATCH | PipeType.PIPE_CONDITION | PipeType.PIPE_PARALLEL | PipeType.PIPE_SEQUENCE:
-                return True
             case (
-                PipeType.PIPE_FUNC
+                PipeType.PIPE_BATCH
+                | PipeType.PIPE_CONDITION
+                | PipeType.PIPE_PARALLEL
+                | PipeType.PIPE_SEQUENCE
+                | PipeType.PIPE_FUNC
                 | PipeType.PIPE_IMG_GEN
                 | PipeType.PIPE_COMPOSE
                 | PipeType.PIPE_LLM
-                | PipeType.PIPE_EXTRACT
                 | PipeType.PIPE_SEARCH
-                | PipeType.PIPE_STRUCTURE
-                | PipeType.PIPE_DOC_GEN
                 | PipeType.PIPE_JUDGE
-                | PipeType.PIPE_TRANSCRIBE
                 | PipeType.PIPE_SPEECH_GEN
             ):
+                return True
+            case PipeType.PIPE_EXTRACT | PipeType.PIPE_STRUCTURE | PipeType.PIPE_DOC_GEN | PipeType.PIPE_TRANSCRIBE:
                 return False
 
 
