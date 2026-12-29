@@ -13,13 +13,14 @@ Two groups of facts, with different consequences:
 - **Descriptions**, `unit`, `aggregate` and `examples`: they describe a value and never make it invalid.
 
 Pure standard knowledge: the stdlib and the `regex` engine only, no pydantic and no other `pipelex` import but the hints
-vocabulary, so every layer may read it.
+vocabulary and the work policy, which sits below every layer, so every layer may read it.
 
 A `pattern` is an author's regular expression run against values a caller sends, so it is matched with a time limit
 (`search_pattern`): Python's `re` backtracks without bound, and a pattern such as `^(a|aa)+$` would hold a run, or a
 hosted validation, for minutes on a value of a few dozen characters. The `regex` engine reads the same dialect as `re`,
 guards many catastrophic shapes itself, and stops a search that passes `PATTERN_SEARCH_TIMEOUT_SECONDS`, which the
-judgments below read as a value they could not check.
+judgments below read as a value they could not check. How long a text may be searched is not decided here: before it searches
+a value, a judgment asks the work policy (`WorkPlace.PATTERN_SEARCH`), and a refusal breaks the `pattern` in the policy's words.
 """
 
 import importlib
@@ -42,6 +43,8 @@ from uuid import UUID
 import regex
 
 from pipelex.language.intent_hints import HintSiteValueKind
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
 
 
 class ContractFactKey(StrEnum):
@@ -1340,6 +1343,9 @@ def _constraint_break(*, value: Any, facts: Mapping[str, Any], pattern_budget: P
             return _ConstraintBreak(ContractFactKey.MAX_LENGTH, f"{shown} holds more than {max_length} characters")
         pattern = facts.get(ContractFactKey.PATTERN)
         if isinstance(pattern, str) and pattern_compile_error(pattern=pattern) is None:
+            refusal = _search_refusal(text=value, budget=pattern_budget)
+            if refusal is not None:
+                return _ConstraintBreak(ContractFactKey.PATTERN, f"{shown} could not be checked against the pattern {pattern!r}: {refusal}")
             matches = search_pattern(text=value, pattern=pattern, budget=pattern_budget)
             if matches is None:
                 return _ConstraintBreak(
@@ -1359,6 +1365,21 @@ def _constraint_break(*, value: Any, facts: Mapping[str, Any], pattern_budget: P
     return None
 
 
+def _search_refusal(*, text: str, budget: PatternSearchBudget | None) -> str | None:
+    """Why the work policy refuses to search a text as long, in its own words, or `None` when the search may go on.
+
+    Nothing is asked once a budget the search would be charged to is spent: no search is made then, and the refusal names
+    the budget.
+    """
+    if spent_pattern_search_budget(budget=budget) is not None:
+        return None
+    try:
+        check_work(place=WorkPlace.PATTERN_SEARCH, amounts={WorkMeasure.CHARACTERS: len(text)})
+    except WorkRefusedError as exc:
+        return f"{exc.reason} {exc.advice}"
+    return None
+
+
 def _unchecked_search_words(*, budget: PatternSearchBudget | None) -> str:
     """Why a search was stopped undecided: a budget it was charged to is spent, or the search passed the per-value limit."""
     spent = spent_pattern_search_budget(budget=budget)
@@ -1374,7 +1395,9 @@ def constraint_break_message(*, value: Any, facts: Mapping[str, Any], pattern_bu
 
     The value is quoted cut short (`shown_value`). A text whose search for the site's `pattern` passes the time limit, or
     what is left of the `pattern_budget` it shares with other values or of a budget of the block it runs in
-    (`charging_pattern_searches_to`), breaks it: a value the runtime could not check is refused, never let through.
+    (`charging_pattern_searches_to`), breaks it: a value the runtime could not check is refused, never let through. So does
+    a text the work policy refuses to search, whose refusal is this sentence rather than a `WorkRefusedError`, so that each
+    caller names the input or the field as for any other constraint.
     """
     found = _constraint_break(value=value, facts=facts, pattern_budget=pattern_budget)
     return found.message if found is not None else None

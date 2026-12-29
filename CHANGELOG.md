@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **The work policy place `pattern_search`**: the work policy can be asked before a pattern is searched. It states the characters of the one text about to be searched, and a refusal refuses that value as any other broken constraint does, naming its input or its field. See `docs/under-the-hood/work-policy-plugins.md`.
+
 ### Changed
 
 - **`is_mock_inputs = true` no longer makes a construct with a wrong path valid**: with that setting in a configuration, a dry run replaced the whole output of a `PipeCompose` with a mock when a `from` path could not be followed, so a misspelled field passed validation and failed in a live run. The path is now refused whatever the setting says. Nothing changes under the default setting.
