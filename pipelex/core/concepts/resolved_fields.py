@@ -195,9 +195,8 @@ def _resolve_concept(concept_ref: str | None, *, local_domain: str | None) -> Re
     if NativeConceptCode.is_native_concept_ref_or_code(concept_ref_or_code=concept_ref):
         return ResolvedType(kind=ResolvedTypeKind.CONCEPT, concept_ref=concept_ref, is_native=True)
     # A bare concept ref (no domain) is local to the current bundle's domain — promote it so the
-    # resolved ref is unambiguous for every downstream emitter.
-    parsed_ref = QualifiedRef.parse_stripping_cross_package(concept_ref)
-    if not parsed_ref.domain_path and local_domain:
+    # resolved ref is unambiguous for every downstream emitter. A ref into another package names nothing of this domain.
+    if local_domain and not QualifiedRef.has_cross_package_prefix(concept_ref) and not QualifiedRef.parse(concept_ref).domain_path:
         concept_ref = f"{local_domain}.{concept_ref}"
     return ResolvedType(kind=ResolvedTypeKind.CONCEPT, concept_ref=concept_ref, is_native=False)
 

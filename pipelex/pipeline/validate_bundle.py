@@ -177,6 +177,7 @@ async def validate_bundle(
     methods_dirs: Sequence[Path] | None = None,
     tree_listing: MethodTreeListing | None = None,
     traces_graph: bool = False,
+    read_scope: str | None = None,
 ) -> ValidateBundleResult:
     """Load one bundle, or one method's tree, into a fresh library and dry-run its pipes.
 
@@ -215,6 +216,9 @@ async def validate_bundle(
     ``collect_dry_run_warnings`` is for a caller that puts what the dry runs find without failing in a
     verdict of its own, as the validate surfaces do (see ``BundleValidator.validate_pipes``); any other
     caller, a fix loop or a builder, leaves it ``False`` and the dry runs log what they find.
+
+    ``read_scope`` is the read scope the host gave the validation, ``None`` when it gave none, which the dry runs' jobs
+    carry.
 
     **Every load runs in a worker thread of the method-load pool, never on the event loop** (``run_method_load``), the
     reading and parsing of the bundles it loads included. A load is blocking work that can take long: it lists and
@@ -294,6 +298,7 @@ async def validate_bundle(
                 methods_dirs=methods_dirs,
                 listing=listing,
                 traces_graph=traces_graph,
+                read_scope=read_scope,
             )
         )
 
@@ -314,6 +319,7 @@ async def _validate_in_a_fresh_library(
     methods_dirs: Sequence[Path] | None,
     listing: MethodTreeListing,
     traces_graph: bool,
+    read_scope: str | None,
 ) -> ValidateBundleResult:
     """One attempt of :func:`validate_bundle`, its arguments checked: open a fresh library, load into it and dry-run.
 
@@ -341,6 +347,7 @@ async def _validate_in_a_fresh_library(
                     collect_dry_run_warnings=collect_dry_run_warnings,
                     tree_listing=listing,
                     traces_graph=traces_graph,
+                    read_scope=read_scope,
                 )
             success = True
             return result
@@ -401,6 +408,7 @@ async def _validate_in_a_fresh_library(
                         collect_dry_run_warnings=collect_dry_run_warnings,
                         main_pipe_ref=_sweep_main_pipe_ref(blueprints=loaded_blueprints) if dry_run_pipe_codes is None else None,
                         traces_main_pipe_graph=traces_graph,
+                        read_scope=read_scope,
                     )
                     result = ValidateBundleResult(
                         blueprints=loaded_blueprints,
@@ -449,6 +457,7 @@ async def _validate_in_a_fresh_library(
                         main_pipe_ref=sweep_main_pipe_ref,
                         exported_pipe_refs=file_exported_pipe_refs,
                         traces_main_pipe_graph=traces_graph,
+                        read_scope=read_scope,
                     )
                     result = ValidateBundleResult(
                         blueprints=loaded_blueprints,
@@ -668,6 +677,7 @@ async def _validate_method_dir(
     collect_dry_run_warnings: bool,
     tree_listing: MethodTreeListing,
     traces_graph: bool,
+    read_scope: str | None,
 ) -> ValidateBundleResult:
     """Load the tree of a caller's method into the open library and dry-run its pipes (see ``validate_bundle``).
 
@@ -718,6 +728,7 @@ async def _validate_method_dir(
             main_pipe_ref=main_pipe_ref if dry_run_pipe_codes is None else None,
             exported_pipe_refs=exported_pipe_refs,
             traces_main_pipe_graph=traces_graph,
+            read_scope=read_scope,
         )
     return ValidateBundleResult(
         blueprints=blueprints,

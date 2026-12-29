@@ -1,9 +1,11 @@
 import random
 import re
 import time
+from typing import cast
 
 import pytest
 from markdown_it import MarkdownIt
+from markdown_it.rules_inline import StateInline
 from markdown_it.rules_inline.linkify import linkify
 from markdown_it.tree import SyntaxTreeNode
 
@@ -84,6 +86,35 @@ def _stock_parser() -> MarkdownIt:
     return parser
 
 
+def _link_url_after_pending_scheme(state: StateInline, silent: bool) -> bool:  # kw-only: ignore
+    """markdown-it's inline `linkify` as markdown-it-py wrote it up to 4.3, looking for the scheme in the pending text.
+
+    From 4.4 it looks in the source, as far back as the pending text is long, so whether it finds a URL in a link's text, and
+    can undo the link, depends on how much text precedes the link. `link_bare_url` keeps to the rule written here.
+    """
+    if state.linkLevel > 0 or not state.src.startswith("://", state.pos):
+        return False
+    scheme_match = re.search(r"(?:^|[^a-z0-9.+-])([a-z][a-z0-9.+-]*)$", state.pending, re.IGNORECASE)
+    if scheme_match is None:
+        return False
+    scheme = scheme_match.group(1)
+    assert state.md.linkify is not None
+    found = state.md.linkify.match_at_start(state.src[state.pos - len(scheme) :])  # pyright: ignore[reportUnknownMemberType]
+    if found is None:
+        return False
+    url = cast("str", found.url).rstrip("*")  # pyright: ignore[reportUnknownMemberType]
+    full_url = state.md.normalizeLink(url)
+    if not state.md.validateLink(full_url):
+        return False
+    if not silent:
+        state.pending = state.pending[: -len(scheme)]
+        state.push("link_open", "a", 1).attrs = {"href": full_url}
+        state.push("text", "", 0).content = state.md.normalizeLinkText(url)
+        state.push("link_close", "a", -1)
+    state.pos += len(url) - len(scheme)
+    return True
+
+
 def _deepest_inline_nesting(*, tree: SyntaxTreeNode) -> int:
     """How many emphasis, strong emphasis, strikethrough and link nodes the deepest path of a syntax tree crosses."""
     deepest = 0
@@ -137,6 +168,7 @@ class TestMarkdownParser:
 
     def test_joining_fragments_renders_as_markdown_it_does(self) -> None:
         stock = _stock_parser()
+        stock.inline.ruler.at("linkify", _link_url_after_pending_scheme)
         parser = get_markdown_parser()
         assert [document for document in _generated_documents() if parser.render(document) != stock.render(document)] == []
 
@@ -227,5 +259,11 @@ class TestMarkdownParser:
         get_markdown_parser().parse(piece * (200_000 // len(piece)))
         assert time.perf_counter() - started < 5
 
-    def test_a_url_separator_after_a_link_in_brackets_is_text(self) -> None:
+    @pytest.mark.parametrize("text_before", ["", "a ", "abcd ", "a much longer text "])
+    def test_a_link_whose_text_holds_a_url_is_that_link_however_long_the_text_before_it(self, text_before: str) -> None:
+        html = render_markdown_as_html(f'{text_before}[http://a.b/"](/c)"')
+        assert html == f'<p>{text_before}<a href="/c">http://a.b/&quot;</a>&quot;</p>\n'
+
+    def test_a_url_separator_whose_scheme_stands_elsewhere_is_text(self) -> None:
         assert render_markdown_as_html("ahttps[<http://a.b>://") == '<p>ahttps[<a href="http://a.b">http://a.b</a>://</p>\n'
+        assert render_markdown_as_html('http[://a.b/"](/c)"') == '<p>http<a href="/c">://a.b/&quot;</a>&quot;</p>\n'

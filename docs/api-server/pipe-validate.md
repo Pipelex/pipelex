@@ -1,6 +1,6 @@
 # Pipe Validate
 
-Validate a method by parsing, loading, and dry-running its pipes without executing them.
+Validate a method by parsing, loading, and dry-running its pipes without executing them. When a value of the method names a file rather than holding its text, the step that reads it is judged on a stand-in text ([Values That Name a File](../features/validation-dry-run.md#values-that-name-a-file)).
 
 **Endpoint:** `POST /v1/validate`
 

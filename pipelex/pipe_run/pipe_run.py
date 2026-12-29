@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -15,6 +16,7 @@ from pipelex.graph.graph_tracer_manager import GraphTracerManager
 from pipelex.interpreter_hub import get_concept_library, get_own_pipes
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment, DeliveryStatus
 from pipelex.pipe_run.delivery_executor import DeliveryExecutor, run_problem_of
+from pipelex.pipe_run.dry_run_read_stand_ins import give_stand_ins_to_output
 from pipelex.pipe_run.exceptions import DeliveryError
 from pipelex.pipe_run.located_failure import reported_failure_code
 from pipelex.pipe_run.pipe_run_protocol import PipeRunProtocol
@@ -26,6 +28,7 @@ from pipelex.pipeline.usage_stats_reporting import RunInputKinds, RunUsageFacts,
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.error_tracking.error_report import ErrorReportKind, operator_problem_of
 from pipelex.system.error_tracking.error_tracking import has_error_trackers, reaches_error_trackers, report_exception
+from pipelex.system.read_stand_ins import scoped_read_stand_ins
 from pipelex.system.usage_stats.usage_stats_client import usage_stats_are_enabled
 from pipelex.system.usage_stats.usage_stats_contract import UsageStatsOutcome
 from pipelex.system.usage_stats.usage_stats_runs import RunInferenceTally, tallying_inference_calls
@@ -71,6 +74,13 @@ def _cancelled_run_problem(*, pipeline_run_id: str, request_id: str | None) -> P
     return make_problem(code=CoreCode.RUN_CANCELLED, view=ProblemView.OPERATOR, pipeline_run_id=pipeline_run_id, request_id=request_id)
 
 
+def _scoped_read_stand_ins_of(*, pipe_job: PipeJob) -> AbstractContextManager[None]:
+    """The stand-ins the run's setup made, when it is a dry run on mock inputs, or a scope that changes nothing."""
+    if pipe_job.read_stand_ins is None:
+        return nullcontext()
+    return scoped_read_stand_ins(read_stand_ins=pipe_job.read_stand_ins)
+
+
 class PipeRun(PipeRunProtocol):
     """Direct-mode PipeRun: executes the pipe inline, then delivers results."""
 
@@ -103,7 +113,8 @@ class PipeRun(PipeRunProtocol):
         # record it emits, the delivery's included. The binding is released when the run returns.
         # The run's URL text counts on one tally from its first step to its delivery, which reads the run's output in this
         # process: the router's own scope joins it (`pipelex.tools.uri.url_text_budget`).
-        with pipe_job.job_metadata.log_context(), scoped_run_url_text_budget():
+        # A dry run on mock inputs works on its stand-ins from its first step to its delivery.
+        with pipe_job.job_metadata.log_context(), scoped_run_url_text_budget(), _scoped_read_stand_ins_of(pipe_job=pipe_job):
             try:
                 return await self._run_bound(pipe_job=pipe_job, delivery_assignment=delivery_assignment)
             except PipelexError as exc:
@@ -185,6 +196,8 @@ class PipeRun(PipeRunProtocol):
                 # The run's values are held to the repetition limits together before the run counts as completed, so
                 # no webhook is told it completed while writing its output out would be refused.
                 pipe_output.working_memory.ensure_contents_repeats_within_limits()
+                if pipe_job.read_stand_ins is not None:
+                    give_stand_ins_to_output(pipe_output=pipe_output)
                 # The run's own output takes its result line, once, here where the run ends with a value.
                 pipe_output.result_line = await result_line_of_run(
                     result_line=pipe_job.pipe.result_line, pipe_output=pipe_output, pipe_code=pipe_job.pipe.code
