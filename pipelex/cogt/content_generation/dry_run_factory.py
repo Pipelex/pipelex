@@ -17,7 +17,7 @@ from uuid import UUID
 
 from polyfactory.exceptions import FactoryException, ParameterException
 from polyfactory.factories.pydantic_factory import ModelFactory
-from polyfactory.field_meta import FieldMeta
+from polyfactory.field_meta import FieldMeta, Null
 from polyfactory.fields import Ignore, PostGenerated, Use
 from polyfactory.utils.helpers import get_collection_type, unwrap_annotation  # pyright: ignore[reportUnknownVariableType]
 from polyfactory.utils.predicates import is_union
@@ -180,8 +180,9 @@ class _SeededUsableValues:
         read_as = _read_from_json_as(field_meta=field_meta)
         if read_as is not None:
             value = cls.get_field_value(read_as, field_build_parameters=field_build_parameters, build_context=build_context)
-            # Validation reads the JSON text, so a mock built without it holds what the text reads as.
-            return value if build_context and build_context.get("factory_use_construct") else to_json(value)
+            # Validation reads the JSON text, so a mock built without it holds what the text reads as. `Null` is no value: it is
+            # what polyfactory gives for a class it is already building, and validation refuses it.
+            return value if value is Null or (build_context and build_context.get("factory_use_construct")) else to_json(value)
         return super().get_field_value(  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
             _with_one_number_type(field_meta=field_meta), field_build_parameters=field_build_parameters, build_context=build_context
         )

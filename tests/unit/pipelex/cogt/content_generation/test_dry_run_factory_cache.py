@@ -11,6 +11,7 @@ from pytest_mock import MockerFixture
 
 from pipelex.cogt.content_generation.dry_mock import build_mock_object
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
+from pipelex.cogt.content_generation.exceptions import DryRunMockBuildError
 from pipelex.core.pipes.declared_item_count_scope import scoped_dry_run_mock_budget
 from pipelex.core.stuffs.structured_content import StructuredContent
 from tests.helpers.mock_scopes import separate_mock_scopes
@@ -29,6 +30,14 @@ class _Branch(StructuredContent):
 class _Tree(StructuredContent):
     branches: list[_Branch]
     label: str | None = None
+
+
+class _KeyedJsonNode(StructuredContent):
+    children: dict[str, Json["_KeyedJsonNode"]]
+
+
+class _ListedJsonNode(StructuredContent):
+    children: tuple[Json["_ListedJsonNode"], ...]
 
 
 class TestDryRunFactoryCache:
@@ -68,6 +77,12 @@ class TestDryRunFactoryCache:
         model = create_model("JsonModel", __base__=StructuredContent, value=(annotation, ...))
         assert build_mock_object(model) == build_mock_object(model)
         for _ in separate_mock_scopes(count=20):
+            build_mock_object(model)
+
+    @pytest.mark.parametrize("model", [pytest.param(_KeyedJsonNode, id="dictionary"), pytest.param(_ListedJsonNode, id="tuple")])
+    def test_a_structure_holding_itself_as_json_is_refused_as_unbuildable(self, model: type[StructuredContent]) -> None:
+        """Polyfactory stops at a class it is already building with a marker, which is no value to write as JSON."""
+        with pytest.raises(DryRunMockBuildError):
             build_mock_object(model)
 
     def test_a_mock_built_without_validation_holds_what_the_json_reads_as(self) -> None:
