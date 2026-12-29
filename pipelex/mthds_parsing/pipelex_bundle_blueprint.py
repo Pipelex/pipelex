@@ -10,7 +10,7 @@ from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBl
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.concepts.validation import is_concept_code_valid
 from pipelex.core.domains.exceptions import DomainCodeError
-from pipelex.core.domains.validation import validate_domain_code
+from pipelex.core.domains.validation import validate_declared_domain_code
 from pipelex.core.method_trees.tree_bundle import TreeBundle
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
 from pipelex.mthds_parsing.exceptions import InvalidPipeCodeSyntaxError, MainPipeUnresolvedError, NativeConceptRedeclarationError
@@ -198,7 +198,7 @@ class PipelexBundleBlueprint(BaseModel):
     @classmethod
     def validate_domain_syntax(cls, domain_code: str) -> str:
         try:
-            validate_domain_code(code=domain_code)
+            validate_declared_domain_code(code=domain_code)
         except DomainCodeError as exc:
             msg = f"Error when trying to validate the pipelex bundle at domain '{domain_code}': {exc}"
             raise ValueError(msg) from exc
