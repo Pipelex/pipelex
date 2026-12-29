@@ -260,9 +260,10 @@ class TestMarkdownParser:
         assert time.perf_counter() - started < 5
 
     @pytest.mark.parametrize("text_before", ["", "a ", "abcd ", "a much longer text "])
-    def test_a_link_whose_text_holds_a_url_is_that_link_whatever_precedes_it(self, text_before: str) -> None:
+    def test_a_link_whose_text_holds_a_url_is_that_link_however_long_the_text_before_it(self, text_before: str) -> None:
         html = render_markdown_as_html(f'{text_before}[http://a.b/"](/c)"')
         assert html == f'<p>{text_before}<a href="/c">http://a.b/&quot;</a>&quot;</p>\n'
 
-    def test_a_url_separator_after_a_link_in_brackets_is_text(self) -> None:
+    def test_a_url_separator_whose_scheme_stands_elsewhere_is_text(self) -> None:
         assert render_markdown_as_html("ahttps[<http://a.b>://") == '<p>ahttps[<a href="http://a.b">http://a.b</a>://</p>\n'
+        assert render_markdown_as_html('http[://a.b/"](/c)"') == '<p>http<a href="/c">://a.b/&quot;</a>&quot;</p>\n'

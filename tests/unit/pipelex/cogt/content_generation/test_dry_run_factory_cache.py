@@ -58,6 +58,9 @@ class TestDryRunFactoryCache:
             pytest.param(Json[dict[str, int]], id="dictionary"),
             pytest.param(Json[_Leaf], id="model"),
             pytest.param(Json[int] | None, id="optional"),
+            pytest.param(Json[dict[str, int]] | None, id="optional-dictionary"),
+            pytest.param(Json[_Leaf] | None, id="optional-model"),
+            pytest.param(list[Json[int]], id="list-items"),
         ],
     )
     def test_a_field_read_from_json_builds_every_time(self, annotation: Any) -> None:
@@ -100,6 +103,15 @@ class TestDryRunFactoryCache:
         create_spy = mocker.spy(BaseFactory, "create_factory")
         build_mock_object(_Tree)
         assert create_spy.call_count == 0
+
+    def test_a_nested_factory_is_made_with_the_context_of_the_build(self, mocker: MockerFixture) -> None:
+        """Polyfactory asks for a nested factory with the context of the build too from 3.5.1, and with the model alone before."""
+        factory = DryRunFactory.make_dry_run_factory(_Tree)
+        make_factory = mocker.patch.object(BaseFactory, "_get_or_create_factory")
+        build_context = {"seen_models": set[type]()}
+        made = factory._get_or_create_factory(model=_Leaf, build_context=build_context)  # type: ignore[call-arg]  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage, reportCallIssue]
+        assert made is make_factory.return_value
+        make_factory.assert_called_once_with(model=_Leaf, build_context=build_context)
 
     def test_the_factory_is_released_with_its_class(self) -> None:
         """A factory kept on a class goes with the class, as a library's classes go with their library."""
