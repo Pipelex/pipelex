@@ -31,7 +31,7 @@ from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIELDS
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
-from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, WorkRefusal, check_work
 from pipelex.tools.uri.uri_read_scope import UriReference
 
 if TYPE_CHECKING:
@@ -85,6 +85,7 @@ class InputContractBreak(BaseModel):
         input_name: The slot whose value breaks its contract.
         message: Why, as a sentence.
         field: The field of the content carrying the value, `text` or `number`.
+        work_refusal: The work policy's refusal to search the value for its slot's pattern, `None` for any other break.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -92,6 +93,7 @@ class InputContractBreak(BaseModel):
     input_name: str
     message: str
     field: str
+    work_refusal: WorkRefusal | None = None
 
 
 class InputContractVerdict(BaseModel):
@@ -167,6 +169,7 @@ def find_input_contract_break(*, check: InputContractCheck, texts: list[str]) ->
         for content in slot.values:
             checked_value: Any = content
             message: str | None = None
+            work_refusal: WorkRefusal | None = None
             if isinstance(content, TextContent) and not content.is_loaded:
                 stored_text = texts_by_url.get(content.url) if content.url is not None else None
                 if stored_text is None:
@@ -184,9 +187,13 @@ def find_input_contract_break(*, check: InputContractCheck, texts: list[str]) ->
                 check_work(place=WorkPlace.INPUT_CONTRACT_CHECK, amounts={WorkMeasure.ITEMS: nb_values, WorkMeasure.CHARACTERS: nb_characters})
                 # A text found among the options needs no search of their list, which a refusal alone shows.
                 choice_values = None if plain_value in options else slot.choice_values
-                message = contract_break(value=checked_value, facts=slot.contract_facts, choice_values=choice_values, pattern_budget=pattern_budget)
+                found = contract_break(value=checked_value, facts=slot.contract_facts, choice_values=choice_values, pattern_budget=pattern_budget)
+                if found is not None:
+                    message = found.message
+                    if found.work_refusal is not None:
+                        work_refusal = WorkRefusal(reason=found.work_refusal.reason, advice=found.work_refusal.advice)
             if message is not None:
-                return InputContractBreak(input_name=input_name, message=message, field=carried_field_name(value=content))
+                return InputContractBreak(input_name=input_name, message=message, field=carried_field_name(value=content), work_refusal=work_refusal)
     return None
 
 

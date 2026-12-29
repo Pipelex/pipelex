@@ -29,6 +29,7 @@ from pipelex.cogt.llm.completion_stop import AnswerStop, raise_for_completion_st
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.constraints import ListedConstraint, ValuedConstraint
 from pipelex.cogt.usage.token_category import TokenCategory
+from pipelex.core.concepts.refused_search import work_refusal_under
 from pipelex.core.stuffs.held_values import count_written_characters
 from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.exceptions import JobMetadataError
@@ -725,6 +726,11 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
                     await self._after_object_job(span=span, llm_job=llm_job, result_object=object_result)
                     return object_result
                 except CogtError as exc:
+                    # The workers render an answer its class refused as a failure of the provider. One refused because the
+                    # work policy refused to search a text it holds is the policy's own refusal, whose words are for the caller.
+                    work_refusal = work_refusal_under(exc=exc)
+                    if work_refusal is not None:
+                        raise work_refusal from None
                     exc.fill_model_and_provider(model_handle=self.inference_model.name, backend_name=self._get_provider_name())
                     raise
                 finally:

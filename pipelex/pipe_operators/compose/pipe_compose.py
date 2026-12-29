@@ -360,7 +360,7 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
             )
             # The pattern searches of the composed structure's fields, nested structures and list items included, share
             # one budget, as an input's do.
-            with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+            with charging_pattern_searches_to(budget=PatternSearchBudget.for_output(lets_work_refusals_out=True)):
                 the_content = await composer.compose()
         except PipeComposeError as exc:
             msg = f"In pipe '{self.code}' (output: {self.output.concept.code}): {exc.message}"
