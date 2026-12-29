@@ -10,6 +10,7 @@ from pipelex.core.stuffs.exceptions import StoredValueNotLoadedError
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
+from pipelex.errors.problem import ProblemView
 from pipelex.interpreter_hub import get_native_concept
 from pipelex.pipe_operators.compose.construct_blueprint import ConstructBlueprint
 from pipelex.pipe_operators.compose.exceptions import (
@@ -19,6 +20,7 @@ from pipelex.pipe_operators.compose.exceptions import (
 )
 from pipelex.pipe_operators.compose.structured_content_composer import StructuredContentComposer
 from pipelex.tools.templating.templating_style import TagStyle, TemplatingStyle
+from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 
 _TEMPLATING_STYLE = TemplatingStyle(tag_style=TagStyle.XML)
 
@@ -39,12 +41,20 @@ class Address(StructuredContent):
     region: Region | None = Field(default=None, description="The region, when it is known")
 
 
+class OrderLine(StructuredContent):
+    """A line of an order."""
+
+    code: str = Field(description="The code of the item")
+
+
 class Order(StructuredContent):
     """An order whose address and note may be unset."""
 
     item: str = Field(description="The item ordered")
     address: Address | None = Field(default=None, description="The address, when it is known")
     note: TextContent | None = Field(default=None, description="A note, when there is one")
+    labels: dict[str, str] = Field(default_factory=dict, description="Free labels")
+    lines: list[OrderLine] = Field(default_factory=empty_list_factory_of(OrderLine), description="The lines")
 
 
 class TargetAcceptingNothing(StructuredContent):
@@ -80,6 +90,12 @@ class TestStructuredContentComposerPathCrossingNothing:
             working_memory=working_memory,
             output_class=output_class,
         )
+
+    def _check_named_facts(self, error: StructuredContentComposerValueError, *, path: str, segment: str, available_fields: list[str]) -> None:
+        # The pipe running the construct gives its own name; here the composer runs alone.
+        params = error.with_params(pipe="write_label").to_problem(view=ProblemView.OPERATOR).params
+        assert params is not None
+        assert params.model_dump(exclude_none=True) == {"pipe": "write_label", "path": path, "segment": segment, "available_fields": available_fields}
 
     @pytest.mark.parametrize("from_path", _PATHS_CROSSING_NOTHING)
     async def test_an_optional_target_holds_nothing_and_a_defaulted_one_takes_its_default(
@@ -123,13 +139,22 @@ class TestStructuredContentComposerPathCrossingNothing:
         assert exc_info.value.resolve_error_code() == CoreCode.PIPE_OUTPUT_INVALID
 
     @pytest.mark.parametrize(
-        ("from_path", "missing_segment"),
-        [("order.adress.town", "adress"), ("order.address.twon", "twon"), ("order.address.town.name", "name")],
+        ("from_path", "missing_segment", "available_fields"),
+        [
+            ("order.adress.town", "adress", ["item", "address", "note", "labels", "lines"]),
+            ("order.address.twon", "twon", ["town", "region"]),
+            ("order.address.town.name", "name", []),
+            ("order.note.name", "name", []),
+            ("order.labels.color", "color", []),
+        ],
     )
-    async def test_a_segment_a_present_value_lacks_still_raises(self, load_empty_library: Callable[[], str], from_path: str, missing_segment: str):
+    async def test_a_segment_a_present_value_lacks_still_raises(
+        self, load_empty_library: Callable[[], str], from_path: str, missing_segment: str, available_fields: list[str]
+    ):
+        """The refusal names the declared fields at that point, never the inner fields of a text nor the keys of a dictionary."""
         load_empty_library()
         composer = self._make_composer(
-            order=Order(item="Mug", address=Address(town="Quimper")),
+            order=Order(item="Mug", address=Address(town="Quimper"), note=TextContent(text="Fragile"), labels={"colour": "blue"}),
             construct={"optional_town": {"from": from_path}},
             output_class=TargetAcceptingNothing,
         )
@@ -138,6 +163,21 @@ class TestStructuredContentComposerPathCrossingNothing:
             await composer.compose()
 
         assert exc_info.value.resolve_error_code() == CoreCode.METHOD_FIELD_PATH_UNRESOLVED
+        self._check_named_facts(exc_info.value, path=from_path, segment=missing_segment, available_fields=available_fields)
+
+    async def test_a_key_attribute_the_items_lack_is_refused_by_name(self, load_empty_library: Callable[[], str]):
+        load_empty_library()
+        composer = self._make_composer(
+            order=Order(item="Mug", lines=[OrderLine(code="A1")]),
+            construct={"lines_by_code": {"from": "order.lines", "list_to_dict_keyed_by": "sku"}},
+            output_class=TargetWithDictField,
+        )
+
+        with pytest.raises(StructuredContentComposerValueError, match="does not have attribute 'sku'") as exc_info:
+            await composer.compose()
+
+        assert exc_info.value.resolve_error_code() == CoreCode.METHOD_FIELD_PATH_UNRESOLVED
+        self._check_named_facts(exc_info.value, path="order.lines", segment="sku", available_fields=["code"])
 
     async def test_a_stored_text_is_read_as_its_value_and_never_as_nothing(self, load_empty_library: Callable[[], str]):
         """A stored text's value field holds `None`, its value living at its URL: the path reads the loaded value, or says it was not loaded."""

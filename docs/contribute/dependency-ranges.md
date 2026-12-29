@@ -66,7 +66,7 @@ A scheduled run that fails posts to `#alerting-github`, with the failed jobs and
 3. Decide between capping and adapting, as above. When the repair will take more than a day, cap first: a cap can be released at once.
 4. Release. Versions already published keep their ranges, so only a new release repairs a fresh install.
 
-A test that fails on the locked versions as well has nothing to do with a dependency. The canary runs the suite in one piece while pull request CI splits it, so it is often a test that leaves something behind for the ones after it.
+A test that fails on the locked versions as well has nothing to do with a dependency. The canary runs the suite in one piece while pull request CI splits it, so it is often a test that leaves something behind for the ones after it. It also runs the slow tests, which pull request CI into `dev` leaves out ([The Test Duration Map](test-duration-map.md)), so it can be the first to run one that a merged change broke.
 
 **`Beyond typer cap`** installs the newest typer, cap or not, and runs the tests of what we build on typer's classes. When it is red nobody is affected yet, since the cap holds: it says what to fix before raising the bound. The scheduled run posts it all the same.
 

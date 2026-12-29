@@ -14,13 +14,18 @@ jobs:
     steps:
       - name: Get branch info
         id: branch_info
+        # The pull request's values come through the environment, never interpolated into the script,
+        # since a pull request's head ref is chosen by its author.
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+          SOURCE_BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
           echo "====== DEBUGGING BRANCH INFO ======"
-          echo "PR URL: ${{ github.event.pull_request.html_url }}"
-          echo "PR Number: ${{ github.event.pull_request.number }}"
+          echo "PR URL: $PR_URL"
+          echo "PR Number: $PR_NUMBER"
           
-          BASE_BRANCH="${{ github.event.pull_request.base.ref }}"
-          SOURCE_BRANCH="${{ github.event.pull_request.head.ref }}"
           echo "Source branch: $SOURCE_BRANCH"
           echo "Target branch: $BASE_BRANCH"
           
@@ -58,14 +63,13 @@ jobs:
 
       # Check that version in pyproject.toml matches the source release branch name
       - name: Check version matches release branch
+        # Both versions come from the pull request, its branch name and its pyproject.toml,
+        # so they come through the environment too.
+        env:
+          RELEASE_VERSION: ${{ steps.branch_info.outputs.source_release_version }}
+          PR_VERSION: ${{ steps.current_version.outputs.version }}
         run: |
           echo "====== CHECKING VERSION MATCH FOR RELEASE BRANCH ======"
-          # Extract version from branch name
-          RELEASE_VERSION="${{ steps.branch_info.outputs.source_release_version }}"
-          
-          # Get version from PR branch
-          PR_VERSION="${{ steps.current_version.outputs.version }}"
-          
           echo "Release branch version: $RELEASE_VERSION"
           echo "pyproject.toml version: $PR_VERSION"
           

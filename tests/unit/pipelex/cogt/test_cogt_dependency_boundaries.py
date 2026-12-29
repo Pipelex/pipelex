@@ -64,6 +64,8 @@ class ImportSite(NamedTuple):
 EXPECTED_THIRD_PARTY_ROOTS: frozenset[str] = frozenset(
     {
         "PIL",
+        # The generator of plausible values a dry run's mocks are made of, installed with polyfactory.
+        "faker",
         "httpx",
         "instructor",
         "jinja2",

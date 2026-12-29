@@ -1,14 +1,20 @@
 import gc
 import weakref
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
 
+import pytest
 from polyfactory.factories.base import BaseFactory
-from pydantic import create_model
+from pydantic import Json, create_model
 from pytest_mock import MockerFixture
 
 from pipelex.cogt.content_generation.dry_mock import build_mock_object
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
+from pipelex.cogt.content_generation.exceptions import DryRunMockBuildError
 from pipelex.core.pipes.declared_item_count_scope import scoped_dry_run_mock_budget
 from pipelex.core.stuffs.structured_content import StructuredContent
+from tests.helpers.mock_scopes import separate_mock_scopes
 
 
 class _Leaf(StructuredContent):
@@ -24,6 +30,14 @@ class _Branch(StructuredContent):
 class _Tree(StructuredContent):
     branches: list[_Branch]
     label: str | None = None
+
+
+class _KeyedJsonNode(StructuredContent):
+    children: dict[str, Json["_KeyedJsonNode"]]
+
+
+class _ListedJsonNode(StructuredContent):
+    children: tuple[Json["_ListedJsonNode"], ...]
 
 
 class TestDryRunFactoryCache:
@@ -43,6 +57,42 @@ class TestDryRunFactoryCache:
             for branch in mock.branches:
                 assert isinstance(branch, _Branch)
                 assert all(isinstance(leaf, _Leaf) for leaf in branch.leaves)
+
+    @pytest.mark.parametrize(
+        "annotation",
+        [
+            pytest.param(Json[int], id="integer"),
+            pytest.param(Json[UUID], id="identifier"),
+            pytest.param(Json[Decimal], id="decimal"),
+            pytest.param(Json[dict[str, int]], id="dictionary"),
+            pytest.param(Json[_Leaf], id="model"),
+            pytest.param(Json[int] | None, id="optional"),
+            pytest.param(Json[dict[str, int]] | None, id="optional-dictionary"),
+            pytest.param(Json[_Leaf] | None, id="optional-model"),
+            pytest.param(list[Json[int]], id="list-items"),
+        ],
+    )
+    def test_a_field_read_from_json_builds_every_time(self, annotation: Any) -> None:
+        """Polyfactory takes the constraint asking for JSON off the field it keeps, so a second build would miss it."""
+        model = create_model("JsonModel", __base__=StructuredContent, value=(annotation, ...))
+        assert build_mock_object(model) == build_mock_object(model)
+        for _ in separate_mock_scopes(count=20):
+            build_mock_object(model)
+
+    @pytest.mark.parametrize("model", [pytest.param(_KeyedJsonNode, id="dictionary"), pytest.param(_ListedJsonNode, id="tuple")])
+    def test_a_structure_holding_itself_as_json_is_refused_as_unbuildable(self, model: type[StructuredContent]) -> None:
+        """Polyfactory stops at a class it is already building with a marker, which is no value to write as JSON."""
+        with pytest.raises(DryRunMockBuildError):
+            build_mock_object(model)
+
+    def test_a_mock_built_without_validation_holds_what_the_json_reads_as(self) -> None:
+        """A run's mock input skips validation, which reads the JSON text, so a template would meet the text itself."""
+        model = create_model("JsonInputModel", __base__=StructuredContent, count=(Json[int], ...), leaves=(Json[list[_Leaf]], ...))
+        factory = DryRunFactory.make_dry_run_factory(model)
+        for _ in range(2):
+            mock = DryRunFactory.build_mock(factory, factory_use_construct=True).model_dump()
+            assert isinstance(mock["count"], int)
+            assert isinstance(mock["leaves"], list)
 
     def test_a_kept_factory_still_counts_every_nested_object(self) -> None:
         """Reusing a factory changes nothing to the budget: each build counts the objects it holds."""
@@ -68,6 +118,15 @@ class TestDryRunFactoryCache:
         create_spy = mocker.spy(BaseFactory, "create_factory")
         build_mock_object(_Tree)
         assert create_spy.call_count == 0
+
+    def test_a_nested_factory_is_made_with_the_context_of_the_build(self, mocker: MockerFixture) -> None:
+        """Polyfactory asks for a nested factory with the context of the build too from 3.5.1, and with the model alone before."""
+        factory = DryRunFactory.make_dry_run_factory(_Tree)
+        make_factory = mocker.patch.object(BaseFactory, "_get_or_create_factory")
+        build_context = {"seen_models": set[type]()}
+        made = factory._get_or_create_factory(model=_Leaf, build_context=build_context)  # type: ignore[call-arg]  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage, reportCallIssue]
+        assert made is make_factory.return_value
+        make_factory.assert_called_once_with(model=_Leaf, build_context=build_context)
 
     def test_the_factory_is_released_with_its_class(self) -> None:
         """A factory kept on a class goes with the class, as a library's classes go with their library."""

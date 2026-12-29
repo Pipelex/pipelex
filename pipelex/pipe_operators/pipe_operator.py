@@ -229,7 +229,7 @@ class PipeOperator(PipeReadingStoredInputs, Generic[PipeOperatorOutputType]):
         ``pipe_run_params.cogt_run_params`` into every assignment and the cogt leaf mocks, on any
         backend (inline or inside a Temporal activity). Operators whose dry behavior genuinely
         differs (e.g. ``PipeFunc`` mocks its output instead of running user code, ``PipeCompose``
-        adds a construct-mode fallback) override this.
+        spends one mock item of the dry run's budget first) override this.
         """
         return await self._live_run_operator_pipe(
             job_metadata=job_metadata,
