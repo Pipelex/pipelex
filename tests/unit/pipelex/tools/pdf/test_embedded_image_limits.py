@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 from PIL import Image
+from pypdfium2 import PdfiumError
 from pytest_mock import MockerFixture
 
 from pipelex.cogt.extract import extracted_images_tally
@@ -63,6 +64,27 @@ class TestEmbeddedImageLimits:
         all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
 
         assert _image_sizes(all_images) == {1: [(8, 8)], 2: [(6, 4)]}
+
+    async def test_an_image_is_placed_where_its_page_draws_it(self):
+        pdf = pages_with_images_pdf(page_images=[[gray_image_xobject(width=8, height=6), jpeg_image_xobject(width=16, height=8)]])
+
+        all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
+
+        assert _image_sizes(all_images) == {1: [(8, 6), (16, 8)]}
+        places = [image.bounding_box for image in all_images[1]]
+        assert [(place.top_left_x, place.top_left_y, place.bottom_right_x, place.bottom_right_y) for place in places if place is not None] == [
+            (0, 20, 20, 0),
+            (25, 20, 45, 0),
+        ]
+
+    async def test_an_image_that_cannot_be_decoded_fails_with_the_same_words_at_each_reading(self):
+        # A JPEG 2000 image in colours, which its page declares gray.
+        image = jpeg_2000_image_xobject(width=20, height=20, declared_width=20, declared_height=20, mode="RGB")
+        pdf = pages_with_images_pdf(page_images=[[image]])
+
+        for _ in range(2):
+            with pytest.raises(PdfiumError, match=r"^Failed to get bitmap buffer \(null pointer returned\)$"):
+                await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
 
     @pytest.mark.parametrize(
         ("limit_overrides", "expected_sizes"),
