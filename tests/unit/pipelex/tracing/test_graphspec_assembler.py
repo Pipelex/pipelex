@@ -19,6 +19,7 @@ from pipelex.tracing.trace_events import (
     PipeEndSkippedEvent,
     PipeEndSuccessEvent,
     PipeStartEvent,
+    StuffDataEvent,
 )
 
 # ---------------------------------------------------------------------------
@@ -907,3 +908,26 @@ class TestGraphSpecAssembler:
         assembled_node = result.nodes[0]
         assert assembled_node.description is None
         assert assembled_node.domain_code is None
+
+    @pytest.mark.parametrize("is_stored_with_gaps", [True, False])
+    def test_a_list_keeps_its_gaps_whichever_copy_was_stored_beside_its_event(self, is_stored_with_gaps: bool) -> None:
+        """A pipe reading a list as `X[]` records the items that exist, under the digest of the list with its gaps."""
+        gap = {"_absent": True, "variable_name": "pages", "kind": "declared_absent", "reason": "Nothing to keep."}
+        with_gaps: dict[str, Any] = {"items": [{"text": "one"}, gap]}
+        without_gaps: dict[str, Any] = {"items": [{"text": "one"}]}
+        in_event, beside_event = (without_gaps, with_gaps) if is_stored_with_gaps else (with_gaps, without_gaps)
+        start_event = PipeStartEvent(
+            pipe_ref=None,
+            **_base(_WF_A, 0),
+            node_id=_node_id(_WF_A, 0),
+            pipe_code="read_pages",
+            pipe_type="PipeFunc",
+            node_kind=NodeKind.OPERATOR,
+            input_specs=[IOSpec(name="pages", digest="d_pages", data=in_event)],
+        )
+
+        graph = GraphSpecAssembler.assemble(
+            events=[start_event, StuffDataEvent.make_beside(event=start_event, rank=0, stuff_data={"d_pages": beside_event})], graph_id=_GRAPH_ID
+        )
+
+        assert graph.stuff_data == {"d_pages": with_gaps}

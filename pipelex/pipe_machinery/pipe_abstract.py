@@ -1112,16 +1112,20 @@ class PipeAbstract(ABC, BaseModel):
 
                 # Capture input specs from working memory for data flow tracking
                 input_specs: list[IOSpec] = []
-                for var_name in self.needed_inputs().declared_names:
-                    stuff = working_memory.get_optional_stuff(var_name)
+                read_stuffs = {name: working_memory.get_optional_stuff(name) for name in self.needed_inputs().declared_names}
+                digests_read_with_gaps = {stuff.stuff_code for stuff in read_stuffs.values() if stuff is not None and stuff.has_gaps}
+                for var_name, stuff in read_stuffs.items():
                     if stuff is not None:
                         # E1: gate the expensive payload serialization on emit_graph_events too — in
                         # costs-only mode the GraphSpec is never assembled, so these dumps would be built
                         # then discarded. The lightweight IOSpec (name/concept/content_type/digest) is kept
                         # so node ids and usage-event correlation are unaffected.
-                        # Two names of one stuff write its value once, on the first.
-                        include_graph_data = parent_trace_context.emit_graph_events and stuff.stuff_code not in input_digests
-                        input_digests.add(stuff.stuff_code)
+                        # Two names of one stuff write its value once, on the first, or on the first that holds the gaps
+                        # of a list another name reads without them.
+                        is_value_name = stuff.stuff_code not in input_digests and stuff.has_gaps == (stuff.stuff_code in digests_read_with_gaps)
+                        include_graph_data = parent_trace_context.emit_graph_events and is_value_name
+                        if is_value_name:
+                            input_digests.add(stuff.stuff_code)
                         input_spec = make_stuff_io_spec(
                             name=var_name,
                             stuff=stuff,

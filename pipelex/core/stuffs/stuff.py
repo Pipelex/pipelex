@@ -88,6 +88,11 @@ class Stuff(PrettyRenderable, CustomBaseModel, StuffAbstract[Concept, StuffConte
         return isinstance(self.content, ListContent)
 
     @property
+    def has_gaps(self) -> bool:
+        """Whether the stuff is a list that keeps the gaps of its missing items."""
+        return self.is_list and cast("ListContent[StuffContent]", self.content).has_gaps
+
+    @property
     def is_image(self) -> bool:
         return isinstance(self.content, ImageContent)
 

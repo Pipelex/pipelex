@@ -22,6 +22,7 @@ from pipelex.graph.graphspec import (
     PipelineRef,
     TimingSpec,
     index_reader_node_ids,
+    is_list_with_gaps,
     lift_io_data,
     make_graphspec_meta,
     output_digest_is_optional,
@@ -290,7 +291,7 @@ class GraphTracer(GraphTracerProtocol):
     def _record_io_spec(self, *, io_spec: IOSpec) -> IOSpec:
         """The io item as this tracer's node keeps it, its value, when it carries one, recorded once and noted as written."""
         if io_spec.data is not None and io_spec.digest is not None:
-            self._graph_values.confirm_written(digest=io_spec.digest)
+            self._graph_values.confirm_written(digest=io_spec.digest, has_gaps=is_list_with_gaps(data=io_spec.data))
         return lift_io_data(io_spec=io_spec, stuff_data=self._stuff_data)
 
     def _make_node_id(self) -> str:

@@ -56,6 +56,9 @@ class GraphValuesMeter:
     every outcome of a condition whose result has a digest its caller fixed, and the graph keeps the last one, so there
     an output is written again when its content is not the one last written under its digest.
 
+    A list has two copies under its digest: a pipe reading or giving it as ``X[]`` holds it without the gaps of its missing
+    items. The list with its gaps counts as written only once a copy with them was, which stands for the shorter one too.
+
     An orchestrator that replays its workflow code records the run's first nodes again on a replay, in events the store
     keeps from the execution before, where a value the workflow code made has another digest. What is recorded during a
     replay therefore counts as written only until the replay ends: the first node to record the value after it writes it.
@@ -65,10 +68,10 @@ class GraphValuesMeter:
         self._run_mode = run_mode
         self._digests: set[str] = set()
         self._meter = RepeatsMeter()
-        # The digests whose value a node of the graph has recorded.
-        self._written_digests: set[str] = set()
-        # The digests whose value a node recorded while the workflow code was replaying.
-        self._replayed_digests: set[str] = set()
+        # The digests whose value a node of the graph has recorded, each with whether the value is a list with its gaps.
+        self._written_digests: set[tuple[str, bool]] = set()
+        # The same of the values a node recorded while the workflow code was replaying.
+        self._replayed_digests: set[tuple[str, bool]] = set()
         # In a dry run, the content last written out as an output under each digest, and the one of the item built since,
         # which takes its place once a node records that item.
         self._output_contents: dict[str, StuffContent] = {}
@@ -80,9 +83,11 @@ class GraphValuesMeter:
         Args:
             stuff: The stuff about to be recorded.
             is_output: Whether a node records it as an output it made. An input was some node's output before, or is an
-                input of the run, so the graph holds its value once it holds one under its digest.
+                input of the run, so the graph holds its value once it holds one under its digest, with its gaps if it
+                has any.
         """
-        is_known = stuff.stuff_code in self._written_digests or (stuff.stuff_code in self._replayed_digests and _is_replaying())
+        written_key = (stuff.stuff_code, stuff.has_gaps)
+        is_known = written_key in self._written_digests or (written_key in self._replayed_digests and _is_replaying())
         if not is_known:
             return False
         if self._run_mode.is_live or not is_output:
@@ -94,16 +99,18 @@ class GraphValuesMeter:
         if not self._run_mode.is_live:
             self._offered_contents[stuff.stuff_code] = stuff.content
 
-    def confirm_written(self, *, digest: str) -> None:
+    def confirm_written(self, *, digest: str, has_gaps: bool) -> None:
         """Record that a node of the graph keeps the value written under `digest`.
 
         The tracer says so as it records the item, not the site that builds it: an item built for a node that is then
         never recorded, such as one a later input of the same node stops, leaves the value to be written again.
+
+        Args:
+            digest: The digest of the value.
+            has_gaps: Whether the value written is a list with the gaps of its missing items.
         """
-        if _is_replaying():
-            self._replayed_digests.add(digest)
-        else:
-            self._written_digests.add(digest)
+        written_digests = self._replayed_digests if _is_replaying() else self._written_digests
+        written_digests.update({(digest, False), (digest, has_gaps)})
         offered_content = self._offered_contents.pop(digest, None)
         if offered_content is not None:
             self._output_contents[digest] = offered_content
