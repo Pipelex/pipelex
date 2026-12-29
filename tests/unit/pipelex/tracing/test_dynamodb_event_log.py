@@ -618,6 +618,35 @@ class TestDynamoDBEventLog:
             [input_spec] = _node_by_id(graph_spec, node_id=node_id).node_io.inputs
             assert input_spec.extra == {"data_omitted_bytes": value_bytes}
 
+    def test_a_last_value_too_large_for_any_row_stays_marked_beside_an_earlier_one(self, mocker: MockerFixture) -> None:
+        """A dry run's outcomes give one digest several values: the one left out last is marked, though an earlier one is in the graph."""
+        event_log, _size_limited_table = self._make_event_log_with_size_limited_table(mocker)
+        short_spec = IOSpec(name="answer", digest="d_answer", data={"text": "short"})
+        long_spec = IOSpec(name="answer", digest="d_answer", data={"pages": [_PAGE_TEXT] * 3})
+        for index, (node_id, output_spec) in enumerate(((_FIRST_STEP_NODE_ID, short_spec), (_READER_STEP_NODE_ID, long_spec))):
+            event_log.emit(_step_start(sequence=2 * index, node_id=node_id, parent_node_id=None, node_kind=NodeKind.OPERATOR, pipe_type="PipeLLM"))
+            event_log.emit(_step_end(sequence=2 * index + 1, node_id=node_id, output_spec=output_spec))
+
+        event_log.emit(
+            _step_start(
+                sequence=4,
+                node_id=_LAST_STEP_NODE_ID,
+                parent_node_id=None,
+                node_kind=NodeKind.OPERATOR,
+                pipe_type="PipeLLM",
+                input_specs=[IOSpec(name="answer", digest="d_answer")],
+            )
+        )
+
+        graph_spec = GraphSpecAssembler.assemble(events=event_log.read_events(_BIG_RUN_ID), graph_id=_BIG_GRAPH_ID)
+
+        [first_output] = _node_by_id(graph_spec, node_id=_FIRST_STEP_NODE_ID).node_io.outputs
+        [last_output] = _node_by_id(graph_spec, node_id=_READER_STEP_NODE_ID).node_io.outputs
+        [consumer_input] = _node_by_id(graph_spec, node_id=_LAST_STEP_NODE_ID).node_io.inputs
+        assert first_output.extra == {}
+        assert last_output.extra.keys() == {"data_omitted_bytes"}
+        assert consumer_input.extra == last_output.extra
+
     def test_an_execution_data_event_with_an_oversized_prompt_is_written_with_the_prompt_left_out(self, mocker: MockerFixture) -> None:
         """A rendered prompt of about 2 MB is left out and marked with its size, and the small values stay."""
         event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)

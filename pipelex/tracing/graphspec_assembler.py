@@ -307,7 +307,7 @@ class _AssemblerState:
         # Each distinct value the events carried, once, by stuff digest: an io item's (`lift_io_data`), or one the store
         # wrote beside the event it was left out of (`StuffDataEvent`)
         self._stuff_data: dict[str, IOData] = {}
-        # The size of each value the store left out of an event, by stuff digest
+        # The size of each value the store left out of the last event that held it, by stuff digest
         self._omitted_data_bytes: dict[str, Any] = {}
 
         # Edge ID counter for assembler-generated edges
@@ -368,6 +368,8 @@ class _AssemblerState:
                 pass
             elif isinstance(event, StuffDataEvent):
                 self._stuff_data.update(event.stuff_data)
+                for digest in event.stuff_data:
+                    self._omitted_data_bytes.pop(digest, None)
             elif isinstance(event, FileConvertedEvent | AudioConvertedEvent):
                 # A conversion is for the trace's readers, who explain a step's pages and bill with it: the graph does not
                 # draw it yet.
@@ -417,31 +419,54 @@ class _AssemblerState:
             self._earliest_timestamp = event.timestamp
 
     def _record_io_spec(self, *, io_spec: IOSpec) -> IOSpec:
-        """The io item as the graph's node keeps it: its value recorded once, or its size when the store left it out."""
-        if io_spec.digest and IO_DATA_OMITTED_BYTES_KEY in io_spec.extra:
-            self._omitted_data_bytes[io_spec.digest] = io_spec.extra[IO_DATA_OMITTED_BYTES_KEY]
+        """The io item as the graph's node keeps it: its value recorded once, or its size when the store left it out.
+
+        A dry run's outcomes give one digest several values in turn, so the last event to hold a value decides whether
+        the items naming the digest from there on state a size.
+        """
+        if io_spec.digest is not None:
+            if IO_DATA_OMITTED_BYTES_KEY in io_spec.extra:
+                self._omitted_data_bytes[io_spec.digest] = io_spec.extra[IO_DATA_OMITTED_BYTES_KEY]
+            elif io_spec.data is not None:
+                self._omitted_data_bytes.pop(io_spec.digest, None)
+            elif io_spec.digest in self._omitted_data_bytes:
+                io_spec = io_spec.model_copy(update={"extra": {**io_spec.extra, IO_DATA_OMITTED_BYTES_KEY: self._omitted_data_bytes[io_spec.digest]}})
         return lift_io_data(io_spec=io_spec, stuff_data=self._stuff_data)
 
-    def _mark_omitted_data(self) -> None:
-        """State the size of a value the store left out on every item naming it, when no event carries it, and on none otherwise.
+    def _drop_event_of_unstarted_node(
+        self, *, event: PipeEndSuccessEvent | PipeEndSkippedEvent | ControllerOutputEvent, output_spec: IOSpec | None
+    ) -> None:
+        """Drop an event naming a node whose start is not in the trace, and keep the value it carries.
 
-        The store marks the item it left the value out of. The events after that one name the value by its digest alone,
-        so every node reading it states that the value was too large to record, whichever recorded it first. A value
-        written beside its event, or carried by another, is in the graph, so no item says it was left out.
+        The steps that read the value afterwards name it by its digest alone, so this event may be the only one to hold it.
         """
-        if not self._omitted_data_bytes:
-            return
+        log.warning(
+            "A trace event names a node the trace never started, and was dropped",
+            fields={"trace_event_type": type(event).__name__, "node_id": event.node_id},
+        )
+        if output_spec is not None:
+            self._record_io_spec(io_spec=output_spec)
+
+    def _mark_omitted_data(self) -> None:
+        """Settle which items state the size of a value the store left out, once every event is read.
+
+        An item states it when no event carries its value, whichever node recorded the stuff first, and no longer does
+        when a value was written after the event it was left out of: beside that event, or on a later one.
+        """
         for node_data in self._nodes.values():
             node_data.input_specs = [self._with_omitted_data_mark(io_spec=io_spec) for io_spec in node_data.input_specs]
             node_data.output_specs = [self._with_omitted_data_mark(io_spec=io_spec) for io_spec in node_data.output_specs]
 
     def _with_omitted_data_mark(self, *, io_spec: IOSpec) -> IOSpec:
-        if io_spec.digest is None or io_spec.digest not in self._omitted_data_bytes:
+        if io_spec.digest is None:
             return io_spec
-        extra = {key: value for key, value in io_spec.extra.items() if key != IO_DATA_OMITTED_BYTES_KEY}
-        if io_spec.digest not in self._stuff_data:
-            extra[IO_DATA_OMITTED_BYTES_KEY] = self._omitted_data_bytes[io_spec.digest]
-        return io_spec.model_copy(update={"extra": extra})
+        is_marked = IO_DATA_OMITTED_BYTES_KEY in io_spec.extra
+        is_left_out = io_spec.digest in self._omitted_data_bytes
+        if is_marked and not is_left_out:
+            return io_spec.model_copy(update={"extra": {key: value for key, value in io_spec.extra.items() if key != IO_DATA_OMITTED_BYTES_KEY}})
+        if is_left_out and not is_marked and io_spec.digest not in self._stuff_data:
+            return io_spec.model_copy(update={"extra": {**io_spec.extra, IO_DATA_OMITTED_BYTES_KEY: self._omitted_data_bytes[io_spec.digest]}})
+        return io_spec
 
     def _handle_pipe_start(self, event: PipeStartEvent) -> None:
         node_data = _AssemblerNodeData(
@@ -473,10 +498,7 @@ class _AssemblerState:
     def _handle_pipe_end_success(self, event: PipeEndSuccessEvent) -> None:
         node_data = self._nodes.get(event.node_id)
         if node_data is None:
-            log.warning(
-                "A trace event names a node the trace never started, and was dropped",
-                fields={"trace_event_type": type(event).__name__, "node_id": event.node_id},
-            )
+            self._drop_event_of_unstarted_node(event=event, output_spec=event.output_spec)
             return
 
         node_data.ended_at = event.ended_at
@@ -518,10 +540,7 @@ class _AssemblerState:
     def _handle_pipe_end_skipped(self, event: PipeEndSkippedEvent) -> None:
         node_data = self._nodes.get(event.node_id)
         if node_data is None:
-            log.warning(
-                "A trace event names a node the trace never started, and was dropped",
-                fields={"trace_event_type": type(event).__name__, "node_id": event.node_id},
-            )
+            self._drop_event_of_unstarted_node(event=event, output_spec=event.output_spec)
             return
 
         node_data.ended_at = event.ended_at
@@ -563,10 +582,7 @@ class _AssemblerState:
     def _handle_controller_output(self, event: ControllerOutputEvent) -> None:
         node_data = self._nodes.get(event.node_id)
         if node_data is None:
-            log.warning(
-                "A trace event names a node the trace never started, and was dropped",
-                fields={"trace_event_type": type(event).__name__, "node_id": event.node_id},
-            )
+            self._drop_event_of_unstarted_node(event=event, output_spec=event.output_spec)
             return
 
         node_data.output_specs.append(self._record_io_spec(io_spec=event.output_spec))
