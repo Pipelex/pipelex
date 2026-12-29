@@ -9,6 +9,7 @@
 - **The graph of `validate --graph` and `--view` is dry-run in the command's own process**, and stores nothing.
 - **The validation functions take the host's `read_scope`**: `validate_bundles_in_process`, `validate_bundle`, `BundleValidator.sweep_pipes` and `dry_run_pipe_in_process` take `read_scope`, which the jobs of their dry runs carry.
 - **The form of a concept reference into another package**: it holds one `->`, and what precedes it is a plain alias or a package address, with its tag if it pins one, as in `github.com/owner/repository/package->domain.Concept`. The `domain` a bundle declares is a domain of its own package and holds no `->`, a concept code holds letters and digits only, and the name of a generated structure class is a Python identifier. Typed code is generated only from a library crate whose concepts are each named by a concept ref.
+- **The API server answers alike on every FastAPI release it supports**: with FastAPI 0.137.0 and later, a request whose credential is missing or refused and whose body is malformed was answered `422`. It is answered `401`, as with earlier releases.
 
 ## [v0.151.1] - 2026-12-29
 
