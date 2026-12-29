@@ -1,5 +1,15 @@
 # Changelog
 
+## [v0.151.2] - 2026-12-29
+
+### Fixed
+
+- **Validation judges a step on a stand-in text when a value names a file**: when a step produces a value that names its text by an address rather than holding it, such as a `PipeCompose` construct that sets `url`, a later step that reads the text is judged on the mock a declared `Text` or `JSON` input gets. The verdict is therefore about the method alone, the same on every machine and whether or not the file is there, with `--graph` and `--view` as well. **It can change for a step that depends on what the file holds**: a template that reads a nested key of a JSON text, or a given position of a split text, is reported as failing its dry run, as it is on a declared input, unless it reads the value with a condition or the `default` filter. Runs are unchanged. See `docs/features/validation-dry-run.md`.
+- **A dry run on mock inputs uses the same stand-ins**: with `run --dry-run --mock-inputs` on the direct orchestrator, in both CLIs, a step that reads a text the method names by its address is judged on the stand-in, and an output that names one shows it. An input you give beside the mocked ones, by its path or its URL, is read. `--dry-run` without `--mock-inputs` is unchanged. Such a run keeps its large values in memory.
+- **The graph of `validate --graph` and `--view` is dry-run in the command's own process**, and stores nothing.
+- **The validation functions take the host's `read_scope`**: `validate_bundles_in_process`, `validate_bundle`, `BundleValidator.sweep_pipes` and `dry_run_pipe_in_process` take `read_scope`, which the jobs of their dry runs carry.
+- **The form of a concept reference into another package**: it holds one `->`, and what precedes it is a plain alias or a package address, with its tag if it pins one, as in `github.com/owner/repository/package->domain.Concept`. The `domain` a bundle declares is a domain of its own package and holds no `->`, a concept code holds letters and digits only, and the name of a generated structure class is a Python identifier. Typed code is generated only from a library crate whose concepts are each named by a concept ref.
+
 ## [v0.151.1] - 2026-12-29
 
 ### Changed

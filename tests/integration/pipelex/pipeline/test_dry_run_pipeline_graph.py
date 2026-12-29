@@ -67,6 +67,13 @@ class TestDryRunPipelineGraphTransport:
         for concept_data in graph_spec.concept_registry.values():
             assert "source" not in concept_data
 
+    async def test_the_dry_run_stays_in_this_process_whatever_runs_the_hub_s_pipes(self, mocker: MockerFixture) -> None:
+        mocker.patch("pipelex.pipeline.runner.get_pipe_run", side_effect=AssertionError("the hub's pipe run must not be asked for"))
+
+        graph_spec = (await dry_run_pipeline(mthds_contents=[_DRY_RUN_GRAPH_MTHDS])).graph_spec
+
+        assert graph_spec.nodes
+
     async def test_scoped_log_takes_priority_over_enabled_backend(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
         """With tracing enabled, the scoped in-memory log still owns the run — no trace files written."""
         cfg = get_config().runtime.tracing

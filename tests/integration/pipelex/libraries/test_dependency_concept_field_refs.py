@@ -7,9 +7,11 @@ consumer's library carries no dependency, so a worker loading it cannot resolve 
 
 from pathlib import Path
 
+import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.interpreter_hub import get_concept_library, get_library_manager, scoped_current_library
+from pipelex.mthds_parsing.exceptions import MthdsParserError
 from tests.integration.pipelex.libraries.cases import InstalledNotesPackageCases
 
 
@@ -97,4 +99,19 @@ class TestDependencyConceptFieldRefs:
             assert not worker_library.dependency_libraries
         finally:
             library_manager.teardown(library_id=worker_library_id)
+            library_manager.teardown(library_id=library_id)
+
+    @pytest.mark.parametrize("domain", ["lib->invented_notes", "lib->other->invented_notes"])
+    def test_a_dependency_declares_a_domain_of_its_own_package(self, tmp_path: Path, mocker: MockerFixture, domain: str) -> None:
+        mocker.patch("pipelex.cli.installed_methods.GLOBAL_METHODS_DIR", tmp_path / "global-methods")
+        mocker.patch("pipelex.cli.installed_methods.PROJECT_METHODS_DIR", tmp_path / "project-methods")
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=False)
+        dep_bundle = InstalledNotesPackageCases.DEP_BUNDLE.replace('domain      = "invented_notes"', f'domain      = "{domain}"')
+        consumer_bundle_file = _write_consumer_and_its_dependency(root=tmp_path, dep_bundle=dep_bundle)
+        library_manager = get_library_manager()
+        library_id, _ = library_manager.open_library()
+        try:
+            with pytest.raises(MthdsParserError, match="is not a valid domain code to declare"):
+                library_manager.load_libraries(library_id=library_id, library_file_paths=[consumer_bundle_file])
+        finally:
             library_manager.teardown(library_id=library_id)

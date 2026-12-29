@@ -56,6 +56,7 @@ from pipelex.libraries.pipe.pipe_suggestions import declared_pipe_refs
 from pipelex.methods.fetch_on_miss import fetching_off_the_load
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
+from pipelex.pipe_run.dry_run_read_stand_ins import make_read_stand_ins
 from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipe_run.pipe_job_factory import PipeJobFactory
 from pipelex.pipe_run.pipe_run_params import VariableMultiplicity
@@ -74,6 +75,7 @@ from pipelex.runtime_hub import get_optional_document_converter, resolve_effecti
 from pipelex.system.configuration.configs import PipelineExecutionConfig
 from pipelex.system.job_metadata import JobMetadata, OtelContext, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.read_stand_ins import ReadStandIns, get_read_stand_ins
 from pipelex.system.run_extras import validate_run_extras
 from pipelex.system.storage_scope import validate_read_scope, validate_storage_scope, validate_storage_scope_within_read_scope
 from pipelex.system.template_bindings import TemplateBinding, validate_template_bindings
@@ -517,7 +519,14 @@ async def prepare_pipe_job(
                 )
 
     # If mock inputs is enabled, generate mock data for missing required inputs.
+    read_stand_ins: ReadStandIns | None = None
     if execution_config.is_mock_inputs:
+        # A dry run on mock inputs reads the addresses in the inputs the caller gave, here before the mocks join them, and has
+        # stand-ins for the others. A validation opened its own stand-ins around this setup.
+        is_dry_run = resolve_effective_run_mode(requested=pipe_run_mode, is_mock_usage=is_mock_usage).is_dry
+        if is_dry_run and get_read_stand_ins() is None:
+            read_stand_ins = make_read_stand_ins(given_inputs=working_memory)
+
         needed_inputs_spec = pipe.needed_inputs()
         needed_inputs_for_factory = WorkingMemoryFactory.convert_to_working_memory_format(needed_inputs_spec=needed_inputs_spec)
         # In the order the pipe declares them, which their mocks increase in: a controller's needs come in the order its pipes read them.
@@ -680,7 +689,7 @@ async def prepare_pipe_job(
         max_loop_turns=max_loop_turns,
     )
 
-    return PipeJobFactory.make_pipe_job(
+    pipe_job = PipeJobFactory.make_pipe_job(
         pipe=pipe,
         pipe_run_params=pipe_run_params,
         job_metadata=job_metadata,
@@ -688,3 +697,6 @@ async def prepare_pipe_job(
         output_name=output_name,
         library_crate=library_crate,
     )
+    if read_stand_ins is not None:
+        pipe_job.carry_read_stand_ins(read_stand_ins=read_stand_ins)
+    return pipe_job

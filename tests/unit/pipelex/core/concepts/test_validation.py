@@ -7,6 +7,7 @@ from pipelex.core.concepts.validation import (
     is_concept_ref_or_code_valid,
     is_concept_ref_valid,
 )
+from pipelex.core.domains.validation import is_domain_code_valid
 
 
 class TestConceptValidation:
@@ -24,6 +25,7 @@ class TestConceptValidation:
             ("my_custom_concept", False),
             ("MY_CUSTOM_CONCEPT", False),
             ("123Concept", False),
+            ("Text\n", False),
             ("", False),
         ],
     )
@@ -50,6 +52,23 @@ class TestConceptValidation:
             ("domain.lowercase", False),
             (".Text", False),
             ("domain.", False),
+            # Cross-package refs: one prefix, whose alias is a plain alias or an address
+            ("scoring_lib->scoring.WeightedScore", True),
+            ("github.com/acme/scoring-lib/scoring->scoring.WeightedScore", True),
+            ("github.com/acme/scoring-lib/scoring@v1.2.0->scoring.WeightedScore", True),
+            ("https://github.com/acme/scoring-lib/scoring->legal.contracts.Clause", True),
+            ("https://github.com/acme/scoring-lib/tree/feature+scores/scoring->scoring.WeightedScore", True),
+            ("https://github.com/acme/scoring-lib/tree/release(2026)/scoring->scoring.WeightedScore", True),
+            ("https://github.com/acme/scoring-lib/tree/my branch/scoring->scoring.WeightedScore", False),
+            ("lib->other->scoring.WeightedScore", False),
+            ("->scoring.WeightedScore", False),
+            ("lib->", False),
+            ("my lib->scoring.WeightedScore", False),
+            ("'lib'->scoring.WeightedScore", False),
+            ('"lib"->scoring.WeightedScore', False),
+            ("lib\n->scoring.WeightedScore", False),
+            ("lib->scoring.WeightedScore\n", False),
+            ("lib(1)->scoring.WeightedScore", False),
         ],
     )
     def test_is_concept_ref_valid(self, concept_ref: str, expected: bool):
@@ -79,8 +98,32 @@ class TestConceptValidation:
             ("my-app.Entity", False),
             # Invalid - empty string
             ("", False),
+            # A bare code searched in one package
+            ("scoring_lib->WeightedScore", True),
+            ("lib->other->WeightedScore", False),
+            # Cross-package refs: one prefix, whose alias is a plain alias or an address
+            ("scoring_lib->scoring.WeightedScore", True),
+            ("github.com/acme/scoring-lib/scoring->scoring.WeightedScore", True),
+            ("github.com/acme/scoring-lib/scoring@v1.2.0->scoring.WeightedScore", True),
+            ("https://github.com/acme/scoring-lib/scoring->legal.contracts.Clause", True),
+            ("lib->other->scoring.WeightedScore", False),
+            ("->scoring.WeightedScore", False),
+            ("lib->", False),
+            ("my lib->scoring.WeightedScore", False),
+            ("'lib'->scoring.WeightedScore", False),
+            ('"lib"->scoring.WeightedScore', False),
+            ("lib\n->scoring.WeightedScore", False),
+            ("lib->scoring.WeightedScore\n", False),
+            ("lib(1)->scoring.WeightedScore", False),
         ],
     )
     def test_is_concept_ref_or_code_valid(self, concept_ref_or_code: str, expected: bool):
         """Test is_concept_ref_or_code_valid validates both formats."""
         assert is_concept_ref_or_code_valid(concept_ref_or_code=concept_ref_or_code) == expected
+
+    def test_a_reference_of_many_prefixes_is_answered_at_once(self):
+        """The answer does not depend on how many prefixes follow the first, however many there are."""
+        many_prefixes = "lib->" * 5000
+        assert not is_concept_ref_valid(concept_ref=f"{many_prefixes}scoring.WeightedScore")
+        assert not is_concept_ref_or_code_valid(concept_ref_or_code=f"{many_prefixes}WeightedScore")
+        assert not is_domain_code_valid(code=f"{many_prefixes}scoring")

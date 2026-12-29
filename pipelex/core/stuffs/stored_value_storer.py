@@ -25,6 +25,7 @@ from typing import Any, Final
 from pipelex.config import get_config
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.core.stuffs.stored_value_walker import find_stored_value_contents
+from pipelex.system.read_stand_ins import get_read_stand_ins
 from pipelex.system.storage_scope import is_storage_scope_real
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
@@ -49,6 +50,11 @@ def make_stored_value_key(*, storage_scope: str, leaf: str, sha256_hex: str, fil
     return f"{storage_scope}/{leaf}/{sha256_hex[:16]}/{STORED_VALUE_FILE_STEM}.{file_extension}"
 
 
+def _stores_values(*, storage_scope: str) -> bool:
+    """Whether a run stores its large values: neither a validation nor a dry run on stand-ins does, which keep them in memory."""
+    return is_storage_scope_real(storage_scope=storage_scope) and get_read_stand_ins() is None
+
+
 async def store_value_if_large(
     content: StoredValueContent,
     *,
@@ -70,7 +76,7 @@ async def store_value_if_large(
     Returns:
         Whether the value was stored.
     """
-    if content.is_stored or not is_storage_scope_real(storage_scope=storage_scope):
+    if content.is_stored or not _stores_values(storage_scope=storage_scope):
         return False
     stored_text = content.stored_text()
     data = stored_text.encode("utf-8")
@@ -108,7 +114,7 @@ async def store_large_values(
     Returns:
         The number of values stored.
     """
-    if not is_storage_scope_real(storage_scope=storage_scope):
+    if not _stores_values(storage_scope=storage_scope):
         return 0
     inline_contents = [found.content for found in find_stored_value_contents(roots=roots) if not found.content.is_stored]
     if not inline_contents:
