@@ -19,11 +19,11 @@ description: "The dry runs of a validation of the method took longer than this r
 
 ## What it means
 
-A validation dry-runs every pipe of the method, and the dry run that draws the method's graph, on mock inputs. A dry run calls no model, so a method of ordinary size validates in a few seconds, but a method whose every level runs the level below several times makes its dry runs start many pipe runs. This runtime stops the dry runs of one validation at a deadline and refuses the validation. A run of the method has no such deadline.
+A validation dry-runs every pipe of the method, and the dry run that draws the method's graph, on mock inputs. A dry run calls no model, so a method of ordinary size validates in a few seconds, but a method whose every level runs the level below several times makes its dry runs start many pipe runs. This runtime stops the dry runs of one validation at a deadline and refuses the validation. The time the dry runs may spend searching their mock values for the patterns the method states has a limit of its own, shorter, and a validation past it is refused the same way, `limit` then stating that one. A run of the method has no such deadline.
 
 ## What to do
 
-Restructure the method so that its dry runs start fewer pipe runs, such as a batch over a list in place of steps that repeat the same pipe. On your own runtime, the deadline is `max_validation_dry_run_seconds` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.
+Restructure the method so that its dry runs start fewer pipe runs, such as a batch over a list in place of steps that repeat the same pipe. When a few seconds are the limit, rewrite the `pattern` that takes long to search so that each character can match only one way. On your own runtime, the deadline is `max_validation_dry_run_seconds`, and the limit of the searches `max_method_load_pattern_search_seconds`, under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.
 
 ## Next steps
 
@@ -31,7 +31,7 @@ A problem carries the [step](https://mthds.ai/latest/spec/protocol/#next-steps) 
 
 | Reader | Kind | Detail |
 |---|---|---|
-| The domain's actor | `change_method` | Make the method's dry runs lighter, such as with fewer steps or branches that each run the level below again, so that its validation's dry runs end within `{limit}` seconds, then validate it again. |
+| The domain's actor | `change_method` | Make the method's dry runs lighter, such as with fewer steps or branches that each run the level below again, so that its validation's dry runs end within `{limit}` seconds, or rewrite a `pattern` that takes long to search, then validate it again. |
 | Any other reader | `contact_owner` | Ask the method's owner to make the method's dry runs lighter, so that its validation's dry runs end within `{limit}` seconds. |
 
 ## Detail
@@ -46,7 +46,7 @@ Every parameter is present on every occurrence of the code.
 
 | Name | Type | Description |
 |---|---|---|
-| `limit` | `seconds` | The most time this runtime gives one validation's dry runs. |
+| `limit` | `seconds` | The most time this runtime gives one validation's dry runs, or their pattern searches. |
 
 ## See also
 

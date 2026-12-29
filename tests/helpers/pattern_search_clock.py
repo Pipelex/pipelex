@@ -41,6 +41,7 @@ class SearchClock:
         """
         clock = cls()
         mocker.patch.object(contract_facts, "monotonic", side_effect=lambda: clock.now)
+        mocker.patch.object(contract_facts, "thread_time", side_effect=lambda: clock.now)
         mocker.patch.object(contract_facts, "_compiled_pattern", side_effect=clock.compiled_pattern)
         return clock
 

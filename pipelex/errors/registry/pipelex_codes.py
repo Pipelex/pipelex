@@ -1010,7 +1010,7 @@ class DeploymentValidationDeadlineExceededParams(PipelexErrorParams):
     The dry runs of a validation of the method took longer than this runtime allows.
 
     Attributes:
-        limit: The most time this runtime gives one validation's dry runs.
+        limit: The most time this runtime gives one validation's dry runs, or their pattern searches.
     """
 
     code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED
@@ -2225,7 +2225,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         actor_step="change_method",
         actor_step_detail=(
             "Make the method's dry runs lighter, such as with fewer steps or branches that each run the level below again, so that its "
-            "validation's dry runs end within {limit} seconds, then validate it again."
+            "validation's dry runs end within {limit} seconds, or rewrite a `pattern` that takes long to search, then validate it again."
         ),
         other_step="contact_owner",
         other_step_detail=(

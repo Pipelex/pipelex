@@ -22,6 +22,7 @@ from pipelex.core.stuffs.stuff_content_factory import StuffContentFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.error_codes import error_code_spec
 from pipelex.errors.unsupported_reasons import REMOTE_TABLE_UNSUPPORTED_REASON
+from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.runtime_hub import get_class_registry
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME
 from pipelex.tools.tabular.csv_codec import is_tabular_path
@@ -155,10 +156,11 @@ class StuffFactory:
         name: str | None = None,
         code: str | None = None,
     ) -> Stuff:
-        """Combine a dictionary of stuffs into a single stuff."""
+        """Combine a dictionary of stuffs into a single stuff, the pattern searches of its fields sharing one output's budget."""
         the_subclass = get_class_registry().get_required_subclass(name=concept.structure_class_name, base_class=StuffContent)
         try:
-            the_stuff_content = the_subclass.model_validate(obj=stuff_contents)
+            with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+                the_stuff_content = the_subclass.model_validate(obj=stuff_contents)
         except ValidationError as exc:
             # The branches' outputs are the run's data: the refusal names the fields and reasons, never the values.
             msg = (

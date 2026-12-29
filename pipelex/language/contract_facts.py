@@ -35,7 +35,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime, time
 from enum import StrEnum
-from time import monotonic
+from time import monotonic, thread_time
 from typing import Any, Generic, NamedTuple, TypeVar, cast
 from uuid import UUID
 
@@ -389,7 +389,8 @@ class PatternSearchBudget:
     one run or the examples and defaults of one method load.
 
     A budget counts the time its searches take, never the time between them, so the work a load or a run does between two
-    searches, such as reading a stored value, spends none of it. Each search is still stopped at
+    searches, such as reading a stored value, spends none of it. A search that ends counts the processor time it took, so
+    a process busy in other threads never makes ordinary values spend a budget. Each search is still stopped at
     `PATTERN_SEARCH_TIMEOUT_SECONDS` and at what is left of every budget it is charged to, and a value searched once one
     of them is spent counts as not checked. A budget also keeps the outcome of the searches it decided, up to
     `_DECIDED_SEARCHES_KEPT` of them, so a text searched again for the same pattern, such as an example a load judges both
@@ -426,6 +427,13 @@ class PatternSearchBudget:
         time anew (`renew_answer_pattern_search_budgets`).
         """
         return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one output", is_renewed_per_answer=True)
+
+    @classmethod
+    def for_memory(cls) -> "PatternSearchBudget":
+        """The budget the values of one run's memory share while they are typed again from their transport form,
+        `PATTERN_INPUT_SEARCH_BUDGET_SECONDS` as for an input.
+        """
+        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one run's memory")
 
     @property
     def remaining(self) -> float:
@@ -476,6 +484,11 @@ def charging_pattern_searches_to(*, budget: PatternSearchBudget) -> Generator[Pa
         yield budget
     finally:
         _scoped_pattern_search_budgets.reset(token)
+
+
+def is_charging_pattern_searches() -> bool:
+    """Whether a block around the caller charges its pattern searches to a budget (`charging_pattern_searches_to`)."""
+    return bool(_scoped_pattern_search_budgets.get())
 
 
 def renew_answer_pattern_search_budgets() -> None:
@@ -1033,6 +1046,9 @@ def search_pattern(*, text: str, pattern: str, budget: PatternSearchBudget | Non
     The search is charged to `budget` and to every budget of the blocks it runs in (`charging_pattern_searches_to`), and
     stopped at `PATTERN_SEARCH_TIMEOUT_SECONDS` or at what is left of any of them, whichever comes first; it is not made
     at all once one of them is spent. A search one of them already decided is answered without searching again.
+
+    A search that ends is charged the processor time of its thread: the engine lets other threads run while it searches,
+    and the wait to go on after it is no part of the search. A search that was stopped is charged all the time it had.
     """
     budgets = _budgets_in_effect(budget=budget)
     for charged in budgets:
@@ -1047,6 +1063,7 @@ def search_pattern(*, text: str, pattern: str, budget: PatternSearchBudget | Non
         timeout = min(timeout, remaining)
     compiled = _compiled_pattern(pattern=pattern)
     started = monotonic()
+    started_processor_time = thread_time()
     matches: bool | None = None
     try:
         # The engine's timeout counts the whole process's processor time, so work in other threads can stop a search
@@ -1063,7 +1080,7 @@ def search_pattern(*, text: str, pattern: str, budget: PatternSearchBudget | Non
                 if time_left <= 0:
                     break
     finally:
-        elapsed = monotonic() - started
+        elapsed = monotonic() - started if matches is None else thread_time() - started_processor_time
         for charged in budgets:
             charged.charge(seconds=elapsed)
     if matches is not None:
