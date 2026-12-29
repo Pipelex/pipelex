@@ -578,6 +578,8 @@ class TestDynamoDBEventLog:
 
         graph_spec = GraphSpecAssembler.assemble(events=[read_back, *value_events], graph_id=_BIG_GRAPH_ID)
         assert graph_spec.stuff_data == {spec.digest: spec.data for spec in input_specs}
+        # The graph holds every value, so no item of it says that one was left out.
+        assert all(spec.extra == {} for spec in _node_by_id(graph_spec, node_id=_READER_STEP_NODE_ID).node_io.inputs)
 
     def test_a_value_too_large_for_any_row_is_marked_on_every_step_reading_it(self, mocker: MockerFixture) -> None:
         """The first step's event leaves the value out, with one warning; the second names it by its digest alone. The

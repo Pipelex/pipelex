@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from pipelex.core.stuffs.repeated_values import RepeatsMeter, ensure_measured_repeats_within_limits
 from pipelex.graph.graphspec import IOSpec
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.telemetry.workflow_execution import get_workflow_execution
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -54,6 +55,10 @@ class GraphValuesMeter:
     live run's stuff keeps one content, so its digest tells. A dry run gives one digest several contents when it runs
     every outcome of a condition whose result has a digest its caller fixed, and the graph keeps the last one, so there
     an output is written again when its content is not the one last written under its digest.
+
+    An orchestrator that replays its workflow code records the run's first nodes again on a replay, in events the store
+    keeps from the execution before, where a value the workflow code made has another digest. What is recorded during a
+    replay therefore counts as written only until the replay ends: the first node to record the value after it writes it.
     """
 
     def __init__(self, *, run_mode: PipeRunMode = PipeRunMode.LIVE) -> None:
@@ -62,6 +67,8 @@ class GraphValuesMeter:
         self._meter = RepeatsMeter()
         # The digests whose value a node of the graph has recorded.
         self._written_digests: set[str] = set()
+        # The digests whose value a node recorded while the workflow code was replaying.
+        self._replayed_digests: set[str] = set()
         # In a dry run, the content last written out as an output under each digest, and the one of the item built since,
         # which takes its place once a node records that item.
         self._output_contents: dict[str, StuffContent] = {}
@@ -75,7 +82,8 @@ class GraphValuesMeter:
             is_output: Whether a node records it as an output it made. An input was some node's output before, or is an
                 input of the run, so the graph holds its value once it holds one under its digest.
         """
-        if stuff.stuff_code not in self._written_digests:
+        is_known = stuff.stuff_code in self._written_digests or (stuff.stuff_code in self._replayed_digests and _is_replaying())
+        if not is_known:
             return False
         if self._run_mode.is_live or not is_output:
             return True
@@ -92,7 +100,10 @@ class GraphValuesMeter:
         The tracer says so as it records the item, not the site that builds it: an item built for a node that is then
         never recorded, such as one a later input of the same node stops, leaves the value to be written again.
         """
-        self._written_digests.add(digest)
+        if _is_replaying():
+            self._replayed_digests.add(digest)
+        else:
+            self._written_digests.add(digest)
         offered_content = self._offered_contents.pop(digest, None)
         if offered_content is not None:
             self._output_contents[digest] = offered_content
@@ -140,6 +151,12 @@ class GraphValuesMeter:
         counts it as repeated.
         """
         self._digests.add(stuff.stuff_code)
+
+
+def _is_replaying() -> bool:
+    """Whether the call runs in workflow code that its orchestrator is replaying."""
+    workflow_execution = get_workflow_execution()
+    return workflow_execution is not None and workflow_execution.is_replaying()
 
 
 def make_stuff_io_spec(

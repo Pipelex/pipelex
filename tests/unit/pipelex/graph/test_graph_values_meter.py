@@ -12,6 +12,7 @@ from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.graph.stuff_io_spec import GRAPH_VALUES_SLOT, GraphValuesMeter, make_stuff_io_spec
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.telemetry.workflow_execution import WorkflowExecutionProtocol
 
 _SMALL_LIMITS = RepeatedValuesLimits(max_values=10_000, max_characters=500)
 
@@ -134,3 +135,24 @@ class TestGraphValuesMeter:
                 graph_values.confirm_written(digest=stuff.stuff_code)
 
         assert written == [True, False, True, False, True]
+
+    @pytest.mark.parametrize("is_output", [False, True])
+    @pytest.mark.parametrize("run_mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
+    def test_a_value_recorded_during_a_replay_is_written_once_more_after_it(
+        self, mocker: MockerFixture, run_mode: PipeRunMode, is_output: bool
+    ) -> None:
+        """The events of a replay are not stored again, so the first node to record the value after the replay carries it."""
+        workflow_execution = mocker.Mock(spec=WorkflowExecutionProtocol)
+        mocker.patch("pipelex.graph.stuff_io_spec.get_workflow_execution", return_value=workflow_execution)
+        graph_values = GraphValuesMeter(run_mode=run_mode)
+        stuff = _make_shared_text_stuff(name="report", text="a report")
+
+        written: list[bool] = []
+        for is_replaying in (True, True, False, False):
+            workflow_execution.is_replaying.return_value = is_replaying
+            io_spec = make_stuff_io_spec(name="report", stuff=stuff, include_data=True, is_output=is_output, graph_values=graph_values)
+            written.append(io_spec.data is not None)
+            if io_spec.data is not None:
+                graph_values.confirm_written(digest=stuff.stuff_code)
+
+        assert written == [True, False, True, False]

@@ -423,25 +423,25 @@ class _AssemblerState:
         return lift_io_data(io_spec=io_spec, stuff_data=self._stuff_data)
 
     def _mark_omitted_data(self) -> None:
-        """State the size of a value no event carries on every item naming it.
+        """State the size of a value the store left out on every item naming it, when no event carries it, and on none otherwise.
 
-        The store marks the item it left the value out of, and the events after that one name the value by its digest
-        alone, so every node reading it states that the value was too large to record, whichever recorded it first.
+        The store marks the item it left the value out of. The events after that one name the value by its digest alone,
+        so every node reading it states that the value was too large to record, whichever recorded it first. A value
+        written beside its event, or carried by another, is in the graph, so no item says it was left out.
         """
-        missing_bytes = {digest: size for digest, size in self._omitted_data_bytes.items() if digest not in self._stuff_data}
-        if not missing_bytes:
+        if not self._omitted_data_bytes:
             return
         for node_data in self._nodes.values():
-            node_data.input_specs = [self._with_omitted_data_mark(io_spec=io_spec, missing_bytes=missing_bytes) for io_spec in node_data.input_specs]
-            node_data.output_specs = [
-                self._with_omitted_data_mark(io_spec=io_spec, missing_bytes=missing_bytes) for io_spec in node_data.output_specs
-            ]
+            node_data.input_specs = [self._with_omitted_data_mark(io_spec=io_spec) for io_spec in node_data.input_specs]
+            node_data.output_specs = [self._with_omitted_data_mark(io_spec=io_spec) for io_spec in node_data.output_specs]
 
-    @staticmethod
-    def _with_omitted_data_mark(*, io_spec: IOSpec, missing_bytes: Mapping[str, Any]) -> IOSpec:
-        if io_spec.digest is None or io_spec.digest not in missing_bytes or IO_DATA_OMITTED_BYTES_KEY in io_spec.extra:
+    def _with_omitted_data_mark(self, *, io_spec: IOSpec) -> IOSpec:
+        if io_spec.digest is None or io_spec.digest not in self._omitted_data_bytes:
             return io_spec
-        return io_spec.model_copy(update={"extra": {**io_spec.extra, IO_DATA_OMITTED_BYTES_KEY: missing_bytes[io_spec.digest]}})
+        extra = {key: value for key, value in io_spec.extra.items() if key != IO_DATA_OMITTED_BYTES_KEY}
+        if io_spec.digest not in self._stuff_data:
+            extra[IO_DATA_OMITTED_BYTES_KEY] = self._omitted_data_bytes[io_spec.digest]
+        return io_spec.model_copy(update={"extra": extra})
 
     def _handle_pipe_start(self, event: PipeStartEvent) -> None:
         node_data = _AssemblerNodeData(
