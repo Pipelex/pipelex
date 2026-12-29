@@ -13,6 +13,7 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
 from pipelex.core.concepts.exceptions import ConceptLibraryConceptNotFoundError, ConceptStructureClassNotFoundError, ConceptValueError
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.concepts.refused_search import refused_search_items_of
 from pipelex.core.concepts.validation import validate_concept_ref
 from pipelex.core.stuffs.exceptions import StuffFactoryError
 from pipelex.core.stuffs.list_content import ListContent
@@ -182,7 +183,8 @@ class StuffFactory:
         """The refusal of an input's content that its concept's class does not validate, ``input.invalid``.
 
         The content is the run's data: the message names each refused field as far as the class's schema names it, and
-        its reason, never the value, and the first refused field is the problem's ``field``.
+        its reason, never the value, and the first refused field is the problem's ``field``. A field the work policy
+        refused to search adds the policy's words as the problem's one item (``refused_search_items_of``).
         """
         reasons = format_validation_error_without_input(validation_error=validation_error, validated_type=content_class)
         msg = (
@@ -196,7 +198,8 @@ class StuffFactory:
             params["input"] = name
         if refused_field is not None:
             params["field"] = refused_field
-        return StuffFactoryError(msg).with_params(**params)
+        refused_search_items = refused_search_items_of(validation_error=validation_error, validated_type=content_class, input_name=name)
+        return StuffFactoryError(msg).with_params(**params).with_items(items=refused_search_items)
 
     @classmethod
     def _try_make_csv_list_stuff(

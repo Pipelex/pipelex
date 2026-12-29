@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from mthds.protocol.problem.models import ProblemLocation
 from mthds.protocol.problem.registry import CoreCode
 from pydantic import ValidationError, create_model
 
@@ -11,6 +12,7 @@ from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
 from pipelex.cogt.content_generation.schema_to_model_factory import SchemaToModelFactory
 from pipelex.core.concepts.contract_fact_projection import constrained_annotation
 from pipelex.errors.problem import ProblemView
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager
 from pipelex.language.contract_facts import (
     ContractFactKey,
@@ -31,8 +33,11 @@ from tests.helpers.recording_work_policy import REFUSAL, RecordingWorkPolicy, re
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from pathlib import Path
 
     from pytest_mock import MockerFixture
+
+    from pipelex.errors.problem import PipelexProblem
 
 _LIMIT = 10
 _LIMITS = {WorkPlace.PATTERN_SEARCH: _LIMIT}
@@ -55,14 +60,24 @@ word = { type = "text", description = "The word", required = true, pattern = "^[
 [pipe.read_notes]
 type = "PipeCompose"
 description = "Read the notes"
-inputs = { plain = { concept = "Text", pattern = "^[a-z]+$" }, note = "Note", free = "Text" }
+inputs = { plain = { concept = "Text", pattern = "^[a-z]+$" }, note = "Note", notes = "Note[]", free = "Text" }
 output = "Text"
-template = "$plain $note.word $free"
+template = "$plain $note.word $notes $free"
 """
+_NOTE = "searched_notes_test.Note"
+_INPUTS: dict[str, Any] = {"plain": "abc", "note": {"word": "abc"}, "notes": [{"word": "abc"}], "free": "abc"}
 
 
 def _searched_characters(*, policy: RecordingWorkPolicy) -> list[int]:
     return policy.amounts_at(place=WorkPlace.PATTERN_SEARCH, measure=WorkMeasure.CHARACTERS)
+
+
+async def _refusal_of_run(*, inputs: dict[str, Any]) -> PipelexProblem:
+    """The problem a caller reads of a run whose inputs, those given replacing the accepted ones, are refused."""
+    runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)
+    with pytest.raises(PipelexError) as exc_info:
+        await runner.execute(mthds_contents=[_NOTES_MTHDS], inputs={**_INPUTS, **inputs})
+    return exc_info.value.to_problem(view=ProblemView.CALLER)
 
 
 @pytest.fixture
@@ -171,24 +186,63 @@ class TestPatternSearchWorkPolicy:
 
     @pytest.mark.asyncio(loop_scope="function")
     @pytest.mark.usefixtures("restored_library")
-    @pytest.mark.parametrize(("refused_input", "field"), [("plain", "text"), ("note", "word"), (None, None)])
-    async def test_a_run_input_is_refused_naming_it(self, refused_input: str | None, field: str | None) -> None:
-        inputs: dict[str, Any] = {"plain": "abc", "note": {"word": "abc"}, "free": "a" * 500}
-        if refused_input == "plain":
-            inputs["plain"] = _PAST
-        elif refused_input == "note":
-            inputs["note"] = {"word": _PAST}
-        runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)
+    @pytest.mark.parametrize(
+        ("inputs", "refused_input", "field"),
+        [
+            pytest.param({"plain": _PAST}, "plain", "text", id="direct"),
+            pytest.param({"plain": {"concept": "Text", "content": _PAST}}, "plain", "text", id="direct in its envelope"),
+            pytest.param({"note": {"word": _PAST}}, "note", "word", id="structured"),
+            pytest.param({"note": {"concept": _NOTE, "content": {"word": _PAST}}}, "note", "word", id="structured in its envelope"),
+            pytest.param({"notes": [{"word": "abc"}, {"word": _PAST}]}, "notes", "word", id="item"),
+            pytest.param({"notes": {"concept": _NOTE, "content": [{"word": "abc"}, {"word": _PAST}]}}, "notes", "word", id="item in its envelope"),
+        ],
+    )
+    async def test_a_run_input_is_refused_naming_it_in_the_words_of_the_policy(self, inputs: dict[str, Any], refused_input: str, field: str) -> None:
+        """The caller reads the input and the field as for any other constraint, and the policy's reason and advice beside them."""
         with recording_work_policy(limits=_LIMITS):
-            if refused_input is None:
-                assert (await runner.execute(mthds_contents=[_NOTES_MTHDS], inputs=inputs)).pipe_output is not None
-                return
-            with pytest.raises(PipelexError) as exc_info:
-                await runner.execute(mthds_contents=[_NOTES_MTHDS], inputs=inputs)
-        problem = exc_info.value.to_problem(view=ProblemView.CALLER)
+            problem = await _refusal_of_run(inputs=inputs)
         assert problem.code == CoreCode.INPUT_INVALID
         assert problem.params is not None
         assert problem.params.as_wire() == {"input": refused_input, "field": field}
+        assert problem.errors is not None
+        (item,) = problem.errors
+        assert item.code == PipelexErrorCode.DEPLOYMENT_WORK_REFUSED
+        assert item.params is not None
+        assert item.params.as_wire() == {"place": WorkPlace.PATTERN_SEARCH, "reason": REFUSAL.reason, "advice": REFUSAL.advice}
+        assert _REFUSED in item.detail
+        assert item.location == ProblemLocation(input=refused_input, field=field)
+        assert _PAST not in problem.model_dump_json()
+
+    @pytest.mark.asyncio(loop_scope="function")
+    @pytest.mark.usefixtures("restored_library")
+    async def test_a_row_of_a_table_is_refused_in_the_words_of_the_policy(self, tmp_path: Path) -> None:
+        table_path = tmp_path / "notes.csv"
+        table_path.write_text(f"word\nabc\n{_PAST}\n", encoding="utf-8")
+        with recording_work_policy(limits=_LIMITS):
+            problem = await _refusal_of_run(inputs={"notes": {"url": str(table_path)}})
+        assert problem.code == CoreCode.INPUT_INVALID
+        assert problem.params is not None
+        assert problem.params.as_wire() == {"input": "notes", "field": "word"}
+        assert problem.errors is not None
+        assert [(item.code, item.location) for item in problem.errors] == [(PipelexErrorCode.DEPLOYMENT_WORK_REFUSED, ProblemLocation(field="word"))]
+
+    @pytest.mark.asyncio(loop_scope="function")
+    @pytest.mark.usefixtures("restored_library")
+    @pytest.mark.parametrize("inputs", [{"plain": "ABC"}, {"note": {"word": "ABC"}}, {"notes": [{"word": "ABC"}]}])
+    async def test_any_other_broken_constraint_names_the_input_and_the_field_alone(self, inputs: dict[str, Any]) -> None:
+        """The reason of any other break may hold the pattern or the text, so the caller's problem lists nothing of it."""
+        with recording_work_policy(limits=_LIMITS):
+            problem = await _refusal_of_run(inputs=inputs)
+        assert problem.code == CoreCode.INPUT_INVALID
+        assert problem.errors is None
+        assert "ABC" not in problem.model_dump_json()
+
+    @pytest.mark.asyncio(loop_scope="function")
+    @pytest.mark.usefixtures("restored_library")
+    async def test_an_input_without_a_pattern_is_never_refused(self) -> None:
+        runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)
+        with recording_work_policy(limits=_LIMITS):
+            assert (await runner.execute(mthds_contents=[_NOTES_MTHDS], inputs={**_INPUTS, "free": "a" * 500})).pipe_output is not None
 
     @pytest.mark.asyncio(loop_scope="function")
     @pytest.mark.usefixtures("restored_library")

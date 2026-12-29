@@ -26,10 +26,11 @@ from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.language.contract_facts import (
+    ConstraintBreak,
     ContractFactKey,
     ContractFactReason,
     PatternSearchBudget,
-    constraint_break_message,
+    find_constraint_break,
     json_example,
     malformed_fact_message,
     shown_value,
@@ -85,8 +86,8 @@ def carried_field_name(*, value: Any) -> str:
 
 def contract_break(
     *, value: Any, facts: Mapping[str, Any], choice_values: list[str] | None = None, pattern_budget: PatternSearchBudget | None = None
-) -> str | None:
-    """Why a value breaks a site's constraints or options, as a sentence, or `None` when it breaks none.
+) -> ConstraintBreak | None:
+    """How a value breaks a site's constraints or options, or `None` when it breaks none.
 
     A `pattern_budget` is the search time the value shares with the other values of its input (`PatternSearchBudget`).
     """
@@ -94,8 +95,8 @@ def contract_break(
     if plain is None:
         return None
     if choice_values is not None and isinstance(plain, str) and plain not in choice_values:
-        return f"{shown_value(value=plain)} is not one of the options {choice_values}"
-    return constraint_break_message(value=plain, facts=facts, pattern_budget=pattern_budget)
+        return ConstraintBreak("choices", f"{shown_value(value=plain)} is not one of the options {choice_values}")
+    return find_constraint_break(value=plain, facts=facts, pattern_budget=pattern_budget)
 
 
 @dataclass(frozen=True, eq=False)
@@ -127,7 +128,7 @@ def constrained_annotation(*, annotation: Any, facts: Mapping[str, Any], states_
     Returned unchanged for a site authoring no fact, so a structure with none builds the class it built before. A site
     typed by a field type takes pydantic's own constraints, which its JSON Schema states and the dry run's mock factory
     honours: the bounds and the lengths. `pattern` and `format` are asserted by a validator, with the judgment the input
-    gate applies (`constraint_break_message`), and the schema carries both keywords: a pattern is searched with a time
+    gate applies (`find_constraint_break`), and the schema carries both keywords: a pattern is searched with a time
     limit (`search_pattern`), which pydantic's own `pattern` constraint, searched with Python's `re` without bound, would
     not keep. The examples ride the field's own `examples`.
 
@@ -149,9 +150,9 @@ def constrained_annotation(*, annotation: Any, facts: Mapping[str, Any], states_
     def enforce(  # kw-only: ignore (pydantic calls an AfterValidator positionally)
         value: Any,
     ) -> Any:
-        message = contract_break(value=value, facts=frozen_facts)
-        if message is not None:
-            raise ValueError(message)
+        found = contract_break(value=value, facts=frozen_facts)
+        if found is not None:
+            raise ValueError(found.message) from found.work_refusal
         return value
 
     facts_metadata = ContractFactsMetadata(facts=frozen_facts)
@@ -179,9 +180,9 @@ def constrained_annotation(*, annotation: Any, facts: Mapping[str, Any], states_
     def enforce_asserted(  # kw-only: ignore (pydantic calls an AfterValidator positionally)
         value: Any,
     ) -> Any:
-        message = contract_break(value=value, facts=asserted_facts)
-        if message is not None:
-            raise ValueError(message)
+        found = contract_break(value=value, facts=asserted_facts)
+        if found is not None:
+            raise ValueError(found.message) from found.work_refusal
         return value
 
     stated_keywords: dict[str, Any] = {_JSON_SCHEMA_KEYWORDS[ContractFactKey(key)]: str(value) for key, value in asserted_facts.items()}

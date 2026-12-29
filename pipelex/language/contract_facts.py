@@ -1305,69 +1305,75 @@ def value_type_message(*, value: Any, site_type: FactSiteType) -> str | None:
     return f"{shown_value(value=value)} is not a value of a {str(site_type).replace('_', ' ')} site"
 
 
-class _ConstraintBreak(NamedTuple):
-    """The first constraint of a site a value breaks: its key, the sentence naming the break, and whether the value broke
-    its `pattern` only because the search was stopped undecided.
+class ConstraintBreak(NamedTuple):
+    """The first constraint of a site a value breaks: its key, the sentence naming the break, whether the value broke its
+    `pattern` only because the search was stopped undecided, and the work policy's refusal when it refused that search.
     """
 
     key: str
     message: str
     is_unchecked: bool = False
+    work_refusal: WorkRefusedError | None = None
 
 
-def _constraint_break(*, value: Any, facts: Mapping[str, Any], pattern_budget: PatternSearchBudget | None) -> _ConstraintBreak | None:
+def find_constraint_break(*, value: Any, facts: Mapping[str, Any], pattern_budget: PatternSearchBudget | None) -> ConstraintBreak | None:
     """The first constraint of a site a value breaks, in the standard's order, or `None` when it breaks none.
 
     Each check reads its own key alone, so the first break found is also the first constraint the value breaks on its
-    own, the one a refusal names. The `pattern` is searched once.
+    own, the one a refusal names. The `pattern` is searched once. A caller wanting the sentence alone asks
+    `constraint_break_message`.
     """
     shown = shown_value(value=value)
     if is_plain_number(value=value):
         minimum = facts.get(ContractFactKey.MINIMUM)
         if minimum is not None and value < minimum:
-            return _ConstraintBreak(ContractFactKey.MINIMUM, f"{shown} is below the minimum {minimum!r}")
+            return ConstraintBreak(ContractFactKey.MINIMUM, f"{shown} is below the minimum {minimum!r}")
         maximum = facts.get(ContractFactKey.MAXIMUM)
         if maximum is not None and value > maximum:
-            return _ConstraintBreak(ContractFactKey.MAXIMUM, f"{shown} is above the maximum {maximum!r}")
+            return ConstraintBreak(ContractFactKey.MAXIMUM, f"{shown} is above the maximum {maximum!r}")
         exclusive_minimum = facts.get(ContractFactKey.EXCLUSIVE_MINIMUM)
         if exclusive_minimum is not None and value <= exclusive_minimum:
-            return _ConstraintBreak(ContractFactKey.EXCLUSIVE_MINIMUM, f"{shown} is not above the exclusive minimum {exclusive_minimum!r}")
+            return ConstraintBreak(ContractFactKey.EXCLUSIVE_MINIMUM, f"{shown} is not above the exclusive minimum {exclusive_minimum!r}")
         exclusive_maximum = facts.get(ContractFactKey.EXCLUSIVE_MAXIMUM)
         if exclusive_maximum is not None and value >= exclusive_maximum:
-            return _ConstraintBreak(ContractFactKey.EXCLUSIVE_MAXIMUM, f"{shown} is not below the exclusive maximum {exclusive_maximum!r}")
+            return ConstraintBreak(ContractFactKey.EXCLUSIVE_MAXIMUM, f"{shown} is not below the exclusive maximum {exclusive_maximum!r}")
     if isinstance(value, str):
         min_length = facts.get(ContractFactKey.MIN_LENGTH)
         if min_length is not None and len(value) < min_length:
-            return _ConstraintBreak(ContractFactKey.MIN_LENGTH, f"{shown} holds fewer than {min_length} characters")
+            return ConstraintBreak(ContractFactKey.MIN_LENGTH, f"{shown} holds fewer than {min_length} characters")
         max_length = facts.get(ContractFactKey.MAX_LENGTH)
         if max_length is not None and len(value) > max_length:
-            return _ConstraintBreak(ContractFactKey.MAX_LENGTH, f"{shown} holds more than {max_length} characters")
+            return ConstraintBreak(ContractFactKey.MAX_LENGTH, f"{shown} holds more than {max_length} characters")
         pattern = facts.get(ContractFactKey.PATTERN)
         if isinstance(pattern, str) and pattern_compile_error(pattern=pattern) is None:
-            refusal = _search_refusal(text=value, budget=pattern_budget)
-            if refusal is not None:
-                return _ConstraintBreak(ContractFactKey.PATTERN, f"{shown} could not be checked against the pattern {pattern!r}: {refusal}")
+            work_refusal = _search_refusal(text=value, budget=pattern_budget)
+            if work_refusal is not None:
+                return ConstraintBreak(
+                    ContractFactKey.PATTERN,
+                    f"{shown} could not be checked against the pattern {pattern!r}: {work_refusal.reason} {work_refusal.advice}",
+                    work_refusal=work_refusal,
+                )
             matches = search_pattern(text=value, pattern=pattern, budget=pattern_budget)
             if matches is None:
-                return _ConstraintBreak(
+                return ConstraintBreak(
                     ContractFactKey.PATTERN,
                     f"{shown} could not be checked against the pattern {pattern!r}: {_unchecked_search_words(budget=pattern_budget)}",
                     is_unchecked=True,
                 )
             if not matches:
-                return _ConstraintBreak(ContractFactKey.PATTERN, f"{shown} does not match the pattern {pattern!r}")
+                return ConstraintBreak(ContractFactKey.PATTERN, f"{shown} does not match the pattern {pattern!r}")
         text_format = facts.get(ContractFactKey.FORMAT)
         if (
             isinstance(text_format, str)
             and text_format in set(ValueFormat)
             and not text_matches_format(text=value, text_format=ValueFormat(text_format))
         ):
-            return _ConstraintBreak(ContractFactKey.FORMAT, f"{shown} is not well-formed as {text_format}")
+            return ConstraintBreak(ContractFactKey.FORMAT, f"{shown} is not well-formed as {text_format}")
     return None
 
 
-def _search_refusal(*, text: str, budget: PatternSearchBudget | None) -> str | None:
-    """Why the work policy refuses to search a text as long, in its own words, or `None` when the search may go on.
+def _search_refusal(*, text: str, budget: PatternSearchBudget | None) -> WorkRefusedError | None:
+    """The work policy's refusal to search a text as long, or `None` when the search may go on.
 
     Nothing is asked once a budget the search would be charged to is spent: no search is made then, and the refusal names
     the budget.
@@ -1377,7 +1383,7 @@ def _search_refusal(*, text: str, budget: PatternSearchBudget | None) -> str | N
     try:
         check_work(place=WorkPlace.PATTERN_SEARCH, amounts={WorkMeasure.CHARACTERS: len(text)})
     except WorkRefusedError as exc:
-        return f"{exc.reason} {exc.advice}"
+        return exc
     return None
 
 
@@ -1400,7 +1406,7 @@ def constraint_break_message(*, value: Any, facts: Mapping[str, Any], pattern_bu
     a text the work policy refuses to search, whose refusal is this sentence rather than a `WorkRefusedError`, so that each
     caller names the input or the field as for any other constraint.
     """
-    found = _constraint_break(value=value, facts=facts, pattern_budget=pattern_budget)
+    found = find_constraint_break(value=value, facts=facts, pattern_budget=pattern_budget)
     return found.message if found is not None else None
 
 
@@ -1422,7 +1428,7 @@ def value_findings(*, facts: Mapping[str, Any], site_type: FactSiteType, default
                     ContractFactFinding(ContractFactKey.EXAMPLES, ContractFactReason.VALUE_BREAKS_CONTRACT, f"the example {type_message}")
                 )
                 break
-            found = _constraint_break(value=example, facts=facts, pattern_budget=None)
+            found = find_constraint_break(value=example, facts=facts, pattern_budget=None)
             if found is None:
                 continue
             if found.is_unchecked:
@@ -1433,7 +1439,7 @@ def value_findings(*, facts: Mapping[str, Any], site_type: FactSiteType, default
                 )
             break
     if default_value is not None:
-        found = _constraint_break(value=default_value, facts=facts, pattern_budget=None)
+        found = find_constraint_break(value=default_value, facts=facts, pattern_budget=None)
         if found is not None and found.is_unchecked:
             findings.append(_overrunning_pattern_finding(value_name="the default_value"))
         elif found is not None:
@@ -1467,7 +1473,7 @@ def broken_constraint_key(*, value: Any, facts: Mapping[str, Any]) -> str:
     Each constraint is judged alone, so `{minimum: 0, maximum: 10}` refusing 20 names `maximum`, not the first key declared.
     `default_value` stands in when no constraint is broken.
     """
-    found = _constraint_break(value=value, facts=facts, pattern_budget=None)
+    found = find_constraint_break(value=value, facts=facts, pattern_budget=None)
     return found.key if found is not None else "default_value"
 
 

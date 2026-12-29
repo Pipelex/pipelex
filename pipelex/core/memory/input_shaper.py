@@ -23,7 +23,7 @@ import json
 import math
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from mthds.protocol.pipeline_inputs import PipelineInputs, StuffContentOrData
 from pydantic import ValidationError
@@ -35,6 +35,7 @@ from pipelex.core.concepts.concept_representation_generator import ConceptRepres
 from pipelex.core.concepts.exceptions import ConceptLibraryConceptNotFoundError
 from pipelex.core.concepts.expected_shape_budget import expected_shape_field_budget
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.concepts.refused_search import refused_search_items_of
 from pipelex.core.memory.exceptions import (
     ExplicitConceptIncompatibleError,
     ListWhereSingularError,
@@ -59,6 +60,9 @@ from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.tools.typing.pydantic_utils import describe_exception_without_input, iter_located_validation_errors
 from pipelex.tools.uri.uri_resolver import resolve_local_path_reference
+
+if TYPE_CHECKING:
+    from mthds.protocol.problem.models import ProblemItem
 
 # The transcript natives, which the input form states as a plain `object` over their pinned fields (`input_form.py`),
 # so a caller sends them bare: the shaper reads them top-down like a structured concept, and still takes the envelope.
@@ -846,14 +850,20 @@ class InputShaper:
             return StuffContentFactory.make_content_from_value(stuff_content_subclass=structure_class, value=value)
         except (ValidationError, StuffContentFactoryError) as exc:
             # A ValidationError's own text quotes the value it refused, the run's input: the reason names its fields and
-            # reasons alone, and the fields only as far as the structure's schema names them.
+            # reasons alone, and the fields only as far as the structure's schema names them. A field the work policy
+            # refused to search adds the policy's words, which the caller reads, as the problem's one item.
+            field: str | None = None
+            refused_search_items: list[ProblemItem] = []
+            if isinstance(exc, ValidationError):
+                field = _first_refused_field(validation_error=exc, structure_class=structure_class)
+                refused_search_items = refused_search_items_of(validation_error=exc, validated_type=structure_class, input_name=variable_name)
             raise StructureValidationError.make(
                 variable_name=variable_name,
                 declared_concept_ref=stuff_spec.concept.concept_ref,
                 reason=describe_exception_without_input(exc=exc, validated_type=structure_class),
                 expected_shape=cls._render_expected_shape(concept_provider=concept_provider, stuff_spec=stuff_spec),
-                field=_first_refused_field(validation_error=exc, structure_class=structure_class) if isinstance(exc, ValidationError) else None,
-            ) from exc
+                field=field,
+            ).with_items(items=refused_search_items) from exc
 
     @classmethod
     def _shape_explicit(
