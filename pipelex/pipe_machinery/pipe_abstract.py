@@ -16,6 +16,7 @@ from pipelex import log
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.concepts.published_shape import PublishedJsonSchema
+from pipelex.core.concepts.refused_search import refused_search_item
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import MAIN_STUFF_NAME, WorkingMemory
 from pipelex.core.method_trees.tree_file_reads import TreeFileRead
@@ -788,7 +789,7 @@ class PipeAbstract(ABC, BaseModel):
         workflow code runs the leaf where wall time is allowed, and records its verdict. The texts the leaf read are kept
         on the contents, so code in this process reads them without reading them again; a leaf handed a content in
         another process still gets its reference. A value that still cannot be read is refused rather than let through
-        unchecked.
+        unchecked. A value the work policy refused to search adds the policy's words as the problem's one item.
         """
         constrained_specs = {
             variable_name: stuff_spec
@@ -808,6 +809,12 @@ class PipeAbstract(ABC, BaseModel):
         if found_break is None:
             return
         msg = f"Input '{found_break.input_name}' of pipe '{self.code}' breaks its contract: {found_break.message}"
+        work_refusal = found_break.work_refusal
+        refused_search_items = (
+            [refused_search_item(reason=work_refusal.reason, advice=work_refusal.advice, input_name=found_break.input_name, field=found_break.field)]
+            if work_refusal is not None
+            else []
+        )
         raise (
             PipeRunInputsError(
                 message=msg,
@@ -817,6 +824,7 @@ class PipeAbstract(ABC, BaseModel):
             )
             .with_error_code(CoreCode.INPUT_INVALID)
             .with_params(input=found_break.input_name, field=found_break.field)
+            .with_items(items=refused_search_items)
         )
 
     async def _check_input_contracts_through_leaf(

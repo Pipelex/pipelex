@@ -2,8 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A host can bound the bytes of one download**: `bounding_fetched_bytes`, in `pipelex.tools.misc.fetched_byte_bounds`, holds the fetch of a URL to the bytes a host gives it, under `[runtime.network] max_fetch_bytes`, for the steps it runs in the block. A body past it is refused with `RemoteFilePastHostBoundError`, whose code `input.url_unreachable` invites a retry. Nothing changes where no host sets a bound. See `docs/under-the-hood/distributed-content-generation.md`.
+- **The work policy place `pattern_search`**: the work policy can be asked before a pattern is searched. It states the characters of the one text about to be searched, and a refusal refuses a run's input as any other broken constraint does, naming the input and the field, with the policy's reason and advice in an item `pipelex.deployment.work_refused` of the problem's `errors`. A value a step makes, such as an object a model writes or a structure a `construct` builds, ends the run with `pipelex.deployment.work_refused` itself, and the model is not asked again. See `docs/under-the-hood/work-policy-plugins.md`.
+
 ### Fixed
 
+- **The pattern searches of a run's memory, of combined results and of a validation's mocks share a budget**: the values of a memory typed again in another process share one second, as the values of one input do, and so do the results a `PipeParallel` combines into its output; a value searched past it is refused as not checked. The dry runs of one validation have the time of `[interpreter.method_limits] max_method_load_pattern_search_seconds`, past which the validation is refused with `pipelex.deployment.validation_deadline_exceeded`. See `docs/configuration/config-technical/library-config.md`.
+- **A busy process no longer spends a pattern budget on ordinary values**: a search that ends counts the processor time it took, where the time it waited for the other threads of the process counted too.
+- **The API server answers alike on every FastAPI release it supports**: with FastAPI 0.137.0 and later, a request whose credential is missing or refused and whose body is malformed was answered `422`. It is answered `401`, as with earlier releases.
 - **A run's trace events write each value once**: the first event to record a value carries it, and the later ones name it by its digest, where every step reading a value wrote it out again. The graph is the same, and the events of earlier runs are still read. In the DynamoDB event log, the inputs left out of an event too large for its row are written in rows of their own, the new `stuff_data` event kind, which an earlier version of pipelex does not read. See `docs/under-the-hood/execution-graph-tracing.md`.
 
 ## [v0.151.2] - 2026-12-29

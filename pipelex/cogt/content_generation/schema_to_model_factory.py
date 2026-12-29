@@ -100,8 +100,9 @@ from pipelex.language.contract_facts import (
     PatternSearchBudget,
     ValueFormat,
     charging_pattern_searches_to,
-    constraint_break_message,
+    find_constraint_break,
     pattern_compile_error,
+    refuse_value,
     shown_value,
     text_matches_format,
 )
@@ -305,9 +306,9 @@ def _text_assertion(*, pattern: str | None, text_format: ValueFormat | None) -> 
         value: str,
     ) -> str:
         if pattern is not None:
-            message = constraint_break_message(value=value, facts={ContractFactKey.PATTERN: pattern})
-            if message is not None:
-                raise ValueError(message)
+            found = find_constraint_break(value=value, facts={ContractFactKey.PATTERN: pattern}, pattern_budget=None)
+            if found is not None:
+                refuse_value(found=found)
         if (
             text_format is not None
             and not text_matches_format(text=value, text_format=text_format)
@@ -772,7 +773,7 @@ class _SchemaModelBuilder:
         """A text with a `pattern` or a format of the standard, built as the projection builds a text field stating them.
 
         The lengths are pydantic's own; the pattern and the format are asserted by a validator with the judgment the
-        projection's validator applies (`constraint_break_message`), and restated in the schema. The pattern is searched
+        projection's validator applies (`find_constraint_break`), and restated in the schema. The pattern is searched
         with the engine the projection searches it with, which reads constructs pydantic's own `pattern` cannot, such as a
         look-ahead or a back-reference. The value stays the text it was, never a `datetime`, a `UUID` or a URL, and the
         facts ride the annotation's metadata, so the dry run's mock factory makes a value that honours them.

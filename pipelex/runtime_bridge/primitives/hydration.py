@@ -10,6 +10,7 @@ from pipelex.core.concepts.exceptions import ConceptLibraryConceptNotFoundError,
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.absence import AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.pipes.pattern_search_budgets import run_memory_pattern_searches
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.core.qualified_ref_exceptions import QualifiedRefError
 from pipelex.core.stuffs.composite_content import CompositeContent
@@ -218,6 +219,7 @@ def resolve_stuff_concept(*, concept_ref: Any, stuff_name: str, concept_provider
         raise PipeJobError(msg) from exc
 
 
+@run_memory_pattern_searches()
 def hydrate_working_memory(working_memory_raw: dict[str, Any]) -> WorkingMemory:
     """Reconstruct typed WorkingMemory from its transport dump.
 
@@ -234,6 +236,13 @@ def hydrate_working_memory(working_memory_raw: dict[str, Any]) -> WorkingMemory:
 
     The absence ledger round-trips too: a recorded absence must survive cross-process
     transit, or a resolved-as-absent slot would degrade to a hard miss on the other side.
+
+    Typing a value searches the `pattern` of its fields again, and the searches of the whole memory share one budget
+    (`run_memory_pattern_searches`): a value searched once it is spent is refused as not checked.
+
+    Raises:
+        PipeJobError: A stuff cannot be typed again; the message names it.
+        WorkRefusedError: The work policy refuses to search a value for the `pattern` of its field.
     """
     raw_root = working_memory_raw.get("root", {})
     concept_provider: ConceptProviderAbstract | None = None

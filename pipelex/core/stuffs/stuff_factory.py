@@ -13,6 +13,7 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
 from pipelex.core.concepts.exceptions import ConceptLibraryConceptNotFoundError, ConceptStructureClassNotFoundError, ConceptValueError
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.concepts.refused_search import refused_search_items_of
 from pipelex.core.concepts.validation import validate_concept_ref
 from pipelex.core.stuffs.exceptions import StuffFactoryError
 from pipelex.core.stuffs.list_content import ListContent
@@ -22,6 +23,7 @@ from pipelex.core.stuffs.stuff_content_factory import StuffContentFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.error_codes import error_code_spec
 from pipelex.errors.unsupported_reasons import REMOTE_TABLE_UNSUPPORTED_REASON
+from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.runtime_hub import get_class_registry
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME
 from pipelex.tools.tabular.csv_codec import is_tabular_path
@@ -155,10 +157,16 @@ class StuffFactory:
         name: str | None = None,
         code: str | None = None,
     ) -> Stuff:
-        """Combine a dictionary of stuffs into a single stuff."""
+        """Combine a dictionary of stuffs into a single stuff, the pattern searches of its fields sharing one output's budget.
+
+        Raises:
+            StuffFactoryError: The concept's class refuses the combined contents, `pipe.output_invalid`.
+            WorkRefusedError: The work policy refuses to search one of them for the `pattern` of its field.
+        """
         the_subclass = get_class_registry().get_required_subclass(name=concept.structure_class_name, base_class=StuffContent)
         try:
-            the_stuff_content = the_subclass.model_validate(obj=stuff_contents)
+            with charging_pattern_searches_to(budget=PatternSearchBudget.for_output(lets_work_refusals_out=True)):
+                the_stuff_content = the_subclass.model_validate(obj=stuff_contents)
         except ValidationError as exc:
             # The branches' outputs are the run's data: the refusal names the fields and reasons, never the values.
             msg = (
@@ -180,7 +188,8 @@ class StuffFactory:
         """The refusal of an input's content that its concept's class does not validate, ``input.invalid``.
 
         The content is the run's data: the message names each refused field as far as the class's schema names it, and
-        its reason, never the value, and the first refused field is the problem's ``field``.
+        its reason, never the value, and the first refused field is the problem's ``field``. A field the work policy
+        refused to search adds the policy's words as the problem's one item (``refused_search_items_of``).
         """
         reasons = format_validation_error_without_input(validation_error=validation_error, validated_type=content_class)
         msg = (
@@ -194,7 +203,8 @@ class StuffFactory:
             params["input"] = name
         if refused_field is not None:
             params["field"] = refused_field
-        return StuffFactoryError(msg).with_params(**params)
+        refused_search_items = refused_search_items_of(validation_error=validation_error, validated_type=content_class, input_name=name)
+        return StuffFactoryError(msg).with_params(**params).with_items(items=refused_search_items)
 
     @classmethod
     def _try_make_csv_list_stuff(
