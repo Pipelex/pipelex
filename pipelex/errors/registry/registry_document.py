@@ -269,6 +269,7 @@ class RegistryEntry(_RegistryModel):
     raised_as: RegistryRaisedAs = Field(strict=False)
     status: int | None = Field(default=None, ge=400, le=599)
     tolerable: bool | None = None
+    stops_batch: bool | None = None
     detail: str = Field(min_length=1, pattern=r"\S")
     steps: RegistrySteps
     params: dict[str, RegistryParam]
@@ -297,6 +298,9 @@ class RegistryEntry(_RegistryModel):
         if self.tolerable is not None and not self.raised_as.has_status:
             msg = f"the code '{self.code}', raised as '{self.raised_as}', does not say whether it is tolerable, since no pipe fails with it"
             raise ValueError(msg)
+        if self.stops_batch and not self.tolerable:
+            msg = f"the code '{self.code}' stops a batch without being tolerable, while any other failure stops the run"
+            raise ValueError(msg)
         for param_name in self.params:
             if not _SEGMENT_REGEX.match(param_name):
                 msg = f"the parameter name '{param_name}' of the code '{self.code}' is not a lowercase segment"
@@ -307,6 +311,11 @@ class RegistryEntry(_RegistryModel):
     def is_tolerable(self) -> bool:
         """Whether the output marker `??` tolerates a failure with this code: false for an entry that does not state it."""
         return self.tolerable is True
+
+    @property
+    def is_batch_stopping(self) -> bool:
+        """Whether a batch starts no other item once one failed with this code: false for an entry that does not state it."""
+        return self.stops_batch is True
 
     @property
     def family(self) -> str:

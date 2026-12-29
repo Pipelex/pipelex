@@ -14,6 +14,7 @@ from pipelex.core.stuffs.choice_content import ChoiceContent
 from pipelex.core.stuffs.date_content import DateContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.exceptions import StuffContentTypeError, StuffContentValidationError
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.html_content import HtmlContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
@@ -85,6 +86,11 @@ class Stuff(PrettyRenderable, CustomBaseModel, StuffAbstract[Concept, StuffConte
     @property
     def is_list(self) -> bool:
         return isinstance(self.content, ListContent)
+
+    @property
+    def has_gaps(self) -> bool:
+        """Whether the stuff is a list that keeps the gaps of its missing items."""
+        return self.is_list and cast("ListContent[StuffContent]", self.content).has_gaps
 
     @property
     def is_image(self) -> bool:
@@ -212,10 +218,18 @@ class Stuff(PrettyRenderable, CustomBaseModel, StuffAbstract[Concept, StuffConte
             A typed ListContent[StuffContentType] with proper type information
 
         Raises:
-            TypeError: If content is not ListContent or items don't match expected type
+            StuffContentTypeError: If content is not ListContent, an item is missing or items don't match expected type
 
         """
         list_content = cast("ListContent[StuffContentType]", self.content_as(content_type=ListContent))
+        if list_content.has_gaps:
+            msg = (
+                f"The list '{self.stuff_name or self.stuff_code}' has {len(list_content.gaps)} missing item(s), so it is not a list of "
+                f"'{item_type.__name__}' alone. Read it with `get_stuff_as_list_with_gaps` or `main_stuff_as_list_with_gaps`, which leave a "
+                "`GapContent` in the place of each one, or have the pipe that gives or reads the list declare it 'X[]', without the '?', to "
+                "get the items that exist."
+            )
+            raise StuffContentTypeError(message=msg, expected_type=item_type.__name__, actual_type=GapContent.__name__)
 
         converted_items: list[StuffContentType] = []
         for item in list_content.items:
@@ -223,6 +237,18 @@ class Stuff(PrettyRenderable, CustomBaseModel, StuffAbstract[Concept, StuffConte
             converted_items.append(converted_item)
 
         return ListContent[StuffContentType](items=converted_items)
+
+    def as_list_with_gaps(self, *, item_type: type[StuffContentType]) -> "ListContent[StuffContentType | GapContent]":
+        """Get content as a ListContent whose existing items are of type T, a `GapContent` standing in the place of each missing one.
+
+        Raises:
+            StuffContentTypeError: If content is not ListContent or an existing item doesn't match the expected type
+        """
+        list_content = cast("ListContent[StuffContent]", self.content_as(content_type=ListContent))
+        slots: list[StuffContentType | GapContent] = [
+            item if isinstance(item, GapContent) else self.verify_content_type(item, content_type=item_type) for item in list_content.items
+        ]
+        return ListContent[StuffContentType | GapContent](items=slots)
 
     @property
     def as_text(self) -> TextContent:

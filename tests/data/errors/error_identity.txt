@@ -30,7 +30,6 @@ AutoDetectedInputsFileError | request.invalid
 AwsCredentialsError | pipelex.config.credential_missing
 AzureCredentialsError | pipelex.config.credential_missing
 AzureWorkerConfigurationError | pipelex.config.invalid
-BatchedItemFailureError | runtime.unexpected
 BedrockFactoryError | pipelex.config.invalid
 BedrockWorkerConfigurationError | pipelex.config.invalid
 BindingPathUnresolvedError | method.field_path_unresolved
@@ -265,6 +264,8 @@ MigrationRegistryError | runtime.unexpected
 MigrationSnapshotRefusedError | runtime.unexpected
 MissingBundleValidatorError | one of pipelex.plugin.not_found, runtime.unsupported, pipelex.config.dependency_missing, runtime.unexpected
 MissingDependencyError | pipelex.config.dependency_missing
+MissingItemFailureError | runtime.unexpected
+MissingItemRefusedError | input.invalid
 MissingOrchestratorError | one of pipelex.plugin.not_found, runtime.unsupported, pipelex.config.dependency_missing, runtime.unexpected
 MistralExtractResponseError | provider.response_invalid
 MistralModelListingError | provider.response_invalid

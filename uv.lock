@@ -2682,7 +2682,7 @@ wheels = [
 
 [[package]]
 name = "mthds"
-version = "0.35.0"
+version = "0.36.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -2691,9 +2691,9 @@ dependencies = [
     { name = "tomlkit" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8e/be/2584a8689e721909eb3046f38e42af1137726eb26b9eadce01f6401eeb2f/mthds-0.35.0.tar.gz", hash = "sha256:2a0ae043ec271a78157a931eff52e4e4d6458d094fa8870641f74cbec7076760", size = 606791, upload-time = "2026-12-27T23:59:33.128Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7f/13/239531fe8a12b231cbf61862ff0fa62c7b977337ab7571db8654d6892a1d/mthds-0.36.0.tar.gz", hash = "sha256:44381d5bbd18099fd2d2791a4ff78b84c9cd7ff569599177b4688cc8a7c2d8a4", size = 614920, upload-time = "2026-12-28T04:16:52.743Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a4/03/71b0b0d7c0a2725ef7e5838e7a64800e4d691607719425525f35619ceea3/mthds-0.35.0-py3-none-any.whl", hash = "sha256:9adc3221973853aa6e59b537a9c91a359b51067429d4b1c60e94265ca54a1b78", size = 239901, upload-time = "2026-12-27T23:59:31.593Z" },
+    { url = "https://files.pythonhosted.org/packages/17/02/981edad75fe0b39bdc88a54bcebe3328e1956f633242ff48a15619ad02d8/mthds-0.36.0-py3-none-any.whl", hash = "sha256:5a1ee96dd870dcf0f1bf164236bbe1ab6150729abb5f46308cbc91ebe300a116", size = 243295, upload-time = "2026-12-28T04:16:51.21Z" },
 ]
 
 [[package]]
@@ -3681,7 +3681,7 @@ requires-dist = [
     { name = "mkdocs-meta-manager", marker = "extra == 'docs'", specifier = ">=1.1.0" },
     { name = "mkdocs-redirects", marker = "extra == 'docs'", specifier = "==1.2.2" },
     { name = "moto", extras = ["dynamodb", "s3"], marker = "extra == 'dev'", specifier = ">=5.0.0" },
-    { name = "mthds", specifier = "==0.35.0" },
+    { name = "mthds", specifier = "==0.36.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==1.19.1" },
     { name = "networkx", specifier = ">=3.4.2" },
     { name = "openai", specifier = ">=2.0.0,<3.0.0" },
@@ -3692,7 +3692,7 @@ requires-dist = [
     { name = "opentelemetry-semantic-conventions", specifier = ">=0.59b0" },
     { name = "packaging", specifier = ">=24.0" },
     { name = "pillow", specifier = ">=13.0.0" },
-    { name = "pipelex-sdk", specifier = "==0.97.0" },
+    { name = "pipelex-sdk", specifier = "==0.98.0" },
     { name = "pipelex-tools", marker = "extra == 'dev'", specifier = ">=0.15.2" },
     { name = "pipelex-tools-py", specifier = ">=0.8.4" },
     { name = "polyfactory", specifier = ">=2.21.0" },
@@ -3810,7 +3810,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "pipelex-sdk"
-version = "0.97.0"
+version = "0.98.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -3818,9 +3818,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/af/a2/5ad882cfde01a64a13d75a13ab7fb8a03c68c23f7c98b68925fc19e63ab9/pipelex_sdk-0.97.0.tar.gz", hash = "sha256:bd254ac798529f33652a2ff28d3ad304b2d756205c0d89787070e36cb17e2e9f", size = 1060492, upload-time = "2026-12-28T00:48:04.984Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/83/fe/f1b8c9fca85224cec60408546ec06ba1cdb3a8b7f39bb80e09df86105449/pipelex_sdk-0.98.0.tar.gz", hash = "sha256:02e77242f2f73ce8cf52e12c448bd21c26324027c4700e7f1f9bad7a92cd61ca", size = 1066836, upload-time = "2026-12-28T05:01:41.133Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8d/f9/43821f6b362c22421bcb1b5a84ef3010437496325e4e3836e78a30c92a26/pipelex_sdk-0.97.0-py3-none-any.whl", hash = "sha256:21c08fe695f7e26112248dc7578d9e91edbd9389d22939b95680a093934e8dfe", size = 409059, upload-time = "2026-12-28T00:48:03.451Z" },
+    { url = "https://files.pythonhosted.org/packages/6e/1d/0a2e82e055384ccc263f1363cafbd2043e57821ff7e6b5815b63372f6439/pipelex_sdk-0.98.0-py3-none-any.whl", hash = "sha256:7674c484e5574648752e2646c2ec8f7bf022eac3a143f0ab54ff4af1c0c55a42", size = 410419, upload-time = "2026-12-28T05:01:39.204Z" },
 ]
 
 [[package]]

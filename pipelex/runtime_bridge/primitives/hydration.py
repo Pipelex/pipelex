@@ -1,6 +1,7 @@
 from typing import Any, cast
 
 from kajson.exceptions import KajsonException
+from mthds.protocol.absence import is_absence_document
 from pydantic import ValidationError
 
 from pipelex.core.concepts.concept import Concept
@@ -14,6 +15,7 @@ from pipelex.core.pipes.pattern_search_budgets import run_memory_pattern_searche
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.core.qualified_ref_exceptions import QualifiedRefError
 from pipelex.core.stuffs.composite_content import CompositeContent
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.stuff_content import StuffContent
@@ -49,6 +51,11 @@ def _validate_as_known_class(*, item_class: type[StuffContent], raw_item: StuffC
         return item_class.model_validate(raw_item)
 
 
+def _hydrate_gap(*, raw_item: Any) -> GapContent:
+    """A gap of a list, which any list may hold in the place of a missing item, whatever its concept, as its absence document."""
+    return raw_item if isinstance(raw_item, GapContent) else GapContent.model_validate(raw_item)
+
+
 def _hydrate_list_item(raw_item: dict[str, Any] | str | StuffContent) -> StuffContent:
     """Hydrate one content that carries its own class markers: an item of an Anything[] list,
     or the single content of a stuff whose concept names no content class (`native.Anything`).
@@ -61,6 +68,9 @@ def _hydrate_list_item(raw_item: dict[str, Any] | str | StuffContent) -> StuffCo
     if isinstance(raw_item, str):
         return TextContent(text=raw_item)
 
+    if isinstance(raw_item, GapContent) or is_absence_document(raw_item):
+        return _hydrate_gap(raw_item=raw_item)
+
     # Already hydrated by kajson via a transport data converter. The instance
     # may come from a previous exec of the dynamic source — normalize through
     # the registry's current class so downstream type checks stay consistent.
@@ -72,6 +82,10 @@ def _hydrate_list_item(raw_item: dict[str, Any] | str | StuffContent) -> StuffCo
         return raw_item
 
     class_name = raw_item.get("__pipelex_class__")
+    if class_name == ListContent.__name__:
+        # A list held in a list: each of its items carries its own markers, or is a gap's absence document.
+        nested_items = cast("list[dict[str, Any] | str | StuffContent]", raw_item["items"])
+        return ListContent(items=[_hydrate_list_item(nested_item) for nested_item in nested_items])
     if class_name is not None:
         item_class = get_class_registry().get_required_subclass(name=class_name, base_class=StuffContent)
         clean_item = {key: val for key, val in raw_item.items() if key not in {"__pipelex_class__", "__pipelex_module__"}}
@@ -131,7 +145,12 @@ def hydrate_content(raw_content: list[Any] | dict[str, Any] | str, *, concept: C
             # structured concept class). Use _validate_as_known_class so that
             # cross-exec instances rebuilt by kajson during cross-process transit
             # get normalized through a dict round-trip.
-            items = [_validate_as_known_class(item_class=item_class_or_none, raw_item=raw_item) for raw_item in raw_content]
+            items: list[StuffContent] = [
+                _hydrate_gap(raw_item=raw_item)
+                if isinstance(raw_item, GapContent) or is_absence_document(raw_item)
+                else _validate_as_known_class(item_class=item_class_or_none, raw_item=raw_item)
+                for raw_item in raw_content
+            ]
         else:
             # Anything or unknown concept — resolve each item by its embedded type metadata
             raw_items = cast("list[dict[str, Any]]", raw_content)

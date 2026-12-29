@@ -50,6 +50,7 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.file_content import FILE_CONTENT_CLASSES, FileContent, file_name_of, format_file_value_path, iter_file_contents
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.json_content import JSON_FILE_TYPE, JSONContent
 from pipelex.core.stuffs.list_content import ListContent
@@ -426,7 +427,8 @@ def _batched_list_key(*, list_path: tuple[str, ...], receiver: FileFormatReceive
 
 def _batched_list_holds_an_item(*, list_key: _BatchedListKey, context: _PreparationContext) -> bool:
     """Whether the list holds an item. An item segment whose position is not known stands for any item: the list holds an item
-    when any of those lists does.
+    when any of those lists does. A gap is no item: the step batched over it is skipped, or runs without it
+    and then judges its slots itself.
     """
     item_positions = list_key.item_positions
     shared_positions: list[int] = []
@@ -475,7 +477,7 @@ def _batched_lists_holding_items(*, lists_key: _BatchedListsKey, entry_contents:
                     if field_value is not None:
                         next_values.append((positions, field_value))
         values = next_values
-    return frozenset(positions for positions, value in values if _list_items(value=value))
+    return frozenset(positions for positions, value in values if any(not isinstance(item, GapContent) for item in _list_items(value=value) or []))
 
 
 def _list_items(*, value: Any) -> list[Any] | None:
@@ -587,6 +589,10 @@ async def _prepare_list_content(
 
     if not has_changes:
         return list_content, False
+
+    if any(isinstance(item, GapContent) for item in prepared_items):
+        # The parametrized classes below hold files alone, and a gap is none.
+        return ListContent(items=prepared_items), True
 
     # Check the type of the first item to determine the ListContent type
     first_item = prepared_items[0]

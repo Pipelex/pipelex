@@ -16,7 +16,7 @@ This is the ideal controller for processing collections of documents, images, or
 2.  **Branching**: For each item in the input list, it creates a new, isolated execution branch.
 3.  **Isolation & Injection**: Each branch gets its own working memory, holding a copy of its item, under the `input_item_name`, and a copy of each value its branch pipe reads: the pipe's declared inputs, and what its own steps need when it is a controller. The rest of the batch's working memory, the batched list included, is not copied into the branch, so starting a batch costs its number of items plus the size of what a branch reads, never the two multiplied. Because every copy is the branch's own, a branch that rewrites its item or an input in place (a `PipeFunc` can) leaves the batched list, the batch's memory and every other branch as they were. A branch pipe reads only what it declares as inputs: a `PipeFunc` branch looking up a value its pipe does not declare does not find it.
 4.  **Concurrent Execution**: The specified `branch_pipe_code` runs across the branches concurrently, by default at most `max_concurrency` branches at a time, the next branch starting as soon as a running one ends. Each branch pipe operates only on its own item.
-5.  **Aggregation**: As each branch ends, `PipeBatch` keeps its output and drops the working memory the branch ran in, with the intermediate values its steps produced. After all branches have completed, it aggregates the outputs into a single new list, which becomes the final output of the `PipeBatch` pipe. When the branch pipe itself gives a list, the branches' lists are joined into that one list (see [When the branch pipe gives a list](#when-the-branch-pipe-gives-a-list)).
+5.  **Aggregation**: As each branch ends, `PipeBatch` keeps its output and drops the working memory the branch ran in, with the intermediate values its steps produced. After all branches have completed, it aggregates the outputs into a single new list, which becomes the final output of the `PipeBatch` pipe. An item that gives nothing [keeps its place](#when-an-item-gives-nothing) until the list is given as a plain one. When the branch pipe itself gives a list, the branches' lists are joined into that one list (see [When the branch pipe gives a list](#when-the-branch-pipe-gives-a-list)).
 
 ## Concurrency
 
@@ -30,7 +30,7 @@ Results always preserve input order regardless of the concurrency bound.
 
 ### When a branch fails
 
-When a branch fails, the batch starts no further branch. The branches already running are not cancelled: each runs to its end, so its steps finish cleanly and record their trace and their cost, rather than being cut off in the middle of a model call that is billed either way. Once every running branch has ended, the batch fails with the error of the failed branch that comes first in the list, whichever failed first in time. The branches that had not started never run, and the batch hands back no partial list.
+When a branch fails and its pipe does not [tolerate the failure](#going-on-when-an-item-fails), the batch starts no further branch. The branches already running are not cancelled: each runs to its end, so its steps finish cleanly and record their trace and their cost, rather than being cut off in the middle of a model call that is billed either way. Once every running branch has ended, the batch fails with the error of the failed branch that comes first in the list, whichever failed first in time. The branches that had not started never run, and the batch hands back no partial list.
 
 So with a bounded window a failure costs at most the branches that were running beside it, `max_concurrency` minus one at the most, never the rest of the list. Under `max_concurrency = "unbounded"` every branch is already running when one fails, so every one of them runs to its end. On a durable backend, which branches had started when the failure came depends only on the order in which branches ended, which the run's history records, so a replay starts exactly the same branches.
 
@@ -50,9 +50,10 @@ A batch stores one list. When its branch pipe declares a single output, the batc
 
 | The branch pipe declares | The batch stores |
 | ------------------------ | ---------------- |
-| `Joke` | `Joke[]`, one joke per item |
+| `Joke`, `Joke?` or `Joke??` | one slot per item, holding a joke or, [where the item gave nothing](#when-an-item-gives-nothing), a gap |
 | `Page[]` | `Page[]`, the pages of every item, in order |
 | `Text[3]` | `Text[]`, the texts of every item, in order |
+| `Page?[]` | `Page?[]`, the pages and the gaps of every item, in order |
 
 A branch that gives an empty list adds nothing, and a fixed count does not survive, since the length of the result depends on the batch. The run's graph still shows which branch each item came from: it links each branch's own result, its list included, to the batch's.
 
@@ -95,21 +96,60 @@ A batch hands its branch pipe one item per run and stores an open list, and a `P
 
 - **The batch item is one value.** A branch pipe declaring the input named by `input_item_name` as a list, `pages = "Page[]"` or `pages = "Page[3]"`, is refused with `input_stuff_spec_mismatch`, whatever its concept. Declare the item as one value, or batch a sequence that does the whole work for one item. This holds for a sequence step's and a parallel branch's `batch_over` too.
 - **The input list is a list of what the branch pipe reads as its item.** An `input_list_name` whose input is declared as a single value, or as a list of another concept, is refused with `input_stuff_spec_mismatch`. A fixed count, `Parcel[3]`, is a list, and so is a list of a concept refining the item's. An item read as `Anything` takes any list, while an input declared `Anything[]` is not known to hold a narrower concept, as for a [sequence batching over its own input](PipeSequence.md#what-each-step-reads).
-- **The output is an open list of the concept the branch pipe gives.** A single output, `Text`, or a fixed count, `Text[3]`, is refused with `inadequate_output_multiplicity`, and an open list of another concept with `inadequate_output_concept`. The output may be a concept the branch pipe's output refines, or `Anything[]`.
+- **The output is an open list of the concept the branch pipe gives.** A single output, `Text`, or a fixed count, `Text[3]`, is refused with `inadequate_output_multiplicity`, and an open list of another concept with `inadequate_output_concept`. The output may be a concept the branch pipe's output refines, or `Anything[]`. `X?[]` is an open list like `X[]`.
+- **The output is `X?[]` when items may have failed.** A batch over a pipe declared `??` that declares its output `X[]` is refused with `optional_not_handled` (see [Going on when an item fails](#going-on-when-an-item-fails)).
 
 A `PipeBatch` is checked after the pipes it runs and before those that call it, so a sequence ending with a batch that wrongly declares one value is not told to declare one value too.
 
-## Compaction Under Absence
+## When an item gives nothing
 
-When a branch's result resolves as a recorded absence — typically because the branch pipe is a `PipeCondition` whose outcome was `continue`, or the branch was skipped (lifted) on an absent optional value — that branch contributes **no item** to the aggregated output list. The list is compacted: a list cannot hold a hole, and absent results are dropped rather than replaced by placeholders. Order is preserved among the results that did produce a value, and each dropped branch is logged at `DEBUG`, with its index among the inputs and its absence reason as the fields `branch_index` and `absence_reason`, which is how a log explains an output list shorter than its input.
+An item may end without a value: its pipe is a `PipeCondition` that chose `continue`, a value it reads is absent, or it failed and its output is declared `??`. When the branch pipe gives one value, the batch keeps the item's place in the list all the same. The slot holds a **gap**, which says why the item is missing, so the result has one slot per item, in the order of the batched list. [Lists whose items may be missing](../understanding-optionality.md#lists-whose-items-may-be-missing) says what a gap holds and how pipes read a list that has some.
 
-**An item whose single result is lost to a failure is never left out.** A list cannot show which of its items failed, so a batch over a pipe whose output is declared `??` is refused at validation (`optional_not_handled`), in the three forms of batch: a `PipeBatch`, a step's `batch_over` and a parallel branch's. Declare the batched pipe's output `X`, or `X?` when it may give nothing. When a pipe further down tolerates a failure and leaves an item without a result, the batch fails with that failure.
+What the batch declares decides what leaves it:
 
-A batched pipe that gives a list for each item, `Text[]`, is not covered: when it is skipped because of a tolerated failure, it gives an empty list, as it does outside a batch, and the batch goes on with nothing from that item in its result. The run's trace shows the failure, and a pipe that has to handle it reads the value as an optional input.
+- **`output = "X[]"`** gives the items that exist. The gaps of skipped items are left out, and the failure of an item fails the batch.
+- **`output = "X?[]"`** gives every slot, gaps included.
 
-A value that was already absent before the batch started, such as an illustration every item reads, is not a failure of an item: the items skipped for it are left out as above.
+This is what makes "keep or skip" a one-liner: batch a condition that builds a result for the items that qualify and `continue`s past the rest, declare `X[]`, and the output is the list of the results kept.
 
-This is the batch arm of the "route or skip" pattern: batch over items with a condition branch pipe that builds a result for the items that qualify and `continue`s past the rest — the output is the compacted list of qualifying results. See [Understanding Optionality](../understanding-optionality.md) for the full absence model.
+### Going on when an item fails
+
+Declare the branch pipe's output `??`, and the batch's `X?[]`:
+
+```toml
+[pipe.draw_all]
+type = "PipeBatch"
+description = "Draw one visual per section, keeping the place of any that could not be drawn"
+inputs = { sections = "Section[]" }
+output = "Image?[]"
+branch_pipe_code = "draw_section"
+input_list_name = "sections"
+input_item_name = "section"
+
+[pipe.draw_section]
+type = "PipeImgGen"
+description = "Draw one section"
+inputs = { section = "Section" }
+output = "Image??"
+prompt = "An illustration of $section"
+```
+
+A refused image then leaves a gap holding the refusal, and the other images are made. A failure that `??` [does not tolerate](../understanding-optionality.md#tolerating-a-failure), such as a mistake in the method, still fails the batch.
+
+A list that may hold failed items never leaves as a plain list without a word. Declared `X[]` over a branch pipe declared `??`, the batch is refused when the method loads, with `optional_not_handled`. A failure the declarations do not show, such as one tolerated by a step inside a branch pipe declared `X?`, fails at run time the pipe that gives the list as `X[]`, with that failure. A pipe that only reads the list as `X[]` goes on with the items that exist, as it does with any gap.
+
+Two rules bound what a batch goes through before it gives up:
+
+- **When every item failed, the batch fails**, with the problem of the first failed item in the order of the list. It takes at least one item that failed, and no item that gave a value or ended with a gap of its own that no failure explains. An item skipped because of an absence that already existed before it ran, a gap of the batched list or an absent value every item reads, counts neither way.
+- **When the credit runs out, no other item starts.** A failure with `pipelex.billing.credit_exhausted`, or with any code whose page says that it stops a batch, would meet every item left, so the batch starts none of them. The items already running finish. Each item never started leaves a gap of the kind `not_attempted`. The rule reads the failure's code alone, and it holds only when the branch pipe tolerates the failure, since the batch fails otherwise.
+
+### Batching a list that has gaps
+
+A batch over a list with gaps gives each gap to its branch pipe as an absent item. A plain input skips the pipe with no work done, and the slot holds a gap that chains to the first one. A `?` input runs it. So several batches in a row keep the same positions from the first list to the last.
+
+### When the branch pipe gives a list
+
+None of this applies to a branch pipe declared with a list, `Text[]`: the batch joins the lists, with the gaps they hold when it is declared `Text?[]`, and a skipped run adds nothing to the result, even when a tolerated failure is why it was skipped. To keep one slot per item, have the branch pipe give one value holding the group.
 
 ## Configuration
 
@@ -122,7 +162,7 @@ This is the batch arm of the "route or skip" pattern: batch over items with a co
 | `type`             | string       | The type of the pipe: `PipeBatch`                                                                          | Yes      |
 | `description`      | string       | A description of the batch operation.                                                                           | Yes      |
 | `inputs`           | dictionary   | The input concept(s) for the batch operation, as a dictionary mapping input names to concept codes. The one named by `input_list_name` is a list of what the branch pipe reads as its item.                                                     | Yes       |
-| `output`           | string       | What the batch operation produces: an open list, `X[]`, of the concept the branch pipe gives.                                                | Yes      |
+| `output`           | string       | What the batch operation produces: an open list, `X[]`, of the concept the branch pipe gives, or `X?[]` to keep the place of each item that gave nothing.                                                | Yes      |
 | `branch_pipe_code` | string       | The name of the single pipe to execute for each item in the input list.                                                                          | Yes      |
 | `input_list_name`  | string       | The name of the input list to iterate over. Must match one of the keys in `inputs`, so it is a plain input name, a `snake_case` identifier matching `[a-z][a-z0-9_]*`, and never a path into a field: a dotted name such as `catalog.pages` is refused as `invalid_input_name`. To map a pipe over a list held in a field, have the calling sequence bind it to the batch's list with a binding step, or run the branch pipe in a sequence step whose dotted `batch_over` binds the list and batches over it (see [Batching over a field](PipeSequence.md#batching-over-a-field)). Typically a plural noun (e.g. `articles`). | Yes      |
 | `input_item_name`  | string       | The name that an individual item from the list will have inside its execution branch — this is how the branch pipe finds its input, which it declares as one value, never as a list. It is a [stored name](PipeSequence.md#stored-names), so a plain input name like `input_list_name`, a `snake_case` identifier matching `[a-z][a-z0-9_]*`: a name in any other form, such as `Article`, `issue.article` or `_bound_article`, is refused as `invalid_input_name`. Must differ from `input_list_name` and from every key in `inputs`. Typically the singular form of the list name (e.g. `article`). | Yes      |
@@ -162,4 +202,4 @@ How this works:
 ## Related Documentation
 
 - [Understanding Multiplicity](../understanding-multiplicity.md) - How Pipelex handles lists and batch processing
-- [Understanding Optionality](../understanding-optionality.md) - Presence markers, absence records, and compaction
+- [Understanding Optionality](../understanding-optionality.md) - Presence markers, absence records, and lists whose items may be missing

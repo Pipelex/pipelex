@@ -1,6 +1,6 @@
 import builtins
 import functools
-from typing import TYPE_CHECKING, Any, Literal, get_origin
+from typing import TYPE_CHECKING, Any, Literal, cast, get_origin
 
 from mthds.protocol.problem.registry import (
     CoreCode,
@@ -23,6 +23,7 @@ from pipelex.core.pipes.inputs.exceptions import InputStuffSpecNotFoundError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.inputs.input_stuff_specs_factory import InputStuffSpecsFactory
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.pipes.variable_multiplicity import multiplicity_kind
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.core.stuffs.composite_content import CompositeContent
@@ -44,13 +45,14 @@ from pipelex.pipe_controllers.absence_taint import (
     optional_input_taints,
     scan_taint_triggers,
 )
-from pipelex.pipe_controllers.batch.batch_contract import batched_pipe_refusal
+from pipelex.pipe_controllers.batch.batch_contract import batched_pipe_refusal, failed_items_source
 from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, memo_for_walk
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.sub_pipe import SubPipe
 from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
 from pipelex.pipe_machinery.pipe_abstract import CompanionSlot
 from pipelex.pipe_run.copied_values import count_copied_values
+from pipelex.pipe_run.missing_item_failure import leave_gaps_out
 from pipelex.pipe_run.pipe_run_budget import get_copied_values_tally
 from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
 from pipelex.system.invocation_path import branch_segment
@@ -64,6 +66,7 @@ if TYPE_CHECKING:
 
     from pipelex.core.stuffs.stuff import Stuff
     from pipelex.libraries.library_crate import LibraryCrate
+    from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 
 
 class PipeParallel(PipeController):
@@ -129,11 +132,16 @@ class PipeParallel(PipeController):
                 continue
             branch_pipe = get_optional_pipe(pipe_code=branch.pipe_code)
             branch_writes[branch.output_name] = MemoryWrite(
-                stuff_spec=branch.result_spec(step_pipe=branch_pipe) if branch_pipe is not None else None,
+                stuff_spec=self._branch_result_spec(branch=branch, branch_pipe=branch_pipe) if branch_pipe is not None else None,
                 absence=branch_taints.get(branch.output_name),
             )
         memo.memory_writes = branch_writes
         return dict(branch_writes)
+
+    def _branch_result_spec(self, *, branch: SubPipe, branch_pipe: "PipeAbstract") -> StuffSpec:
+        """The spec of a branch's result, a branch batching over one of the parallel's own inputs, never over another branch's result."""
+        list_spec = self.inputs.root.get(branch.batch_params.input_list_stuff_name) if branch.batch_params is not None else None
+        return branch.result_spec(step_pipe=branch_pipe, may_batch_over_failed_items=list_spec is not None and list_spec.optional_items)
 
     @override
     def needed_inputs(self, *, visited_pipes: set[str] | None = None) -> InputStuffSpecs:
@@ -178,12 +186,20 @@ class PipeParallel(PipeController):
                 for input_name, stuff_spec in pipe_needed_inputs.items:
                     if input_name != sub_pipe.batch_params.input_item_stuff_name:
                         needed_inputs.add_stuff_spec(
-                            variable_name=input_name, concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, presence=stuff_spec.presence
+                            variable_name=input_name,
+                            concept=stuff_spec.concept,
+                            multiplicity=stuff_spec.multiplicity,
+                            presence=stuff_spec.presence,
+                            optional_items=stuff_spec.optional_items,
                         )
             else:
                 for input_name, stuff_spec in pipe_needed_inputs.items:
                     needed_inputs.add_stuff_spec(
-                        variable_name=input_name, concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, presence=stuff_spec.presence
+                        variable_name=input_name,
+                        concept=stuff_spec.concept,
+                        multiplicity=stuff_spec.multiplicity,
+                        presence=stuff_spec.presence,
+                        optional_items=stuff_spec.optional_items,
                     )
         memo.needed_inputs = copy_of_needed_inputs(needed_inputs=needed_inputs)
         return needed_inputs
@@ -301,6 +317,7 @@ class PipeParallel(PipeController):
             ).with_params(declared=self.output.concept.concept_ref, expected=[NativeConceptCode.COMPOSITE.concept_ref], pipe_type=self.type)
 
         self._validate_branch_output_types(structure_class=structure_class)
+        self._refuse_failed_items_in_fields()
 
         # D11 static rule: a REQUIRED field cannot be fed by a maybe-absent branch — absorption
         # (field-level None) only exists for non-required fields. The runtime guard in
@@ -330,6 +347,38 @@ class PipeParallel(PipeController):
                     variable_names=[result_name],
                 ).with_params(input=result_name, site=MethodOptionalUnhandledSite.PARALLEL_BRANCH)
 
+    def _refuse_failed_items_in_fields(self) -> None:
+        """Refuse a branch's list that may hold failed items: a field of a structure cannot hold a gap.
+
+        Raises:
+            PipeValidationError: ``OPTIONAL_NOT_HANDLED`` at the site ``parallel_branch``, naming the branch and the way out.
+        """
+        for branch in self.parallel_sub_pipes:
+            branch_pipe = get_required_pipe(pipe_code=branch.pipe_code, referring_pipe_code=self.code)
+            if not branch.output_name or not self._branch_result_spec(branch=branch, branch_pipe=branch_pipe).optional_items:
+                continue
+            output_ref = self.output.to_bundle_representation(relative_to_domain=self.domain_code)
+            source: str
+            if branch.batch_params is not None:
+                source = failed_items_source(batched_pipe=branch_pipe, batch_label=f"branch '{branch.output_name}'")
+            else:
+                given_ref = branch_pipe.output.to_bundle_representation(relative_to_domain=branch_pipe.domain_code)
+                source = f"its pipe '{branch_pipe.code}' declares its output '{given_ref}'"
+            msg = (
+                f"PipeParallel '{self.code}' puts the result of branch '{branch.output_name}' in a field of its output '{output_ref}', but that "
+                f"list may hold failed items, which a field cannot show: {source}. Declare the output of '{self.code}' as "
+                f"'{NativeConceptCode.COMPOSITE}' with `add_each_output = true`, then build the '{output_ref}' with a PipeCompose that declares "
+                f"'{branch.output_name}' as a plain list, which reads the items that exist."
+            )
+            raise PipeValidationError(
+                message=msg,
+                error_type=PipeValidationErrorType.OPTIONAL_NOT_HANDLED,
+                domain_code=self.domain_code,
+                pipe_code=self.code,
+                provided_concept_code=self.output.concept.concept_ref,
+                variable_names=[branch.output_name],
+            ).with_params(input=branch.output_name, site=MethodOptionalUnhandledSite.PARALLEL_BRANCH)
+
     @override
     def walk_for_runs(self) -> None:
         """A run also reads the absence-taint walk of the branches, which the validation makes only for a structured output."""
@@ -345,7 +394,7 @@ class PipeParallel(PipeController):
         maybe-absent when it is liftable (a plain input fed by an optional input of the
         parallel), when its pipe declares an optional output, or when it asks one value of a
         controller that may give none (`asked_single_output_taint`); a plural branch result is
-        never maybe-absent (D4: compaction / empty list).
+        never maybe-absent, since a list may hold gaps but is never absent itself (D4).
         """
         return self._analyze_branch_taint(visited_pipes=None, memo=None)
 
@@ -631,7 +680,16 @@ class PipeParallel(PipeController):
             if self.add_each_output:
                 working_memory.add_new_stuff(name=sub_pipe_output_name, stuff=output_stuff)
             output_stuffs[sub_pipe_output_name] = output_stuff
-            output_stuff_contents[sub_pipe_output_name] = output_stuff.content
+            output_content = output_stuff.content
+            if output_stuff.is_list and not issubclass(structure_class, CompositeContent):
+                # A field cannot show a gap, while a composite holds each branch's list as the branch gave it.
+                output_content = leave_gaps_out(
+                    content=cast("ListContent[StuffContent]", output_content),
+                    list_label=f"the result '{sub_pipe_output_name}' of pipe '{self.code}'",
+                    giving_pipe_code=self.parallel_sub_pipes[output_index].pipe_code,
+                    pipe_run_params=pipe_run_params,
+                )
+            output_stuff_contents[sub_pipe_output_name] = output_content
 
         # Always combine the branch outputs into the declared output concept and stamp it as main stuff:
         # a pipe run always resolves its declared output — the combine is the parallel's value arm.

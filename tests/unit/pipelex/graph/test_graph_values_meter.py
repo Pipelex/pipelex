@@ -3,7 +3,9 @@ from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.repeated_values import RepeatedValuesLimits, repeated_values_limits_slot
 from pipelex.core.stuffs.stuff import Stuff
@@ -115,7 +117,7 @@ class TestGraphValuesMeter:
             io_spec = make_stuff_io_spec(name="report", stuff=stuff, include_data=True, is_output=False, graph_values=graph_values)
             assert io_spec.data is not None
 
-        graph_values.confirm_written(digest=stuff.stuff_code)
+        graph_values.confirm_written(digest=stuff.stuff_code, has_gaps=False)
         for reader_stuff in (stuff, stuff.model_copy(deep=True)):
             io_spec = make_stuff_io_spec(name="report", stuff=reader_stuff, include_data=True, is_output=False, graph_values=graph_values)
             assert io_spec.data is None
@@ -132,7 +134,7 @@ class TestGraphValuesMeter:
             io_spec = make_stuff_io_spec(name="answer", stuff=stuff, include_data=True, is_output=True, graph_values=graph_values)
             written.append(io_spec.data is not None)
             if io_spec.data is not None:
-                graph_values.confirm_written(digest=stuff.stuff_code)
+                graph_values.confirm_written(digest=stuff.stuff_code, has_gaps=False)
 
         assert written == [True, False, True, False, True]
 
@@ -153,6 +155,48 @@ class TestGraphValuesMeter:
             io_spec = make_stuff_io_spec(name="report", stuff=stuff, include_data=True, is_output=is_output, graph_values=graph_values)
             written.append(io_spec.data is not None)
             if io_spec.data is not None:
-                graph_values.confirm_written(digest=stuff.stuff_code)
+                graph_values.confirm_written(digest=stuff.stuff_code, has_gaps=False)
 
         assert written == [True, False, True, False]
+
+    @pytest.mark.parametrize("run_mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
+    @pytest.mark.parametrize("is_replaying", [False, True])
+    @pytest.mark.parametrize(
+        ("is_read_with_gaps", "expected_written"),
+        [
+            ((False, False, True, True, False), (True, False, True, False, False)),
+            ((True, False, True, False), (True, False, False, False)),
+        ],
+    )
+    def test_a_list_with_gaps_counts_as_written_only_once_its_gaps_were(
+        self,
+        mocker: MockerFixture,
+        run_mode: PipeRunMode,
+        is_replaying: bool,
+        is_read_with_gaps: tuple[bool, ...],
+        expected_written: tuple[bool, ...],
+    ) -> None:
+        """A pipe reading a list as `X[]` is handed the items that exist, under the digest of the list with its gaps."""
+        workflow_execution = mocker.Mock(spec=WorkflowExecutionProtocol)
+        mocker.patch("pipelex.graph.stuff_io_spec.get_workflow_execution", return_value=workflow_execution)
+        gap = GapContent(record=AbsenceRecord(variable_name="pages", kind=AbsenceKind.DECLARED_ABSENT, reason="Nothing to keep."))
+        with_gaps = _make_list_stuff(name="pages", contents=[TextContent(text="one"), gap])
+        without_gaps = with_gaps.model_copy(update={"content": ListContent[StuffContent](items=[TextContent(text="one")])})
+        graph_values = GraphValuesMeter(run_mode=run_mode)
+
+        def written_flags() -> tuple[bool, ...]:
+            written: list[bool] = []
+            for is_with_gaps in is_read_with_gaps:
+                stuff = with_gaps if is_with_gaps else without_gaps
+                io_spec = make_stuff_io_spec(name="pages", stuff=stuff, include_data=True, is_output=False, graph_values=graph_values)
+                written.append(io_spec.data is not None)
+                if io_spec.data is not None:
+                    graph_values.confirm_written(digest=stuff.stuff_code, has_gaps=is_with_gaps)
+            return tuple(written)
+
+        workflow_execution.is_replaying.return_value = is_replaying
+        assert written_flags() == expected_written
+        if is_replaying:
+            # The events of a replay are not stored again, so neither copy counts as written once it ends.
+            workflow_execution.is_replaying.return_value = False
+            assert written_flags() == expected_written

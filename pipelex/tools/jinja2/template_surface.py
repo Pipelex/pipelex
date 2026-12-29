@@ -31,10 +31,13 @@ class TemplateSurface:
     Attributes:
         callable_names: The methods a template may call on an instance.
         private_names: The underscore-prefixed names a template may read, with a dot or with brackets.
+        has_fields: Whether an instance has fields a template may read. Reading one of an instance that has none fails the
+            render, where Jinja would print an empty text for a field the type lacks.
     """
 
     callable_names: frozenset[str]
     private_names: frozenset[str]
+    has_fields: bool = True
 
     def __post_init__(self) -> None:
         # A dunder is never data: declaring one would reopen the path to Python internals.

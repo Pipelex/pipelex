@@ -35,6 +35,7 @@ from pipelex.graph.graphspec import (
     PipelineRef,
     TimingSpec,
     index_reader_node_ids,
+    keep_stuff_data,
     lift_io_data,
     make_graphspec_meta,
     output_digest_is_optional,
@@ -367,8 +368,8 @@ class _AssemblerState:
                 # items, as the batch's children.
                 pass
             elif isinstance(event, StuffDataEvent):
-                self._stuff_data.update(event.stuff_data)
-                for digest in event.stuff_data:
+                for digest, data in event.stuff_data.items():
+                    keep_stuff_data(digest=digest, data=data, stuff_data=self._stuff_data)
                     self._omitted_data_bytes.pop(digest, None)
             elif isinstance(event, FileConvertedEvent | AudioConvertedEvent):
                 # A conversion is for the trace's readers, who explain a step's pages and bill with it: the graph does not

@@ -27,6 +27,7 @@ from pipelex.pipe_operators.compose.exceptions import (
     StructuredContentComposerValidationError,
     StructuredContentComposerValueError,
 )
+from pipelex.pipe_run.missing_item_failure import values_for_a_field
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateSecurityError
 from pipelex.tools.jinja2.jinja2_rendering import locating_template_refusal
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -385,7 +386,7 @@ class StructuredContentComposer:
         items: list[Any]
         if isinstance(value, ListContent):
             list_content = cast("ListContent[StuffContent]", value)
-            items = list_content.items
+            items = values_for_a_field(content=list_content, list_label="the list a construct reads").items
         elif isinstance(value, list):
             items = cast("list[Any]", value)
         else:
@@ -615,6 +616,8 @@ class StructuredContentComposer:
         Returns:
             Either a list of dicts, a list of native scalars, or a ListContent object with converted items
         """
+        # A construct reads no input declared `X?[]`, but a list held in a composite, or given to a single `Anything`, may have gaps.
+        list_content = values_for_a_field(content=list_content, list_label="the list a construct reads")
         expected_item_type: type[Any] | None
         if expected_type and self._expects_list_content_type(expected_type=expected_type):
             # Target field expects ListContent[X], check item compatibility and return as ListContent

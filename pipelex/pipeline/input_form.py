@@ -291,6 +291,7 @@ def build_output_form(pipes: Sequence[PipeAbstract], *, qualified_crate: Qualifi
                 hints=node.hints,
                 item=_as_list_item(node=node),
                 item_count=fixed_item_count(multiplicity=pipe.output.multiplicity),
+                optional_items=pipe.output.optional_items,
             )
         form_work.before_keeping(nodes=[node])
         output_form[pipe.pipe_ref] = PipeOutputFormDescriptor(field=node)
@@ -518,6 +519,7 @@ class InputFormDeriver:
                 hints=effective_hints,
                 item=_as_list_item(node=_with_effective_hints(node=node, hints=effective_hints)),
                 item_count=item_count,
+                optional_items=stuff_spec.optional_items,
             )
         else:
             node = _with_effective_hints(node=node, hints=effective_hints)

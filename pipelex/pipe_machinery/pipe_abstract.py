@@ -3,7 +3,7 @@ import traceback
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, NamedTuple, Self, final
+from typing import TYPE_CHECKING, Any, NamedTuple, Self, cast, final
 
 import shortuuid
 from mthds.protocol.problem.registry import CoreCode
@@ -43,6 +43,7 @@ from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
 from pipelex.pipe_machinery.pipe_blueprint import PipeCategory, PipeType, valid_pipe_type_tags
 from pipelex.pipe_machinery.pipe_run_watch import get_pipe_run_watcher
 from pipelex.pipe_machinery.received_file_formats import checking_fetched_files, make_fetched_input_constraints
+from pipelex.pipe_run.missing_item_failure import leave_gaps_out
 from pipelex.pipe_run.pipe_run_budget import scoped_pipe_run_budget, spend_pipe_run
 from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
 from pipelex.pipe_run.tolerable_failure import declares_tolerance, forbid_tolerance, is_tolerable_failure
@@ -479,9 +480,16 @@ class PipeAbstract(ABC, BaseModel):
             ):
                 spec_to_render: StuffSpec = declared_stuff_spec
             else:
-                spec_to_render = named_stuff_spec
+                spec_to_render = self._needed_spec_as_declared(needed_stuff_spec=named_stuff_spec, declared_stuff_spec=declared_stuff_spec)
             expected_inputs[var_name] = spec_to_render.to_bundle_representation(relative_to_domain=self.domain_code)
         return expected_inputs
+
+    @staticmethod
+    def _needed_spec_as_declared(*, needed_stuff_spec: StuffSpec, declared_stuff_spec: StuffSpec | None) -> StuffSpec:
+        """The spec an input must be declared with, keeping the author's word that the items of its list may be missing."""
+        if declared_stuff_spec is None or not declared_stuff_spec.optional_items or needed_stuff_spec.multiplicity is not True:
+            return needed_stuff_spec
+        return StuffSpec(concept=needed_stuff_spec.concept, multiplicity=True, optional_items=True)
 
     def _declared_inputs_for_fix(self) -> dict[str, str] | None:
         """Render the currently declared inputs the same way, or ``None`` for operators.
@@ -560,7 +568,8 @@ class PipeAbstract(ABC, BaseModel):
                     # (bare `Number` / `Text[]`, qualified only for foreign domains) — never the
                     # Python repr of the Concept/StuffSpec objects.
                     declared_ref = declared_stuff_spec.to_bundle_representation(relative_to_domain=self.domain_code)
-                    required_ref = needed_stuff_spec.to_bundle_representation(relative_to_domain=self.domain_code)
+                    required_stuff_spec = self._needed_spec_as_declared(needed_stuff_spec=needed_stuff_spec, declared_stuff_spec=declared_stuff_spec)
+                    required_ref = required_stuff_spec.to_bundle_representation(relative_to_domain=self.domain_code)
                     msg = (
                         f"In pipe '{self.code}', input '{var_name}' is declared as '{declared_ref}' "
                         f"but its step needs '{required_ref}'. Update the input to '{required_ref}'."
@@ -1021,16 +1030,51 @@ class PipeAbstract(ABC, BaseModel):
                 scoped_run_memory_tally(),
             ):
                 spend_pipe_run(tally=pipe_run_tally, pipe_code=self.code, budget=pipe_run_params.max_pipe_runs)
-                return await self._run_pipe_traced(
-                    job_metadata=job_metadata,
-                    working_memory=working_memory,
-                    pipe_run_params=pipe_run_params,
-                    output_name=output_name,
-                    library_crate=library_crate,
-                    is_dry_loop_back=is_dry_loop_back,
-                )
+                # A list declared `X[]` is read without its gaps, by this pipe and by every pipe it runs, and the stored one
+                # gets them back once the pipe has run, for the pipes that run later.
+                kept_lists = working_memory.hand_over_without_gaps(names=self._names_of_lists_read_without_gaps())
+                memory_after_run = working_memory
+                try:
+                    pipe_output = await self._run_pipe_traced(
+                        job_metadata=job_metadata,
+                        working_memory=working_memory,
+                        pipe_run_params=pipe_run_params,
+                        output_name=output_name,
+                        library_crate=library_crate,
+                        is_dry_loop_back=is_dry_loop_back,
+                    )
+                    memory_after_run = pipe_output.working_memory
+                    return pipe_output
+                finally:
+                    memory_after_run.take_back_with_gaps(kept_lists=kept_lists)
         finally:
             pipe_run_params.pop_pipe_from_stack(pipe_code=self.code)
+
+    def _names_of_lists_read_without_gaps(self) -> list[str]:
+        """The inputs this pipe declares as lists with no `?` before the brackets, whose missing items it does not see."""
+        return [input_name for input_name, stuff_spec in self.inputs.root.items() if stuff_spec.is_multiple() and not stuff_spec.optional_items]
+
+    def _give_list_as_declared(self, *, pipe_output: PipeOutput, pipe_run_params: PipeRunParams) -> None:
+        """Leave the gaps out of a list this pipe gives as `X[]`, whose reader could not see them, and fail on one due to a failure.
+
+        The declaration alone decides: the batch built for a step's or a branch's `batch_over` declares no list, so the list
+        it gathers keeps its gaps, as does one given by a pipe declaring one `Anything`.
+
+        Raises:
+            PipeRouterError: The problem of the first gap of the list that is due to a failure.
+        """
+        if not self.output.is_multiple() or self.output.optional_items:
+            return
+        produced = pipe_output.working_memory.get_optional_main_stuff()
+        if produced is None or not produced.is_list:
+            return
+        content = cast("ListContent[StuffContent]", produced.content)
+        if not content.has_gaps:
+            return
+        given_content = leave_gaps_out(
+            content=content, list_label=f"the output of pipe '{self.code}'", giving_pipe_code=self.code, pipe_run_params=pipe_run_params
+        )
+        pipe_output.working_memory.replace_main_content(content=given_content)
 
     @final
     async def _run_pipe_traced(
@@ -1068,16 +1112,20 @@ class PipeAbstract(ABC, BaseModel):
 
                 # Capture input specs from working memory for data flow tracking
                 input_specs: list[IOSpec] = []
-                for var_name in self.needed_inputs().declared_names:
-                    stuff = working_memory.get_optional_stuff(var_name)
+                read_stuffs = {name: working_memory.get_optional_stuff(name) for name in self.needed_inputs().declared_names}
+                digests_read_with_gaps = {stuff.stuff_code for stuff in read_stuffs.values() if stuff is not None and stuff.has_gaps}
+                for var_name, stuff in read_stuffs.items():
                     if stuff is not None:
                         # E1: gate the expensive payload serialization on emit_graph_events too — in
                         # costs-only mode the GraphSpec is never assembled, so these dumps would be built
                         # then discarded. The lightweight IOSpec (name/concept/content_type/digest) is kept
                         # so node ids and usage-event correlation are unaffected.
-                        # Two names of one stuff write its value once, on the first.
-                        include_graph_data = parent_trace_context.emit_graph_events and stuff.stuff_code not in input_digests
-                        input_digests.add(stuff.stuff_code)
+                        # Two names of one stuff write its value once, on the first, or on the first that holds the gaps
+                        # of a list another name reads without them.
+                        is_value_name = stuff.stuff_code not in input_digests and stuff.has_gaps == (stuff.stuff_code in digests_read_with_gaps)
+                        include_graph_data = parent_trace_context.emit_graph_events and is_value_name
+                        if is_value_name:
+                            input_digests.add(stuff.stuff_code)
                         input_spec = make_stuff_io_spec(
                             name=var_name,
                             stuff=stuff,
@@ -1539,6 +1587,7 @@ class PipeAbstract(ABC, BaseModel):
                             output_name=output_name,
                             library_crate=library_crate,
                         )
+                    self._give_list_as_declared(pipe_output=pipe_output, pipe_run_params=pipe_run_params)
                     self._ensure_output_repeats_within_limits(pipe_output=pipe_output)
                 except BaseException as exc:
                     # Broad catch is intentional: the OTel span must be closed with ERROR status
@@ -1598,13 +1647,15 @@ class PipeAbstract(ABC, BaseModel):
         # A dry run opens no span, so `otel_context` is cleared, and explicitly, which is the point of
         # that parameter being required: inheriting the parent's would attach a dry step to a live span.
         child_metadata = job_metadata.copy_with_update(otel_context=None, pipe_code=self.code, pipe_id=None)
-        return await self._dry_run_pipe(
+        pipe_output = await self._dry_run_pipe(
             job_metadata=child_metadata,
             working_memory=working_memory,
             pipe_run_params=pipe_run_params,
             output_name=output_name,
             library_crate=library_crate,
         )
+        self._give_list_as_declared(pipe_output=pipe_output, pipe_run_params=pipe_run_params)
+        return pipe_output
 
     async def dry_run_loop_back(
         self,

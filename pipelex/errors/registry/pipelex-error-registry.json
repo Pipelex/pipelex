@@ -120,6 +120,7 @@
       "raised_as": "problem",
       "status": 402,
       "tolerable": true,
+      "stops_batch": true,
       "detail": "The organization has no credit left, so the operation was refused.",
       "steps": {
         "actor": {

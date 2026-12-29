@@ -8,8 +8,9 @@ import re
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Self, cast
 
+from mthds.protocol.absence import is_absence_document
 from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, computed_field, field_validator, model_serializer, model_validator
 
 from pipelex.errors.problem import PipelexProblem
@@ -417,6 +418,32 @@ def index_reader_node_ids(*, input_specs_by_node: Iterable[tuple[str, Sequence[I
     return reader_node_ids
 
 
+def _items_of(*, data: IOData | None) -> list[Any] | None:
+    """The items of a recorded list, ``None`` for any other value."""
+    items = data.get("items") if isinstance(data, dict) else data
+    return cast("list[Any]", items) if isinstance(items, list) else None
+
+
+def is_list_with_gaps(*, data: IOData) -> bool:
+    """Whether a recorded value is a list that keeps the gaps of its missing items."""
+    return any(is_absence_document(item) for item in _items_of(data=data) or [])
+
+
+def _is_list_without_gaps_of(*, data: IOData, held_data: IOData | None) -> bool:
+    """Whether a recorded value is a list as a pipe reading or giving it as ``X[]`` has it, without the gaps the held one keeps."""
+    held_items = _items_of(data=held_data) or []
+    existing_items = [item for item in held_items if not is_absence_document(item)]
+    return len(existing_items) < len(held_items) and existing_items == _items_of(data=data)
+
+
+def keep_stuff_data(*, digest: str, data: IOData, stuff_data: dict[str, IOData]) -> None:
+    """Record a value in ``stuff_data`` under its digest: the last one written is kept, as `lift_io_data` says, save that a
+    list never loses its gaps to its copy without them.
+    """
+    if not _is_list_without_gaps_of(data=data, held_data=stuff_data.get(digest)):
+        stuff_data[digest] = data
+
+
 def lift_io_data(*, io_spec: IOSpec, stuff_data: dict[str, IOData]) -> IOSpec:
     """The io item as a graph node keeps it: its data recorded once in ``stuff_data``, under its digest.
 
@@ -426,8 +453,11 @@ def lift_io_data(*, io_spec: IOSpec, stuff_data: dict[str, IOData]) -> IOSpec:
     value per digest, so a value is recorded once per run however many nodes refer to it, and
     every node's item reaches it through its ``digest``. The value kept is the last one written: a
     live run's stuff keeps one content, but a dry run writes a condition's one stuff from each of
-    its outcomes in turn, and the last to run is the one the condition returns. An item with data
-    but no digest names no entry to keep it under, which no recording site writes; its data is
+    its outcomes in turn, and the last to run is the one the condition returns. One pair of copies
+    differs in a live run: a list that keeps the gaps of its missing items is handed without them
+    to a pipe reading or giving it as ``X[]``. The list with its gaps is the one kept, whichever
+    was written last, since it alone says which items are missing and why. An item with data but
+    no digest names no entry to keep it under, which no recording site writes; its data is
     dropped.
 
     One helper for both graph builders (the in-process GraphTracer and the event-replay assembler),
@@ -443,7 +473,7 @@ def lift_io_data(*, io_spec: IOSpec, stuff_data: dict[str, IOData]) -> IOSpec:
     if io_spec.data is None:
         return io_spec
     if io_spec.digest is not None:
-        stuff_data[io_spec.digest] = io_spec.data
+        keep_stuff_data(digest=io_spec.digest, data=io_spec.data, stuff_data=stuff_data)
     return io_spec.model_copy(update={"data": None})
 
 

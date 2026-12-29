@@ -27,6 +27,7 @@ from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.date_content import DateContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.file_content import FileContent
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.html_content import HtmlContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
@@ -82,6 +83,17 @@ class WorkingMemorySnapshot(NamedTuple):
     root: StuffDict
     aliases: dict[str, str]
     absences: dict[str, AbsenceRecord]
+
+
+class KeptList(NamedTuple):
+    """A list with gaps set aside while a pipe reads it without them: its name, the target the name was an alias of, if any,
+    and the names that were aliases of it, which hold the list with its gaps meanwhile.
+    """
+
+    name: str
+    stuff: Stuff
+    alias_target: str | None
+    detached_aliases: list[str]
 
 
 class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
@@ -161,7 +173,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     def make_deep_copy(self) -> Self:
         return self.model_copy(deep=True)
 
-    def make_deep_copy_of(self, *, names: Iterable[str]) -> Self:
+    def make_deep_copy_of(self, *, names: Iterable[str], absent_names: Mapping[str, AbsenceRecord] | None = None) -> Self:
         """A deep copy of the part of this memory the given names reach, and of nothing else.
 
         Each name brings the stuff stored under it, or, for an alias, the alias with the stuff it targets, and the absence
@@ -169,8 +181,14 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         proportion to what the names reach, not to the whole memory: a `PipeBatch` branch starts with a copy of only what its
         branch pipe reads, never with one of the whole batched list.
 
+        The absences the copy holds are written in the order of the failures they start with, those starting with none first, so
+        that a copy dumped and read back finds the same failure to be the latest as this one does. Only the places of those
+        failures come with them: a batch of many items that fail would otherwise carry every item's failure into each later item.
+
         Args:
             names: The names to carry into the copy.
+            absent_names: Names to hold an absence in the copy, whatever this memory holds there, such as the item of a batch
+                whose slot in the batched list is a gap. Written after the others, so the failure of one is met last.
 
         Returns:
             A new working memory holding its own deep copy of what the names reach.
@@ -178,7 +196,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         root: StuffDict = {}
         aliases: dict[str, str] = {}
         absences: dict[str, AbsenceRecord] = {}
-        for name in names:
+        for name in sorted(names):
             named_stuff = self.root.get(name)
             if named_stuff is not None:
                 root[name] = named_stuff
@@ -193,9 +211,32 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
                 root[target] = target_stuff
             if (target_record := self.absences.get(target)) is not None:
                 absences[target] = target_record
+        for name in absent_names or {}:
+            # Nothing stays under a name that holds an absence, whose readers would find it first. An alias keeps reading what it
+            # did: the value the name held before.
+            aliases.pop(name, None)
+            if (replaced_stuff := root.pop(name, None)) is None:
+                continue
+            for alias in [alias for alias, target in aliases.items() if target == name]:
+                del aliases[alias]
+                root[alias] = replaced_stuff
         # A shallow copy holding only the parent's own objects for those names, built without validation, then deep-copied as
         # one: the copy is the caller's alone, and a stuff reached under two names stays one object in it, as it was here.
-        return self.model_copy(update={"root": root, "aliases": aliases, "absences": absences}).model_copy(deep=True)
+        partial_copy = self.model_copy(update={"root": root, "aliases": aliases, "absences": {}})
+        # Replaced before the deep copy, which would copy every place this memory holds.
+        partial_copy._failure_places = {}  # ruff: ignore[private-member-access] - the copy is this class's own
+        memory_copy = partial_copy.model_copy(deep=True)
+        # A record never changes, so the copy shares it.
+        for name, record in sorted(absences.items(), key=lambda named_record: self._place_of_failure(record=named_record[1])):
+            memory_copy.write_absence(name=name, record=record)
+        for name, record in (absent_names or {}).items():
+            memory_copy.write_absence(name=name, record=record)
+        return memory_copy
+
+    def _place_of_failure(self, *, record: AbsenceRecord) -> int:
+        """The place of the failure the record starts with among those this memory met, 0 when it starts with none."""
+        origin = record.origin()
+        return self._failure_places[_failure_key(origin=origin)] if origin.problem is not None else 0
 
     def with_file_paths(self, *, file_paths: Mapping[str, Path]) -> Self:
         """This memory as one function call sees it: the same stuffs, aliases and absences, with the call's files beside them.
@@ -375,7 +416,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         records = [record for name in names if (record := self.get_optional_absence(name)) is not None and record.origin().problem is not None]
         if not records:
             return None
-        return max(records, key=lambda record: self._failure_places[_failure_key(origin=record.origin())])
+        return max(records, key=lambda record: self._place_of_failure(record=record))
 
     def record_resolved_absence(self, record: AbsenceRecord) -> None:
         """Record an absence as the slot's RESOLUTION: a stale value (or alias) under the same
@@ -500,6 +541,60 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             self.remove_alias_to_main_stuff()
             self.set_stuff(name=MAIN_STUFF_NAME, stuff=stuff)
 
+    def replace_main_content(self, *, content: StuffContent) -> None:
+        """Give the main stuff another content, under the name it is stored under and with its code.
+
+        The stuff itself is replaced rather than changed, so the same stuff stored under another name keeps its content.
+        """
+        stored_name = MAIN_STUFF_NAME if MAIN_STUFF_NAME in self.root else self.aliases.get(MAIN_STUFF_NAME, MAIN_STUFF_NAME)
+        main_stuff = self.get_main_stuff()
+        self.root[stored_name] = main_stuff.model_copy(update={"content": content})
+
+    def hand_over_without_gaps(self, *, names: Iterable[str]) -> list[KeptList]:
+        """Put, under each of these names holding a list with gaps, the list of the items that exist, for one pipe to read.
+
+        Args:
+            names: The inputs the pipe declares `X[]`, a list whose missing items it does not see.
+
+        Returns:
+            What was taken out, for `take_back_with_gaps` to put back once the pipe has run.
+        """
+        kept_lists: list[KeptList] = []
+        for name in names:
+            stuff = self.get_optional_stuff(name)
+            if stuff is None or not stuff.is_list:
+                continue
+            content = cast("ListContent[StuffContent]", stuff.content)
+            if not content.has_gaps:
+                continue
+            # The one name is given the shorter list: an alias stops being one meanwhile, so its target keeps its gaps, and so
+            # do the aliases of the name, each of which reads the list as its own declaration says.
+            alias_target = None if name in self.root else self.aliases.pop(name)
+            detached_aliases = self._detach_aliases_of(name=name)
+            kept_lists.append(KeptList(name=name, stuff=stuff, alias_target=alias_target, detached_aliases=detached_aliases))
+            self.root[name] = stuff.model_copy(update={"content": content.without_gaps()})
+        return kept_lists
+
+    def take_back_with_gaps(self, *, kept_lists: Iterable[KeptList]) -> None:
+        """Put back the lists `hand_over_without_gaps` took out, except under a name that the pipe wrote anew.
+
+        The memory may be another object than the one they were taken from, as the one a pipe run elsewhere came back with.
+        """
+        for kept_list in kept_lists:
+            held_stuff = self.root.get(kept_list.name)
+            for alias in kept_list.detached_aliases:
+                aliased_stuff = self.root.get(alias)
+                if held_stuff is not None and aliased_stuff is not None and aliased_stuff.stuff_code == kept_list.stuff.stuff_code:
+                    self.remove_stuff(name=alias)
+                    self.set_alias(alias, target=kept_list.name)
+            if held_stuff is None or held_stuff.stuff_code != kept_list.stuff.stuff_code:
+                continue
+            if kept_list.alias_target is not None and kept_list.alias_target in self.root:
+                self.remove_stuff(name=kept_list.name)
+                self.set_alias(kept_list.name, target=kept_list.alias_target)
+            else:
+                self.root[kept_list.name] = kept_list.stuff
+
     def set_alias(self, alias: str, *, target: str) -> None:
         """Add an alias pointing to a target name."""
         if alias == target:
@@ -525,6 +620,14 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     def remove_alias_to_main_stuff(self) -> None:
         """Remove the alias pointing to the main stuff if it exists."""
         self.remove_alias(alias=MAIN_STUFF_NAME)
+
+    def _detach_aliases_of(self, *, name: str) -> list[str]:
+        """Have every alias of a name hold the name's stuff itself, so that what the name is given next leaves them as they are."""
+        aliases = self.get_aliases_for(name)
+        for alias in aliases:
+            del self.aliases[alias]
+            self.root[alias] = self.root[name]
+        return aliases
 
     def get_aliases_for(self, target: str) -> list[str]:
         """Get all aliases pointing to a target name."""
@@ -607,7 +710,8 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
                     )
                 the_items: list[Any] = []
                 list_content: ListContent[Any] = base_stuff.content  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
-                for item in list_content.items:
+                # A path that goes on past a list leaves its gaps out, which have no such attribute.
+                for item in list_content.values:
                     item_content = attrgetter(attr_path_str)(item)
                     # check type
                     if isinstance(item_content, list):
@@ -691,8 +795,8 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         Used to collect specific content types (e.g., Images, Documents) from lists
         that require special handling when passed to LLMs.
 
-        Flattens nested lists and filters out None values. If any item fails type
-        validation, returns None to indicate failure.
+        Flattens nested lists and filters out None values and gaps, which hold no such content. If any item
+        fails type validation, returns None to indicate failure.
 
         Args:
             list_content: The ListContent to extract items from
@@ -704,7 +808,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             or None if any item fails validation
         """
         the_items: list[Any] = []
-        for item in list_content.items:
+        for item in list_content.values:
             item_content = item
             # check type
             if isinstance(item_content, list):
@@ -733,8 +837,17 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     def get_stuff_as_list(self, name: str, *, item_type: type[StuffContentType]) -> ListContent[StuffContentType]:
         """Get stuff content as ListContent with items of type StuffContentType.
         If the items are of possibly various types, use item_type=StuffContent.
+
+        A list with a missing item is refused: `get_stuff_as_list_with_gaps` reads it.
         """
         return self.get_stuff(name=name).as_list_of_fixed_content_type(item_type=item_type)
+
+    def get_stuff_as_list_with_gaps(self, name: str, *, item_type: type[StuffContentType]) -> ListContent[StuffContentType | GapContent]:
+        """Get stuff content as a ListContent in which a `GapContent` stands in the place of each missing item.
+
+        It is how a function reads an input declared `X?[]`: a gap is false, and its `reason` says why the item is missing.
+        """
+        return self.get_stuff(name=name).as_list_with_gaps(item_type=item_type)
 
     def get_list_stuff_first_item_as(self, name: str, *, item_type: type[StuffContentType]) -> StuffContentType:
         """Get stuff content as ListContent with items of type StuffContentType then return the first item."""
@@ -809,6 +922,10 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         If the items are of possibly various types, use item_type=StuffContent.
         """
         return self.get_stuff_as_list(name=MAIN_STUFF_NAME, item_type=item_type)
+
+    def main_stuff_as_list_with_gaps(self, *, item_type: type[StuffContentType]) -> ListContent[StuffContentType | GapContent]:
+        """Get main stuff content as a ListContent in which a `GapContent` stands in the place of each missing item."""
+        return self.get_stuff_as_list_with_gaps(name=MAIN_STUFF_NAME, item_type=item_type)
 
     def main_list_stuff_first_item_as(self, item_type: type[StuffContentType]) -> StuffContentType:
         """Get main stuff content as first list item of type StuffContentType."""
@@ -951,7 +1068,21 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
 
 
 def _encode_content_with_class_markers(content: StuffContent) -> dict[str, Any]:
-    """Serialize one StuffContent with pipelex-private class markers for hydration."""
+    """Serialize one StuffContent with pipelex-private class markers for hydration, a list's gap as its absence document alone,
+    which says what it is.
+    """
+    if isinstance(content, GapContent):
+        return content.model_dump()
+    if _is_of_the_generic_list_class(content=content):
+        # A list held in a list: it says nothing of its items' class, so each carries its own markers, and it is marked by
+        # the class it is rebuilt as, never by one parametrized with its items', which no registry holds. A structure class
+        # that is itself a list is written as any other class: it says what its items are, and may have fields of its own.
+        nested_list = cast("ListContent[StuffContent]", content)
+        return {
+            "items": [_encode_content_with_class_markers(item) for item in nested_list.items],
+            "__pipelex_class__": ListContent.__name__,
+            "__pipelex_module__": ListContent.__module__,
+        }
     if isinstance(content, CompositeContent):
         content_dict = _encode_composite_for_transport(content)
     else:
@@ -959,6 +1090,12 @@ def _encode_content_with_class_markers(content: StuffContent) -> dict[str, Any]:
     content_dict["__pipelex_class__"] = type(content).__name__
     content_dict["__pipelex_module__"] = type(content).__module__
     return content_dict
+
+
+def _is_of_the_generic_list_class(*, content: StuffContent) -> bool:
+    """Whether a content is a `ListContent`, parametrized or not, rather than an instance of a class made from it."""
+    content_class = type(content)
+    return (content_class.__pydantic_generic_metadata__["origin"] or content_class) is ListContent
 
 
 def _encode_composite_for_transport(composite: CompositeContent) -> dict[str, Any]:

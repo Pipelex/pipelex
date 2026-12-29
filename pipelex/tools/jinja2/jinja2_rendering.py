@@ -31,6 +31,7 @@ from pipelex.tools.jinja2.exceptions import (
     Jinja2TemplateInvalidError,
     Jinja2TemplateRenderError,
     Jinja2TemplateSecurityError,
+    MissingItemReadError,
     SandboxRefusalError,
     TemplateNestingError,
     TemplateSizeError,
@@ -544,7 +545,7 @@ def _make_context_render_error(*, msg: str, context_error: Jinja2ContextError, t
     return _coded_by_owner(error=render_error, template_owner=template_owner)
 
 
-# What a render can raise, each translated by `_make_render_failure`. `SecurityError`, `UndefinedError` and
+# What a render can raise, each translated by `_make_render_failure`. `SecurityError`, `MissingItemReadError`, `UndefinedError` and
 # `FilterArgumentError` are `TemplateRuntimeError`s, and `RenderBudgetExceededError` a `TemplateError`; they are named
 # for the reader.
 _RENDER_FAILURES: tuple[type[BaseException], ...] = (
@@ -554,6 +555,7 @@ _RENDER_FAILURES: tuple[type[BaseException], ...] = (
     Jinja2StuffError,
     Jinja2ContextError,
     TemplateSyntaxError,
+    MissingItemReadError,
     UndefinedError,
     FilterArgumentError,
     TemplateNotFound,
@@ -610,6 +612,8 @@ def _make_render_failure(
     if isinstance(render_error, Jinja2StuffError):
         msg = _make_own_error_msg(error_label="stuff error", error=render_error)
         return _make_data_render_error(msg=msg, template_owner=template_owner)
+    if isinstance(render_error, MissingItemReadError):
+        return _make_data_render_error(msg=f"Jinja2 render — missing item: {render_error.message}", template_owner=template_owner)
     if isinstance(render_error, UndefinedError):
         msg = _make_undefined_error_msg(undefined_error=render_error, template_source=template_source)
         return _make_data_render_error(msg=msg, template_owner=template_owner)

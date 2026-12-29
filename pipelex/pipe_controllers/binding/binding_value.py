@@ -63,7 +63,8 @@ def bind_content(*, root_content: StuffContent, derivation: BindingDerivation) -
 
     values: list[Any]
     if isinstance(root_content, ListContent):
-        values = list(cast("ListContent[StuffContent]", root_content).items)
+        # A path that goes on past a list leaves its gaps out, as it leaves out an item whose field holds nothing.
+        values = cast("ListContent[StuffContent]", root_content).values
     else:
         values = [root_content]
     reached_path = derivation.root_name
@@ -151,7 +152,7 @@ def _refuse_shape_mismatch(*, root_content: StuffContent, derivation: BindingDer
 
 def _list_items(*, value: Any, reached_path: str, path: str) -> list[Any]:
     if isinstance(value, ListContent):
-        return list(cast("ListContent[StuffContent]", value).items)
+        return cast("ListContent[StuffContent]", value).values
     if isinstance(value, list):
         return list(cast("list[Any]", value))
     msg = f"Binding '{path}' expected a list at '{reached_path}', as its declared structure says, but found a '{type(value).__name__}'."

@@ -1,8 +1,8 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:161cd6b5d4e511495649c1d5c238afa76d3ab8aee862c9ea052e9e850584d891"
+digest = "sha256:5c37add71b2850c1a1ecb90c8e0d0482bc19b1aab002baf691543555b3a97559"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T18:12:44Z"
-rationale = "real-catch: the page's list of what the kernel holds lacked the count of a dry run's steps, which places each step's mocks"
+reviewed_at = "2026-12-29T16:55:27Z"
+rationale = "clean-pass: dev merged in: the kernel counts a dry run's steps as the page now says, and a gap of a list is skipped where files are looked for, which the page does not describe item by item"
 
 [trigger_files]
 "pipelex/kernel/__init__.py" = "blob:c4f1b0fe2ccc17db9110733f71b612f4ac1ba4ce"
@@ -26,7 +26,7 @@ rationale = "real-catch: the page's list of what the kernel holds lacked the cou
 "pipelex/kernel/llm_results.py" = "blob:d6bafd1a25cfb0345334b388d118ff7ba9741460"
 "pipelex/kernel/memory_ops.py" = "blob:7fbbfaaec99f9712d8e215520cb02e26aad3fb40"
 "pipelex/kernel/pipelex_kernel.py" = "blob:cb7dbc77b4a68496561745921e657fc84ee67c8b"
-"pipelex/kernel/prompt_assembly.py" = "blob:001bdb30ebb9389b993467d3b932f74ffcd16efc"
+"pipelex/kernel/prompt_assembly.py" = "blob:1329b887074311df5d1992d6aef4517093cae7b5"
 "pipelex/kernel/prompt_references.py" = "blob:a4a8c5535c7e51a16ac6c8d1296439b331192a7f"
 "pipelex/kernel/search_ops.py" = "blob:30d2af78f0ef00c4d8b3647f52cc7cb4a01bf236"
 "pipelex/kernel/search_results.py" = "blob:101b70dc96cc5ee1721c9f6b1cb725a5ca78ff70"
@@ -37,5 +37,5 @@ rationale = "real-catch: the page's list of what the kernel holds lacked the cou
 "pipelex/kernel/templating_style_ops.py" = "blob:395473806d600dfc4f124c07f2afebb951fc086b"
 "pipelex/kernel/transcription_ops.py" = "blob:27368197ef586a2fe03a5d48f30ef748af0c0956"
 "pipelex/kernel/transcription_results.py" = "blob:ce31ede20c259357331173f381e9435822c5ab96"
-"pipelex/kernel/undeclared_prompt_files.py" = "blob:0fed82da73d8fd7a1b2105180adbbd6321f5b173"
+"pipelex/kernel/undeclared_prompt_files.py" = "blob:384c2b6b0dbe1408850c62be0e8d94d654257d73"
 "tests/unit/pipelex/kernel/test_kernel_boot_contract.py" = "blob:6af2aa565663e65ac23854b5c8eb08251fdf5900"

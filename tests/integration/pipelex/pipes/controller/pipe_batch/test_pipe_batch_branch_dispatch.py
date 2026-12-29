@@ -20,6 +20,7 @@ from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.interpreter_hub import get_pipe_library, scoped_pipe_router
 from pipelex.pipe_controllers.batch import pipe_batch as pipe_batch_module
+from pipelex.pipe_controllers.batch.batch_slots import ItemEnd
 from pipelex.pipe_controllers.batch.pipe_batch import PipeBatch
 from pipelex.pipe_controllers.batch.pipe_batch_blueprint import PipeBatchBlueprint
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
@@ -33,6 +34,8 @@ from pipelex.system.registries.func_registry import pipe_func
 
 if TYPE_CHECKING:
     from pipelex.core.stuffs.stuff_content import StuffContent
+
+BranchEnd = tuple[Stuff | AbsenceRecord | None, ItemEnd]
 
 _DOMAIN_CODE = "test_batch_branch_dispatch"
 
@@ -104,10 +107,10 @@ class TestPipeBatchBranchDispatch:
         real_gather_bounded = pipe_batch_module.gather_bounded
 
         async def _spying_gather_bounded(
-            task_factories: "Sequence[Callable[[], Awaitable[Stuff | AbsenceRecord]]]",
+            task_factories: "Sequence[Callable[[], Awaitable[BranchEnd]]]",
             *,
             max_concurrency: int | None,
-        ) -> list[Stuff | AbsenceRecord]:
+        ) -> list[BranchEnd]:
             captured_bounds.append(max_concurrency)
             return await real_gather_bounded(task_factories, max_concurrency=max_concurrency)
 
@@ -145,14 +148,14 @@ class TestPipeBatchBranchDispatch:
         load_empty_library()
         batch = _build_batch()
 
-        captured_results: list[Stuff | AbsenceRecord] = []
+        captured_results: list[BranchEnd] = []
         real_gather_bounded = pipe_batch_module.gather_bounded
 
         async def _spying_gather_bounded(
-            task_factories: "Sequence[Callable[[], Awaitable[Stuff | AbsenceRecord]]]",
+            task_factories: "Sequence[Callable[[], Awaitable[BranchEnd]]]",
             *,
             max_concurrency: int | None,
-        ) -> list[Stuff | AbsenceRecord]:
+        ) -> list[BranchEnd]:
             results = await real_gather_bounded(task_factories, max_concurrency=max_concurrency)
             captured_results.extend(results)
             return results
@@ -166,7 +169,8 @@ class TestPipeBatchBranchDispatch:
                 pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=PipeRunMode.LIVE),
             )
 
-        assert all(isinstance(result, Stuff) for result in captured_results)
-        assert [cast("Stuff", result).content.rendered_plain() for result in captured_results] == ["ALPHA", "BETA", "GAMMA"]
+        assert [item_end for _, item_end in captured_results] == [ItemEnd.SUCCEEDED] * 3
+        assert all(isinstance(result, Stuff) for result, _ in captured_results)
+        assert [cast("Stuff", result).content.rendered_plain() for result, _ in captured_results] == ["ALPHA", "BETA", "GAMMA"]
         aggregated = cast("ListContent[StuffContent]", batch_output.working_memory.get_main_stuff().content)
         assert [item.rendered_plain() for item in aggregated.items] == ["ALPHA", "BETA", "GAMMA"]

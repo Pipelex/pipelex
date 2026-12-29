@@ -25,6 +25,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from mthds.protocol.absence import AbsenceDocument, is_absence_document
 from mthds.protocol.pipeline_inputs import PipelineInputs, StuffContentOrData
 from pydantic import ValidationError
 
@@ -36,9 +37,11 @@ from pipelex.core.concepts.exceptions import ConceptLibraryConceptNotFoundError
 from pipelex.core.concepts.expected_shape_budget import expected_shape_field_budget
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.concepts.refused_search import refused_search_items_of
+from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.exceptions import (
     ExplicitConceptIncompatibleError,
     ListWhereSingularError,
+    MissingItemRefusedError,
     MultiplicityCountMismatchError,
     NullInputError,
     StructureValidationError,
@@ -51,6 +54,7 @@ from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.pipes.variable_multiplicity import VariableMultiplicity, fixed_item_count, is_multiple_multiplicity
 from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.exceptions import StuffContentFactoryError, StuffFactoryError
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff import DictStuff, Stuff
@@ -200,8 +204,8 @@ class InputShaper:
             # The pattern searches of one input's structured items share one budget, as the values of a slot do at the
             # input gate, besides the budget of the run's inputs the caller may have opened around the shaping.
             with charging_pattern_searches_to(budget=PatternSearchBudget.for_input()):
-                stuff = cls._shape_one(
-                    value,
+                stuff = cls._shape_with_gaps(
+                    value=value,
                     concept_provider=concept_provider,
                     stuff_spec=stuff_spec,
                     variable_name=variable_name,
@@ -220,6 +224,132 @@ class InputShaper:
         for variable_name in pipeline_inputs:
             if variable_name not in declared_set:
                 raise UnknownInputNameError.make(variable_name=variable_name, declared_names=declared_names)
+
+    @classmethod
+    def _shape_with_gaps(
+        cls,
+        *,
+        value: Any,
+        concept_provider: ConceptProviderAbstract,
+        stuff_spec: StuffSpec,
+        variable_name: str,
+        search_scope: str | None,
+        read_scope: str | None,
+        inputs_base_dir: Path | None,
+    ) -> Stuff:
+        """Shape a value, reading the absence documents a list declared `X?[]` may carry in the slots of its missing items.
+
+        Whatever form the list takes, a bare array, an envelope or a prebuilt `ListContent`, its gaps are taken out, the
+        items that exist are shaped as if they were the whole list, and each gap goes back to its place. Every other list
+        refuses a gap, and so does any input given an absence document in place of its list.
+
+        Raises:
+            MissingItemRefusedError: An absence document stands where the declaration takes none, or cannot be read.
+        """
+
+        def expected_shape() -> str:
+            return cls._render_expected_shape(concept_provider=concept_provider, stuff_spec=stuff_spec)
+
+        declared_concept_ref = stuff_spec.concept.concept_ref
+        content = cls._content_of_explicit_form(value=value)
+        if cls._is_gap(value=content) and stuff_spec.is_multiple():
+            raise MissingItemRefusedError.make_for_whole_list(
+                variable_name=variable_name, declared_concept_ref=declared_concept_ref, expected_shape=expected_shape()
+            )
+        item_values = cls._items_of_provided_list(content=content)
+        gap_values = {idx: item for idx, item in enumerate(item_values) if cls._is_gap(value=item)} if item_values is not None else {}
+        if item_values is None or not gap_values:
+            return cls._shape_one(
+                value,
+                concept_provider=concept_provider,
+                stuff_spec=stuff_spec,
+                variable_name=variable_name,
+                search_scope=search_scope,
+                read_scope=read_scope,
+                inputs_base_dir=inputs_base_dir,
+            )
+        gaps_by_index: dict[int, GapContent] = {}
+        for idx, gap_value in gap_values.items():
+            if not stuff_spec.optional_items:
+                raise MissingItemRefusedError.make_for_item(
+                    variable_name=variable_name, declared_concept_ref=declared_concept_ref, item_number=idx + 1, expected_shape=expected_shape()
+                )
+            try:
+                reason = cls._reason_of_gap(value=gap_value)
+            except ValidationError as exc:
+                raise MissingItemRefusedError.make_for_unreadable_document(
+                    variable_name=variable_name,
+                    declared_concept_ref=declared_concept_ref,
+                    item_number=idx + 1,
+                    reason=describe_exception_without_input(exc=exc, validated_type=AbsenceDocument),
+                    expected_shape=expected_shape(),
+                ) from exc
+            # To this run the caller left the item out, whatever an earlier run recorded, so the reason alone is kept.
+            gaps_by_index[idx] = GapContent(record=AbsenceRecord(variable_name=variable_name, kind=AbsenceKind.NOT_PROVIDED, reason=reason))
+
+        existing_values = [item for idx, item in enumerate(item_values) if idx not in gaps_by_index]
+        names_a_concept = isinstance(value, DictStuff) or cls._is_envelope_dict(value)
+        if not existing_values and not names_a_concept:
+            return StuffFactory.make_stuff(
+                concept=stuff_spec.concept, content=ListContent[StuffContent](items=list(gaps_by_index.values())), name=variable_name
+            )
+        shaped_stuff = cls._shape_one(
+            cls._with_other_items(value=value, items=existing_values),
+            concept_provider=concept_provider,
+            stuff_spec=stuff_spec,
+            variable_name=variable_name,
+            search_scope=search_scope,
+            read_scope=read_scope,
+            inputs_base_dir=inputs_base_dir,
+        )
+        shaped_items = iter(cast("ListContent[StuffContent]", shaped_stuff.content).items)
+        items: list[StuffContent] = [gaps_by_index[idx] if idx in gaps_by_index else next(shaped_items) for idx in range(len(item_values))]
+        return shaped_stuff.model_copy(update={"content": ListContent[StuffContent](items=items)})
+
+    @classmethod
+    def _content_of_explicit_form(cls, *, value: Any) -> Any:
+        """What an envelope or a `DictStuff` holds, or the value itself when it is neither."""
+        if isinstance(value, DictStuff):
+            return value.content
+        if cls._is_envelope_dict(value):
+            return cast("dict[str, Any]", value)["content"]
+        return value
+
+    @classmethod
+    def _with_other_items(cls, *, value: Any, items: list[Any]) -> Any:
+        """The provided list holding these items instead of its own, in the form it was provided in."""
+
+        def in_the_form_of(*, content: Any) -> Any:
+            # A prebuilt list says what it holds by its items alone, so one left with none is given as an empty array.
+            return ListContent[StuffContent](items=items) if isinstance(content, ListContent) and items else items
+
+        if isinstance(value, DictStuff):
+            return value.model_copy(update={"content": in_the_form_of(content=value.content)})
+        if cls._is_envelope_dict(value):
+            envelope = cast("dict[str, Any]", value)
+            return {"concept": envelope["concept"], "content": in_the_form_of(content=envelope["content"])}
+        return in_the_form_of(content=value)
+
+    @classmethod
+    def _items_of_provided_list(cls, *, content: Any) -> list[Any] | None:
+        """The items of a provided list, prebuilt or raw, or `None` for any other value."""
+        if isinstance(content, ListContent):
+            return list(cast("ListContent[StuffContent]", content).items)
+        return cast("list[Any]", content) if isinstance(content, list) else None
+
+    @classmethod
+    def _is_gap(cls, *, value: Any) -> bool:
+        """Whether a provided value marks a missing item: an absence document, or the gap of an earlier run's output."""
+        return isinstance(value, GapContent) or is_absence_document(value)
+
+    @classmethod
+    def _reason_of_gap(cls, *, value: Any) -> str:
+        """Why the item is missing: the reason of the first absence of the chain the caller sent.
+
+        Raises:
+            ValidationError: The document breaks a rule of the standard's absence document.
+        """
+        return value.reason if isinstance(value, GapContent) else AbsenceDocument.model_validate(value).origin.reason
 
     @classmethod
     def _shape_one(

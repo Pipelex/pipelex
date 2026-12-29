@@ -1,0 +1,10 @@
+name = "feature_optionals_market_stalls"
+description = "The signs of a market's stalls, where a stall that stays closed keeps its place in the list"
+
+validity = "valid"
+tier = "offline"
+granularity = "focused"
+
+covers = [
+  "feature.optionals",
+]

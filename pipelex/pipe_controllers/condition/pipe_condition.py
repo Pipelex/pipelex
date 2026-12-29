@@ -42,6 +42,7 @@ from pipelex.pipe_controllers.absence_taint import (
 from pipelex.pipe_controllers.condition.pipe_condition_blueprint import ConditionExpressionField, describe_expression_parse_failure
 from pipelex.pipe_controllers.condition.special_outcome import SpecialOutcome
 from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, memo_for_walk
+from pipelex.pipe_controllers.failed_items_refusal import make_failed_items_refusal
 from pipelex.pipe_controllers.one_item_list import OneItemListWrap, drop_request_already_met
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.returned_multiplicity import is_request_comparable, refuse_unhonoured_request
@@ -374,6 +375,7 @@ class PipeCondition(PipeController):
                     concept=stuff_spec.concept,
                     multiplicity=stuff_spec.multiplicity,
                     presence=stuff_spec.presence,
+                    optional_items=stuff_spec.optional_items,
                 )
 
         # Add the inputs needed by all possible target pipes
@@ -385,7 +387,11 @@ class PipeCondition(PipeController):
 
             for input_name, stuff_spec in pipe_needed_inputs.items:
                 needed_inputs.add_stuff_spec(
-                    variable_name=input_name, concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, presence=stuff_spec.presence
+                    variable_name=input_name,
+                    concept=stuff_spec.concept,
+                    multiplicity=stuff_spec.multiplicity,
+                    presence=stuff_spec.presence,
+                    optional_items=stuff_spec.optional_items,
                 )
 
         memo.needed_inputs = copy_of_needed_inputs(needed_inputs=needed_inputs)
@@ -403,6 +409,30 @@ class PipeCondition(PipeController):
             template_category=TemplateCategory.EXPRESSION,
             template_label=self.expression_field,
         )
+        self._refuse_expression_over_missing_items()
+
+    def _refuse_expression_over_missing_items(self) -> None:
+        """Refuse an expression that reads an input declared `X?[]`: no check says yet whether it reads a field of a missing item.
+
+        Raises:
+            PipeValidationError: ``OPTIONAL_MARKER_INVALID`` naming the input.
+        """
+        read_names = {get_root_from_dotted_path(path) for path in self.expression_read_paths}
+        for input_name, stuff_spec in self.inputs.items:
+            if not stuff_spec.optional_items or input_name not in read_names:
+                continue
+            concept_ref = stuff_spec.concept.concept_ref
+            msg = (
+                f"The {self.expression_field} of PipeCondition '{self.code}' reads '{input_name}', declared '{concept_ref}?[]', and an expression "
+                f"cannot read a list whose items may be missing yet. Declare the input '{concept_ref}[]' to read the items that exist."
+            )
+            raise PipeValidationError(
+                message=msg,
+                error_type=PipeValidationErrorType.OPTIONAL_MARKER_INVALID,
+                domain_code=self.domain_code,
+                pipe_code=self.code,
+                variable_names=[input_name],
+            )
 
     @override
     def validate_inputs_with_library(self):
@@ -544,8 +574,10 @@ class PipeCondition(PipeController):
         if self._may_output_be_absent():
             # A declared `??` is kept: it says the same of the value, and more of the condition's failures.
             presence = self.output.presence if self.output.presence.is_optional else AuthoredPresence.OPTIONAL
-        open_list_spec = StuffSpec(concept=common_concept, multiplicity=True)
-        list_ref = self._render_output_ref(concept=common_concept, multiplicity=True)
+        # An outcome declared `X?[]` is only taken by an output declared so.
+        has_optional_items = self.output.optional_items or any(outcome_pipe.output.optional_items for outcome_pipe in outcome_pipes)
+        open_list_spec = StuffSpec(concept=common_concept, multiplicity=True, optional_items=has_optional_items)
+        list_ref = open_list_spec.to_bundle_representation(relative_to_domain=self.domain_code)
         if not any(outcome_pipe.output.is_multiple() for outcome_pipe in outcome_pipes):
             return f"Declare the condition's output as '{self._render_output_ref(concept=common_concept, presence=presence)}'."
         is_list_taking_all = all(
@@ -596,6 +628,20 @@ class PipeCondition(PipeController):
         self._refuse_unfitting_outcome_multiplicity(
             outcome_pipes=[get_required_pipe(pipe_code=pipe_code, referring_pipe_code=self.code) for pipe_code in sorted(mapped_pipe_codes)]
         )
+
+        # An outcome's list that may hold failed items has to be seen as one: `X?[]` says so, and one `Anything` or `Dynamic` takes
+        # the list as it is.
+        if self.output.is_multiple() and not self.output.optional_items:
+            for pipe_code in sorted(mapped_pipe_codes):
+                mapped_pipe = get_required_pipe(pipe_code=pipe_code, referring_pipe_code=self.code)
+                if mapped_pipe.output.optional_items:
+                    given_ref = mapped_pipe.output.to_bundle_representation(relative_to_domain=mapped_pipe.domain_code)
+                    raise make_failed_items_refusal(
+                        controller=self,
+                        source=f"its outcome pipe '{mapped_pipe.code}' declares its output '{given_ref}'",
+                        input_name=pipe_code,
+                        site=MethodOptionalUnhandledSite.CONDITION,
+                    )
 
         # Boundary taint (D6): a mapped pipe with an optional output makes this condition's own
         # output maybe-absent, so the condition must declare `?` too — otherwise the taint would

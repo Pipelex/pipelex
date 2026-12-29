@@ -412,6 +412,59 @@ class UnknownInputNameError(InputShapingError):
         return cls(message, variable_name=variable_name, user_action=user_action)
 
 
+class MissingItemRefusedError(InputShapingError):
+    """A provided input carries an absence document, the mark of a missing item, where the input takes none.
+
+    Only an input declared `X?[]` takes one, in the slot of an item of its list, and never in place of the list itself.
+    """
+
+    error_code = CoreCode.INPUT_INVALID
+
+    @classmethod
+    def make_for_whole_list(cls, *, variable_name: str, declared_concept_ref: str, expected_shape: str) -> "MissingItemRefusedError":
+        message = (
+            f"Input '{variable_name}' (declared as a list of '{declared_concept_ref}') was provided as an absence document. "
+            f"A list as a whole is never absent.\nExpected shape:\n{expected_shape}"
+        )
+        user_action = UserAction(
+            kind=UserActionKind.CHANGE_INPUT,
+            detail=f"Provide a list for input '{variable_name}', an empty one when there is no item.",
+        )
+        return cls(message, variable_name=variable_name, user_action=user_action)
+
+    @classmethod
+    def make_for_item(cls, *, variable_name: str, declared_concept_ref: str, item_number: int, expected_shape: str) -> "MissingItemRefusedError":
+        message = (
+            f"Item {item_number} of input '{variable_name}' (declared '{declared_concept_ref}') is an absence document, which marks a missing "
+            f"item, and only an input declared 'X?[]' takes one.\nExpected shape:\n{expected_shape}"
+        )
+        user_action = UserAction(
+            kind=UserActionKind.CHANGE_INPUT,
+            detail=(
+                f"Leave the missing item out of input '{variable_name}', or have the pipe declare that input 'X?[]', with a '?' before the "
+                "brackets, so that it reads the missing items too."
+            ),
+        )
+        return cls(message, variable_name=variable_name, user_action=user_action)
+
+    @classmethod
+    def make_for_unreadable_document(
+        cls, *, variable_name: str, declared_concept_ref: str, item_number: int, reason: str, expected_shape: str
+    ) -> "MissingItemRefusedError":
+        message = (
+            f"Item {item_number} of input '{variable_name}' (declared '{declared_concept_ref}') is marked absent, but it is not a valid absence "
+            f"document: {reason}\nExpected shape:\n{expected_shape}"
+        )
+        user_action = UserAction(
+            kind=UserActionKind.CHANGE_INPUT,
+            detail=(
+                f"Write the missing item of input '{variable_name}' as an object holding '_absent': true, a 'variable_name', the 'kind' "
+                "'not_provided' and a 'reason'."
+            ),
+        )
+        return cls(message, variable_name=variable_name, user_action=user_action)
+
+
 class NullInputError(InputShapingError):
     """A provided input value is ``null`` at the top level (D9).
 
