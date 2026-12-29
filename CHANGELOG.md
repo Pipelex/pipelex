@@ -14,6 +14,7 @@
 - **A busy process no longer spends a pattern budget on ordinary values**: a search that ends counts the processor time it took, where the time it waited for the other threads of the process counted too.
 - **The compiled patterns a process keeps are counted at the size the search engine states for them**: the bound on the memory they hold together took a pattern such as `(?:ab)+` for one copy of its group, where the engine makes two.
 - **The API server answers alike on every FastAPI release it supports**: with FastAPI 0.137.0 and later, a request whose credential is missing or refused and whose body is malformed was answered `422`. It is answered `401`, as with earlier releases.
+- **A run's trace events write each value once**: the first event to record a value carries it, and the later ones name it by its digest, where every step reading a value wrote it out again. The graph is the same, and the events of earlier runs are still read. In the DynamoDB event log, the inputs left out of an event too large for its row are written in rows of their own, the new `stuff_data` event kind, which an earlier version of pipelex does not read. See `docs/under-the-hood/execution-graph-tracing.md`.
 
 ## [v0.151.2] - 2026-12-29
 
