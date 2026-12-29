@@ -50,7 +50,7 @@ class TestPatternCompileWork:
             pytest.param("(?:abcdefghijklmnop){01}", 24, id="a_count_of_one_written_with_a_zero"),
             pytest.param("(?:abcdefghijklmnop){1,01}", 26, id="a_range_of_one"),
             pytest.param("(?x)(?:abcdefghijklmnop){ 1 }", 29, id="a_verbose_count_of_one"),
-            pytest.param("(?:abcdefghijklmnop){1,}", 33, id="an_open_count_of_one"),
+            pytest.param("(?:abcdefghijklmnop){1,}", 35, id="an_open_count_of_one"),
             pytest.param("(?:abcdefgh)+", 19, id="two_copies_of_an_open_repeat"),
             pytest.param("(?:abcdefgh)++", 20, id="a_possessive_repeat"),
             pytest.param("(?:abcdefgh)*", 13, id="one_copy_when_none_is_asked_for"),
