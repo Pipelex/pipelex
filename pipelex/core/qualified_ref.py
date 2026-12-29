@@ -1,9 +1,20 @@
+import re
 from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict
 
 from pipelex.core.qualified_ref_exceptions import QualifiedRefError
 from pipelex.tools.misc.string_utils import is_pascal_case, is_snake_case
+
+# A package alias as a cross-package reference spells it: a plain alias (`scoring_lib`) or a package address
+# (`github.com/owner/repository/name`), which may be written as its URL and may pin a tag (`…/name@v1.2.0`). The URL of a
+# folder on the forge (`…/repository/tree/<branch>/name`) names a branch, which holds any character git lets a branch hold
+# but `/`, that ends it, and `@`, that starts the tag. The branch is dropped when the address is resolved.
+_PACKAGE_ALIAS_PATTERN = re.compile(
+    r"(?:https?://)?"
+    r"(?:[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+){2}/(?:tree|blob)/[^\s/@~^:?*\[\\]+(?:/[A-Za-z0-9._/-]*)?|[A-Za-z0-9._/-]+)"
+    r"(?:@[A-Za-z0-9][A-Za-z0-9._/-]*)?"
+)
 
 
 class CrossPackageRef(NamedTuple):
@@ -215,6 +226,25 @@ class QualifiedRef(BaseModel):
             raise QualifiedRefError(msg)
         parts = raw.split("->", maxsplit=1)
         return CrossPackageRef(alias=parts[0], remainder=parts[1])
+
+    @classmethod
+    def strip_valid_package_prefix(cls, *, raw: str) -> str | None:
+        """The part of a reference that its package reads: the reference without its `alias->` prefix, or as it is when it has none.
+
+        A reference has one package prefix at most, and its alias is a plain alias or a package address.
+
+        Args:
+            raw: The raw reference string, whose part after the prefix is left for the caller to check
+
+        Returns:
+            The reference inside its package, or None when the string has more than one `->` or its alias is not one
+        """
+        if not cls.has_cross_package_prefix(raw):
+            return raw
+        alias, remainder = cls.split_cross_package_ref(raw)
+        if cls.has_cross_package_prefix(remainder) or _PACKAGE_ALIAS_PATTERN.fullmatch(alias) is None:
+            return None
+        return remainder
 
     @staticmethod
     def package_named_by(*, raw: str) -> str:
