@@ -2164,11 +2164,51 @@ A pipe that references a sub-pipe from a package that isn't loaded is reported a
 
 Execute pipelines with mocked LLM responses to test pipeline logic, data flow, and orchestration without making API calls.
 
-- **Mock generation** — Format-compliant mock values for constrained fields, including structured outputs
+- **Mock generation** — Format-compliant mock values for constrained fields, including structured outputs, and the same ones on every dry run
 - **Judgments rendered, not answered** — A dry `PipeJudge` renders its evidence prompt and its questions as a live run does, then answers each with a mock verdict of the right kind carrying no probability; on a scale whose levels carry labels, the mock level carries its declared label
 - **Configurable mock behavior** — Control the length of mock text, the number of items in mock lists, the number of pages a mock extraction returns, and the image URLs mock images use
 - **Full pipeline execution** — Working memory, controllers, and data flow all work as in production
 - **No credentials needed** — A dry run boots without inference credentials, on both `pipelex run --dry-run` and `pipelex-agent run --dry-run`, and so does `pipelex validate`. Such a boot loads every enabled backend with all its models but resolves none of their keys, so validation and dry runs give the same verdict on a machine that holds no key at all as on one that holds them all: presets, the default models and a bare handle such as `model = "gpt-4o-mini"` resolve alike
+
+### One Method, One Verdict
+
+A dry run gives the same method the same mock values every time: on every validation, every machine and every day. So a method that is valid stays valid until you change it, and one that is refused is refused each time, with the same error.
+
+The values are chosen so that an ordinary template works with them:
+
+- Numbers are small, whole and positive, so a loop up to a number iterates and a division by it succeeds. A bounded field gets a value its bounds allow.
+- Numbers and dates increase in the order the structure declares them, so a loop from `first_day` to `last_day` iterates when `first_day` is declared first. The mock inputs of a method increase in the order its main pipe declares them.
+- The same field gets different values in neighbouring steps of a sequence, branches of a parallel and items of a batch, even when they run the same pipe. A number or a date without bounds is never the same in an input and in a step's output.
+
+### What a Dry Run Does Not Reach
+
+A dry run executes your method once, with one set of values, and a fault they do not reach is not reported. In particular:
+
+- **A template branch the mock does not take.** An `{% if %}` that tests a number, a choice or a text runs one of its branches. A `PipeCondition` is different: a dry run runs the pipe of each of its outcomes.
+- **Unusual numbers.** Fractional, zero, negative and very large numbers are used only when the field's bounds or examples ask for them. A template dividing by a count that can be zero passes the dry run and fails the live run that meets a zero.
+- **A loop between two dates or two numbers whose end is declared before its start.** The end is then the lower of the two, and the loop runs zero times. Declare the start first.
+
+To make a dry run try another value, state it on the field:
+
+```toml
+[concept.Stay.structure]
+first_day = { type = "date", description = "The first day of the stay", required = true }
+last_day = { type = "date", description = "The last day of the stay", required = true }
+nb_guests = { type = "integer", description = "How many guests", minimum = 1, maximum = 12 }
+discount = { type = "number", description = "The discount", unit = "percent", examples = [12.5] }
+```
+
+A field with `examples` takes one of them, so a single example is the value the dry run uses. `minimum` and `maximum` keep the value between them. Both also describe the field to the model in a live run, and a bound is enforced on its answers, so state only what is true of the field. See [Contract Facts](../building-methods/concepts/inline-structures.md#contract-facts).
+
+!!! warning "Dividing by the difference of two values"
+    A template that divides by the difference of two values from a narrow range, such as two ratings from 1 to 5, can be refused: the two mocks may be equal, and so may the values of a real run. Two numbers without bounds rarely coincide, but they can when their steps are far apart or run under different controllers. Test for it: `{% if first.rating != second.rating %}…{% endif %}`.
+
+!!! warning "Dividing by a rounded or a bounded number"
+    Mock numbers are small, so a template that divides by a number converted to a larger unit, such as `{{ clip.words / (clip.seconds // 60) }}`, can be refused, as it would be on a real clip of 45 seconds. Declare the least value the field takes, such as `minimum = 60`, or an example, such as `examples = [240]`.
+
+    A value from a narrow range can be one of its ends, so `{{ 1 / (5 - review.stars) }}` can be refused for a rating from 1 to 5, as it would be on a real rating of 5. Give the field an example inside the range, such as `examples = [3]`, and test for the end in the template if a real value can reach it.
+
+How the values are chosen is described in [Dry Run Mock Generation](../under-the-hood/dry-run-mock-generation.md).
 
 ## Allowed-to-Fail Pipes
 
@@ -3310,7 +3350,7 @@ A pattern runs against values a caller sends, so the runtime keeps it from holdi
 - **Counted repetitions are bounded.** A pattern whose counts, written out and multiplied through nested groups, pass 10,000 positions, such as `(ab){1000000}`, is refused as `malformed`: the engine that searches it would hold memory in proportion to the counts. A character or an escape is one position, and a character class counts as many positions as the characters it is written with, its brackets included, so `[a-z]{2000}` holds 10,000 positions and `[A-Za-z0-9+/]{1000}` passes the bound. `{0,1000000}` writes out nothing and is accepted. Each copy of a group that matches nothing, such as `()`, counts as one position too. Braces the engine reads as a limit on a match's errors, allowing none, are no part of the pattern. A pattern in verbose mode, `(?x)`, is counted as the engine reads it: its whitespace and `#` comments are no part of it, and a count may hold whitespace and comments, so `(?x)(ab){ 1000000}`, and the same count with a comment line inside its braces, are refused like `(ab){1000000}`.
 - **A dry run's mock text holds at most 100,000 characters.** A field whose `min_length` passes that bound has no mock that satisfies it, so its dry run refuses the mock as it would any value that breaks the field.
 - **A dry run's mock texts count against a budget.** Every mock text a dry run builds adds its length to `max_dry_run_mock_text_characters` under `[interpreter.method_limits]`, twenty million characters by default, so a structure whose many objects each hold a text with a long `min_length` is refused with [`pipelex.deployment.dry_run_mock_text_budget_exceeded`](../../errors/pipelex/deployment/dry_run_mock_text_budget_exceeded.md) once its mock texts pass it.
-- **A dry run mocks a text from its `examples`, else by drawing from its `pattern`.** A draw is kept short: an open repeat (`+`, `*`, `{n,}`) is drawn a few times at most, fewer when open repeats nest, so the longest text the pattern can draw fits the field's `max_length` and the steps a draw takes stay few, even for open repeats of an anchor or an empty group. A character class is drawn from without listing its members, so a wide class costs a draw no more than a narrow one. A second draw at the generator's usual repeat counts keeps within reach the texts a `min_length` asks for, such as `b{2,3}c{2,3}` with a length of exactly 5. The draw reads atomic groups and possessive repeats in their plain form and checks each draw against the pattern; a pattern it cannot draw from, such as one holding a conditional `(?(1)…|…)`, is mocked from the field's `examples`, so give such a field an example, or its dry run reports `method.mock_unsatisfiable`. A number mock keeps integers exact, so an integer bound or example past a float's precision is honoured.
+- **A dry run mocks a text from its `examples`, else by drawing from its `pattern`.** A draw is kept short: an open repeat (`+`, `*`, `{n,}`) is drawn a few times at most, or about as many times as a longer `min_length` takes, and fewer when open repeats nest, so the longest text the pattern can draw fits the field's `max_length` and the steps a draw takes stay few, even for open repeats of an anchor or an empty group. A character class is drawn from without listing its members, so a wide class costs a draw no more than a narrow one. A second draw at the generator's usual repeat counts keeps within reach the texts a `min_length` asks for, such as `b{2,3}c{2,3}` with a length of exactly 5. The draw reads atomic groups and possessive repeats in their plain form and checks each draw against the pattern; a pattern it cannot draw from, such as one holding a conditional `(?(1)…|…)`, is mocked from the field's `examples`, so give such a field an example, or its dry run reports `method.mock_unsatisfiable`. A number mock keeps integers exact, so an integer bound or example past a float's precision is honoured. Which values a dry run gives, and how a bound or an example changes them, is described in [Validation & Dry Run](../../features/validation-dry-run.md#one-method-one-verdict).
 
 ## All-Optional Structures and the `input_presence_vacuous` Lint
 
@@ -9680,6 +9720,8 @@ products_by_sku = { from = "products", list_to_dict_keyed_by = "sku" }
 The referenced value must be a list, and every item must carry the key attribute with a string value — otherwise the composer raises an error. The modifier needs that attribute's name, so validation refuses a blank one.
 
 A `from` path and a `list_to_dict_keyed_by` name read public fields only: validation refuses a segment starting with an underscore, such as `{ from = "order._stuff" }`, for the reason the [Template Sandbox](../../../under-the-hood/template-sandbox.md) gives.
+
+Write a `from` path with fields that the concepts declare. Validation follows each path on mock values, and refuses as `method.field_path_unresolved` one with a segment that the value before it does not have; the refusal names the path and that segment. A misspelled field is refused this way, and so is a field or a key that nothing declares, on a concept with only a description, an `Anything` or `Dynamic` input, a `JSON`, or a `dict` field. Such a path is refused even when the data of a run would hold the field, since nothing in the method says that it does. To read the field, declare a concept that has it and use that concept as the input. Validation does not catch every undeclared name: one that the Pipelex class behind the value happens to have, such as `url` on a text, is followed, and can leave an optional target field empty.
 
 A `from` path reaching a field that holds nothing, such as an optional `order.note` left unset, gives the target field nothing, and so does one crossing such a field, as `order.address.town` does when `address` is unset. A target field with a `default_value` is left unset and takes its default, since it never holds nothing; an optional one holds nothing; and a required one is refused. A Python class field typed `X | None` holds nothing whether it is required or defaulted. With `list_to_dict_keyed_by`, a path holding nothing is refused, since the modifier needs a list.
 
@@ -20052,6 +20094,7 @@ summaries = extract_main_content_as_list(memory=result.memory, item_type=Summary
 - **`job_metadata`** — the run-level metadata. **The two halves are now separate types, and a caller reading a field off this object must know which half it is in.** `JobMetadata.run_metadata` holds what is constant for the whole run — `user_id`, `pipeline_run_id`, `storage_scope`, `read_scope`, `request_id`, `extras` — and the rest of `JobMetadata` holds what changes per step (`pipe_code`, `pipe_run_id`, `otel_context`). So it is `kernel.job_metadata.run_metadata.pipeline_run_id`, not `kernel.job_metadata.pipeline_run_id`; there is deliberately no read-through accessor, so one fact has one spelling. `user_id`, `storage_scope`, `read_scope`, `request_id` and `extras` are supplied by the host at `PipelexKernel.make(...)` — the last of them opaque, so a multi-tenant host can attribute a kernel-driven run to its own entities without the runtime learning what they are. `request_id` is the inbound request the run serves, validated by `RunMetadata` exactly as on the pipeline entry points, and it is what a hosted deployment filters its logs on. `max_declared_item_count`, also supplied at `make(...)`, raises the most items one slot of the run may hold, such as the list a dry `llm_object` step builds, the larger of it and the deployment's maximum being in force; it is validated as `pipeline_run_setup` validates it, a whole number from one to the deployment's `[interpreter.method_limits] max_declared_item_count_ceiling`, and rides `RunMetadata`, where every dry leaf a step reaches reads it, in this process or a worker's activity. Left out, the deployment's `max_declared_item_count` applies. The distinction this bullet already drew informally — run-level metadata, per-step copy — is what the split makes explicit, and it is why the per-step copy can carry the run half through untouched. It is not what a step runs under: every call mints a per-step copy through `make_step_metadata()`, carrying a fresh `pipe_run_id` and inheriting the trace context, so trace and usage attribution stay per-step. This mirrors the interpreter's pass-down-a-modified-copy pattern. `make_step_metadata(pipe_code=…)` names the pipe the step is running — mirroring what the interpreter stamps on its live and dry paths — so log correlation, usage accounting, and the per-step labelling a distributed backend derives see a named step. When no `pipe_code` is supplied the key is omitted from the update rather than passed as `None`, so a run-level `pipe_code` is never silently erased; the direct-call façade (`llm_text`/`llm_object`) stays deliberately anonymous, because the caller ran no pipe.
 - **`cogt_run_params`** — the execution-mode contract (`run_mode`, and the DRY-only `is_mock_usage` sub-flag) that every cogt leaf reads off the assignment it is handed.
 - **`step_id_source`** — where each step's `pipe_run_id` comes from, defaulting to a fresh `uuid4`, which is what every in-process run wants. It exists for a kernel hosted inside a replay-based executor, where ids minted from a non-replay-safe source take different values each re-execution; such a host injects its own replay-safe source via `PipelexKernel.make(step_id_source=…)`. It is a seam, not state — the kernel never inspects what it returns.
+- **The number of steps a dry run has made** — `make_step_metadata()` puts it in the step's `JobMetadata.dry_run_place`, which seeds the step's mocks, so two steps giving the same class get different ones. A new kernel counts again from one, so a host that replays the same calls in the same order gets the same mocks. A host that makes its steps' metadata itself names their places itself. See [One Seed per Mock](./dry-run-mock-generation.md#one-seed-per-mock).
 - **The run's own id** follows the same rule, once per run rather than once per step. `make` takes it from a `trace_context`'s `graph_id` when one is given, else from `pipeline_run_id=…`, else from a fresh `uuid4`. A supplied id, a `pipeline_run_id` or a trace context's `graph_id`, follows the one rule of a run id, the one `execute` and `RunMetadata` apply too (`validate_pipeline_run_id` in `pipelex/system/job_metadata.py`): one to 128 ASCII letters, digits, `_` or `-`, and neither `untitled` nor `dry_run_untitled`, which are reserved. Any other value, the empty string included, raises a `RunParameterError`, a `ValueError`, rather than a minted id taking its place. **A host inside a replay-based executor must pass one of the two**, because the `uuid4` default re-mints on every replay and the replayed run would then name itself differently from the run it replays. Such a host mints the id from its own replay-safe source (a workflow's deterministic random, or its workflow id when that already follows the rule) and passes the value; a value is enough here where the step id needs a callable, because the run id is minted exactly once.
 
 Nothing derived from config or the model deck is cached on the instance — resolved settings and templating styles are computed per call, because cached derived state would shadow a later config or deck change and break per-call variation.
@@ -20793,7 +20836,12 @@ class ComponentRecord(StructuredContent):
 Standard mock generators (like Polyfactory) produce random strings like `"uygNjiAuDMOtZEyibgHw"` which fail validation. The dry run system addresses this at two levels:
 
 1. **Field-level**: Generate values matching expected formats (snake_case, PascalCase, concept refs, etc.)
-2. **Model-level**: Bypass validators using `factoVry_use_construct=True`
+2. **Model-level**: Bypass validators using `factory_use_construct=True` for the mocks of inputs, and build the mock again with other values when a class refuses it for a generated object (see [When a Class Refuses Its Mock](#when-a-class-refuses-its-mock))
+
+A mock also decides what a dry run reaches: a template loops up to a number, divides by it or iterates between two dates. So its values are ones a template can use, and the same on every dry run. A method then gets one verdict, whatever the process, the machine or the day:
+
+- [**Usable values**](#numbers-and-dates-a-template-can-use): numbers are small, whole and positive, and numbers and dates increase in the order a structure declares them.
+- [**One draw per place**](#one-seed-per-mock): each mock draws from a random generator seeded from where it stands in the method.
 
 ---
 
@@ -20822,7 +20870,7 @@ A dry run does not swap in a special content generator: `run_mode=DRY` rides `Co
 | `PipeLLM` output in dry mode | `dry_llm_gen_object()` / `dry_llm_gen_object_list()` (cogt leaf, `dry_mock.py`) | `DryRunFactory` via the caller's class in-process, via the schema-reconstructed class on a worker |
 | `PipeSearch` structured output in dry mode | `dry_search_gen_structured_object()` in-process / `dry_search_gen_structured()` on a worker (cogt leaf, `dry_mock.py`) | Same split as `PipeLLM`; the worker arm dumps its mock to a dict, because the leaf's result crosses the boundary as data |
 | `PipeFunc` output in dry mode | `WorkingMemoryFactory.make_mock_content()` | `DryRunFactory` (with explicit field constraints) |
-| `PipeCompose` in dry mode | `StructuredContentComposer.compose()` | Uses resolved values from working memory; falls back to a `DryRunFactory` mock of the output class only when a value error hits under mock inputs |
+| `PipeCompose` in dry mode | `StructuredContentComposer.compose()` | Uses resolved values from working memory; a `from` path they cannot follow fails the dry run |
 
 ---
 
@@ -20850,18 +20898,21 @@ The factory dynamically creates a Polyfactory `ModelFactory` subclass with field
 class DryRunFactory:
     @classmethod
     def generate_snake_case_code(cls) -> str:
-        suffix = "".join(random.choices(string.ascii_lowercase, k=4))
+        suffix = "".join(MOCK_RANDOM.choices(string.ascii_lowercase, k=4))
         return f"mock_{suffix}"  # e.g., "mock_abcd"
 
     @classmethod
     def generate_pascal_case_code(cls) -> str:
-        suffix = "".join(random.choices(string.ascii_lowercase, k=4))
+        suffix = "".join(MOCK_RANDOM.choices(string.ascii_lowercase, k=4))
         return f"Mock{suffix.capitalize()}"  # e.g., "MockAbcd"
 
     @classmethod
     def generate_concept_ref(cls) -> str:
         return f"{cls.generate_snake_case_code()}.{cls.generate_pascal_case_code()}"
         # e.g., "mock_abcd.MockCdef"
+
+    @classmethod
+    def build_mock(cls, factory: type[ModelFactory[BaseModelTypeVar]], /, **build_values: Any) -> BaseModelTypeVar: ...
 
     @classmethod
     def make_dry_run_factory(
@@ -20873,9 +20924,73 @@ class DryRunFactory:
     ) -> type[ModelFactory[BaseModelTypeVar]]: ...
 ```
 
-The factory of a class is made once and kept on the class itself, keyed by the two sets of field names, so every later mock of that class reuses it and it is released with the class, a library's classes with their library. Polyfactory would otherwise build its provider map again for every field it fills and make a new factory class for every nested object it builds: both are kept on the factory class as well, and made again only when what the provider map is made of changes (the factory's Faker and random instances, or the providers registered on every factory). A kept factory holds no state of a build, so each mock still draws fresh values and each nested object still counts against the dry run's budget of mock items, an object with more than `MOCK_FIELDS_PER_ITEM` fields as several items.
+`make_dry_run_factory` makes the factory of a class, and `build_mock` is the one place that builds a mock from it.
 
-A text field with a `pattern` takes texts drawn from it. How to draw from a pattern is planned once, and after a site's draws have taken `_SITE_DRAW_STEPS` steps in one dry run, its later mocks reuse the last text that satisfied it, or, once `_SITE_MISSED_TEXTS` texts missed and none did, the last one, so a long list of objects costs no more draws than a short one (`contract_fact_mocks`).
+The factory of a class is made once and kept on the class itself, keyed by the two sets of field names, so every later mock of that class reuses it and it is released with the class, a library's classes with their library. Polyfactory would otherwise build its provider map again for every field it fills and make a new factory class for every nested object it builds: both are kept on the factory class as well, and made again only when what the provider map is made of changes (the factory's Faker and random instances, or the providers registered on every factory). A kept factory holds no state of a build, so each mock draws values of its own and each nested object still counts against the dry run's budget of mock items, an object with more than `MOCK_FIELDS_PER_ITEM` fields as several items.
+
+---
+
+## Numbers and Dates a Template Can Use
+
+A template may loop up to a number, index with it, or divide by it or by its difference from another. `mock_number` (`contract_fact_mocks.py`) and `temporal_mocks.py` give values that such a template can take:
+
+- **A number is whole, positive and small.** With no bound it lies in `MOCK_NUMBER_WINDOW`, which starts at 2 so that a loop up to it iterates more than once. The first numbers of a mock are among the lowest, so a few nested loops stay far below a template's render budget. A field that takes both whole and fractional numbers is given a whole one, or a fraction when its bounds have no whole number inside but zero.
+- **Bounds move the window to the nearest numbers they allow.** Where they hold few whole numbers, a mock takes those strictly inside them, as a template may divide by the distance to a bound: 0 to 10 gives 1 to 9. When fewer than five are inside, too few to tell a mock from its neighbours, the bounds join them, then the other negative numbers: 1 to 5 gives 1 to 5. A range with no whole number inside but zero gives a fraction where the field takes one, so a score from 0 to 1 is never 0 nor 1. Zero comes last: a mock is zero only when the bounds allow nothing else. An infinite bound bounds nothing.
+- **A date is counted from a fixed day**, never from today, and so are a datetime and pydantic's past and future dates.
+- **Values increase in the order the structure declares them.** A mock ranks its numbers, dates, datetimes, times and durations, each kind apart, and turns each rank into a value. A `first_day` declared before `last_day` comes before it, so a loop over the days between them iterates. The values of a nested structure are ranked where it stands, and a later item of a list holds greater values than the one before it. A kind starts over from its lowest values once it has used all those it takes, so in a narrow range a later number may be lower than an earlier one.
+- **The mock inputs of a run are ranked together**, in the order the pipe declares them, so no two of them share an unbounded number. No output of a pipe shares one with them either: the values of consecutive ranks are `RANK_SPACING` apart, and an input and an output take different ones of the numbers in between.
+
+A field's `examples` and its mock format come before all of these: a field with examples takes one of them.
+
+### Texts Drawn from a Pattern
+
+A text field with a `pattern` takes texts drawn from it. The texts of a site, which is a pattern with the lengths and the format stated beside it, are numbered: they are drawn in one order seeded from the site, no two are the same, and a mock takes the text of the number its rank gives it. So the items of a list hold different references, and a text depends on the site and the number alone, never on which mock asked first.
+
+How to draw from a pattern is planned once, and each text of a site is drawn once: the dry run's tally of mock items keeps the texts, or the open scope of mocks (`scoped_mock_draws`) where no tally counts, as for the mock inputs of a validation called directly. A site draws no other text once its draws have taken `_SITE_DRAW_STEPS` steps, or give no new text, and its later mocks then start over from its first text, so a long list of objects costs no more draws than a short one. When a `min_length` asks for more than the few repeats a draw makes of an open repeat (`+`, `*`, `{n,}`), the repeat is drawn about as many times as that length takes.
+
+### Collections of Distinct Values
+
+A set, and the keys of a dictionary, take as many distinct values as their `min_length` asks for. Such a collection reaches every value its items may take, the bounds and zero included, those a mock avoids coming last. Its values are drawn until it is filled or draws nothing new for long enough, and one that its type cannot fill, such as five distinct integers from 0 to 2, raises `DryRunMockBuildError`.
+
+A set that states no `min_length` holds one item. One asking for several holds the same items on every dry run, but their order may change with the process where they are texts or dates, whose hashes do, so a template should sort such a set rather than read its first item.
+
+---
+
+## One Seed per Mock
+
+Each mock draws from a random generator of its own (`mock_draws.py`), seeded from the place where the mock stands:
+
+- the code of the pipe it is an output of, for any mock but a run's input;
+- where that pipe runs in the dry run, `JobMetadata.dry_run_place`: the segments its controllers gave it, such as `step_3` and `item_2` (see [Invocation Paths](./execution-graph-tracing.md#invocation-paths)). A host running steps through `PipelexKernel` has a place per step, numbered in the order it calls them, so a replay making the same calls gets the same mocks;
+- its slot, such as the name of an input;
+- its concept or its class.
+
+One generator for a whole dry run would not do. Branches run concurrently, mocks are built on several threads and, in a distributed run, in several processes, so the order in which mocks draw varies. The seed is a constant of the code and does not change with a release.
+
+The place is carried by the job's metadata, not read from the trace, so a traced dry run and an untraced one build the same mocks. A live run carries no place.
+
+### How Siblings Differ
+
+Two mocks that held the same number would make a template dividing by their difference fail on every dry run. The steps of a sequence, the branches of a parallel and the items of a batch therefore start their ranks from one shared number, to which each adds its own place among them. What this ensures is limited, since the numbers must stay small and some therefore coincide:
+
+- **The same field of two siblings** holds different numbers where it has no bounds, and different values where it has some, as long as the siblings are fewer than five apart and the field allows five values or more besides zero.
+- **Two different fields of two siblings** may hold the same value in a narrow range. Without bounds they may hold the same number only when the siblings are five apart or more: the sixth number of one step may be the first of the step five places later.
+- **Mocks under different controllers** may hold the same number, bounded or not, which happens for about one pair in a hundred without bounds.
+
+A template that divides by the difference of two values should therefore test that they differ.
+
+### Rules for a Provider of Mock Values
+
+- **Never call the `random` module.** A provider draws from `MOCK_RANDOM`, or from `MOCK_FAKER` for Faker's values, which read the generator of the mock being built. A test refuses a module of the mock path that imports `random`.
+- **Never depend on the order of a set**, which follows Python's string hashes and changes with each process, **nor on the clock**.
+- **Take numbers and dates by rank**, through `mock_number` or `temporal_mocks`.
+- **Open a scope around a mock built at a new place**: `scoped_mock_draws(...)`, with the pipe's code and its `dry_run_place`, or with `is_run_input=True` for the inputs of a run. Scopes opened inside another keep their own seed and share its ranks.
+
+---
+
+## When a Class Refuses Its Mock
+
+The class of a generated object runs its validators, and one may want the opposite of what a mock gives, such as a `discount` at most the `price` declared before it. `DryRunFactory.build_mock` then builds a few others: first one whose values of each kind decrease in declaration order, then some whose values come in other orders, and at last some whose unbounded numbers are about ten to ten thousand times larger, for a validator wanting a salary of at least 1000. The orders are seeded as well, so a class gets the same mock, or the same refusal, on every dry run. A class that refuses them all raises `DryRunMockBuildError`, which names the remedy: declare `examples` or `mock_format` on the constrained fields.
 
 ---
 
@@ -20891,6 +21006,9 @@ A text field with a `pattern` takes texts drawn from it. How to draw from a patt
 | `DICT_SINGLE_EXTRACT_INPUT` | `generate_dict_single_extract_input()` | `{mock_abcd: "Image"}` | a single-entry dict of an input name to an image or document concept |
 | Image URL | `generate_mock_image_url()` | one of `inference.dry_run.image_urls` | `url` of an `ImageContent`, at any depth |
 | Document URL | `generate_mock_document_url()` | `data:application/pdf;base64,…` (a blank one-page PDF) | `url` of a `DocumentContent`, at any depth |
+| Number | `mock_number()` | `18` | numbers with no examples |
+| Date, datetime, time, duration | `temporal_mocks.py` | `2025-01-24` | fields of these types with no examples |
+| Text of a pattern | `mock_text()` | `INV-482913` for `^INV-[0-9]{6}$` | text fields stating a `pattern`, a `format` or a length |
 | No value | `_no_value()` | `None` | `url`, `size`, `mime_type` and `preview` of a `TextContent`, `MarkdownContent`, `HtmlContent` or `JSONContent`, or of a concept refining one, at any depth |
 | Random string | Polyfactory default | `uygNjiAuDMOtZEyibgHw` | All other string fields |
 
@@ -20928,7 +21046,7 @@ class FieldDefinition(StructuredContent):
 
 ## Using Field Examples for Enum-like Values
 
-For fields that should pick from a set of valid values (like enum members or known strings), use the `examples` parameter. The factory's `__use_examples__: True` configuration makes Polyfactory randomly select from provided examples:
+For fields that should pick from a set of valid values (like enum members or known strings), use the `examples` parameter. The mock takes one of them, drawn from its own seed, so the same one on every dry run:
 
 ```python
 class Ticket(StructuredContent):
@@ -20942,7 +21060,7 @@ class Ticket(StructuredContent):
     status: TicketStatus | str | None = Field(
         default=None,
         description="Where the ticket stands",
-        examples=list(TicketStatus),  # Polyfactory picks randomly from these
+        examples=list(TicketStatus),  # The mock takes one of these
     )
 ```
 
@@ -20966,9 +21084,9 @@ def _main_pipe_from_pipe_dict(_field_name: str, values: dict[str, Any]) -> str:
     pipe_dict: dict[str, Any] | None = values.get("pipe")
     if pipe_dict and len(pipe_dict) > 0:
         pipe_keys: list[str] = list(pipe_dict.keys())
-        return random.choice(pipe_keys)
+        return MOCK_RANDOM.choice(pipe_keys)
     # Fallback to a mock value if pipe dict is empty/not available
-    return "mock_" + "".join(random.choices(string.ascii_lowercase, k=4))
+    return "mock_" + "".join(MOCK_RANDOM.choices(string.ascii_lowercase, k=4))
 ```
 
 ---
@@ -20987,10 +21105,10 @@ def make_mock_content(cls, typed_named_stuff_spec: TypedNamedStuffSpec) -> Stuff
         snake_case_field_names=SNAKE_CASE_FIELD_NAMES,
         pascal_case_field_names=PASCAL_CASE_FIELD_NAMES,
     )
-    return mock_factory.build(factory_use_construct=True)
+    return DryRunFactory.build_mock(mock_factory, factory_use_construct=True)
 ```
 
-The `factory_use_construct=True` flag bypasses `field_validator` and `model_validator` during object creation, preventing validation errors from random nested values.
+The `factory_use_construct=True` flag bypasses `field_validator` and `model_validator` during object creation, preventing validation errors from generated nested values.
 
 ### LLM Output Generation
 
@@ -20998,12 +21116,13 @@ When the dry LLM leaf (`dry_llm_gen_object` in `dry_mock.py`) generates mock out
 
 ```python
 item_class = resolve_object_class(object_assignment=..., object_class=...)
-return build_mock_object(item_class)
+with scoped_mock_draws(pipe_code=..., dry_run_place=..., slot="a generated object", type_name=...):
+    return build_mock_object(item_class)
 ```
 
 `object_class` is the caller's live class when there is one (the in-process case), and `None` when only the serialized assignment is in hand (the distributed-worker case), in which case the class is rebuilt from the assignment's JSON schema. Keeping the two run modes on one resolution matters: if only the live leaf used the real class, the mock would be built against a *weaker* class than the one the provider is constrained by — the mock would be less faithful than the thing it mocks.
 
-No explicit field constraints are passed — the factory auto-detects `MockFormat` from field definitions. On the rebuilt-class path, `json_schema_extra` hints and custom validators are dropped by the schema round-trip: classes with exotic format constraints should declare `examples` / `mock_format`, otherwise re-validation against the original class raises a typed `DryRunObjectFidelityError`. On the live-class path those invariants are present at build time instead, so an unsatisfiable one surfaces as a typed `DryRunMockBuildError` naming the same remedy.
+No explicit field constraints are passed — the factory auto-detects `MockFormat` from field definitions. On the rebuilt-class path, `json_schema_extra` hints and custom validators are dropped by the schema round-trip: classes with exotic format constraints should declare `examples` / `mock_format`, otherwise re-validation against the original class raises a typed `DryRunObjectFidelityError`. On the live-class path those invariants are present at build time instead, so a class that refuses its mock is given a few others, and an unsatisfiable one surfaces as a typed `DryRunMockBuildError` naming the same remedy. On a rebuilt class no validator is there to refuse the mock, so no other is tried. A rebuilt class also holds a datetime as a text of the `date-time` format, whose mock is always the same sample, so two datetimes of one structure are equal there while they increase on the live-class path.
 
 ### PipeCompose Resolution
 
@@ -21022,7 +21141,7 @@ async def compose(self) -> StuffContent:
 
 In dry run mode, the working memory already contains properly formatted mock values (generated by `WorkingMemoryFactory`), so validation typically succeeds.
 
-There is one fallback: when composition fails with a `StructuredContentComposerValueError` (e.g. a dotted path that mock data cannot resolve, such as a field on a description-only concept) *and* the run uses mock inputs, `PipeCompose` builds a `DryRunFactory` mock of the output class instead of failing. Type-incompatibility and validation errors still raise, and with real inputs (e.g. `pipelex validate`) unresolvable paths raise too — those are genuine bugs, not mock artifacts.
+A `from` path the mock values cannot follow fails the dry run: the refusal, `method.field_path_unresolved`, names the path, the segment that could not be followed and the fields declared there. This includes a key or a field that nothing declares, on an `Anything`, a `Dynamic`, a `JSON` or a `dict` field, since a mock cannot be expected to hold it. A live run whose data holds that key or field does follow the path. The reverse can happen too: an `Anything` is mocked as a text, so a path reading its `text` passes validation, and fails in a live run given a number.
 
 ---
 
@@ -21031,7 +21150,7 @@ There is one fallback: when composition fails with a `StructuredContentComposerV
 | Scenario | Format Constraints | Validators Bypassed |
 |----------|-------------------|---------------------|
 | `WorkingMemoryFactory.make_mock_content()` | Yes (from `json_schema_extra` + explicit params) | Yes (`factory_use_construct`) |
-| `dry_llm_gen_object()` (cogt leaf) | Yes (from `json_schema_extra` surviving the schema round-trip) | No (validators run; failures raise typed `DryRunMockBuildError`) |
+| `dry_llm_gen_object()` (cogt leaf) | Yes (from `json_schema_extra` surviving the schema round-trip) | No (validators run; a refused mock is built again a few times, then raises a typed `DryRunMockBuildError`) |
 | `StructuredContentComposer.compose()` | N/A (uses resolved values) | No (validates) |
 
 ---
@@ -21053,7 +21172,7 @@ There is one fallback: when composition fails with a `StructuredContentComposerV
     ```python
     @classmethod
     def generate_kebab_case_code(cls) -> str:
-        suffix = "".join(random.choices(string.ascii_lowercase, k=4))
+        suffix = "".join(MOCK_RANDOM.choices(string.ascii_lowercase, k=4))
         return f"mock-{suffix}"
     ```
 
@@ -21082,6 +21201,9 @@ class MyStructure(StructuredContent):
 | File | Purpose |
 |------|---------|
 | `pipelex/cogt/content_generation/dry_run_factory.py` | `DryRunFactory` class with `MockFormat` enum and generators |
+| `pipelex/cogt/content_generation/mock_draws.py` | The seed of each mock, its generators `MOCK_RANDOM` and `MOCK_FAKER`, and the ranks of its values |
+| `pipelex/cogt/content_generation/contract_fact_mocks.py` | Numbers and texts honouring bounds, patterns, formats and lengths |
+| `pipelex/cogt/content_generation/temporal_mocks.py` | Dates, datetimes, times and durations |
 | `pipelex/cogt/content_generation/dry_mock.py` | Leaf-level dry/mock helpers (`dry_llm_gen_*`, `build_mock_object`) |
 | `pipelex/core/memory/working_memory_factory.py` | `WorkingMemoryFactory.make_mock_content()` with field constraints |
 | `pipelex/pipe_operators/compose/structured_content_composer.py` | Composes `StructuredContent` from working memory (no mocks) |
@@ -21590,7 +21712,7 @@ class TraceContext(BaseModel):
         )
 ```
 
-A controller names the place of each pipe it runs before it runs it: it hands the pipe `job_metadata.for_child_at(segment=...)`, a copy whose trace context carries the segment, and the pipe's start derives its path from the context's `parent_path` and that segment (`TraceContext.invocation_path`). A pipe started under a parent path without a segment, or with a segment and no parent path, cannot be placed: `TraceContext.invocation_path` raises `InvocationPathError`, a fault of the runtime, never of the method. Tracing never fails a run, so the tracer catches it, traces the pipe with a `null` path, which leaves every pipe under it unplaceable too, and logs the fault as an error, `A pipe was traced without its invocation path`, with the pipe's `pipe_ref` and `node_id` in its fields. An inactive tracer and the no-op tracer record nothing and derive no path at all. The invariant that every invocation has a path is enforced by the test suite instead: an autouse fixture in `tests/conftest.py` fails any test during which a tracer logged that fault.
+A controller names the place of each pipe it runs before it runs it: it hands the pipe `job_metadata.for_child_at(segment=..., run_mode=...)`, a copy whose trace context carries the segment, and the pipe's start derives its path from the context's `parent_path` and that segment (`TraceContext.invocation_path`). In a dry run the copy also adds the segment to `JobMetadata.dry_run_place`, traced or not, which seeds the pipe's mocks (see [One Seed per Mock](./dry-run-mock-generation.md#one-seed-per-mock)); a live run leaves that field empty. A pipe started under a parent path without a segment, or with a segment and no parent path, cannot be placed: `TraceContext.invocation_path` raises `InvocationPathError`, a fault of the runtime, never of the method. Tracing never fails a run, so the tracer catches it, traces the pipe with a `null` path, which leaves every pipe under it unplaceable too, and logs the fault as an error, `A pipe was traced without its invocation path`, with the pipe's `pipe_ref` and `node_id` in its fields. An inactive tracer and the no-op tracer record nothing and derive no path at all. The invariant that every invocation has a path is enforced by the test suite instead: an autouse fixture in `tests/conftest.py` fails any test during which a tracer logged that fault.
 
 ### Invocation Paths
 
@@ -28197,7 +28319,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates. The last column says whether the output marker [`??`](https://mthds.ai/latest/language/optionality/#tolerating-a-failure) tolerates a failure with the code.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.151.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.151.1` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -29848,7 +29970,7 @@ A scheduled run that fails posts to `#alerting-github`, with the failed jobs and
 3. Decide between capping and adapting, as above. When the repair will take more than a day, cap first: a cap can be released at once.
 4. Release. Versions already published keep their ranges, so only a new release repairs a fresh install.
 
-A test that fails on the locked versions as well has nothing to do with a dependency. The canary runs the suite in one piece while pull request CI splits it, so it is often a test that leaves something behind for the ones after it.
+A test that fails on the locked versions as well has nothing to do with a dependency. The canary runs the suite in one piece while pull request CI splits it, so it is often a test that leaves something behind for the ones after it. It also runs the slow tests, which pull request CI into `dev` leaves out ([The Test Duration Map](test-duration-map.md)), so it can be the first to run one that a merged change broke.
 
 **`Beyond typer cap`** installs the newest typer, cap or not, and runs the tests of what we build on typer's classes. When it is red nobody is affected yet, since the cap holds: it says what to fix before raising the bound. The scheduled run posts it all the same.
 
