@@ -56,9 +56,7 @@ class DirectBundleValidator:
         submitted_files: Mapping[str, bytes] | None,
         method_dir: Path | None,
         methods_dirs: Sequence[Path] | None,
-        # The in-process arm reads every file of the method in this process, from the trees its libraries hold, and
-        # reads no blob store, so the scope a dispatched arm hands its worker the trees through has no use here.
-        read_scope: str | None,  # ruff: ignore[unused-method-argument]
+        read_scope: str | None,
         request_id: str | None,
         max_declared_item_count: int | None,
     ) -> PipelexValidationReport | BundleValidationFailure:
@@ -78,6 +76,9 @@ class DirectBundleValidator:
                 request_id=request_id,
                 # The maximum in force for the whole sweep, the load, the dry runs and the graph arm.
                 max_declared_item_count=max_declared_item_count,
+                # Carried by the jobs of the validation's dry runs. The method's own files are read in this process, from
+                # the trees its libraries hold, whatever the scope.
+                read_scope=read_scope,
             )
         except ValidateBundleError as exc:
             # An invalid bundle is a produced verdict, not a fault: surface its problem and its items

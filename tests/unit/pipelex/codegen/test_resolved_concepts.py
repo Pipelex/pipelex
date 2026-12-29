@@ -1,7 +1,10 @@
+import pytest
+
 from pipelex.codegen.resolved_concepts import resolve_concepts_from_crate
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
 from pipelex.core.concepts.resolved_fields import ResolvedTypeKind, iter_imprecision_reasons
+from pipelex.core.qualified_ref_exceptions import QualifiedRefError
 from pipelex.libraries.crate_normalization import normalize_crate
 from pipelex.libraries.library_crate import LibraryCrate
 
@@ -75,6 +78,15 @@ class TestResolvedConcepts:
         assert report.structureless is True
         assert report.fields == []
         assert "not available in this crate" in (report.imprecision_reason or "")
+
+    @pytest.mark.parametrize(
+        "concept_ref", ["scoring.Weighted Score", "scoring.WeightedScore\n", "scoring.weighted_score", "lib->scoring.WeightedScore"]
+    )
+    def test_a_crate_names_each_concept_by_a_concept_ref(self, concept_ref: str) -> None:
+        crate = LibraryCrate(concepts={concept_ref: ConceptBlueprint(description="A score")})
+
+        with pytest.raises(QualifiedRefError):
+            resolve_concepts_from_crate(crate)
 
     def test_wire_shapes_reach_every_link_of_a_chain_in_the_order_of_the_concepts(self) -> None:
         """A concept holding one that holds a text, however far, has a wire shape, whichever end of the chain is listed first."""

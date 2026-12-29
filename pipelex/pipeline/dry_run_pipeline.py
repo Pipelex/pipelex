@@ -16,18 +16,25 @@ from typing import NamedTuple
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.base_exceptions import PipelexUnexpectedError
+from pipelex.cogt.content_generation.content_generator import ContentGenerator
 from pipelex.config import get_config
 from pipelex.core.pipes.pipe_io_artifacts import PipeIOArtifacts
 from pipelex.graph.graphspec import GraphSpec
 from pipelex.graph.method_source import MethodSource
+from pipelex.interpreter_hub import scoped_pipe_router
 from pipelex.libraries.pipe.pipe_suggestions import declared_pipe_refs
 from pipelex.mthds_parsing.exceptions import MthdsParserError
 from pipelex.mthds_parsing.parser import MthdsParser
+from pipelex.observer.observer_protocol import ObserverNoOp
+from pipelex.pipe_run.dry_run_read_stand_ins import standing_in_for_reads
 from pipelex.pipe_run.exceptions import DryRunGraphNotProducedError
+from pipelex.pipe_run.pipe_router import PipeRouter
+from pipelex.pipe_run.pipe_run import PipeRun
 from pipelex.pipeline.blueprint_selection import select_primary_blueprint
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
-from pipelex.runtime_hub import scoped_event_log
+from pipelex.runtime_hub import scoped_content_generator, scoped_event_log
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.storage_scope import DRY_RUN_STORAGE_SCOPE
 from pipelex.tracing.in_memory_event_log import InMemoryEventLog
 
 
@@ -53,7 +60,9 @@ async def dry_run_pipeline(
     """Dry-run a full pipeline from MTHDS content, producing a GraphSpec.
 
     Parses the content, identifies the requested or main pipe, and executes the
-    pipeline in dry-run mode with graph tracing enabled and mock inputs.
+    pipeline in dry-run mode with graph tracing enabled and mock inputs. It runs in this process
+    and stores nothing. A step reading the text at an address that a value of the method names gets
+    the mock a declared input gets (`pipelex.system.read_stand_ins`), as in a validation's sweep.
 
     All contents are parsed into blueprints and loaded together; the main_pipe
     is found from the first blueprint that declares one.
@@ -106,18 +115,28 @@ async def dry_run_pipeline(
     graphs_inclusion = execution_config.graph.graphs_inclusion.model_copy(update={"reactflow_html": True})
     execution_config = execution_config.model_copy(update={"graph": execution_config.graph.model_copy(update={"graphs_inclusion": graphs_inclusion})})
 
+    # Local, direct execution primitives, as `dry_run_pipe_in_process` builds them, so the dry run works in this process,
+    # on the stand-ins opened below.
+    pipe_router = PipeRouter(observer=ObserverNoOp())
     runner = PipelexMTHDSProtocol(
         bundle_uris=bundle_uris,
         pipe_run_mode=PipeRunMode.DRY,
         execution_config=execution_config,
         library_dirs=library_dirs or [],
+        storage_scope=DRY_RUN_STORAGE_SCOPE,
+        pipe_run=PipeRun(pipe_router=pipe_router),
     )
     # This function's whole purpose is the graph, so it owns the graph transport: the scoped
     # in-memory event log is the run's emit AND assemble channel (see hub.scoped_event_log, D1),
     # making graph generation independent of the host's tracing_config — a host with tracing
     # disabled (e.g. pipelex-api's /validate in direct mode) still gets its graph, and a host
     # with a configured backend doesn't get trace files written as a side effect of validation.
-    with scoped_event_log(InMemoryEventLog()):
+    with (
+        scoped_event_log(InMemoryEventLog()),
+        scoped_pipe_router(pipe_router),
+        scoped_content_generator(ContentGenerator.make_inline()),
+        standing_in_for_reads(),
+    ):
         response = await runner.execute(
             pipe_code=pipe_ref,
             mthds_contents=mthds_contents,

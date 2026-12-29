@@ -11,6 +11,7 @@ from pytest_mock import MockerFixture
 
 from pipelex.cogt.content_generation.dry_mock import build_mock_object
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
+from pipelex.cogt.content_generation.exceptions import DryRunMockBuildError
 from pipelex.core.pipes.declared_item_count_scope import scoped_dry_run_mock_budget
 from pipelex.core.stuffs.structured_content import StructuredContent
 from tests.helpers.mock_scopes import separate_mock_scopes
@@ -29,6 +30,14 @@ class _Branch(StructuredContent):
 class _Tree(StructuredContent):
     branches: list[_Branch]
     label: str | None = None
+
+
+class _KeyedJsonNode(StructuredContent):
+    children: dict[str, Json["_KeyedJsonNode"]]
+
+
+class _ListedJsonNode(StructuredContent):
+    children: tuple[Json["_ListedJsonNode"], ...]
 
 
 class TestDryRunFactoryCache:
@@ -58,6 +67,9 @@ class TestDryRunFactoryCache:
             pytest.param(Json[dict[str, int]], id="dictionary"),
             pytest.param(Json[_Leaf], id="model"),
             pytest.param(Json[int] | None, id="optional"),
+            pytest.param(Json[dict[str, int]] | None, id="optional-dictionary"),
+            pytest.param(Json[_Leaf] | None, id="optional-model"),
+            pytest.param(list[Json[int]], id="list-items"),
         ],
     )
     def test_a_field_read_from_json_builds_every_time(self, annotation: Any) -> None:
@@ -65,6 +77,12 @@ class TestDryRunFactoryCache:
         model = create_model("JsonModel", __base__=StructuredContent, value=(annotation, ...))
         assert build_mock_object(model) == build_mock_object(model)
         for _ in separate_mock_scopes(count=20):
+            build_mock_object(model)
+
+    @pytest.mark.parametrize("model", [pytest.param(_KeyedJsonNode, id="dictionary"), pytest.param(_ListedJsonNode, id="tuple")])
+    def test_a_structure_holding_itself_as_json_is_refused_as_unbuildable(self, model: type[StructuredContent]) -> None:
+        """Polyfactory stops at a class it is already building with a marker, which is no value to write as JSON."""
+        with pytest.raises(DryRunMockBuildError):
             build_mock_object(model)
 
     def test_a_mock_built_without_validation_holds_what_the_json_reads_as(self) -> None:
@@ -100,6 +118,15 @@ class TestDryRunFactoryCache:
         create_spy = mocker.spy(BaseFactory, "create_factory")
         build_mock_object(_Tree)
         assert create_spy.call_count == 0
+
+    def test_a_nested_factory_is_made_with_the_context_of_the_build(self, mocker: MockerFixture) -> None:
+        """Polyfactory asks for a nested factory with the context of the build too from 3.5.1, and with the model alone before."""
+        factory = DryRunFactory.make_dry_run_factory(_Tree)
+        make_factory = mocker.patch.object(BaseFactory, "_get_or_create_factory")
+        build_context = {"seen_models": set[type]()}
+        made = factory._get_or_create_factory(model=_Leaf, build_context=build_context)  # type: ignore[call-arg]  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage, reportCallIssue]
+        assert made is make_factory.return_value
+        make_factory.assert_called_once_with(model=_Leaf, build_context=build_context)
 
     def test_the_factory_is_released_with_its_class(self) -> None:
         """A factory kept on a class goes with the class, as a library's classes go with their library."""

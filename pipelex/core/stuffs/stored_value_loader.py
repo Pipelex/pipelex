@@ -96,7 +96,12 @@ async def load_stored_value(
     if content.url is None or content.is_loaded:
         return
     text = await load_text_from_any_uri(
-        content.url, read_scope=read_scope, position=position, storage_provider=storage_provider, input_name=input_name
+        content.url,
+        read_scope=read_scope,
+        position=position,
+        storage_provider=storage_provider,
+        input_name=input_name,
+        is_json=isinstance(content, JSONContent),
     )
     if isinstance(content, JSONContent):
         await count_parsed_url_text(text=text, position=position, input_name=input_name)
@@ -267,6 +272,7 @@ async def _read_text_within_budget(
                 max_bytes=reserved // len(values),
                 storage_provider=storage_provider,
                 input_name=first.input_name,
+                is_json=any(isinstance(stored_value.content, JSONContent) for stored_value in values),
             )
             size = tally.text_bytes.loaded + read.size * len(values)
             if read.text is not None:

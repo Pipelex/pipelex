@@ -273,6 +273,9 @@ class ConceptFactory:
     ) -> DomainAndConceptCode:
         # Handle cross-package references (alias->domain.ConceptCode)
         if QualifiedRef.has_cross_package_prefix(concept_ref_or_code):
+            if QualifiedRef.strip_valid_package_prefix(raw=concept_ref_or_code) is None:
+                msg = f"Concept string or code '{concept_ref_or_code}' is not a valid concept string or code"
+                raise ConceptFactoryError(msg).with_error_code(CoreCode.METHOD_SCHEMA_VIOLATION)
             alias, remainder = QualifiedRef.split_cross_package_ref(concept_ref_or_code)
             ref = QualifiedRef.parse_concept_ref(remainder)
             if ref.domain_path is None:
