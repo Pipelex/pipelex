@@ -11,9 +11,6 @@
 
 - **The pattern searches of a run's memory, of combined results and of a validation's mocks share a budget**: the values of a memory typed again in another process share one second, as the values of one input do, and so do the results a `PipeParallel` combines into its output; a value searched past it is refused as not checked. The dry runs of one validation have the time of `[interpreter.method_limits] max_method_load_pattern_search_seconds`, past which the validation is refused with `pipelex.deployment.validation_deadline_exceeded`. See `docs/configuration/config-technical/library-config.md`.
 - **A busy process no longer spends a pattern budget on ordinary values**: a search that ends counts the processor time it took, where the time it waited for the other threads of the process counted too.
-
-### Fixed
-
 - **The API server answers alike on every FastAPI release it supports**: with FastAPI 0.137.0 and later, a request whose credential is missing or refused and whose body is malformed was answered `422`. It is answered `401`, as with earlier releases.
 
 ## [v0.151.2] - 2026-12-29
