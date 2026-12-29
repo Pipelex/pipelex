@@ -12,7 +12,8 @@ read Markdown an LLM or a person wrote, so they parse it the same way, here:
 The parser joins the text fragments emphasis leaves behind in one pass (`join_text_fragments`), where
 markdown-it's own rule holds a copy of every prefix of a run of fragments at once: 64,000 characters of
 unclosed `**a ` peaked at 1.5 GB with it and at 19 MB with this one, for the same tokens. It links a bare URL without
-reading the whole line again at each `://` (`link_bare_url`), for the same tokens too.
+reading the whole line again at each `://` (`link_bare_url`), for the same tokens too, except that a link whose text
+holds a URL stays that link with every release of markdown-it.
 
 A conversion to HTML that a template sets off is charged to that template's render budget
 (`jinja2_render_budget.py`), wherever it happens: the `markdown` filter, and markupsafe's `__html__`, which
@@ -124,6 +125,10 @@ def link_bare_url(state: "StateInline", silent: bool) -> bool:  # kw-only: ignor
     the rest of the text to match the URL in it, so a line of them takes time growing with the square of its length. Here
     the search reads back no further than the longest scheme linked, and the URL is matched in place, in a text where no
     bracket is searched for its closing one in vain (`_url_text`).
+
+    A link's text is first read to find the bracket that closes it. A URL is not looked for there, as in markdown-it-py up
+    to 4.3. From 4.4 its rule finds one when enough text precedes the link, and a URL that runs past the bracket then undoes
+    the link: `[http://a.b/"](/c)"` is a link to `/c` after `a `, and is not after `abcd `. Here it is one after both.
     """
     linkify = state.md.linkify
     if linkify is None or state.linkLevel > 0 or state.pos + 3 > state.posMax or not state.src.startswith("://", state.pos):
