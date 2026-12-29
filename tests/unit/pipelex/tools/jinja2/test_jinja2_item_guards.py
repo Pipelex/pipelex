@@ -67,6 +67,8 @@ class TestJinja2ItemGuards:
             "{% set lead, backup = vs %}{{ lead.a }}",
             "{% for v, w in vs|batch(2) %}{% if v %}{{ w.a }}{% endif %}{% endfor %}",
             "{% set ns = namespace(i=0) %}{% if vs[ns.i] %}{% set ns.i = 1 %}{{ vs[ns.i].a }}{% endif %}",
+            "{% set f = vs[0] %}{% if x %}{% set f = other %}{% endif %}{{ f.a }}",
+            "{% for v in vs %}{% if not v %}{% else %}{% set v = other %}{% endif %}{{ v.a }}{% endfor %}",
         ],
     )
     def test_a_read_no_guard_covers_is_found(self, template_source: str):

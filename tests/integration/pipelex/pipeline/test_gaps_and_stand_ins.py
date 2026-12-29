@@ -1,6 +1,7 @@
 """A dry run on mock inputs over a list with gaps: each batch item reads the address given for it, and a stand-in for one its method names."""
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from pytest_mock import MockerFixture, MockType
@@ -17,6 +18,9 @@ from pipelex.pipeline.validate_in_process import validate_bundles_in_process
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.uri import uri_bytes
+
+if TYPE_CHECKING:
+    from mthds.protocol.pipeline_inputs import PipelineInputs
 
 NOTE = "Water the plants on Monday."
 LETTER = "Dear neighbour, thank you."
@@ -221,10 +225,21 @@ class TestGapsAndStandIns:
         assert NOTE not in last.require_text()
         assert read_spy.await_count == 1
 
-    async def test_a_letter_that_cannot_be_read_fails_the_dry_run(self, mthds_content: str) -> None:
-        """A dry run tolerates no failure, so an output declared `Text??` leaves no gap for the letter."""
-        with pytest.raises(PipelineExecutionError, match="no_such_letter"):
-            await _run(mthds_content=mthds_content, letters=[{"text": "Hello"}, {"url": "pipelex-storage://letters/no_such_letter.txt"}])
+    async def test_a_letter_that_cannot_be_read_leaves_a_gap_in_a_live_run_and_fails_the_dry_run(self, tmp_path: Path, mthds_content: str) -> None:
+        """A dry run tolerates no failure, even one that an output declared `Text??` turns into a gap in a live run."""
+        letter_path = tmp_path / "letter.txt"
+        letter_path.write_bytes(b"\xff\xfe not a text")
+        letters: list[object] = [{"text": "Hello"}, {"url": str(letter_path)}]
+
+        inputs: PipelineInputs = {"letters": {"concept": "Text", "content": letters}, "topic": "Neighbours"}
+        response = await PipelexMTHDSProtocol().execute(mthds_contents=[mthds_content], inputs=inputs)
+        answered, unreadable = response.pipe_output.main_stuff_as_list_with_gaps(item_type=TextContent).items
+        assert isinstance(answered, TextContent)
+        assert isinstance(unreadable, GapContent)
+        assert unreadable.is_due_to_failure
+
+        with pytest.raises(PipelineExecutionError, match="not UTF-8"):
+            await _run(mthds_content=mthds_content, letters=letters)
 
     async def test_a_list_with_gaps_whose_items_name_the_note_renders_their_stand_ins(self, mthds_content: str, read_spy: MockType) -> None:
         pointed, gap = await _run(mthds_content=mthds_content, letters=[{"text": "Hello"}, _MISSING_LETTER], pipe_code="point_at_notes")
