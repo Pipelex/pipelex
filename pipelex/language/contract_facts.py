@@ -433,7 +433,7 @@ class PatternSearchBudget:
 
         A model asked again for an answer its first one did not honour gives a new output, so each answer gets the whole
         time anew (`renew_answer_pattern_search_budgets`). `lets_work_refusals_out` is for a value the step made: the rows
-        of a table it reads, the defaults of a schema and a dry run's mocks leave it off.
+        of a table it reads, the defaults of a schema and a dry run's mock of a model's answer leave it off.
         """
         return cls(
             seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS,

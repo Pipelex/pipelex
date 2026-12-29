@@ -14,7 +14,6 @@ from typing_extensions import override
 from pipelex import log
 from pipelex.codegen.emitters.python_structures import emit_python_structures
 from pipelex.codegen.resolved_concepts import resolve_concepts_from_crate
-from pipelex.core.concepts.refused_search import work_refusal_under
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.method_trees.exceptions import TreePythonError
 from pipelex.core.method_trees.tree_files import write_call_files
@@ -176,11 +175,6 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
             # enumerated. Whatever it raised is its failure, a coded Pipelex error a helper raised inside it included.
             # The message names the exception's class alone: its text is the function's own, which can quote the
             # run's inputs, and `pipe.function_raised` declares no parameter to carry it.
-            # The one exception is a value the work policy refused to search as the function built it: the limit is the
-            # runtime's, and the caller reads the policy's refusal, as for a value any other step makes.
-            work_refusal = work_refusal_under(exc=exc)
-            if work_refusal is not None:
-                raise work_refusal from None
             msg = f"The function raised {type(exc).__name__}"
             raise PipeFuncRaisedError(msg).with_params(function=function_name) from exc
         # Outside the function's failure: the kernel's coercion refusing what the function returned is the step's
