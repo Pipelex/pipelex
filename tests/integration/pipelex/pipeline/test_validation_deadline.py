@@ -67,8 +67,8 @@ class TestValidationDeadline:
         """
         mocker.patch.object(get_config().interpreter.method_limits, "max_validation_dry_run_seconds", 0.5)
 
-        async def slow_graph_spec(*, pipe_ref: str | None, library_id: str | None, log_context: str) -> GraphSpec | None:
-            del pipe_ref, library_id, log_context
+        async def slow_graph_spec(*, pipe_ref: str | None, library_id: str | None, log_context: str, read_scope: str | None) -> GraphSpec | None:
+            del pipe_ref, library_id, log_context, read_scope
             await asyncio.sleep(5)
             return None
 

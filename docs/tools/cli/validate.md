@@ -122,6 +122,10 @@ pipelex validate method invoice_extractor
 pipelex validate method invoice_extractor --pipe extract_amounts
 ```
 
+## Values That Name a File
+
+When a value of the method names a file rather than holding its text, the step that reads it is judged on a stand-in text, the same mock a declared input gets, with `--graph` and `--view` as well. See [Values That Name a File](../../features/validation-dry-run.md#values-that-name-a-file).
+
 ## An Invalid Bundle Is a Verdict
 
 Every refusal of your method raised while it is loaded or validated is reported as an invalid bundle: the grouped `❌ Bundle validation failed` output naming each error's pipe, domain, field and file, printed on stderr with any `--traceback` stack trace, with exit code `1`. Exit code `2` is kept for the cases where no verdict could be produced — bad arguments, a target that does not resolve, or a failure of Pipelex or its environment. This holds on every subcommand: `validate pipe` and `validate --all` render a pipe whose dry run fails the same way `validate bundle` does, where they used to print a traceback. A failing dry run is listed under `Dry Run Errors:` with one entry per failing pipe, naming the innermost pipe that failed and is not allowed to fail rather than every controller around it, and every error found while parsing gets its own entry, so a misspelled field is reported beside the other errors instead of after they are fixed. A few refusals raised while a pipe is built do not classify themselves as a fault of your method yet, and those still stop validation without a verdict.

@@ -13,13 +13,14 @@ Two groups of facts, with different consequences:
 - **Descriptions**, `unit`, `aggregate` and `examples`: they describe a value and never make it invalid.
 
 Pure standard knowledge: the stdlib and the `regex` engine only, no pydantic and no other `pipelex` import but the hints
-vocabulary, so every layer may read it.
+vocabulary and the work policy, which sits below every layer, so every layer may read it.
 
 A `pattern` is an author's regular expression run against values a caller sends, so it is matched with a time limit
 (`search_pattern`): Python's `re` backtracks without bound, and a pattern such as `^(a|aa)+$` would hold a run, or a
 hosted validation, for minutes on a value of a few dozen characters. The `regex` engine reads the same dialect as `re`,
 guards many catastrophic shapes itself, and stops a search that passes `PATTERN_SEARCH_TIMEOUT_SECONDS`, which the
-judgments below read as a value they could not check.
+judgments below read as a value they could not check. How long a text may be searched is not decided here: before it searches
+a value, a judgment asks the work policy (`WorkPlace.PATTERN_SEARCH`), and a refusal breaks the `pattern` in the policy's words.
 """
 
 import importlib
@@ -35,13 +36,15 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime, time
 from enum import StrEnum
-from time import monotonic
-from typing import Any, Generic, NamedTuple, TypeVar, cast
+from time import monotonic, thread_time
+from typing import Any, Generic, NamedTuple, NoReturn, TypeVar, cast
 from uuid import UUID
 
 import regex
 
 from pipelex.language.intent_hints import HintSiteValueKind
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
 
 
 class ContractFactKey(StrEnum):
@@ -389,7 +392,8 @@ class PatternSearchBudget:
     one run or the examples and defaults of one method load.
 
     A budget counts the time its searches take, never the time between them, so the work a load or a run does between two
-    searches, such as reading a stored value, spends none of it. Each search is still stopped at
+    searches, such as reading a stored value, spends none of it. A search that ends counts the processor time it took, so
+    a process busy in other threads never makes ordinary values spend a budget. Each search is still stopped at
     `PATTERN_SEARCH_TIMEOUT_SECONDS` and at what is left of every budget it is charged to, and a value searched once one
     of them is spent counts as not checked. A budget also keeps the outcome of the searches it decided, up to
     `_DECIDED_SEARCHES_KEPT` of them, so a text searched again for the same pattern, such as an example a load judges both
@@ -402,12 +406,17 @@ class PatternSearchBudget:
         holder: What shares the budget, as a refusal names it, such as "the values of one input".
         is_renewed_per_answer: Whether each answer a model is asked for again gets the whole time anew
             (`renew_answer_pattern_search_budgets`), as the budget of one generated output does.
+        lets_work_refusals_out: Whether a value the work policy refuses to search ends the step with the policy's
+            `WorkRefusedError`, as any other work it refuses there does, instead of being refused by its class like a
+            value breaking any other constraint (`refuse_value`). It holds for what a step makes or types again, which no
+            input names, and never for an input, an example, a default or a mock of a model's answer.
     """
 
-    def __init__(self, *, seconds: float, holder: str, is_renewed_per_answer: bool = False) -> None:
+    def __init__(self, *, seconds: float, holder: str, is_renewed_per_answer: bool = False, lets_work_refusals_out: bool = False) -> None:
         self.seconds = seconds
         self.holder = holder
         self.is_renewed_per_answer = is_renewed_per_answer
+        self.lets_work_refusals_out = lets_work_refusals_out
         self._spent = 0.0
         self._decided: dict[tuple[str, str], bool] = {}
         self._lock = threading.Lock()
@@ -418,14 +427,27 @@ class PatternSearchBudget:
         return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one input")
 
     @classmethod
-    def for_output(cls) -> "PatternSearchBudget":
+    def for_output(cls, *, lets_work_refusals_out: bool = False) -> "PatternSearchBudget":
         """The budget the values of one generated output share, such as the objects a model writes for one step or the
         structure one construct composes, `PATTERN_INPUT_SEARCH_BUDGET_SECONDS` as for an input.
 
         A model asked again for an answer its first one did not honour gives a new output, so each answer gets the whole
-        time anew (`renew_answer_pattern_search_budgets`).
+        time anew (`renew_answer_pattern_search_budgets`). `lets_work_refusals_out` is for a value the step made: the rows
+        of a table it reads, the defaults of a schema and a dry run's mock of a model's answer leave it off.
         """
-        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one output", is_renewed_per_answer=True)
+        return cls(
+            seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS,
+            holder="the values of one output",
+            is_renewed_per_answer=True,
+            lets_work_refusals_out=lets_work_refusals_out,
+        )
+
+    @classmethod
+    def for_memory(cls) -> "PatternSearchBudget":
+        """The budget the values of one run's memory share while they are typed again from their transport form,
+        `PATTERN_INPUT_SEARCH_BUDGET_SECONDS` as for an input.
+        """
+        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one run's memory", lets_work_refusals_out=True)
 
     @property
     def remaining(self) -> float:
@@ -476,6 +498,11 @@ def charging_pattern_searches_to(*, budget: PatternSearchBudget) -> Generator[Pa
         yield budget
     finally:
         _scoped_pattern_search_budgets.reset(token)
+
+
+def is_charging_pattern_searches() -> bool:
+    """Whether a block around the caller charges its pattern searches to a budget (`charging_pattern_searches_to`)."""
+    return bool(_scoped_pattern_search_budgets.get())
 
 
 def renew_answer_pattern_search_budgets() -> None:
@@ -1033,6 +1060,9 @@ def search_pattern(*, text: str, pattern: str, budget: PatternSearchBudget | Non
     The search is charged to `budget` and to every budget of the blocks it runs in (`charging_pattern_searches_to`), and
     stopped at `PATTERN_SEARCH_TIMEOUT_SECONDS` or at what is left of any of them, whichever comes first; it is not made
     at all once one of them is spent. A search one of them already decided is answered without searching again.
+
+    A search that ends is charged the processor time of its thread: the engine lets other threads run while it searches,
+    and the wait to go on after it is no part of the search. A search that was stopped is charged all the time it had.
     """
     budgets = _budgets_in_effect(budget=budget)
     for charged in budgets:
@@ -1047,6 +1077,7 @@ def search_pattern(*, text: str, pattern: str, budget: PatternSearchBudget | Non
         timeout = min(timeout, remaining)
     compiled = _compiled_pattern(pattern=pattern)
     started = monotonic()
+    started_processor_time = thread_time()
     matches: bool | None = None
     try:
         # The engine's timeout counts the whole process's processor time, so work in other threads can stop a search
@@ -1063,7 +1094,7 @@ def search_pattern(*, text: str, pattern: str, budget: PatternSearchBudget | Non
                 if time_left <= 0:
                     break
     finally:
-        elapsed = monotonic() - started
+        elapsed = monotonic() - started if matches is None else thread_time() - started_processor_time
         for charged in budgets:
             charged.charge(seconds=elapsed)
     if matches is not None:
@@ -1074,13 +1105,14 @@ def search_pattern(*, text: str, pattern: str, budget: PatternSearchBudget | Non
 
 def pattern_search_overruns(*, value: Any, facts: Mapping[str, Any]) -> bool:
     """Whether searching a text for the site's compiling `pattern` passes the time limit, which only a pattern that
-    backtracks catastrophically does.
+    backtracks catastrophically does. A text the work policy refuses to search is not searched, so it passes no limit.
     """
     pattern = facts.get(ContractFactKey.PATTERN)
     return (
         isinstance(value, str)
         and isinstance(pattern, str)
         and pattern_compile_error(pattern=pattern) is None
+        and _search_refusal(text=value, budget=None) is None
         and search_pattern(text=value, pattern=pattern) is None
     )
 
@@ -1284,62 +1316,104 @@ def value_type_message(*, value: Any, site_type: FactSiteType) -> str | None:
     return f"{shown_value(value=value)} is not a value of a {str(site_type).replace('_', ' ')} site"
 
 
-class _ConstraintBreak(NamedTuple):
-    """The first constraint of a site a value breaks: its key, the sentence naming the break, and whether the value broke
-    its `pattern` only because the search was stopped undecided.
+class ConstraintBreak(NamedTuple):
+    """The first constraint of a site a value breaks: its key, the sentence naming the break, whether the value broke its
+    `pattern` only because the search was stopped undecided, and the work policy's refusal when it refused that search.
     """
 
     key: str
     message: str
     is_unchecked: bool = False
+    work_refusal: WorkRefusedError | None = None
 
 
-def _constraint_break(*, value: Any, facts: Mapping[str, Any], pattern_budget: PatternSearchBudget | None) -> _ConstraintBreak | None:
+def find_constraint_break(*, value: Any, facts: Mapping[str, Any], pattern_budget: PatternSearchBudget | None) -> ConstraintBreak | None:
     """The first constraint of a site a value breaks, in the standard's order, or `None` when it breaks none.
 
     Each check reads its own key alone, so the first break found is also the first constraint the value breaks on its
-    own, the one a refusal names. The `pattern` is searched once.
+    own, the one a refusal names. The `pattern` is searched once. A caller wanting the sentence alone asks
+    `constraint_break_message`.
     """
     shown = shown_value(value=value)
     if is_plain_number(value=value):
         minimum = facts.get(ContractFactKey.MINIMUM)
         if minimum is not None and value < minimum:
-            return _ConstraintBreak(ContractFactKey.MINIMUM, f"{shown} is below the minimum {minimum!r}")
+            return ConstraintBreak(ContractFactKey.MINIMUM, f"{shown} is below the minimum {minimum!r}")
         maximum = facts.get(ContractFactKey.MAXIMUM)
         if maximum is not None and value > maximum:
-            return _ConstraintBreak(ContractFactKey.MAXIMUM, f"{shown} is above the maximum {maximum!r}")
+            return ConstraintBreak(ContractFactKey.MAXIMUM, f"{shown} is above the maximum {maximum!r}")
         exclusive_minimum = facts.get(ContractFactKey.EXCLUSIVE_MINIMUM)
         if exclusive_minimum is not None and value <= exclusive_minimum:
-            return _ConstraintBreak(ContractFactKey.EXCLUSIVE_MINIMUM, f"{shown} is not above the exclusive minimum {exclusive_minimum!r}")
+            return ConstraintBreak(ContractFactKey.EXCLUSIVE_MINIMUM, f"{shown} is not above the exclusive minimum {exclusive_minimum!r}")
         exclusive_maximum = facts.get(ContractFactKey.EXCLUSIVE_MAXIMUM)
         if exclusive_maximum is not None and value >= exclusive_maximum:
-            return _ConstraintBreak(ContractFactKey.EXCLUSIVE_MAXIMUM, f"{shown} is not below the exclusive maximum {exclusive_maximum!r}")
+            return ConstraintBreak(ContractFactKey.EXCLUSIVE_MAXIMUM, f"{shown} is not below the exclusive maximum {exclusive_maximum!r}")
     if isinstance(value, str):
         min_length = facts.get(ContractFactKey.MIN_LENGTH)
         if min_length is not None and len(value) < min_length:
-            return _ConstraintBreak(ContractFactKey.MIN_LENGTH, f"{shown} holds fewer than {min_length} characters")
+            return ConstraintBreak(ContractFactKey.MIN_LENGTH, f"{shown} holds fewer than {min_length} characters")
         max_length = facts.get(ContractFactKey.MAX_LENGTH)
         if max_length is not None and len(value) > max_length:
-            return _ConstraintBreak(ContractFactKey.MAX_LENGTH, f"{shown} holds more than {max_length} characters")
+            return ConstraintBreak(ContractFactKey.MAX_LENGTH, f"{shown} holds more than {max_length} characters")
         pattern = facts.get(ContractFactKey.PATTERN)
         if isinstance(pattern, str) and pattern_compile_error(pattern=pattern) is None:
+            work_refusal = _search_refusal(text=value, budget=pattern_budget)
+            if work_refusal is not None:
+                return ConstraintBreak(
+                    ContractFactKey.PATTERN,
+                    f"{shown} could not be checked against the pattern {pattern!r}: {work_refusal.reason} {work_refusal.advice}",
+                    work_refusal=work_refusal,
+                )
             matches = search_pattern(text=value, pattern=pattern, budget=pattern_budget)
             if matches is None:
-                return _ConstraintBreak(
+                return ConstraintBreak(
                     ContractFactKey.PATTERN,
                     f"{shown} could not be checked against the pattern {pattern!r}: {_unchecked_search_words(budget=pattern_budget)}",
                     is_unchecked=True,
                 )
             if not matches:
-                return _ConstraintBreak(ContractFactKey.PATTERN, f"{shown} does not match the pattern {pattern!r}")
+                return ConstraintBreak(ContractFactKey.PATTERN, f"{shown} does not match the pattern {pattern!r}")
         text_format = facts.get(ContractFactKey.FORMAT)
         if (
             isinstance(text_format, str)
             and text_format in set(ValueFormat)
             and not text_matches_format(text=value, text_format=ValueFormat(text_format))
         ):
-            return _ConstraintBreak(ContractFactKey.FORMAT, f"{shown} is not well-formed as {text_format}")
+            return ConstraintBreak(ContractFactKey.FORMAT, f"{shown} is not well-formed as {text_format}")
     return None
+
+
+def _search_refusal(*, text: str, budget: PatternSearchBudget | None) -> WorkRefusedError | None:
+    """The work policy's refusal to search a text as long, or `None` when the search may go on.
+
+    Nothing is asked once a budget the search would be charged to is spent: no search is made then, and the refusal names
+    the budget.
+    """
+    if spent_pattern_search_budget(budget=budget) is not None:
+        return None
+    try:
+        check_work(place=WorkPlace.PATTERN_SEARCH, amounts={WorkMeasure.CHARACTERS: len(text)})
+    except WorkRefusedError as exc:
+        return exc
+    return None
+
+
+def refuse_value(*, found: ConstraintBreak) -> NoReturn:
+    """Refuse, in a pydantic validator, a value that breaks a constraint of its site.
+
+    A `ValueError` raised from the work policy's refusal, when that is the break, so that pydantic names the field and a
+    reader of the validation error finds the policy's words. Inside a budget that lets work refusals out, the innermost
+    one deciding, that refusal is raised itself: pydantic lets it through, being no `ValueError`, and so does what
+    refuses a step's output on a validation error, so the step ends with it.
+
+    Raises:
+        ValueError: The value breaks the constraint.
+        WorkRefusedError: The work policy refused to search the value, which a step made or typed again.
+    """
+    scoped = _scoped_pattern_search_budgets.get()
+    if found.work_refusal is not None and scoped and scoped[-1].lets_work_refusals_out:
+        raise found.work_refusal
+    raise ValueError(found.message) from found.work_refusal
 
 
 def _unchecked_search_words(*, budget: PatternSearchBudget | None) -> str:
@@ -1357,9 +1431,11 @@ def constraint_break_message(*, value: Any, facts: Mapping[str, Any], pattern_bu
 
     The value is quoted cut short (`shown_value`). A text whose search for the site's `pattern` passes the time limit, or
     what is left of the `pattern_budget` it shares with other values or of a budget of the block it runs in
-    (`charging_pattern_searches_to`), breaks it: a value the runtime could not check is refused, never let through.
+    (`charging_pattern_searches_to`), breaks it: a value the runtime could not check is refused, never let through. So does
+    a text the work policy refuses to search, whose refusal is this sentence rather than a `WorkRefusedError`, so that each
+    caller names the input or the field as for any other constraint.
     """
-    found = _constraint_break(value=value, facts=facts, pattern_budget=pattern_budget)
+    found = find_constraint_break(value=value, facts=facts, pattern_budget=pattern_budget)
     return found.message if found is not None else None
 
 
@@ -1381,7 +1457,7 @@ def value_findings(*, facts: Mapping[str, Any], site_type: FactSiteType, default
                     ContractFactFinding(ContractFactKey.EXAMPLES, ContractFactReason.VALUE_BREAKS_CONTRACT, f"the example {type_message}")
                 )
                 break
-            found = _constraint_break(value=example, facts=facts, pattern_budget=None)
+            found = find_constraint_break(value=example, facts=facts, pattern_budget=None)
             if found is None:
                 continue
             if found.is_unchecked:
@@ -1392,7 +1468,7 @@ def value_findings(*, facts: Mapping[str, Any], site_type: FactSiteType, default
                 )
             break
     if default_value is not None:
-        found = _constraint_break(value=default_value, facts=facts, pattern_budget=None)
+        found = find_constraint_break(value=default_value, facts=facts, pattern_budget=None)
         if found is not None and found.is_unchecked:
             findings.append(_overrunning_pattern_finding(value_name="the default_value"))
         elif found is not None:
@@ -1426,7 +1502,7 @@ def broken_constraint_key(*, value: Any, facts: Mapping[str, Any]) -> str:
     Each constraint is judged alone, so `{minimum: 0, maximum: 10}` refusing 20 names `maximum`, not the first key declared.
     `default_value` stands in when no constraint is broken.
     """
-    found = _constraint_break(value=value, facts=facts, pattern_budget=None)
+    found = find_constraint_break(value=value, facts=facts, pattern_budget=None)
     return found.key if found is not None else "default_value"
 
 

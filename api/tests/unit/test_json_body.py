@@ -36,6 +36,7 @@ from pipelex_api.limits import MAX_JSON_NESTING_DEPTH, MAX_REQUEST_BODY_BYTES
 from pipelex_api.routes import router as api_router
 from tests.unit._constants import VALID_MTHDS
 from tests.unit._problems import assert_problem, problem_of
+from tests.unit._routes import served_api_routes
 
 # Deep enough to exhaust the parser's recursion budget on Python 3.13 and earlier.
 RECURSION_DEEP = 100_000
@@ -256,9 +257,10 @@ class TestJsonBodyNesting:
         # Imported here, as in `test_openapi_contract.py`, so a bad env var fails this test rather than the collection.
         from pipelex_api.main import fastapi_app  # noqa: PLC0415
 
-        body_routes = [route for route in fastapi_app.routes if isinstance(route, APIRoute) and route.body_field is not None]
+        served = served_api_routes(fastapi_app.routes)
+        body_routes = [(path, route) for path, routes in served.items() for route in routes if route.body_field is not None]
         assert body_routes, "the app declares no route with a body: the invariant below would hold vacuously"
-        unbounded = [route.path for route in body_routes if not isinstance(route, JsonBodyRoute)]
+        unbounded = [path for path, route in body_routes if not isinstance(route, JsonBodyRoute)]
         assert not unbounded, f"build these routes' router with route_class=JsonBodyRoute: {unbounded}"
 
     def test_recursion_error_is_still_refused_as_invalid_json(self, mocker: MockerFixture):

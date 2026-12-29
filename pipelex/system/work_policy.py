@@ -68,6 +68,9 @@ class WorkPlace(StrEnum):
     # Checking the inputs of a run against what its method declares of them. ITEMS: the values checked. CHARACTERS: the texts they hold.
     INPUT_CONTRACT_CHECK = "input_contract_check"
 
+    # Searching one text for the `pattern` its site declares. CHARACTERS: those of the text.
+    PATTERN_SEARCH = "pattern_search"
+
     # Writing out a run's output for a person to read. CHARACTERS: about what its stored values write, counted at each place that
     # holds one: a text counts its characters, any other value one.
     STORED_OUTPUT_RENDERING = "stored_output_rendering"

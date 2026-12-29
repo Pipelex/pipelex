@@ -1,5 +1,31 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **A host can bound the bytes of one download**: `bounding_fetched_bytes`, in `pipelex.tools.misc.fetched_byte_bounds`, holds the fetch of a URL to the bytes a host gives it, under `[runtime.network] max_fetch_bytes`, for the steps it runs in the block. A body past it is refused with `RemoteFilePastHostBoundError`, whose code `input.url_unreachable` invites a retry. Nothing changes where no host sets a bound. See `docs/under-the-hood/distributed-content-generation.md`.
+- **The work policy place `pattern_search`**: the work policy can be asked before a pattern is searched. It states the characters of the one text about to be searched, and a refusal refuses a run's input as any other broken constraint does, naming the input and the field, with the policy's reason and advice in an item `pipelex.deployment.work_refused` of the problem's `errors`. A value a step makes, such as an object a model writes or a structure a `construct` builds, ends the run with `pipelex.deployment.work_refused` itself, and the model is not asked again. See `docs/under-the-hood/work-policy-plugins.md`.
+
+### Fixed
+
+- **The pattern searches of a run's memory, of combined results and of a validation's mocks share a budget**: the values of a memory typed again in another process share one second, as the values of one input do, and so do the results a `PipeParallel` combines into its output; a value searched past it is refused as not checked. The dry runs of one validation have the time of `[interpreter.method_limits] max_method_load_pattern_search_seconds`, past which the validation is refused with `pipelex.deployment.validation_deadline_exceeded`. See `docs/configuration/config-technical/library-config.md`.
+- **A busy process no longer spends a pattern budget on ordinary values**: a search that ends counts the processor time it took, where the time it waited for the other threads of the process counted too.
+
+### Fixed
+
+- **The API server answers alike on every FastAPI release it supports**: with FastAPI 0.137.0 and later, a request whose credential is missing or refused and whose body is malformed was answered `422`. It is answered `401`, as with earlier releases.
+
+## [v0.151.2] - 2026-12-29
+
+### Fixed
+
+- **Validation judges a step on a stand-in text when a value names a file**: when a step produces a value that names its text by an address rather than holding it, such as a `PipeCompose` construct that sets `url`, a later step that reads the text is judged on the mock a declared `Text` or `JSON` input gets. The verdict is therefore about the method alone, the same on every machine and whether or not the file is there, with `--graph` and `--view` as well. **It can change for a step that depends on what the file holds**: a template that reads a nested key of a JSON text, or a given position of a split text, is reported as failing its dry run, as it is on a declared input, unless it reads the value with a condition or the `default` filter. Runs are unchanged. See `docs/features/validation-dry-run.md`.
+- **A dry run on mock inputs uses the same stand-ins**: with `run --dry-run --mock-inputs` on the direct orchestrator, in both CLIs, a step that reads a text the method names by its address is judged on the stand-in, and an output that names one shows it. An input you give beside the mocked ones, by its path or its URL, is read. `--dry-run` without `--mock-inputs` is unchanged. Such a run keeps its large values in memory.
+- **The graph of `validate --graph` and `--view` is dry-run in the command's own process**, and stores nothing.
+- **The validation functions take the host's `read_scope`**: `validate_bundles_in_process`, `validate_bundle`, `BundleValidator.sweep_pipes` and `dry_run_pipe_in_process` take `read_scope`, which the jobs of their dry runs carry.
+- **The form of a concept reference into another package**: it holds one `->`, and what precedes it is a plain alias or a package address, with its tag if it pins one, as in `github.com/owner/repository/package->domain.Concept`. The `domain` a bundle declares is a domain of its own package and holds no `->`, a concept code holds letters and digits only, and the name of a generated structure class is a Python identifier. Typed code is generated only from a library crate whose concepts are each named by a concept ref.
+
 ## [v0.151.1] - 2026-12-29
 
 ### Changed
