@@ -43,6 +43,7 @@ from pipelex.graph.selected_outcome import derive_selected_outcome_edges
 from pipelex.system.execution_chain import current_chain_keys
 from pipelex.tracing.exceptions import TraceEventModeError
 from pipelex.tracing.trace_events import (
+    IO_DATA_OMITTED_BYTES_KEY,
     UNATTRIBUTED_NODE_ID,
     AudioConvertedEvent,
     BatchAggregateEvent,
@@ -59,6 +60,7 @@ from pipelex.tracing.trace_events import (
     PipeEndSkippedEvent,
     PipeEndSuccessEvent,
     PipeStartEvent,
+    StuffDataEvent,
     TraceEvent,
     UsageReportEvent,
 )
@@ -302,8 +304,11 @@ class _AssemblerState:
         # Registries (accumulated from events, deduplicated)
         self._pipe_registry: dict[str, dict[str, Any]] = {}
         self._concept_registry: dict[str, dict[str, Any]] = {}
-        # Each distinct value the events' io items carried, once, by stuff digest (`lift_io_data`)
+        # Each distinct value the events carried, once, by stuff digest: an io item's (`lift_io_data`), or one the store
+        # wrote beside the event it was left out of (`StuffDataEvent`)
         self._stuff_data: dict[str, IOData] = {}
+        # The size of each value the store left out of an event, by stuff digest
+        self._omitted_data_bytes: dict[str, Any] = {}
 
         # Edge ID counter for assembler-generated edges
         self._edge_sequence: int = 0
@@ -361,6 +366,8 @@ class _AssemblerState:
                 # A batch's width is for the readers following a run while it goes on: the graph already holds its
                 # items, as the batch's children.
                 pass
+            elif isinstance(event, StuffDataEvent):
+                self._stuff_data.update(event.stuff_data)
             elif isinstance(event, FileConvertedEvent | AudioConvertedEvent):
                 # A conversion is for the trace's readers, who explain a step's pages and bill with it: the graph does not
                 # draw it yet.
@@ -370,6 +377,7 @@ class _AssemblerState:
 
         # Mark any still-running nodes as CANCELED
         self._mark_canceled_nodes()
+        self._mark_omitted_data()
 
     def pass_two(self) -> None:
         """Pass 2: Generate edges using the complete producer map, then attribute usage."""
@@ -408,6 +416,33 @@ class _AssemblerState:
         if self._earliest_timestamp is None or event.timestamp < self._earliest_timestamp:
             self._earliest_timestamp = event.timestamp
 
+    def _record_io_spec(self, *, io_spec: IOSpec) -> IOSpec:
+        """The io item as the graph's node keeps it: its value recorded once, or its size when the store left it out."""
+        if io_spec.digest and IO_DATA_OMITTED_BYTES_KEY in io_spec.extra:
+            self._omitted_data_bytes[io_spec.digest] = io_spec.extra[IO_DATA_OMITTED_BYTES_KEY]
+        return lift_io_data(io_spec=io_spec, stuff_data=self._stuff_data)
+
+    def _mark_omitted_data(self) -> None:
+        """State the size of a value no event carries on every item naming it.
+
+        The store marks the item it left the value out of, and the events after that one name the value by its digest
+        alone, so every node reading it states that the value was too large to record, whichever recorded it first.
+        """
+        missing_bytes = {digest: size for digest, size in self._omitted_data_bytes.items() if digest not in self._stuff_data}
+        if not missing_bytes:
+            return
+        for node_data in self._nodes.values():
+            node_data.input_specs = [self._with_omitted_data_mark(io_spec=io_spec, missing_bytes=missing_bytes) for io_spec in node_data.input_specs]
+            node_data.output_specs = [
+                self._with_omitted_data_mark(io_spec=io_spec, missing_bytes=missing_bytes) for io_spec in node_data.output_specs
+            ]
+
+    @staticmethod
+    def _with_omitted_data_mark(*, io_spec: IOSpec, missing_bytes: Mapping[str, Any]) -> IOSpec:
+        if io_spec.digest is None or io_spec.digest not in missing_bytes or IO_DATA_OMITTED_BYTES_KEY in io_spec.extra:
+            return io_spec
+        return io_spec.model_copy(update={"extra": {**io_spec.extra, IO_DATA_OMITTED_BYTES_KEY: missing_bytes[io_spec.digest]}})
+
     def _handle_pipe_start(self, event: PipeStartEvent) -> None:
         node_data = _AssemblerNodeData(
             node_id=event.node_id,
@@ -417,7 +452,7 @@ class _AssemblerState:
             node_kind=event.node_kind,
             started_at=event.timestamp,
             parent_node_id=event.parent_node_id,
-            input_specs=[lift_io_data(io_spec=input_spec, stuff_data=self._stuff_data) for input_spec in event.input_specs],
+            input_specs=[self._record_io_spec(io_spec=input_spec) for input_spec in event.input_specs],
             description=event.description,
             activity=event.activity,
             action=event.action,
@@ -462,7 +497,7 @@ class _AssemblerState:
                 # Pass-through: don't register as output or producer
                 pass
             else:
-                node_data.output_specs.append(lift_io_data(io_spec=event.output_spec, stuff_data=self._stuff_data))
+                node_data.output_specs.append(self._record_io_spec(io_spec=event.output_spec))
                 if event.output_spec.digest:
                     self._stuff_producer_map[event.output_spec.digest] = event.node_id
 
@@ -502,7 +537,7 @@ class _AssemblerState:
         if event.output_spec is not None:
             input_digests = {spec.digest for spec in node_data.input_specs if spec.digest is not None}
             if event.output_spec.digest not in input_digests:
-                node_data.output_specs.append(lift_io_data(io_spec=event.output_spec, stuff_data=self._stuff_data))
+                node_data.output_specs.append(self._record_io_spec(io_spec=event.output_spec))
                 if event.output_spec.digest:
                     self._stuff_producer_map[event.output_spec.digest] = event.node_id
 
@@ -534,7 +569,7 @@ class _AssemblerState:
             )
             return
 
-        node_data.output_specs.append(lift_io_data(io_spec=event.output_spec, stuff_data=self._stuff_data))
+        node_data.output_specs.append(self._record_io_spec(io_spec=event.output_spec))
         if event.output_spec.digest:
             self._stuff_producer_map[event.output_spec.digest] = event.node_id
 

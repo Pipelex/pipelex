@@ -1047,6 +1047,8 @@ class PipeAbstract(ABC, BaseModel):
         # The meter of the values the run's graph records, when this pipe's node writes its values out: each value is
         # admitted to it before it is written, so the graph's values are held together to the run's repetition limits.
         graph_values: GraphValuesMeter | None = None
+        # The stuffs this pipe reads, by digest, as its graph node records them.
+        input_digests: set[str] = set()
 
         parent_trace_context = job_metadata.trace_context
         if parent_trace_context is not None:
@@ -1065,11 +1067,14 @@ class PipeAbstract(ABC, BaseModel):
                         # costs-only mode the GraphSpec is never assembled, so these dumps would be built
                         # then discarded. The lightweight IOSpec (name/concept/content_type/digest) is kept
                         # so node ids and usage-event correlation are unaffected.
-                        include_graph_data = parent_trace_context.emit_graph_events
+                        # Two names of one stuff write its value once, on the first.
+                        include_graph_data = parent_trace_context.emit_graph_events and stuff.stuff_code not in input_digests
+                        input_digests.add(stuff.stuff_code)
                         input_spec = make_stuff_io_spec(
                             name=var_name,
                             stuff=stuff,
                             include_data=include_graph_data and parent_trace_context.data_inclusion.stuff_json_content,
+                            is_output=False,
                             graph_values=graph_values,
                         )
                         input_specs.append(input_spec)
@@ -1198,6 +1203,7 @@ class PipeAbstract(ABC, BaseModel):
                     name=output_name or main_stuff.stuff_name or "main_stuff",
                     stuff=main_stuff,
                     include_data=include_graph_data and parent_trace_context.data_inclusion.stuff_json_content,
+                    is_output=main_stuff.stuff_code not in input_digests,
                     graph_values=graph_values,
                     # The optional-edge marker (D8): a data edge fed by this output reports that the
                     # value may be absent in other runs.
@@ -1234,6 +1240,7 @@ class PipeAbstract(ABC, BaseModel):
                                 name=companion_slot.slot_name,
                                 stuff=companion_stuff,
                                 include_data=False,
+                                is_output=True,
                                 graph_values=None,
                             ),
                         )

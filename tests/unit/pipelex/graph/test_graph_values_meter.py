@@ -11,6 +11,7 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.graph.stuff_io_spec import GRAPH_VALUES_SLOT, GraphValuesMeter, make_stuff_io_spec
+from pipelex.system.pipe_run_mode import PipeRunMode
 
 _SMALL_LIMITS = RepeatedValuesLimits(max_values=10_000, max_characters=500)
 
@@ -39,11 +40,15 @@ class TestGraphValuesMeter:
         graph_values = GraphValuesMeter()
         for index in range(3):
             stuff = _make_shared_text_stuff(name=f"echo_{index}", text=shared_text)
-            make_stuff_io_spec(name=f"echo_{index}", stuff=stuff, include_data=True, graph_values=graph_values)
+            make_stuff_io_spec(name=f"echo_{index}", stuff=stuff, include_data=True, is_output=True, graph_values=graph_values)
 
         with pytest.raises(RepeatedValuesOverLimitError) as exc_info:
             make_stuff_io_spec(
-                name="echo_3", stuff=_make_shared_text_stuff(name="echo_3", text=shared_text), include_data=True, graph_values=graph_values
+                name="echo_3",
+                stuff=_make_shared_text_stuff(name="echo_3", text=shared_text),
+                include_data=True,
+                is_output=True,
+                graph_values=graph_values,
             )
 
         assert exc_info.value.problem_params() == {"slot": GRAPH_VALUES_SLOT, "unit": "characters", "limit": _SMALL_LIMITS.max_characters}
@@ -55,7 +60,7 @@ class TestGraphValuesMeter:
 
         for index in range(10):
             stuff = _make_shared_text_stuff(name=f"echo_{index}", text=shared_text)
-            assert make_stuff_io_spec(name=f"echo_{index}", stuff=stuff, include_data=False, graph_values=graph_values).data is None
+            assert make_stuff_io_spec(name=f"echo_{index}", stuff=stuff, include_data=False, is_output=True, graph_values=graph_values).data is None
 
     def test_a_gathering_of_recorded_results_repeats_none_of_them(self, mocker: MockerFixture) -> None:
         """A batch's list of its branches' results writes each one once more, which the graph does not count twice."""
@@ -97,4 +102,35 @@ class TestGraphValuesMeter:
                 name=f"item_{index}",
             )
             graph_values.admit_copy(stuff=item_copy)
-            make_stuff_io_spec(name="item", stuff=item_copy, include_data=True, graph_values=graph_values)
+            make_stuff_io_spec(name="item", stuff=item_copy, include_data=True, is_output=True, graph_values=graph_values)
+
+    @pytest.mark.parametrize("run_mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
+    def test_a_value_is_written_until_a_node_records_it(self, run_mode: PipeRunMode) -> None:
+        """An item built for a node that is never recorded leaves the value to the next one; a copy of the stuff is named by its digest."""
+        graph_values = GraphValuesMeter(run_mode=run_mode)
+        stuff = _make_shared_text_stuff(name="report", text="a report")
+
+        for _ in range(2):
+            io_spec = make_stuff_io_spec(name="report", stuff=stuff, include_data=True, is_output=False, graph_values=graph_values)
+            assert io_spec.data is not None
+
+        graph_values.confirm_written(digest=stuff.stuff_code)
+        for reader_stuff in (stuff, stuff.model_copy(deep=True)):
+            io_spec = make_stuff_io_spec(name="report", stuff=reader_stuff, include_data=True, is_output=False, graph_values=graph_values)
+            assert io_spec.data is None
+            assert io_spec.digest == stuff.stuff_code
+
+    def test_a_dry_run_writes_an_output_again_when_its_content_is_not_the_last_written(self) -> None:
+        """Two outcomes of a condition write one digest in turn; the nodes returning the last content name it alone."""
+        graph_values = GraphValuesMeter(run_mode=PipeRunMode.DRY)
+        first_outcome = _make_shared_text_stuff(name="answer", text="short")
+        last_outcome = first_outcome.model_copy(update={"content": TextContent(text="long")})
+
+        written: list[bool] = []
+        for stuff in (first_outcome, first_outcome, last_outcome, last_outcome, first_outcome):
+            io_spec = make_stuff_io_spec(name="answer", stuff=stuff, include_data=True, is_output=True, graph_values=graph_values)
+            written.append(io_spec.data is not None)
+            if io_spec.data is not None:
+                graph_values.confirm_written(digest=stuff.stuff_code)
+
+        assert written == [True, False, True, False, True]
