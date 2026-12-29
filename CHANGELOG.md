@@ -1,12 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## [v0.152.0] - 2026-12-29
+
+### Highlights
+
+**A run goes on when some items of a list fail.** Until now, one image refused by its provider ended a batch that had made all the others. Two marks in the method change that. `??` after the output of a pipe, as in `Image??`, lets the pipe fail without ending the run. `?[]` after a concept, as in `Image?[]`, declares a list whose items may be missing. The result then holds the items that were made, each in its place, and the reason of each one that was not. See `docs/building-methods/pipes/understanding-optionality.md`.
+
+**Check the prompts that treat a list of images or documents as a text.** An input declared `Image[]` or `Document[]` is now a list in a prompt, so you can loop over its files. A prompt that compares the list with a text, or passes it to `tojson`, has to change: see the first entry under Changed.
 
 ### Added
 
-- **A list keeps the place of each item that is missing**: write `X?[]` for a list whose items may be missing. Each missing item leaves a gap that holds the reason, and the result writes it as an absence document in the item's slot. A pipe declared `X[]` reads the items that exist, and one declared `X?[]` reads every slot. A sequence, a batch, a condition and a signature may declare it as an output, and every pipe but `PipeExtract`, `PipeTranscribe`, `PipeStructure` and `PipeDocGen` as an input. See `docs/building-methods/pipes/understanding-optionality.md`.
+- **A list keeps the place of each item that is missing**: write `?[]` after a concept, as in `Image?[]`, for a list whose items may be missing. In these entries, `X` stands for any concept. Each missing item leaves a gap that holds the reason, and the result writes it as an absence document in the item's slot. A pipe declared `X[]` reads the items that exist, and one declared `X?[]` reads every slot. A sequence, a batch, a condition and a signature may declare it as an output, and every pipe but `PipeExtract`, `PipeTranscribe`, `PipeStructure` and `PipeDocGen` as an input. See `docs/building-methods/pipes/understanding-optionality.md`.
 - **Prompts, templates and functions read a list whose items may be missing**: inserted whole, a list declared `X?[]` prints the reason of each missing item in its place, between the numbers of its images or documents. An item is false in a condition when it is missing, and validation requires `{% if item %}`, `{% for item in items if item %}` or the filter `select` before a field of an item is read. A `PipeFunc` reads such a list with `get_stuff_as_list_with_gaps`.
-- **A batch goes on when an item fails**: declare the batched pipe's output `X??` and the list `X?[]`. Validation used to refuse a batch over such a pipe. The batch still fails when every item failed, and it starts no other item once one failed because the organization is out of credit.
+- **A batch goes on when an item fails**: declare the batched pipe's output `X??`, which lets the pipe fail without ending the run, and the list `X?[]`, which keeps the place of each item that failed. Validation used to refuse a batch over such a pipe. The batch still fails when every item failed, and it starts no other item once one failed because the organization is out of credit.
 - **A caller may leave an item out**: a list sent for an input declared `X?[]` may hold an absence document, from an earlier run or written by hand. The run keeps its reason alone. Any other list refuses one as `input.invalid`.
 - **Contracts and forms state `optional_items`**: `pipe_io_contracts`, `input_form` and `output_form` carry `optional_items: true` on a list declared `X?[]`, and its JSON Schema accepts an absence document as an item.
 - **The error registry states `stops_batch`**: an entry says whether a failure of one item keeps a batch from starting the others, and the code's page shows it.
@@ -16,12 +22,12 @@
 
 ### Changed
 
-- **A prompt accepts an empty list of images or documents**: an input declared `Image[]` or `Document[]` that holds none used to fail the run. The prompt now sends no file and prints nothing for the list, as a list whose items are all missing is read as an empty one. Write `{% if photos %}` around the words that need a file.
 - **A list of images or documents is a list in a prompt, no longer a text (Breaking)**: an input declared `Image[]` or `Document[]` still prints the numbers of its files, but it no longer equals a text, as in `{% if photos == "[Image 1]" %}`, and `is string` is false for it. An operation that only a text has, such as `photos * 2` or `photos in "some text"`, now fails the render, and so does `tojson` over a value that holds the list. Write `photos | string` in its place.
+- **A prompt accepts an empty list of images or documents**: an input declared `Image[]` or `Document[]` that holds none used to fail the run. The prompt now sends no file and prints nothing for the list, as a list whose items are all missing is read as an empty one. Write `{% if photos %}` around the words that need a file.
 - **A batch over a pipe that may give nothing keeps one slot per item (Breaking)**: the list used to lose the items that gave nothing. It now holds a gap for each until it is read as `X[]`. A method that declares its lists `X[]` gives the same result as before. What changes is a list read where nothing declares it: a component of a `Composite`, a list kept in the run's working memory, and a step's list in the run's graph. In Python, `get_stuff_as_list` and `main_stuff_as_list` refuse a list with gaps, and `get_stuff_as_list_with_gaps` and `main_stuff_as_list_with_gaps` read it.
 - **A failure from before a batch is no longer lost with the items skipped for it (Breaking)**: when every item reads a value that a tolerated failure left absent, the batch used to give an empty list. A pipe giving that list as `X[]` now fails with the failure. Declare it `X?[]` to go on.
 - **A failure tolerated inside a batched pipe declared `X?` fails the pipe that gives the list, no longer the batch itself (Breaking)**: a sequence that batches such a pipe and reads the list in a later step as `X[]` used to fail with that failure. It now goes on with the items that exist, and fails only when the list leaves it as `X[]`. To keep the missing item in sight, read the list as `X?[]`.
-- **The runtime implements MTHDS 14.0.0 (Breaking)**: a package whose `METHODS.toml` caps `mthds_version` below 14, such as `^13.0.0`, is warned about. Widen the constraint to include 14.0.0.
+- **The runtime implements MTHDS 14.0.0 (Breaking)**: this version of the standard adds the lists whose items may be missing. A package whose `METHODS.toml` caps `mthds_version` below 14, such as `^13.0.0`, is warned about. Widen the constraint to include 14.0.0.
 - **`mthds` and `pipelex-sdk` versions (Breaking)**: the pins move to `mthds==0.36.0`, which holds the types of MTHDS 14.0.0, and `pipelex-sdk==0.98.0`, the release built on it. Everyone downstream inherits those exact versions.
 
 ### Fixed
