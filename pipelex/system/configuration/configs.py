@@ -166,7 +166,8 @@ class MethodLimitsConfig(ConfigModel):
 
     `max_method_load_pattern_search_seconds` is the most time the searches of authored `pattern` facts in the examples
     and defaults of one method load may take together, each search still stopped at its own time limit: a load past it
-    refuses the pattern it was searching as malformed. A request cannot change it.
+    refuses the pattern it was searching as malformed. The dry runs of one in-process validation have a budget of the
+    same time for the values they mock and make of them, and a validation past it is refused. A request cannot change it.
 
     `max_run_input_pattern_search_seconds` is the most time the searches of authored `pattern` facts in one run's input
     values may take in each of the two steps that check them, each search still stopped at its own time limit and the

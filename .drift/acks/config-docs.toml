@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:704d278174e21c9017537d84b401e17f0b4270b195fc192f185337bf1f0f7c00"
+digest = "sha256:157df95f780a897e45012bd12d6b43d97e60821b931c1f7e243dac3746b0d5c0"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T03:26:39Z"
-rationale = "clean-pass: beside the repeated-characters setting merged from dev, only the docstring of CrateClassCacheConfig and the comment of max_classes changed, and library-config.md says the same of them"
+reviewed_at = "2026-12-29T11:25:45Z"
+rationale = "clean-pass: only the docstring of max_method_load_pattern_search_seconds changed, and library-config.md says the same of it; no setting or default moved"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -17,7 +17,7 @@ rationale = "clean-pass: beside the repeated-characters setting merged from dev,
 "pipelex/system/configuration/config_model.py" = "blob:b7d141d559c0302f0d8c56859ae0a8edeb9bfdf0"
 "pipelex/system/configuration/config_root.py" = "blob:c7d43851270912d17413cfc6a511247d3c7cc160"
 "pipelex/system/configuration/config_surface.py" = "blob:364ebcbad990f0404aa08e390e9b6935bfb597d2"
-"pipelex/system/configuration/configs.py" = "blob:d618cf107f72caf07dafbe12b3676e6e2c601d97"
+"pipelex/system/configuration/configs.py" = "blob:35d28319da0280f9f81d2bd27412e096e8e3af0f"
 "pipelex/system/configuration/ignored_project_files.py" = "blob:7a53fa2664436900b5f3d5cfa9cd4bf87219fc49"
 "pipelex/system/configuration/pipe_func_config.py" = "blob:26c2bb71f6d06b041465420e598ea0f0a4553f18"
 "pipelex/system/telemetry/telemetry_config.py" = "blob:332400cc9ecc6c411769545ffcfe73f39c4f8199"

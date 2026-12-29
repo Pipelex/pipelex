@@ -968,6 +968,7 @@ class PipeParallel(PipeController):
                 name=output_name_key,
                 stuff=output_stuff,
                 include_data=trace_context.data_inclusion.stuff_json_content,
+                is_output=True,
                 graph_values=graph_values,
             )
             tracer_manager.register_controller_output(

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 from anthropic.types import TextBlock, ToolUseBlock, Usage
 from mthds.protocol.problem.registry import CoreCode
+from pydantic import create_model
 
 from pipelex.cogt.exceptions import (
     CompletionOutputKind,
@@ -20,10 +21,15 @@ from pipelex.cogt.exceptions import (
 )
 from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.cogt.usage.token_category import TokenCategory
+from pipelex.core.concepts.contract_fact_projection import constrained_annotation
 from pipelex.errors.problem import ProblemView
+from pipelex.language.contract_facts import ContractFactKey
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkPlace
 from tests.helpers.anthropic_structured_request import make_message, make_structured_worker, tool_call_message
 from tests.helpers.completion_stop import STOP_TEST_PIPE_CODE, make_text_llm_job
 from tests.helpers.instructor_test_utils import DummySchema
+from tests.helpers.recording_work_policy import recording_work_policy
 
 if TYPE_CHECKING:
     from anthropic.types import ContentBlock, Message
@@ -167,6 +173,22 @@ class TestAnthropicStructuredStop:
 
         assert result.text == "answer"
         assert create.await_count == 2
+
+    async def test_a_text_the_work_policy_refuses_to_search_is_the_refusal_of_the_policy(self, mocker: MockerFixture) -> None:
+        constrained_text = constrained_annotation(annotation=str, facts={ContractFactKey.PATTERN: "^[a-z]+$"})
+        schema = create_model(DummySchema.__name__, text=(constrained_text, ...))
+        worker, create = make_structured_worker(
+            mocker, structure_method=StructureMethod.INSTRUCTOR_ANTHROPIC_TOOLS, responses=[tool_call_message()] * _MAX_ATTEMPTS
+        )
+        # The job is prepared already, and the stand-in for the model has no price to prepare it with
+        mocker.patch.object(worker, "_before_job")
+        mocker.patch.object(worker, "check_request")
+        mocker.patch.object(worker, "reporting_delegate", None, create=True)
+
+        with recording_work_policy(limits={WorkPlace.PATTERN_SEARCH: 1}), pytest.raises(WorkRefusedError):
+            await worker.gen_object(llm_job=_structured_job(), schema=schema)
+
+        assert create.await_count == 1
 
     async def test_a_refusal_of_a_re_ask_is_raised_as_the_refusal(self, mocker: MockerFixture) -> None:
         worker, create = make_structured_worker(

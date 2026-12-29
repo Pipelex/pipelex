@@ -37,7 +37,6 @@ pipelex/cogt/content_generation/doc_gen_generate.py | RunRenderResources.load | 
 pipelex/cogt/content_generation/dry_run_factory.py | _SeededUsableValues._distinct_items | ParameterException | carrier
 pipelex/cogt/content_generation/dry_run_factory.py | _distinct_values | ParameterException | carrier
 pipelex/cogt/content_generation/schema_to_model_factory.py | _text_assertion.assert_text | ValueError | validator
-pipelex/cogt/content_generation/schema_to_model_factory.py | _text_assertion.assert_text | ValueError | validator
 pipelex/cogt/doc_gen/document_composition.py | DocumentComposition._validate_url_base | ValueError | validator
 pipelex/cogt/doc_gen/document_composition.py | DocumentComposition._validate_url_base | ValueError | validator
 pipelex/cogt/doc_gen/document_composition.py | DocumentComposition._validate_url_base | ValueError | validator
@@ -101,6 +100,7 @@ pipelex/interpreter_hub.py | InterpreterHub.get_required_pipeline_manager | Runt
 pipelex/interpreter_hub.py | get_current_library | RuntimeError | invariant
 pipelex/kernel/pipelex_kernel.py | PipelexKernel._resolve_pipeline_run_id | ValueError | invariant
 pipelex/kit/single_file_agent_rules.py | build_merged_rules | ValueError | tooling
+pipelex/language/contract_facts.py | refuse_value | ValueError | validator
 pipelex/language/mthds_factory.py | MthdsFactory.make_table_obj_for_concept | TypeError | invariant
 pipelex/language/mthds_factory.py | MthdsFactory.make_table_obj_for_concept | TypeError | invariant
 pipelex/language/mthds_factory.py | MthdsFactory.make_table_obj_for_concept | TypeError | invariant
@@ -266,6 +266,7 @@ pipelex/tools/log/log_dispatch.py | LogDispatch.configure | RuntimeError | invar
 pipelex/tools/log/log_sink.py | stream_for_target | ValueError | invariant
 pipelex/tools/log/otlp_log_sink.py | OtlpLogSink.make_handler | RuntimeError | invariant
 pipelex/tools/misc/async_utils.py | gather_bounded | ValueError | invariant
+pipelex/tools/misc/fetched_byte_bounds.py | bounding_fetched_bytes | ValueError | invariant
 pipelex/tools/misc/file_fetch_utils.py | _send_following_redirects | TooManyRedirects | carrier
 pipelex/tools/misc/file_utils.py | load_binary_async | OSError | carrier
 pipelex/tools/misc/file_utils.py | mirror_dir | FileNotFoundError | tooling
@@ -287,8 +288,6 @@ pipelex/core/concepts/choice_options.py | parse_outcome | ValueError | validator
 pipelex/pipe_machinery/pipe_blueprint.py | PipeBlueprint.output_filename_variable_paths | ValueError | validator
 pipelex/core/concepts/choice_options.py | parse_outcome | ValueError | validator
 pipelex/core/concepts/choice_options.py | parse_outcome | ValueError | validator
-pipelex/core/concepts/contract_fact_projection.py | constrained_annotation.enforce | ValueError | validator
-pipelex/core/concepts/contract_fact_projection.py | constrained_annotation.enforce_asserted | ValueError | validator
 pipelex/cogt/model_backends/model_spec.py | InferenceModelSpec._refuse_unreadable_conversion_target | ValueError | validator
 pipelex/cogt/model_backends/model_spec.py | InferenceModelSpec._refuse_unreadable_conversion_target | ValueError | validator
 pipelex/cogt/model_backends/model_spec.py | InferenceModelSpec._refuse_unreadable_conversion_target | ValueError | validator

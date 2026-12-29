@@ -211,6 +211,24 @@ A batch's branch is the one job that carries fewer, since a host may run each br
 
 An inference job leaves the constraints out of its metadata (`InferenceJobAbstract`), since that metadata goes on into usage records and cost reports.
 
+### A host can bound one download
+
+`[runtime.network] max_fetch_bytes` is one limit for the whole process. A host that sets memory aside for a step's files before it runs the step, from the length each server gives when asked, needs a limit per file: the most bytes it set aside for that URL. It puts these limits in force around the step (`pipelex/tools/misc/fetched_byte_bounds.py`):
+
+```python
+from pipelex.tools.misc.fetched_byte_bounds import bounding_fetched_bytes
+
+with bounding_fetched_bytes(max_bytes_by_url={"https://files.example.com/report.pdf": 48_213}):
+    ...  # run the leaf
+```
+
+- **Which fetches it holds**: every fetch of an `http(s)` file the block makes through the shared fetch helper, the read of a file's first bytes included. The bound rides a context variable, so the tasks the block starts and the threads that run in a copy of its context are held to it, and another process is not.
+- **Which URL to name**: the one the value carries, exactly as it carries it. The bound then holds whatever the redirects lead to, and the export address fetched in place of a Google Docs link.
+- **Which bytes it counts**: those of the body once decoded, which are the ones the process holds. A server's declared length for a compressed body is therefore not a bound to set.
+- **It only lowers**: a bound at or above the limit the fetch has anyway, `max_fetch_bytes` or the step's own, changes nothing, and in a block inside another the smaller bound of a URL applies. A URL with no bound is fetched as usual.
+
+A body past its bound is refused as soon as it passes, or unread when its declared length already does, with `RemoteFilePastHostBoundError`. It is not a `RemoteFileTooLargeError`, which stays the refusal of a file past the fetch's own limit, a declared length past that limit included, so a host tells the two apart by class. Its code is `input.url_unreachable`, which invites a retry: the length of a page or of a file can change between the host's question and the fetch, so the host works out its bounds again for the next attempt, and may set a larger one there. A step that turns a failed download into an error of its own, such as a `PipeFunc` reading its input files, keeps the code. A reading of a file's first bytes, and a generated image whose remote URL Pipelex can keep, treat this refusal as they treat any failed download.
+
 ### Prompts render in the leaf
 
 Large texts take the same path as binary data in the other direction: a `Text`, `Markdown`, `Html` or `JSON` value may live in storage and travel as a reference, so a prompt that reads one can only be rendered where storage may be read, which is the leaf, never workflow code. The LLM entries of `ContentGeneratorProtocol` therefore take the prompt unrendered and return what they rendered beside what they generated, a change of plugin API 12 (`PLUGIN_API_VERSION` in `pipelex/plugins/contract.py`), so a content generator written against 11 is refused when its plugin is discovered. Plugin API 13 then made `make_llm_text` take the output's MIME type and return the generated text as a content the leaf may have stored (see [Large texts are stored where they are produced](#large-texts-are-stored-where-they-are-produced)), so one written against 12 is refused too:
@@ -256,6 +274,7 @@ Pipelex calls `kajson.loads()` with the per-call scoped class registry (see [Run
 | Generated content factory (storage) | `pipelex/cogt/content_generation/generated_content_factory.py` |
 | Storing large texts, and reading them back | `pipelex/core/stuffs/stored_value_storer.py`, `pipelex/core/stuffs/stored_value_loader.py`, `pipelex/tools/uri/uri_text.py` |
 | Constraints on fetched files | `pipelex/system/fetched_file_constraints.py`, `pipelex/tools/misc/fetched_file_checks.py`, `pipelex/pipe_machinery/received_file_formats.py`, `pipelex/pipe_controllers/batch/branch_file_constraints.py` |
+| A host's bound on one download | `pipelex/tools/misc/fetched_byte_bounds.py`, `pipelex/tools/misc/file_fetch_utils.py` |
 | Kajson serialization | `kajson` (external PyPI package) |
 | ImageContent model | `pipelex/core/stuffs/image_content.py` |
 | PageContent model | `pipelex/core/stuffs/page_content.py` |

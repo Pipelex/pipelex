@@ -21,7 +21,7 @@ from pipelex.language.contract_facts import PatternSearchBudget
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.uri.uri_read_scope import UriReference
-from tests.helpers.recording_work_policy import recording_work_policy
+from tests.helpers.recording_work_policy import REFUSAL, recording_work_policy
 
 _STORED_URL = "pipelex-storage://org/runs/run_1/code.txt"
 
@@ -63,6 +63,26 @@ class TestInputContractCheck:
         found_break = find_input_contract_break(check=_check(values=[_reference()], facts={"min_length": 3}), texts=[])
 
         assert found_break == InputContractBreak(input_name="code", message=UNREAD_VALUE_MESSAGE, field="text")
+
+    @pytest.mark.parametrize(("content", "texts"), [(TextContent(text="abcd"), []), (_reference(), ["abcd"])], ids=["inline", "stored"])
+    def test_a_text_the_policy_refuses_to_search_carries_its_words(self, content: TextContent, texts: list[str]) -> None:
+        """The policy's reason and advice travel with the verdict, which another process may read."""
+        check = _check(values=[content], facts={"pattern": "^[a-z]+$"}, stored=bool(texts))
+        with recording_work_policy(limits={WorkPlace.PATTERN_SEARCH: 3}):
+            found_break = find_input_contract_break(check=check, texts=texts)
+
+        assert found_break is not None
+        assert (found_break.input_name, found_break.field, found_break.work_refusal) == ("code", "text", REFUSAL)
+        assert InputContractBreak.model_validate_json(found_break.model_dump_json()) == found_break
+
+    @pytest.mark.parametrize("text", ["ab", "ABC"], ids=["length", "pattern"])
+    def test_any_other_broken_constraint_carries_no_refusal(self, text: str) -> None:
+        check = _check(values=[TextContent(text=text)], facts={"min_length": 3, "pattern": "^[a-z]+$"})
+        with recording_work_policy(limits={WorkPlace.PATTERN_SEARCH: 3}):
+            found_break = find_input_contract_break(check=check, texts=[])
+
+        assert found_break is not None
+        assert found_break.work_refusal is None
 
     def test_a_number_names_its_number_field(self) -> None:
         found_break = find_input_contract_break(check=_check(values=[NumberContent(number=-1)], facts={"minimum": 0}), texts=[])
