@@ -7,6 +7,7 @@ from mthds.protocol.problem.registry import CoreCode
 from pydantic import ValidationError, create_model
 
 from pipelex.base_exceptions import PipelexError
+from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
 from pipelex.cogt.content_generation.schema_to_model_factory import SchemaToModelFactory
 from pipelex.core.concepts.contract_fact_projection import constrained_annotation
 from pipelex.errors.problem import ProblemView
@@ -145,6 +146,18 @@ class TestPatternSearchWorkPolicy:
                     note_class.model_validate({"word": _PAST})
             assert [error["loc"] for error in exc_info.value.errors()] == [("word",)]
             assert _REFUSED in str(exc_info.value)
+
+    def test_a_mock_text_the_policy_refuses_is_never_searched(self, mocker: MockerFixture) -> None:
+        """The dry run asks before it tries a text it drew, as before it checks a value, and still gives the site a mock."""
+        clock = SearchClock.install(mocker=mocker)
+        note_class = create_model(
+            "Note", word=(constrained_annotation(annotation=str, facts={**_FACTS, ContractFactKey.MIN_LENGTH: _LIMIT * 2}), ...)
+        )
+        with recording_work_policy(limits=_LIMITS) as policy:
+            note = DryRunFactory.make_dry_run_factory(note_class).build(factory_use_construct=True)
+        assert len(note.model_dump()["word"]) >= _LIMIT * 2
+        assert max(_searched_characters(policy=policy)) > _LIMIT
+        assert all(len(text) <= _LIMIT for text in clock.searched_texts)
 
     def test_workflow_code_asks_the_policy_of_its_run_alone(self, mocker: MockerFixture) -> None:
         mocker.patch("pipelex.system.work_policy.get_workflow_execution", return_value=mocker.MagicMock())

@@ -1094,13 +1094,14 @@ def search_pattern(*, text: str, pattern: str, budget: PatternSearchBudget | Non
 
 def pattern_search_overruns(*, value: Any, facts: Mapping[str, Any]) -> bool:
     """Whether searching a text for the site's compiling `pattern` passes the time limit, which only a pattern that
-    backtracks catastrophically does.
+    backtracks catastrophically does. A text the work policy refuses to search is not searched, so it passes no limit.
     """
     pattern = facts.get(ContractFactKey.PATTERN)
     return (
         isinstance(value, str)
         and isinstance(pattern, str)
         and pattern_compile_error(pattern=pattern) is None
+        and _search_refusal(text=value, budget=None) is None
         and search_pattern(text=value, pattern=pattern) is None
     )
 

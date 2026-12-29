@@ -2101,7 +2101,7 @@
       "retry": "no",
       "raised_as": "problem",
       "status": 422,
-      "detail": "The dry runs of the method's validation ran past {limit} seconds, the most this runtime gives one validation's dry runs, and were stopped.",
+      "detail": "The dry runs of the method's validation, or their pattern searches, ran past the {limit} seconds this runtime gives them in one validation.",
       "steps": {
         "actor": {
           "kind": "change_method",
@@ -2109,7 +2109,7 @@
         },
         "other": {
           "kind": "contact_owner",
-          "detail": "Ask the method's owner to make the method's dry runs lighter, so that its validation's dry runs end within {limit} seconds."
+          "detail": "Ask the method's owner to make the method's dry runs lighter, or to rewrite a `pattern` that takes long to search, so that they end within {limit} seconds."
         }
       },
       "params": {

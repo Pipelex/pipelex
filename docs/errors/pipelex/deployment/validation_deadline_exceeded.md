@@ -32,13 +32,13 @@ A problem carries the [step](https://mthds.ai/latest/spec/protocol/#next-steps) 
 | Reader | Kind | Detail |
 |---|---|---|
 | The domain's actor | `change_method` | Make the method's dry runs lighter, such as with fewer steps or branches that each run the level below again, so that its validation's dry runs end within `{limit}` seconds, or rewrite a `pattern` that takes long to search, then validate it again. |
-| Any other reader | `contact_owner` | Ask the method's owner to make the method's dry runs lighter, so that its validation's dry runs end within `{limit}` seconds. |
+| Any other reader | `contact_owner` | Ask the method's owner to make the method's dry runs lighter, or to rewrite a `pattern` that takes long to search, so that they end within `{limit}` seconds. |
 
 ## Detail
 
 The problem's `detail` is written from this template, filled with the occurrence's parameters:
 
-> The dry runs of the method's validation ran past `{limit}` seconds, the most this runtime gives one validation's dry runs, and were stopped.
+> The dry runs of the method's validation, or their pattern searches, ran past the `{limit}` seconds this runtime gives them in one validation.
 
 ## Parameters
 
