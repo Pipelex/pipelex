@@ -46,6 +46,7 @@ def _job(*, mocker: MockerFixture, is_traced: bool) -> Any:
     )
     job.pipe_run_params.run_mode = PipeRunMode.LIVE
     job.working_memory = None
+    job.read_stand_ins = None
     job.pipe.is_controller = False
     job.pipe.code = "secret_main_pipe"
     return job

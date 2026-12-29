@@ -93,6 +93,7 @@ async def validate_ordered_method(*, order: PipeRunOrder, method: OrderedMethod,
             tree_listing=tree_listing,
             request_id=order.request_id,
             max_declared_item_count=order.max_declared_item_count,
+            read_scope=order.read_scope,
             log_context="ordered-run",
         )
     else:
@@ -103,6 +104,7 @@ async def validate_ordered_method(*, order: PipeRunOrder, method: OrderedMethod,
             tree_listing=tree_listing,
             request_id=order.request_id,
             max_declared_item_count=order.max_declared_item_count,
+            read_scope=order.read_scope,
             log_context="ordered-run",
         )
 

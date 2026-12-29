@@ -279,7 +279,8 @@ class ContentGenerator(ContentGeneratorProtocol):
         cogt_run_params: CogtRunParams,
         uri_references: list[UriReference],
     ) -> list[str]:
-        # Read in every run mode: a dry run reads the values its caller sent by URL as a live run does, and stores none.
+        # Read in every run mode: a dry run reads the values its caller sent by URL as a live run does, and stores none. On
+        # mock inputs, a value the method names by an address has a stand-in (`pipelex.system.read_stand_ins`).
         # Each distinct URL is read once, a bounded number at a time, within the run's budget of URL text, and the texts
         # come back in the order of the references, which the caller zips them back onto.
         with self._scoped_caller_of(job_metadata=job_metadata):

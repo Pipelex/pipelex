@@ -8,7 +8,9 @@ segment, so a workspace never reads its sibling whose id merely starts with its 
 import pytest
 
 from pipelex.system.exceptions import RunParameterError
+from pipelex.system.read_stand_ins import ReadStandIns, scoped_read_stand_ins
 from pipelex.system.storage_scope import (
+    DRY_RUN_STORAGE_SCOPE,
     is_key_within_read_scope,
     validate_read_scope,
     validate_storage_scope,
@@ -46,6 +48,14 @@ class TestReadScopeHelpers:
     def test_a_storage_scope_outside_the_workspace_is_refused(self, storage_scope: str) -> None:
         with pytest.raises(RunParameterError):
             validate_storage_scope_within_read_scope(storage_scope=storage_scope, read_scope="org_acme/ws_1")
+
+    def test_the_dry_run_scope_rides_beside_a_read_scope_in_a_validation_only(self) -> None:
+        with scoped_read_stand_ins(read_stand_ins=ReadStandIns(text="a stand-in", json_text="{}")):
+            validate_storage_scope_within_read_scope(storage_scope=DRY_RUN_STORAGE_SCOPE, read_scope="org_acme/ws_1")
+            with pytest.raises(RunParameterError):
+                validate_storage_scope_within_read_scope(storage_scope="org_other/run_1", read_scope="org_acme/ws_1")
+        with pytest.raises(RunParameterError):
+            validate_storage_scope_within_read_scope(storage_scope=DRY_RUN_STORAGE_SCOPE, read_scope="org_acme/ws_1")
 
     @pytest.mark.parametrize(
         ("read_scope", "key", "expected"),

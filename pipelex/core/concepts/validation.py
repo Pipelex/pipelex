@@ -18,13 +18,14 @@ def is_concept_ref_valid(concept_ref: str) -> bool:
     """Check if a concept reference (domain.ConceptCode) is valid.
 
     Supports hierarchical domains: "legal.contracts.NonCompeteClause" is valid.
-    Supports cross-package refs: "alias->domain.ConceptCode" is valid.
+    Supports cross-package refs: "alias->domain.ConceptCode" is valid, with one "->" and an alias that is a plain alias
+    or a package address.
     """
-    if QualifiedRef.has_cross_package_prefix(concept_ref):
-        _, remainder = QualifiedRef.split_cross_package_ref(concept_ref)
-        return is_concept_ref_valid(concept_ref=remainder)
+    in_package_ref = QualifiedRef.strip_valid_package_prefix(raw=concept_ref)
+    if in_package_ref is None:
+        return False
     try:
-        ref = QualifiedRef.parse_concept_ref(concept_ref)
+        ref = QualifiedRef.parse_concept_ref(in_package_ref)
     except QualifiedRefError:
         return False
     return ref.is_qualified
@@ -45,16 +46,17 @@ def is_concept_ref_or_code_valid(concept_ref_or_code: str) -> bool:
 
     Supports hierarchical domains: "legal.contracts.NonCompeteClause" is valid.
     Bare codes must be PascalCase: "NonCompeteClause" is valid.
-    Supports cross-package refs: "alias->domain.ConceptCode" is valid.
+    Supports cross-package refs: "alias->domain.ConceptCode" is valid, with one "->" and an alias that is a plain alias
+    or a package address.
     """
     if not concept_ref_or_code:
         return False
-    if QualifiedRef.has_cross_package_prefix(concept_ref_or_code):
-        _, remainder = QualifiedRef.split_cross_package_ref(concept_ref_or_code)
-        return is_concept_ref_or_code_valid(concept_ref_or_code=remainder)
-    if "." in concept_ref_or_code:
-        return is_concept_ref_valid(concept_ref=concept_ref_or_code)
-    return is_concept_code_valid(concept_code=concept_ref_or_code)
+    in_package_ref = QualifiedRef.strip_valid_package_prefix(raw=concept_ref_or_code)
+    if in_package_ref is None:
+        return False
+    if "." in in_package_ref:
+        return is_concept_ref_valid(concept_ref=in_package_ref)
+    return is_concept_code_valid(concept_code=in_package_ref)
 
 
 def validate_concept_ref_or_code(concept_ref_or_code: str) -> None:

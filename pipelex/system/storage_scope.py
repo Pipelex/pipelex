@@ -52,6 +52,7 @@ from __future__ import annotations
 import re
 
 from pipelex.system.exceptions import RunParameterError
+from pipelex.system.read_stand_ins import get_read_stand_ins
 
 # One to four `[A-Za-z0-9_-]` segments joined by single slashes.
 #
@@ -237,11 +238,17 @@ def validate_storage_scope_within_read_scope(*, storage_scope: str, read_scope: 
     read scope would make every such read a refusal. A host that passes the two
     mismatched fails here, at construction, rather than at the first read. An
     unscoped run (`read_scope` is `None`) reads everything and needs no check.
+    Neither does a job of a validation's dry run, made while its stand-ins are in
+    scope (`pipelex.system.read_stand_ins`): under `DRY_RUN_STORAGE_SCOPE` it
+    stores nothing, so a host's read scope rides beside it.
+    Any other run stating that scope is held to the check.
 
     Raises:
         RunParameterError: the storage scope does not lie under the read scope.
     """
     if read_scope is None:
+        return
+    if get_read_stand_ins() is not None and not is_storage_scope_real(storage_scope=storage_scope):
         return
     storage_segments = storage_scope.split("/")
     scope_segments = read_scope.split("/")
