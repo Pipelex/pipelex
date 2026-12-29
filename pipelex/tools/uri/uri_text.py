@@ -17,6 +17,10 @@ by every value that names it, so it counts once, and a value that parses the tex
 value does, counts the text's bytes again for its tree (`count_parsed_url_text`). What those texts and trees hold in
 memory is added to what the run holds, which the work policy is asked about (`pipelex.system.run_memory_tally`).
 
+In a dry run on mock inputs, a validation's or a run's, each loader answers the stand-in in scope,
+unless the URL is one the caller gave, or a data URL, which carries its own text (`pipelex.system.read_stand_ins`).
+An address that a value reads as JSON gives the JSON stand-in to every value reading it in the same call.
+
 Loading performs IO, so it runs only where IO is allowed: input intake, a content-generation leaf, a PipeFunc, a
 direct run. Workflow code never calls it.
 """
@@ -29,6 +33,7 @@ from typing import NamedTuple
 
 from pipelex.base_exceptions import PipelexUnexpectedError
 from pipelex.config import fetch_max_bytes, run_url_text_max_bytes
+from pipelex.system.read_stand_ins import get_read_stand_ins_for
 from pipelex.system.run_memory_tally import ask_to_hold, scoped_run_memory_tally
 from pipelex.system.telemetry.workflow_execution import get_workflow_execution
 from pipelex.system.work_policy import is_work_policy_askable
@@ -37,8 +42,10 @@ from pipelex.tools.misc.exceptions import RemoteFileSizeBound, RemoteFileTooLarg
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.uri.exceptions import UriContentTooLargeError, UriTextNotUtf8Error, UriTextRunBudgetError, UriTextTooLargeError
 from pipelex.tools.uri.json_text_values import ask_to_parse_json, count_json_tree_parts
+from pipelex.tools.uri.resolved_uri import ResolvedBase64DataUrl
 from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS, load_bytes_from_any_uri
 from pipelex.tools.uri.uri_read_scope import UriReference, authorize_uri_read
+from pipelex.tools.uri.uri_resolver import resolve_uri
 from pipelex.tools.uri.url_text_budget import RunUrlTextTally, get_scoped_run_url_text_tally, scoped_run_url_text_budget
 
 
@@ -49,6 +56,7 @@ async def load_text_from_any_uri(
     position: str,
     storage_provider: StorageProviderAbstract | None = None,
     input_name: str | None = None,
+    is_json: bool = False,
 ) -> str:
     """Load the UTF-8 text a URL points at, refusing a URL the run's read scope does not allow, or past the read cap.
 
@@ -61,6 +69,7 @@ async def load_text_from_any_uri(
             of the URL itself.
         storage_provider: The storage provider that resolves a storage URI, required for one.
         input_name: The input whose value the URL is, when the reader knows it, which a refusal of the text names.
+        is_json: Whether the caller parses the text as JSON, which decides the stand-in a dry run on mock inputs gives it.
 
     Returns:
         The decoded text.
@@ -79,6 +88,7 @@ async def load_text_from_any_uri(
         position=position,
         storage_provider=storage_provider,
         input_name=input_name,
+        is_json=is_json,
         tally=get_scoped_run_url_text_tally(),
     )
 
@@ -98,11 +108,13 @@ async def load_text_under_limit(
     max_bytes: int,
     storage_provider: StorageProviderAbstract | None = None,
     input_name: str | None = None,
+    is_json: bool = False,
 ) -> TextUnderLimit:
     """Load the UTF-8 text a URL points at, for a caller holding its texts to a limit of its own, which it words itself.
 
     The read stops at `max_bytes`, or at the read cap when that is lower. It neither shares nor counts against the run's
-    budget of URL text, since the caller holds what it loads to its own.
+    budget of URL text, since the caller holds what it loads to its own. ``is_json`` says whether the caller parses the
+    text as JSON, which decides the stand-in a dry run on mock inputs gives it.
 
     Returns:
         The text with its size, or no text when it is past `max_bytes`.
@@ -115,6 +127,10 @@ async def load_text_under_limit(
         UriTextNotUtf8Error: The bytes are not UTF-8.
     """
     authorize_uri_read(uri=uri, read_scope=read_scope, position=position, input_name=input_name)
+    stand_in = get_stand_in_text(uri=uri, is_json=is_json)
+    if stand_in is not None:
+        size = len(stand_in.encode("utf-8"))
+        return TextUnderLimit(text=stand_in if size <= max_bytes else None, size=size)
     read_cap = fetch_max_bytes()
     limit = min(max_bytes, read_cap)
     try:
@@ -171,6 +187,7 @@ async def load_texts_from_any_uris(
                 position=uri_reference.position,
                 storage_provider=storage_provider,
                 input_name=uri_reference.input_name,
+                is_json=uri_reference.json_tree_count > 0,
                 tally=tally,
             )
             for uri_reference in uri_references
@@ -218,12 +235,25 @@ async def _count_parsed_bytes(*, text: str, position: str, input_name: str | Non
         raise UriTextRunBudgetError(msg, limit=budget, size=loaded_before + nb_bytes, input_name=input_name)
 
 
+def get_stand_in_text(*, uri: str, is_json: bool) -> str | None:
+    """The text a dry run on mock inputs gives in place of the one at the URL, or `None` when the URL is to be read.
+
+    Raises:
+        DataUrlError: The URL is a `data:` URL this runtime does not read.
+    """
+    read_stand_ins = get_read_stand_ins_for(address=uri)
+    if read_stand_ins is None or isinstance(resolve_uri(uri), ResolvedBase64DataUrl):
+        return None
+    return read_stand_ins.json_text if is_json else read_stand_ins.text
+
+
 async def _load_counted_text(
     *,
     uri: str,
     position: str,
     storage_provider: StorageProviderAbstract | None,
     input_name: str | None,
+    is_json: bool,
     tally: RunUrlTextTally | None,
 ) -> str:
     """Load an authorized URL's text under the read cap and, with a tally, once for the run and within what it has left.
@@ -237,6 +267,9 @@ async def _load_counted_text(
         RemoteFileTooLargeError: The http(s) URL serves more than the read cap.
         UriTextNotUtf8Error: The bytes are not UTF-8.
     """
+    stand_in = get_stand_in_text(uri=uri, is_json=is_json)
+    if stand_in is not None:
+        return stand_in
     read_cap = fetch_max_bytes()
     if tally is None:
         raw_bytes = await _load_capped_bytes(uri=uri, position=position, storage_provider=storage_provider, input_name=input_name, max_bytes=read_cap)

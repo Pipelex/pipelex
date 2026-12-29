@@ -24,6 +24,7 @@ from pipelex.interpreter_hub import get_library_manager, scoped_pipe_router
 from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.observer.observer_protocol import ObserverNoOp
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
+from pipelex.pipe_run.dry_run_read_stand_ins import standing_in_for_reads
 from pipelex.pipe_run.exceptions import DryRunGraphNotProducedError
 from pipelex.pipe_run.located_failure import find_foreign_fault
 from pipelex.pipe_run.pipe_router import PipeRouter
@@ -40,7 +41,9 @@ from pipelex.tools.log.error_fields import error_fields
 from pipelex.tracing.in_memory_event_log import InMemoryEventLog
 
 
-async def best_effort_graph_spec(*, pipe_ref: str | None, library_id: str | None, log_context: str) -> GraphSpec | None:
+async def best_effort_graph_spec(
+    *, pipe_ref: str | None, library_id: str | None, log_context: str, read_scope: str | None = None
+) -> GraphSpec | None:
     """Best-effort graph arm of the validate surfaces: dry-run ``pipe_ref`` for its graph, or degrade to None.
 
     The ONE implementation of the validate graph-arm contract, shared by every backend
@@ -59,6 +62,7 @@ async def best_effort_graph_spec(*, pipe_ref: str | None, library_id: str | None
         pipe_ref: The namespaced ref of the pipe to dry-run, or ``None`` for no graph.
         library_id: The id of the already-open library to run against, or ``None`` for no graph.
         log_context: Caller tag the degrade warning carries in its ``caller`` field (e.g. ``"act_dry_validate"``).
+        read_scope: The read scope the host gave the validation, ``None`` when it gave none.
 
     Returns:
         The assembled GraphSpec, or ``None`` when skipped or degraded.
@@ -75,7 +79,7 @@ async def best_effort_graph_spec(*, pipe_ref: str | None, library_id: str | None
         if pipe is None:
             # Off the event loop: a ref that names no pipe is compared with every pipe of the library, to offer the nearest ones.
             pipe = await run_method_derivation(pipe_library.get_required_entry_pipe, pipe_code=pipe_ref)
-        return await dry_run_pipe_in_process(pipe=pipe, library_id=library_id)
+        return await dry_run_pipe_in_process(pipe=pipe, library_id=library_id, read_scope=read_scope)
     except (PipelexError, FactoryException, ValueError) as graph_error:
         # A foreign exception a pipe raised reaches here located as a PipelexError by the router:
         # it is a programming bug, not a dry-run domain failure, so it propagates.
@@ -154,7 +158,9 @@ def tracing_graph_in_memory(
         graph_tracer_manager.close_tracer(pipeline_run_id)
 
 
-async def dry_run_pipe_in_process(pipe: PipeAbstract, *, library_id: str, caller_identity: CallerIdentity | None = None) -> GraphSpec:
+async def dry_run_pipe_in_process(
+    pipe: PipeAbstract, *, library_id: str, caller_identity: CallerIdentity | None = None, read_scope: str | None = None
+) -> GraphSpec:
     """Dry-run ``pipe`` against an already-open library fully in-process, tracing the graph in memory.
 
     The in-process twin of :func:`pipelex.pipeline.dry_run_pipeline.dry_run_pipeline` for hosts
@@ -185,6 +191,7 @@ async def dry_run_pipe_in_process(pipe: PipeAbstract, *, library_id: str, caller
         caller_identity: Who the dry run is done for, when a host knows it. ``None`` inherits
             the caller already in scope — the validate surfaces open one around their whole
             pass — and with none the job states ``DRY_RUN_USER_ID``.
+        read_scope: The read scope the host gave the validation, ``None`` when it gave none, which the job carries.
 
     Returns:
         The assembled GraphSpec.
@@ -209,6 +216,7 @@ async def dry_run_pipe_in_process(pipe: PipeAbstract, *, library_id: str, caller
         tracing_graph_in_memory(pipe=pipe, pipeline_run_id=pipeline_run_id, execution_config=execution_config) as trace_context,
         scoped_pipe_router(pipe_router),
         scoped_content_generator(content_generator),
+        standing_in_for_reads(),
     ):
         pipe_job = await prepare_pipe_job(
             pipe=pipe,
@@ -228,8 +236,7 @@ async def dry_run_pipe_in_process(pipe: PipeAbstract, *, library_id: str, caller
             # prefix for every run. If `dry-run-no-storage` ever appears as
             # an S3 prefix, a dry run stored something and that is the bug.
             storage_scope=DRY_RUN_STORAGE_SCOPE,
-            # A dry run on mock inputs reads nothing a caller named, so it is unscoped.
-            read_scope=None,
+            read_scope=read_scope,
             trace_context=trace_context,
         )
         # PipeRun.run's finally closes the tracer by pipeline_run_id and assembles the

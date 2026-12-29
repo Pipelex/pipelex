@@ -10,6 +10,8 @@ from pathlib import Path
 import aiofiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from pipelex.system.read_stand_ins import ensure_reads_not_stood_in
+
 MAX_FILE_PATH_LENGTH = 4096
 
 
@@ -144,6 +146,7 @@ async def load_binary_async(path: Path, *, nb_bytes: int | None = None) -> bytes
         OSError: The path names nothing, a directory or anything else that is not a regular file, or cannot be read.
         ValueError: The path holds a NUL byte.
     """
+    ensure_reads_not_stood_in(what="a local file")
     async with aiofiles.open(path, "rb", opener=_open_without_waiting) as fp:  # pyright: ignore[reportUnknownMemberType]
         if not stat.S_ISREG(os.fstat(fp.fileno()).st_mode):
             raise OSError(errno.EINVAL, "Not a regular file", str(path))

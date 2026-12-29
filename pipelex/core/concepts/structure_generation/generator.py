@@ -79,10 +79,12 @@ class StructureGenerator:
             The class, whose forward references to other concepts' classes are resolved by the library's rebuild
 
         Raises:
-            ConceptStructureGeneratorError: If a field is named like a class the structure refers to, or the class
-                cannot be built, its cause then being what pydantic raised, or a `ConceptStructureValidationError`
-                when the base class is not found or is not a content class
+            ConceptStructureGeneratorError: If the name of the class, or of one the structure refers to, is not a Python
+                identifier, a field is named like a class the structure refers to, or the class cannot be built, its
+                cause then being what pydantic raised, or a `ConceptStructureValidationError` when the base class is not
+                found or is not a content class
         """
+        self._require_identifier(class_name=class_name)
         self._forward_refs = {}
         try:
             base_class = self._base_class(base_class_name=base_class_name)
@@ -145,6 +147,21 @@ class StructureGenerator:
             )
             raise ConceptStructureValidationError(msg)
         return found_class
+
+    @staticmethod
+    def _require_identifier(*, class_name: str) -> None:
+        """Require the name of a class to be a Python identifier.
+
+        A generated class is named in the typed code of a method, and by the classes whose fields hold it.
+
+        Raises:
+            ConceptStructureGeneratorError: When the name is not an identifier, its `finding` naming it.
+        """
+        if class_name.isidentifier():
+            return
+        finding = f"the class name {class_name!r} is not a Python identifier"
+        msg = f"Cannot generate a structure class: {finding}."
+        raise ConceptStructureGeneratorError(msg).with_params(finding=finding)
 
     def _refuse_fields_named_like_forward_refs(self, *, class_name: str, field_names: frozenset[str]) -> None:
         """Refuse a field named like a class the built class refers to by forward reference.
@@ -267,5 +284,6 @@ class StructureGenerator:
             referenced_class_name = make_qualified_structure_class_name(domain_code=parsed_ref.domain_path, concept_code=concept_code)
         else:
             referenced_class_name = concept_code
+        self._require_identifier(class_name=referenced_class_name)
         self._forward_refs[referenced_class_name] = concept_ref
         return referenced_class_name

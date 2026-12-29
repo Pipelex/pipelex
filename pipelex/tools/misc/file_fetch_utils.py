@@ -7,6 +7,7 @@ from httpx import USE_CLIENT_DEFAULT, Timeout
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.config import fetch_max_bytes, fetch_timeout_seconds, is_fetch_ssrf_guard_enabled
+from pipelex.system.read_stand_ins import ensure_reads_not_stood_in
 from pipelex.tools.misc.bounded_body_decoder import ACCEPTED_CONTENT_CODINGS, BoundedBodyDecoder, content_coding_of
 from pipelex.tools.misc.exceptions import RemoteFileFetchError
 from pipelex.tools.misc.fetched_file_checks import judge_fetched_file
@@ -73,6 +74,7 @@ async def _guarded_get(
     The body is read whole, unless ``head_nb_bytes`` asks for its first bytes only, and returned with the response's raw
     `Content-Type`. `fetch_file_and_content_type_from_url_httpx` says what is guarded, bounded and refused.
     """
+    ensure_reads_not_stood_in(what="a remote file")
     if transport is None and is_fetch_ssrf_guard_enabled():
         transport = SsrfGuardedTransport()
     user_agent = get_user_agent()
