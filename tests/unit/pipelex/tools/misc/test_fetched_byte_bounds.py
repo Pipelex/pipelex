@@ -105,6 +105,10 @@ class TestFetchedByteBounds:
                 assert fetched_bytes_bound(url=FILE_URL) == 500
             assert (fetched_bytes_bound(url=FILE_URL), fetched_bytes_bound(url=OTHER_URL)) == (1000, None)
 
+    async def test_a_negative_bound_is_refused_as_the_block_starts(self) -> None:
+        with pytest.raises(ValueError, match="cannot be negative"), bounding_fetched_bytes(max_bytes_by_url={FILE_URL: -1}):
+            pytest.fail("The block ran under a negative bound.")
+
     async def test_the_bound_follows_the_redirects_of_the_named_url(self) -> None:
         def _answer(request: httpx.Request) -> httpx.Response:
             if str(request.url) == FILE_URL:

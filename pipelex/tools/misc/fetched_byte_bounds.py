@@ -28,8 +28,14 @@ def bounding_fetched_bytes(*, max_bytes_by_url: Mapping[str, int]) -> Generator[
     as it would be without this.
 
     Args:
-        max_bytes_by_url: The most bytes to read from each URL.
+        max_bytes_by_url: The most bytes to read from each URL, 0 or more.
+
+    Raises:
+        ValueError: A bound is negative.
     """
+    if any(max_bytes < 0 for max_bytes in max_bytes_by_url.values()):
+        msg = "The most bytes a host lets the download of a URL take cannot be negative."
+        raise ValueError(msg)
     joined = dict(_MAX_BYTES_BY_URL.get() or {})
     for url, max_bytes in max_bytes_by_url.items():
         joined[url] = min(max_bytes, joined.get(url, max_bytes))
