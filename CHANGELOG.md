@@ -4,7 +4,7 @@
 
 ### Added
 
-- **The work policy place `pattern_search`**: the work policy can be asked before a pattern is searched. It states the characters of the one text about to be searched, and a refusal refuses that value as any other broken constraint does, naming its input or its field. For a run's input, the problem a caller reads also holds the policy's reason and advice, in an item `pipelex.deployment.work_refused` of its `errors`. See `docs/under-the-hood/work-policy-plugins.md`.
+- **The work policy place `pattern_search`**: the work policy can be asked before a pattern is searched. It states the characters of the one text about to be searched, and a refusal refuses a run's input as any other broken constraint does, naming the input and the field, with the policy's reason and advice in an item `pipelex.deployment.work_refused` of the problem's `errors`. A value a step makes, such as an object a model writes or a structure a `construct` builds, ends the run with `pipelex.deployment.work_refused` itself, and the model is not asked again. See `docs/under-the-hood/work-policy-plugins.md`.
 
 ### Changed
 

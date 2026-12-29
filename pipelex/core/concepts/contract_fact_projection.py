@@ -33,6 +33,7 @@ from pipelex.language.contract_facts import (
     find_constraint_break,
     json_example,
     malformed_fact_message,
+    refuse_value,
     shown_value,
 )
 
@@ -152,7 +153,7 @@ def constrained_annotation(*, annotation: Any, facts: Mapping[str, Any], states_
     ) -> Any:
         found = contract_break(value=value, facts=frozen_facts)
         if found is not None:
-            raise ValueError(found.message) from found.work_refusal
+            refuse_value(found=found)
         return value
 
     facts_metadata = ContractFactsMetadata(facts=frozen_facts)
@@ -182,7 +183,7 @@ def constrained_annotation(*, annotation: Any, facts: Mapping[str, Any], states_
     ) -> Any:
         found = contract_break(value=value, facts=asserted_facts)
         if found is not None:
-            raise ValueError(found.message) from found.work_refusal
+            refuse_value(found=found)
         return value
 
     stated_keywords: dict[str, Any] = {_JSON_SCHEMA_KEYWORDS[ContractFactKey(key)]: str(value) for key, value in asserted_facts.items()}

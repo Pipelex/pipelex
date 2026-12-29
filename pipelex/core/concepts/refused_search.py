@@ -8,7 +8,9 @@ constraint adds no item: its reason may quote the pattern or the value.
 
 from mthds.protocol.problem.models import ProblemItem
 from pydantic import ValidationError
+from pydantic_core import ErrorDetails
 
+from pipelex.base_exceptions import iter_cause_chain
 from pipelex.errors.problem import make_location, make_problem_item
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.system.exceptions import WorkRefusedError
@@ -33,8 +35,25 @@ def refused_search_items_of(*, validation_error: ValidationError, validated_type
     given however many fields were refused, since each would say the same of the same limit.
     """
     for located_error in iter_located_validation_errors(validation_error=validation_error, validated_type=validated_type):
-        raised = located_error.error.get("ctx", {}).get("error")
-        work_refusal = raised.__cause__ if isinstance(raised, BaseException) else None
-        if isinstance(work_refusal, WorkRefusedError):
+        work_refusal = _refusal_of_error(error=located_error.error)
+        if work_refusal is not None:
             return [refused_search_item(reason=work_refusal.reason, advice=work_refusal.advice, input_name=input_name, field=located_error.location)]
     return []
+
+
+def work_refusal_under(*, exc: BaseException) -> WorkRefusedError | None:
+    """The work policy's refusal to search a value, for which a class refused it, when that is what `exc` was raised from.
+
+    The first validation error of the cause chain, `exc` first, is the one read. `None` when there is none, or when every
+    value it names breaks another constraint.
+    """
+    validation_error = next((cause for cause in iter_cause_chain(exc) if isinstance(cause, ValidationError)), None)
+    if validation_error is None:
+        return None
+    return next((refusal for error in validation_error.errors() if (refusal := _refusal_of_error(error=error)) is not None), None)
+
+
+def _refusal_of_error(*, error: ErrorDetails) -> WorkRefusedError | None:
+    raised = error.get("ctx", {}).get("error")
+    work_refusal = raised.__cause__ if isinstance(raised, BaseException) else None
+    return work_refusal if isinstance(work_refusal, WorkRefusedError) else None

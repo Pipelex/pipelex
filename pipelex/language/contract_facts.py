@@ -37,7 +37,7 @@ from contextvars import ContextVar
 from datetime import date, datetime, time
 from enum import StrEnum
 from time import monotonic, thread_time
-from typing import Any, Generic, NamedTuple, TypeVar, cast
+from typing import Any, Generic, NamedTuple, NoReturn, TypeVar, cast
 from uuid import UUID
 
 import regex
@@ -406,12 +406,17 @@ class PatternSearchBudget:
         holder: What shares the budget, as a refusal names it, such as "the values of one input".
         is_renewed_per_answer: Whether each answer a model is asked for again gets the whole time anew
             (`renew_answer_pattern_search_budgets`), as the budget of one generated output does.
+        lets_work_refusals_out: Whether a value the work policy refuses to search ends the step with the policy's
+            `WorkRefusedError`, as any other work it refuses there does, instead of being refused by its class like a
+            value breaking any other constraint (`refuse_value`). It holds for what a step makes or types again, which no
+            input names, and never for an input, an example, a default or a mock of a model's answer.
     """
 
-    def __init__(self, *, seconds: float, holder: str, is_renewed_per_answer: bool = False) -> None:
+    def __init__(self, *, seconds: float, holder: str, is_renewed_per_answer: bool = False, lets_work_refusals_out: bool = False) -> None:
         self.seconds = seconds
         self.holder = holder
         self.is_renewed_per_answer = is_renewed_per_answer
+        self.lets_work_refusals_out = lets_work_refusals_out
         self._spent = 0.0
         self._decided: dict[tuple[str, str], bool] = {}
         self._lock = threading.Lock()
@@ -422,21 +427,27 @@ class PatternSearchBudget:
         return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one input")
 
     @classmethod
-    def for_output(cls) -> "PatternSearchBudget":
+    def for_output(cls, *, lets_work_refusals_out: bool = False) -> "PatternSearchBudget":
         """The budget the values of one generated output share, such as the objects a model writes for one step or the
         structure one construct composes, `PATTERN_INPUT_SEARCH_BUDGET_SECONDS` as for an input.
 
         A model asked again for an answer its first one did not honour gives a new output, so each answer gets the whole
-        time anew (`renew_answer_pattern_search_budgets`).
+        time anew (`renew_answer_pattern_search_budgets`). `lets_work_refusals_out` is for a value the step made: the rows
+        of a table it reads, the defaults of a schema and a dry run's mocks leave it off.
         """
-        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one output", is_renewed_per_answer=True)
+        return cls(
+            seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS,
+            holder="the values of one output",
+            is_renewed_per_answer=True,
+            lets_work_refusals_out=lets_work_refusals_out,
+        )
 
     @classmethod
     def for_memory(cls) -> "PatternSearchBudget":
         """The budget the values of one run's memory share while they are typed again from their transport form,
         `PATTERN_INPUT_SEARCH_BUDGET_SECONDS` as for an input.
         """
-        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one run's memory")
+        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one run's memory", lets_work_refusals_out=True)
 
     @property
     def remaining(self) -> float:
@@ -1385,6 +1396,24 @@ def _search_refusal(*, text: str, budget: PatternSearchBudget | None) -> WorkRef
     except WorkRefusedError as exc:
         return exc
     return None
+
+
+def refuse_value(*, found: ConstraintBreak) -> NoReturn:
+    """Refuse, in a pydantic validator, a value that breaks a constraint of its site.
+
+    A `ValueError` raised from the work policy's refusal, when that is the break, so that pydantic names the field and a
+    reader of the validation error finds the policy's words. Inside a budget that lets work refusals out, the innermost
+    one deciding, that refusal is raised itself: pydantic lets it through, being no `ValueError`, and so does what
+    refuses a step's output on a validation error, so the step ends with it.
+
+    Raises:
+        ValueError: The value breaks the constraint.
+        WorkRefusedError: The work policy refused to search the value, which a step made or typed again.
+    """
+    scoped = _scoped_pattern_search_budgets.get()
+    if found.work_refusal is not None and scoped and scoped[-1].lets_work_refusals_out:
+        raise found.work_refusal
+    raise ValueError(found.message) from found.work_refusal
 
 
 def _unchecked_search_words(*, budget: PatternSearchBudget | None) -> str:

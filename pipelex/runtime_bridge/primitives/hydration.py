@@ -239,6 +239,10 @@ def hydrate_working_memory(working_memory_raw: dict[str, Any]) -> WorkingMemory:
 
     Typing a value searches the `pattern` of its fields again, and the searches of the whole memory share one budget
     (`run_memory_pattern_searches`): a value searched once it is spent is refused as not checked.
+
+    Raises:
+        PipeJobError: A stuff cannot be typed again; the message names it.
+        WorkRefusedError: The work policy refuses to search a value for the `pattern` of its field.
     """
     raw_root = working_memory_raw.get("root", {})
     concept_provider: ConceptProviderAbstract | None = None

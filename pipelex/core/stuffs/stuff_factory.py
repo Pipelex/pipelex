@@ -157,10 +157,15 @@ class StuffFactory:
         name: str | None = None,
         code: str | None = None,
     ) -> Stuff:
-        """Combine a dictionary of stuffs into a single stuff, the pattern searches of its fields sharing one output's budget."""
+        """Combine a dictionary of stuffs into a single stuff, the pattern searches of its fields sharing one output's budget.
+
+        Raises:
+            StuffFactoryError: The concept's class refuses the combined contents, `pipe.output_invalid`.
+            WorkRefusedError: The work policy refuses to search one of them for the `pattern` of its field.
+        """
         the_subclass = get_class_registry().get_required_subclass(name=concept.structure_class_name, base_class=StuffContent)
         try:
-            with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+            with charging_pattern_searches_to(budget=PatternSearchBudget.for_output(lets_work_refusals_out=True)):
                 the_stuff_content = the_subclass.model_validate(obj=stuff_contents)
         except ValidationError as exc:
             # The branches' outputs are the run's data: the refusal names the fields and reasons, never the values.

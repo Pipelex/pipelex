@@ -102,6 +102,7 @@ from pipelex.language.contract_facts import (
     charging_pattern_searches_to,
     find_constraint_break,
     pattern_compile_error,
+    refuse_value,
     shown_value,
     text_matches_format,
 )
@@ -307,7 +308,7 @@ def _text_assertion(*, pattern: str | None, text_format: ValueFormat | None) -> 
         if pattern is not None:
             found = find_constraint_break(value=value, facts={ContractFactKey.PATTERN: pattern}, pattern_budget=None)
             if found is not None:
-                raise ValueError(found.message) from found.work_refusal
+                refuse_value(found=found)
         if (
             text_format is not None
             and not text_matches_format(text=value, text_format=text_format)

@@ -22,10 +22,7 @@ from pipelex.language.contract_facts import (
     constraint_break_message,
     value_findings,
 )
-from pipelex.pipe_run.exceptions import PipeJobError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
-from pipelex.pipeline.validate_bundle import validate_bundle
-from pipelex.runtime_bridge.primitives.hydration import hydrate_working_memory
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, scoped_run_work_policy
 from tests.helpers.pattern_search_clock import SearchClock
@@ -243,11 +240,3 @@ class TestPatternSearchWorkPolicy:
         runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)
         with recording_work_policy(limits=_LIMITS):
             assert (await runner.execute(mthds_contents=[_NOTES_MTHDS], inputs={**_INPUTS, "free": "a" * 500})).pipe_output is not None
-
-    @pytest.mark.asyncio(loop_scope="function")
-    @pytest.mark.usefixtures("restored_library")
-    async def test_a_value_typed_again_is_refused_naming_it(self) -> None:
-        await validate_bundle(mthds_contents=[_NOTES_MTHDS])
-        raw_note = {"stuff_code": "note", "concept": "searched_notes_test.Note", "content": {"word": _PAST}}
-        with recording_work_policy(limits=_LIMITS), pytest.raises(PipeJobError, match="'note': word"):
-            hydrate_working_memory({"root": {"note": raw_note}, "aliases": {}})
