@@ -71,6 +71,11 @@ class WorkPlace(StrEnum):
     # Searching one text for the `pattern` its site declares. CHARACTERS: those of the text.
     PATTERN_SEARCH = "pattern_search"
 
+    # Compiling the `pattern` facts a method declares. ITEMS: the different patterns of one load. CHARACTERS: what they hold together
+    # once the engine wrote them out, each repeated part copied and groups by the thousand counted for the time they take.
+    # Outside a load, those of the one pattern about to be compiled.
+    PATTERN_COMPILE = "pattern_compile"
+
     # Writing out a run's output for a person to read. CHARACTERS: about what its stored values write, counted at each place that
     # holds one: a text counts its characters, any other value one.
     STORED_OUTPUT_RENDERING = "stored_output_rendering"
