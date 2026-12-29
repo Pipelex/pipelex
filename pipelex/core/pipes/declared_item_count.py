@@ -38,7 +38,7 @@ pipes run in worker activities, counts each activity against a budget of its own
 not per run.
 """
 
-from collections.abc import Generator, Hashable
+from collections.abc import Generator
 from contextlib import contextmanager
 from enum import StrEnum
 
@@ -234,8 +234,8 @@ def spend_dry_run_mock_text_characters(*, count: int, slot: str) -> None:
     raise DryRunMockTextBudgetError(msg, slot=slot, budget=budget)
 
 
-def spend_dry_run_mock_draw_steps(*, site: Hashable, count: int) -> None:
-    """Add `count` steps about to be taken to draw a mock text for `site` from its `pattern` to the dry run's tally,
+def spend_dry_run_mock_draw_steps(*, count: int) -> None:
+    """Add `count` steps about to be taken to draw a mock text from a `pattern` to the dry run's tally,
     refused when it would pass the budget.
 
     A draw takes work whatever the length of the text it gives, none included, which the count of its characters does
@@ -248,7 +248,7 @@ def spend_dry_run_mock_draw_steps(*, site: Hashable, count: int) -> None:
     budget = get_max_dry_run_mock_text_characters()
     tally = get_scoped_dry_run_mock_tally()
     already_taken = tally.draw_steps if tally is not None else 0
-    is_within = tally.add_draw_steps_within(site=site, count=count, budget=budget) if tally is not None else count <= budget
+    is_within = tally.add_draw_steps_within(count=count, budget=budget) if tally is not None else count <= budget
     if is_within:
         return
     msg = (

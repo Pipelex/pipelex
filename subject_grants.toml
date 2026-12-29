@@ -1216,6 +1216,10 @@ rationale = "Keyed accessor by the field_info; single operand."
 param = "examples"
 rationale = "Factory from source: builds the result from the examples; single operand."
 
+["pipelex/cogt/content_generation/dry_run_factory.py::DryRunFactory.build_mock"]
+param = "factory"
+rationale = "builds one mock from this factory; positional so that a pinned field may be named factory"
+
 ["pipelex/cogt/content_generation/dry_run_factory.py::DryRunFactory.make_dry_run_factory"]
 param = "object_class"
 rationale = "Factory from source: builds the result from the object_class; single operand."

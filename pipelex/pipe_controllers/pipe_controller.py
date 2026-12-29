@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Literal, final
 from typing_extensions import override
 
 from pipelex import log
+from pipelex.cogt.content_generation.mock_draws import scoped_mock_draws
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.pipes.dry_run_mock_threads import run_dry_run_mock_build
@@ -64,12 +65,11 @@ class PipeController(PipeReadingStoredInputs):
             "A dry run reached a pipe already on its path and recorded the call as a loop back to it",
             fields={"pipe_code": self.code, "pipe_stack": pipe_run_params.pipe_stack_str},
         )
-        for slot_name, memory_write in self.memory_writes().items():
-            if memory_write.stuff_spec is None or not memory_write.is_always_written:
-                continue
-            written_spec = WorkingMemoryFactory.convert_stuff_spec_to_typed_named(stuff_spec=memory_write.stuff_spec, name=slot_name)
-            written_stuff = await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, written_spec)
-            working_memory.set_stuff(name=slot_name, stuff=written_stuff)
+        typed_specs = [
+            WorkingMemoryFactory.convert_stuff_spec_to_typed_named(stuff_spec=memory_write.stuff_spec, name=slot_name)
+            for slot_name, memory_write in self.memory_writes().items()
+            if memory_write.stuff_spec is not None and memory_write.is_always_written
+        ]
         output_slot_name = output_name or self.code
         resolution = output_multiplicity_to_apply(
             base_multiplicity=self.output.multiplicity, override_multiplicity=pipe_run_params.output_multiplicity
@@ -79,7 +79,18 @@ class PipeController(PipeReadingStoredInputs):
             multiplicity=(resolution.specific_output_count or True) if resolution.is_multiple_outputs_enabled else None,
         )
         typed_output_spec = WorkingMemoryFactory.convert_stuff_spec_to_typed_named(stuff_spec=output_spec, name=output_slot_name)
-        output_stuff = await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, typed_output_spec)
+        # One scope for all the values, which stand at one place: their numbers are ranked together, so no two share one.
+        with scoped_mock_draws(
+            pipe_code=self.code, dry_run_place=job_metadata.dry_run_place, slot="what a loop back gives", type_name=self.output.concept.concept_ref
+        ):
+            *written_stuffs, output_stuff = [
+                await run_dry_run_mock_build(
+                    WorkingMemoryFactory.make_mock_stuff, typed_spec, pipe_code=self.code, dry_run_place=job_metadata.dry_run_place
+                )
+                for typed_spec in (*typed_specs, typed_output_spec)
+            ]
+        for typed_spec, written_stuff in zip(typed_specs, written_stuffs, strict=True):
+            working_memory.set_stuff(name=typed_spec.variable_name, stuff=written_stuff)
         working_memory.set_new_main_stuff(stuff=output_stuff, name=output_name)
         return PipeOutput(working_memory=working_memory, pipeline_run_id=job_metadata.run_metadata.pipeline_run_id)
 
