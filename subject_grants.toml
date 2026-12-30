@@ -4736,6 +4736,10 @@ rationale = "Registers the factory callable as the sole operand."
 param = "factory"
 rationale = "Registers the factory callable as the sole operand."
 
+["pipelex/plugins/registrar.py::PluginRegistrar.claim_process_memory"]
+param = "factory"
+rationale = "Registers the factory callable as the sole operand."
+
 ["pipelex/plugins/registrar.py::PluginRegistrar.claim_task_manager"]
 param = "factory"
 rationale = "Registers the factory callable as the sole operand."
@@ -6464,9 +6468,21 @@ rationale = "Predicate on the host; single operand."
 param = "host"
 rationale = "Parses/reads the host; single operand."
 
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer._plan_page_views_sync"]
-param = "pdf_doc"
-rationale = "Sizes the page views of the pdf_doc; single operand."
+["pipelex/tools/pdf/pdf_reader_program.py::PdfReader.answer"]
+param = "request"
+rationale = "Answers the request, its one operand."
+
+["pipelex/tools/pdf/pdf_reader_program.py::write_frame"]
+param = "frame"
+rationale = "Writes the frame, its one operand."
+
+["pipelex/tools/pdf/pdf_session.py::PdfSession.ask"]
+param = "call"
+rationale = "Names the call to make, as the verb object."
+
+["pipelex/tools/pdf/pdf_session.py::_ReaderLink.answer"]
+param = "request"
+rationale = "Answers the request, its one operand."
 
 ["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.extract_embedded_images_from_pdf"]
 param = "pdf_input"
@@ -6488,9 +6504,17 @@ rationale = "Draws the page views of the pdf_input; single operand."
 param = "pdf_uri"
 rationale = "Draws the page views of the PDF at pdf_uri; single operand."
 
-["pipelex/tools/pdf/pypdfium2_renderer.py::_extract_image_from_pdf_object"]
-param = "image_obj"
-rationale = "Extracts/derives from the image_obj; single operand."
+["pipelex/tools/pdf/pypdfium2_renderer.py::_PdfReading._run_now"]
+param = "func"
+rationale = "The function to call, followed by its own positional arguments, as in asyncio.to_thread"
+
+["pipelex/tools/pdf/pypdfium2_renderer.py::_PdfReading.run"]
+param = "func"
+rationale = "Verb-object: runs the given callable in one of the reading threads, forwarding its own arguments as WorkerThreads.run does."
+
+["pipelex/tools/pdf/pypdfium2_renderer.py::_extract_found_image"]
+param = "found_image"
+rationale = "Extracts the image found, its one operand."
 
 ["pipelex/tools/pdf/pypdfium2_renderer.py::_resolve_pdf_uri_to_input"]
 param = "pdf_uri"
