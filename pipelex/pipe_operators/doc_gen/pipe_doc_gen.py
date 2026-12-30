@@ -154,6 +154,8 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
     def hold_template_file_text(self, *, template_file_text: str) -> None:
         """Keep the text of the step's HTML template file, read at load, for the load's checks."""
         self._template_file_text = template_file_text
+        # The checks made as the pipe was built had no text to read.
+        self._is_checked = False
 
     def hold_template_asset_tree_paths(self, *, asset_tree_paths: list[str]) -> None:
         """Keep the files of the tree the step's HTML template names by literal relative URLs, as the load resolved them."""
