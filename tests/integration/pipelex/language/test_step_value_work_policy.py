@@ -31,7 +31,7 @@ from pipelex.runtime_bridge.primitives.hydration import hydrate_working_memory
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.registries.func_registry import pipe_func
-from pipelex.system.work_policy import WorkPlace
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from tests.helpers import google_structured_request
 from tests.helpers.recording_work_policy import REFUSAL, recording_work_policy
 from tests.helpers.structured_transport import HttpClients, StubTransport, make_google_worker
@@ -179,7 +179,7 @@ def _memory_raw(*, word: str) -> dict[str, Any]:
 class TestStepValueWorkPolicy:
     @pytest.mark.parametrize("pipe_code", ["construct_note", "combine_sheet", "call_function"])
     async def test_a_value_a_step_builds_ends_the_run_with_the_refusal_of_the_policy(self, pipe_code: str) -> None:
-        with recording_work_policy(limits=_LIMITS):
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS):
             problem = await _failure_of_run(pipe_code=pipe_code, free=_PAST)
         _assert_is_the_policys_refusal(problem=problem)
 
@@ -192,7 +192,7 @@ class TestStepValueWorkPolicy:
         ],
     )
     async def test_a_value_breaking_its_pattern_keeps_the_error_of_its_step(self, pipe_code: str, expected_code: CoreCode) -> None:
-        with recording_work_policy(limits=_LIMITS):
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS):
             problem = await _failure_of_run(pipe_code=pipe_code, free=_BROKEN)
         assert problem.code == expected_code
 
@@ -226,7 +226,7 @@ class TestStepValueWorkPolicy:
             mocker.patch.object(worker, "_before_job")
             mocker.patch.object(worker.inference_model, "backend_name", "google")
             mocker.patch("pipelex.cogt.content_generation.llm_generate.get_llm_worker", return_value=worker)
-            with recording_work_policy(limits=_LIMITS):
+            with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS):
                 problem = await _failure_of_run(pipe_code=pipe_code, free="anything")
         if is_refused_by_policy:
             _assert_is_the_policys_refusal(problem=problem)
@@ -237,7 +237,7 @@ class TestStepValueWorkPolicy:
 
     @pytest.mark.usefixtures("loaded_method")
     async def test_a_value_typed_again_is_refused_by_the_policy_itself(self) -> None:
-        with recording_work_policy(limits=_LIMITS):
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS):
             assert hydrate_working_memory(_memory_raw(word=_WITHIN)).get_stuff(name="note") is not None
             with pytest.raises(WorkRefusedError) as exc_info:
                 hydrate_working_memory(_memory_raw(word=_PAST))
@@ -247,7 +247,7 @@ class TestStepValueWorkPolicy:
 
     async def test_a_leafs_object_is_refused_by_the_policy_and_a_mock_by_its_class(self) -> None:
         """What a model wrote crossed a worker's boundary as data, and a dry run's mock takes the same path."""
-        with recording_work_policy(limits=_LIMITS):
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS):
             with pytest.raises(WorkRefusedError):
                 revalidate_leaf_data({"word": _PAST}, object_class=_BuiltNote, is_mock_built=False)
             with pytest.raises(DryRunObjectFidelityError):
@@ -256,7 +256,7 @@ class TestStepValueWorkPolicy:
     async def test_the_innermost_budget_decides_who_refuses_the_text(self) -> None:
         """An input read, or a default checked, while a step's value is built is refused by its class, which names its field."""
         step_budget = PatternSearchBudget.for_output(lets_work_refusals_out=True)
-        with recording_work_policy(limits=_LIMITS), charging_pattern_searches_to(budget=step_budget):
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS), charging_pattern_searches_to(budget=step_budget):
             with pytest.raises(WorkRefusedError):
                 _BuiltNote.model_validate({"word": _PAST})
             with charging_pattern_searches_to(budget=PatternSearchBudget.for_input()), pytest.raises(ValidationError, match="word"):

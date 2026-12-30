@@ -19,7 +19,7 @@ MAX_TEMPLATE_NESTING_DEPTH: Final[int] = 100
 
 # The trees parsed for reading inside a `sharing_template_parses` scope, by what decides the parse; None outside every scope.
 _shared_parses: ContextVar[dict[tuple[object, ...], nodes.Template] | None] = ContextVar("_shared_parses", default=None)
-# Whether the authored templates built inside the current scope were judged already, by `trusting_authored_templates`.
+# Whether the authored templates, examples and defaults built inside the current scope were judged already, by `trusting_authored_templates`.
 _are_authored_templates_trusted: ContextVar[bool] = ContextVar("_are_authored_templates_trusted", default=False)
 
 
@@ -102,12 +102,14 @@ def sharing_template_parses() -> Generator[None, None, None]:
 
 @contextmanager
 def trusting_authored_templates() -> Generator[None, None, None]:
-    """Build the pipes and blueprints inside this block from templates already judged, skipping the checks that only judge them.
+    """Build the pipes and blueprints inside this block from a method already judged, skipping the checks that only judge its
+    templates, and the examples and defaults of its structure fields.
 
     The judgments of an authored template, whether it parses, what the template lints refuse and whether it reads
-    exactly the inputs its pipe declares, are made where its method is loaded and validated. A library crate that such
-    a load produced, decoded and loaded again by the same pipelex for a run (the worker's handling of the crate its
-    runner validated), holds templates that passed them, so they are not made again. Nothing a run reads is skipped:
+    exactly the inputs its pipe declares, are made where its method is loaded and validated, and so is the judgment of a
+    field's examples and default, each searched for the field's `pattern`. A library crate that such a load produced,
+    decoded and loaded again by the same pipelex for a run (the worker's handling of the crate its runner validated),
+    holds templates and values that passed them, so they are not made again. Nothing a run reads is skipped:
     the analyses that build a pipe's state, such as the images and documents a prompt presents, still run, and the
     render refuses a template that does not parse or reads a private name. A scope opened inside another changes nothing.
     """
@@ -119,7 +121,7 @@ def trusting_authored_templates() -> Generator[None, None, None]:
 
 
 def are_authored_templates_trusted() -> bool:
-    """Whether the authored templates of the pipes being built were judged already (`trusting_authored_templates`)."""
+    """Whether the method being built was judged already, its templates and its fields' examples and defaults (`trusting_authored_templates`)."""
     return _are_authored_templates_trusted.get()
 
 

@@ -68,7 +68,7 @@ class TestInputContractCheck:
     def test_a_text_the_policy_refuses_to_search_carries_its_words(self, content: TextContent, texts: list[str]) -> None:
         """The policy's reason and advice travel with the verdict, which another process may read."""
         check = _check(values=[content], facts={"pattern": "^[a-z]+$"}, stored=bool(texts))
-        with recording_work_policy(limits={WorkPlace.PATTERN_SEARCH: 3}):
+        with recording_work_policy(limits={WorkPlace.PATTERN_SEARCH: 3}, limited_measure=WorkMeasure.CHARACTERS):
             found_break = find_input_contract_break(check=check, texts=texts)
 
         assert found_break is not None
@@ -78,7 +78,7 @@ class TestInputContractCheck:
     @pytest.mark.parametrize("text", ["ab", "ABC"], ids=["length", "pattern"])
     def test_any_other_broken_constraint_carries_no_refusal(self, text: str) -> None:
         check = _check(values=[TextContent(text=text)], facts={"min_length": 3, "pattern": "^[a-z]+$"})
-        with recording_work_policy(limits={WorkPlace.PATTERN_SEARCH: 3}):
+        with recording_work_policy(limits={WorkPlace.PATTERN_SEARCH: 3}, limited_measure=WorkMeasure.CHARACTERS):
             found_break = find_input_contract_break(check=check, texts=[])
 
         assert found_break is not None

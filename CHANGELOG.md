@@ -7,6 +7,11 @@
 - **A host can hand a step a file it has already fetched**: `handing_files`, in `pipelex.tools.misc.handed_files`, takes the bytes of an `http(s)` URL with their media type, and the steps it runs in the block read them in place of downloading the file again. The size limits and the file formats of the inputs apply as they do to a download. See `docs/under-the-hood/distributed-content-generation.md`.
 - **A plugin can cap the memory of the processes Pipelex starts for one piece of work**: it claims the answer with `claim_process_memory`, giving the bytes a process may hold and the refusal its caller reads past them. With no plugin claiming it, nothing is capped. The cap holds on Linux. See `docs/under-the-hood/work-policy-plugins.md`.
 - **The error code `pipelex.deployment.work_out_of_memory`**: a step whose process was stopped because the machine or the container ran out of memory says so, and may be retried.
+- **The work policy place `pattern_search` states `comparisons`**: the characters of the text about to be searched, times about how many comparisons each takes in the pattern, so that a host can hold the time limit of a pattern search for wide character classes. With no work policy installed, nothing changes.
+
+### Changed
+
+- **A library crate already validated loads without judging its examples again**: a run's decode of its crate no longer searches the examples and defaults of the structure fields for their `pattern`, as it already left out the checks of its templates. A method is judged in full where it is loaded and validated, with the same messages.
 
 ### Fixed
 
