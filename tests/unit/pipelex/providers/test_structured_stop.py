@@ -18,7 +18,9 @@ from google.genai.types import GenerateContentResponse
 from instructor.core import IncompleteOutputException
 from mthds.protocol.problem.registry import CoreCode
 from openai.types.responses import Response
+from pydantic import create_model
 
+from pipelex.base_exceptions import iter_traceback_chain
 from pipelex.cogt.exceptions import (
     CompletionOutputKind,
     LLMCompletionError,
@@ -27,8 +29,13 @@ from pipelex.cogt.exceptions import (
 )
 from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.cogt.usage.token_category import TokenCategory
+from pipelex.core.concepts.contract_fact_projection import constrained_annotation
+from pipelex.language.contract_facts import ContractFactKey
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkPlace
 from tests.helpers.completion_stop import STOP_TEST_PIPE_CODE, make_text_llm_job
 from tests.helpers.instructor_test_utils import DummySchema
+from tests.helpers.recording_work_policy import recording_work_policy
 from tests.helpers.structured_transport import (
     HttpClients,
     StubTransport,
@@ -433,3 +440,24 @@ class TestStructuredStop:
 
         assert len(transport.bodies) == 2
         assert exc_info.value.resolve_error_code() == CoreCode.PROVIDER_UNAVAILABLE
+
+    @pytest.mark.parametrize("mode", _MODES)
+    async def test_a_text_the_work_policy_refuses_to_search_is_the_refusal_of_the_policy(self, mocker: MockerFixture, mode: _Mode) -> None:
+        """The answer is asked for once, its usage is read, and the refusal is not rendered as the provider's failure."""
+        constrained_text = constrained_annotation(annotation=str, facts={ContractFactKey.PATTERN: "^[a-z]+$"})
+        schema = create_model(DummySchema.__name__, text=(constrained_text, ...))
+        answer = mode.make_answer(output=_SATISFYING, calls_tool=mode.calls_tool, stop=mode.normal_stop)
+        transport = StubTransport(make_answer=lambda _body: answer)
+        llm_job = _structured_job()
+
+        async with transport.make_httpx_client() as httpx_client, transport.make_httpx2_client() as httpx2_client:
+            worker = mode.make_worker(mocker, mode.structure_method, HttpClients(httpx_client=httpx_client, httpx2_client=httpx2_client))
+            # The job is prepared already, and the stand-in for the model has no price to prepare it with
+            mocker.patch.object(worker, "_before_job")
+            mocker.patch.object(worker, "reporting_delegate", None, create=True)
+            with recording_work_policy(limits={WorkPlace.PATTERN_SEARCH: 1}), pytest.raises(WorkRefusedError) as exc_info:
+                await worker.gen_object(llm_job=llm_job, schema=schema)
+
+        assert len(transport.bodies) == 1
+        assert _output_tokens_spent(llm_job) == _OUTPUT_TOKENS
+        assert [type(error) for error in iter_traceback_chain(exc_info.value)] == [WorkRefusedError]

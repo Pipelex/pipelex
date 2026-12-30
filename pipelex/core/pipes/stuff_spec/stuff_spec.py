@@ -1,8 +1,18 @@
 from collections.abc import Mapping
 from typing import Any, Final, cast
 
-from pydantic import BaseModel, Field, SerializationInfo, SerializerFunctionWrapHandler, field_serializer, field_validator, model_serializer
+from pydantic import (
+    BaseModel,
+    Field,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    field_serializer,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 from pydantic.json_schema import GenerateJsonSchema
+from typing_extensions import Self
 
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
@@ -94,6 +104,13 @@ class StuffSpec(BaseModel):
     concept: Concept
     multiplicity: VariableMultiplicity | None = None
     presence: AuthoredPresence = AuthoredPresence.PLAIN
+    optional_items: bool = False
+    """Whether the slot is written `X?[]`, an open list that may hold gaps in place of missing items. A slot declared `X[]`
+    holds none: its reader is handed the items that exist (spec: mthds-format.md, "Lists With Gaps").
+
+    On the spec validation derives for a stored value, as a batch's result, it says that the list may hold failed items, whose
+    gaps are never left out in silence, so that the list has to be declared `X?[]` where it leaves a pipe. A list that may only
+    have ordinary gaps is typed `X[]`, as which it may be given."""
     contract_facts: dict[str, Any] = Field(default_factory=dict)
     """The contract facts an expanded input slot authors, empty elsewhere: its constraints are enforced on the caller's
     value at the run's input gate, and every fact is stated in the slot's input JSON Schema."""
@@ -135,14 +152,24 @@ class StuffSpec(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_without_absent_hints(self, handler: SerializerFunctionWrapHandler):
-        """Absent hints and file formats are absent members, never `null`, so a slot that states neither serializes as it did
-        before they were carried. The return is deliberately unannotated, as on `ConceptBlueprint`.
+        """Absent hints and file formats are absent members, never `null`, and `optional_items` is one unless it is true, so a
+        slot that states none of them serializes as it did before they were carried. The return is deliberately unannotated, as on `ConceptBlueprint`.
         """
         dumped: dict[str, Any] = handler(self)
         for key in ("hints", "file_formats", "file_format_fields"):
             if dumped.get(key) is None:
                 dumped.pop(key, None)
+        if not dumped.get("optional_items"):
+            dumped.pop("optional_items", None)
         return dumped
+
+    @model_validator(mode="after")
+    def check_optional_items_on_an_open_list(self) -> Self:
+        """Only an open list with no marker of its own has optional items, the one form the reference grammar reads."""
+        if self.optional_items and (self.multiplicity is not True or not self.presence.is_plain):
+            msg = f"Only an open list may have optional items, got the multiplicity '{self.multiplicity}' and the presence '{self.presence}'"
+            raise ValueError(msg)
+        return self
 
     def is_multiple(self) -> bool:
         return is_multiple_multiplicity(multiplicity=self.multiplicity)
@@ -184,6 +211,7 @@ class StuffSpec(BaseModel):
             concept_ref,
             multiplicity=self.multiplicity,
             presence=self.presence,
+            optional_items=self.optional_items,
         )
 
     def render_stuff_spec(

@@ -162,7 +162,7 @@ async def render_llm_prompt(
         # Keyed by the names the templates read the stuffs by, an alias included, so a read path through an alias matches.
         read_contents: dict[str, Any] = {stuff_name: stuff.content for stuff_name, stuff in memory.root.items()}
         for alias, target in memory.aliases.items():
-            if target in memory.root:
+            if alias not in memory.root and target in memory.root:
                 read_contents[alias] = memory.root[target].content
         await load_stored_values(
             stored_values=find_unloaded_stored_values(roots=read_contents, read_paths=unrendered_prompt.read_paths),
@@ -239,7 +239,7 @@ def _memory_read_by_prompt(*, prompt_content: LlmPromptContent, memory: WorkingM
     read_root = {name: stuff for name, stuff in memory.root.items() if name in read_names}
     read_aliases: dict[str, str] = {}
     for alias, target in memory.aliases.items():
-        if alias in read_names and target in memory.root:
+        if alias in read_names and alias not in read_root and target in memory.root:
             read_aliases[alias] = target
             read_root[target] = memory.root[target]
     return WorkingMemory(root=read_root, aliases=read_aliases)

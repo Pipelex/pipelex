@@ -103,6 +103,8 @@ The pipe will extract however many line items appear in the invoice. A simple in
 - List all items that match criteria
 - Identify all occurrences of a pattern
 
+A list whose items may be missing, each keeping its place and the reason why, is declared `LineItem?[]`: see [Lists whose items may be missing](understanding-optionality.md#lists-whose-items-may-be-missing).
+
 **3. Fixed output (bracket notation `[N]`)**
 
 Use a number in brackets to generate an exact number of items (a real list starts at `[2]` — see the note on `[1]` under the input side):

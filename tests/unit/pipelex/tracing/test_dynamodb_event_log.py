@@ -33,6 +33,7 @@ from pipelex.tracing.trace_events import (
     ExecutionDataEvent,
     PipeEndSuccessEvent,
     PipeStartEvent,
+    StuffDataEvent,
     TraceEvent,
     UsageReportEvent,
 )
@@ -533,10 +534,12 @@ class TestDynamoDBEventLog:
         mocker.patch.object(event_log, "_table", new=size_limited_table)
         return event_log, size_limited_table
 
-    def test_a_start_event_with_oversized_inputs_is_written_with_their_data_left_out(self, mocker: MockerFixture) -> None:
+    def test_a_start_event_with_oversized_inputs_is_written_with_their_data_beside_it(self, mocker: MockerFixture) -> None:
         """Inputs of a few hundred kilobytes each make a start event too large for its row: it is written with the data
         of its largest inputs left out and marked with its size, until it fits, everything else about each input unchanged.
+        Each value left out follows in a row of its own, since no later event carries it, and nothing is lost to warn about.
         """
+        warning = mocker.patch("pipelex.tracing.dynamodb_event_log.log.warning")
         event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
         input_specs = [_page_spec(index=index) for index in range(3)]
         start_event = _step_start(
@@ -550,9 +553,17 @@ class TestDynamoDBEventLog:
         assert _dynamodb_item_bytes({"payload": start_event.model_dump_json()}) > _DYNAMODB_MAX_ITEM_BYTES
 
         event_log.emit(start_event)
+        # A replay writes the same rows again.
+        event_log.emit(start_event)
 
-        assert len(size_limited_table.items) == 1
-        [read_back] = event_log.read_events(_BIG_RUN_ID)
+        [event_key, *value_keys] = sorted(sort_key for _, sort_key in size_limited_table.items)
+        assert value_keys == [f"{event_key}#stuff_data#0", f"{event_key}#stuff_data#1"]
+        [read_back, *value_events] = event_log.read_events(_BIG_RUN_ID)
+        assert [(event.stuff_data, event.sequence) for event in value_events if isinstance(event, StuffDataEvent)] == [
+            ({input_specs[2].digest: input_specs[2].data}, 0),
+            ({input_specs[1].digest: input_specs[1].data}, 0),
+        ]
+        warning.assert_not_called()
         assert isinstance(read_back, PipeStartEvent)
         assert read_back.model_dump(exclude={"input_specs"}) == start_event.model_dump(exclude={"input_specs"})
         assert len(read_back.input_specs) == len(input_specs)
@@ -564,6 +575,77 @@ class TestDynamoDBEventLog:
                 "data_omitted_bytes": len(json.dumps(original_spec.data, ensure_ascii=False, separators=(",", ":")).encode())
             }
             assert written_spec.model_dump(exclude={"data", "extra"}) == original_spec.model_dump(exclude={"data", "extra"})
+
+        graph_spec = GraphSpecAssembler.assemble(events=[read_back, *value_events], graph_id=_BIG_GRAPH_ID)
+        assert graph_spec.stuff_data == {spec.digest: spec.data for spec in input_specs}
+        # The graph holds every value, so no item of it says that one was left out.
+        assert all(spec.extra == {} for spec in _node_by_id(graph_spec, node_id=_READER_STEP_NODE_ID).node_io.inputs)
+
+    def test_a_value_too_large_for_any_row_is_marked_on_every_step_reading_it(self, mocker: MockerFixture) -> None:
+        """The first step's event leaves the value out, with one warning; the second names it by its digest alone. The
+        graph states the value's size on both.
+        """
+        event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
+        warning = mocker.patch("pipelex.tracing.dynamodb_event_log.log.warning")
+        book_spec = _page_spec(index=0).model_copy(update={"data": {"pages": [_PAGE_TEXT] * 3}})
+        event_log.emit(
+            _step_start(
+                sequence=0,
+                node_id=_FIRST_STEP_NODE_ID,
+                parent_node_id=None,
+                node_kind=NodeKind.OPERATOR,
+                pipe_type="PipeLLM",
+                input_specs=[book_spec],
+            )
+        )
+        event_log.emit(
+            _step_start(
+                sequence=1,
+                node_id=_READER_STEP_NODE_ID,
+                parent_node_id=None,
+                node_kind=NodeKind.OPERATOR,
+                pipe_type="PipeLLM",
+                input_specs=[book_spec.model_copy(update={"data": None})],
+            )
+        )
+
+        assert len(size_limited_table.items) == 2
+        assert [call.kwargs["fields"]["left_out"] for call in warning.call_args_list] == [["input_specs[0].data"]]
+        graph_spec = GraphSpecAssembler.assemble(events=event_log.read_events(_BIG_RUN_ID), graph_id=_BIG_GRAPH_ID)
+        assert graph_spec.stuff_data == {}
+        value_bytes = len(json.dumps(book_spec.data, ensure_ascii=False, separators=(",", ":")).encode())
+        for node_id in (_FIRST_STEP_NODE_ID, _READER_STEP_NODE_ID):
+            [input_spec] = _node_by_id(graph_spec, node_id=node_id).node_io.inputs
+            assert input_spec.extra == {"data_omitted_bytes": value_bytes}
+
+    def test_a_last_value_too_large_for_any_row_stays_marked_beside_an_earlier_one(self, mocker: MockerFixture) -> None:
+        """A dry run's outcomes give one digest several values: the one left out last is marked, though an earlier one is in the graph."""
+        event_log, _size_limited_table = self._make_event_log_with_size_limited_table(mocker)
+        short_spec = IOSpec(name="answer", digest="d_answer", data={"text": "short"})
+        long_spec = IOSpec(name="answer", digest="d_answer", data={"pages": [_PAGE_TEXT] * 3})
+        for index, (node_id, output_spec) in enumerate(((_FIRST_STEP_NODE_ID, short_spec), (_READER_STEP_NODE_ID, long_spec))):
+            event_log.emit(_step_start(sequence=2 * index, node_id=node_id, parent_node_id=None, node_kind=NodeKind.OPERATOR, pipe_type="PipeLLM"))
+            event_log.emit(_step_end(sequence=2 * index + 1, node_id=node_id, output_spec=output_spec))
+
+        event_log.emit(
+            _step_start(
+                sequence=4,
+                node_id=_LAST_STEP_NODE_ID,
+                parent_node_id=None,
+                node_kind=NodeKind.OPERATOR,
+                pipe_type="PipeLLM",
+                input_specs=[IOSpec(name="answer", digest="d_answer")],
+            )
+        )
+
+        graph_spec = GraphSpecAssembler.assemble(events=event_log.read_events(_BIG_RUN_ID), graph_id=_BIG_GRAPH_ID)
+
+        [first_output] = _node_by_id(graph_spec, node_id=_FIRST_STEP_NODE_ID).node_io.outputs
+        [last_output] = _node_by_id(graph_spec, node_id=_READER_STEP_NODE_ID).node_io.outputs
+        [consumer_input] = _node_by_id(graph_spec, node_id=_LAST_STEP_NODE_ID).node_io.inputs
+        assert first_output.extra == {}
+        assert last_output.extra.keys() == {"data_omitted_bytes"}
+        assert consumer_input.extra == last_output.extra
 
     def test_an_execution_data_event_with_an_oversized_prompt_is_written_with_the_prompt_left_out(self, mocker: MockerFixture) -> None:
         """A rendered prompt of about 2 MB is left out and marked with its size, and the small values stay."""
@@ -633,9 +715,9 @@ class TestDynamoDBEventLog:
 
         event_log.emit(start_event)
 
-        [item] = size_limited_table.items.values()
-        assert _dynamodb_item_bytes(item) <= _DYNAMODB_MAX_ITEM_BYTES
-        [read_back] = event_log.read_events(_BIG_RUN_ID)
+        assert all(_dynamodb_item_bytes(item) <= _DYNAMODB_MAX_ITEM_BYTES for item in size_limited_table.items.values())
+        [read_back, *value_events] = event_log.read_events(_BIG_RUN_ID)
+        assert all(isinstance(event, StuffDataEvent) for event in value_events)
         assert isinstance(read_back, PipeStartEvent)
         assert read_back.node_id == start_event.node_id
         assert all(spec.data is None and "data_omitted_bytes" in spec.extra for spec in read_back.input_specs)
@@ -732,7 +814,8 @@ class TestDynamoDBEventLog:
 
     def test_a_start_event_with_thousands_of_inputs_leaves_out_the_fewest_values_without_writing_it_for_each(self, mocker: MockerFixture) -> None:
         """Thousands of small inputs make a start event too large for its row: the values left out are the largest, as few
-        as fit, and the event is written out a fixed number of times, not once for each value.
+        as fit, and the event is written out a fixed number of times, not once for each value. The values left out share
+        one row.
         """
         event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
         input_specs = [
@@ -748,16 +831,19 @@ class TestDynamoDBEventLog:
 
         event_log.emit(start_event)
 
-        assert items_made.call_count <= 3
-        [item] = size_limited_table.items.values()
+        assert items_made.call_count <= 5
+        [item, value_item] = size_limited_table.items.values()
         assert dynamodb_item_size(item=item) <= EVENTS_TABLE_ITEM_BUDGET_BYTES
-        [read_back] = event_log.read_events(_BIG_RUN_ID)
+        assert dynamodb_item_size(item=value_item) <= EVENTS_TABLE_ITEM_BUDGET_BYTES
+        [read_back, value_event] = event_log.read_events(_BIG_RUN_ID)
+        assert isinstance(value_event, StuffDataEvent)
         assert isinstance(read_back, PipeStartEvent)
         # Largest first, and among values of one size the first input's first.
         left_out_order = sorted(range(len(input_specs)), key=lambda index: -(30 + index % 60))
         left_out = [index for index in left_out_order if read_back.input_specs[index].data is None]
         assert 1 < len(left_out) < len(input_specs)
         assert left_out == left_out_order[: len(left_out)]
+        assert value_event.stuff_data == {input_specs[index].digest: input_specs[index].data for index in left_out}
         for index, (written_spec, original_spec) in enumerate(zip(read_back.input_specs, input_specs, strict=True)):
             if written_spec.data is None:
                 assert written_spec.extra == {**original_spec.extra, "data_omitted_bytes": len('{"text":""}') + 2 * (30 + index % 60)}

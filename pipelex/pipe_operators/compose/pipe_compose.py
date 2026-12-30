@@ -153,7 +153,11 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
         needed_inputs = InputStuffSpecsFactory.make_empty()
         for input_name, stuff_spec in self.inputs.root.items():
             needed_inputs.add_stuff_spec(
-                variable_name=input_name, concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, presence=stuff_spec.presence
+                variable_name=input_name,
+                concept=stuff_spec.concept,
+                multiplicity=stuff_spec.multiplicity,
+                presence=stuff_spec.presence,
+                optional_items=stuff_spec.optional_items,
             )
         return needed_inputs
 
@@ -360,7 +364,7 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
             )
             # The pattern searches of the composed structure's fields, nested structures and list items included, share
             # one budget, as an input's do.
-            with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+            with charging_pattern_searches_to(budget=PatternSearchBudget.for_output(lets_work_refusals_out=True)):
                 the_content = await composer.compose()
         except PipeComposeError as exc:
             msg = f"In pipe '{self.code}' (output: {self.output.concept.code}): {exc.message}"

@@ -9,7 +9,7 @@ The MTHDS standard names every error a runner or a client can meet with a code, 
 
 ## One source, three derived outputs
 
-The Pipelex codes are authored in one public file, `pipelex/errors/registry/pipelex-error-registry.yaml`, in the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/). Each entry declares every member its code needs: its title, the domain whose actor must act, its retry verdict, the step for that actor and the step for any other reader, its typed parameters, the templates its sentences are written from, its HTTP status, whether an output declared `??` tolerates a failure bearing it (`tolerable: true`, left out when it does not), and what its page says it means and what to do about it.
+The Pipelex codes are authored in one public file, `pipelex/errors/registry/pipelex-error-registry.yaml`, in the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/). Each entry declares every member its code needs: its title, the domain whose actor must act, its retry verdict, the step for that actor and the step for any other reader, its typed parameters, the templates its sentences are written from, its HTTP status, whether an output declared `??` tolerates a failure bearing it (`tolerable: true`, left out when it does not), whether such a failure of one item stops a batch from starting the others (`stops_batch: true`, only beside `tolerable`), and what its page says it means and what to do about it.
 
 Everything else is generated from that file, and never edited by hand:
 
@@ -85,7 +85,7 @@ Before the error registry, every `PipelexError` class had a generated page at `e
 
 1. Add or edit the entry in `pipelex/errors/registry/pipelex-error-registry.yaml`, declaring every member. A new family is declared under `families`, in the order the pages present them.
 2. Run `make generate-error-registry`, then read the diff of the snapshot, the typed codes and the code's page.
-3. Decide whether an output declared `??` [tolerates](../building-methods/pipes/understanding-optionality.md#tolerating-a-failure) it. Write `tolerable: true` when the failure says something about the content of this run, or about a provider or another service that did not serve it. Leave it out for a mistake in the method, a refusal made for security, a configuration fault, a defect of the runtime, the end of the run, and a code no pipe raises.
+3. Decide whether an output declared `??` [tolerates](../building-methods/pipes/understanding-optionality.md#tolerating-a-failure) it. Write `tolerable: true` when the failure says something about the content of this run, or about a provider or another service that did not serve it. Leave it out for a mistake in the method, a refusal made for security, a configuration fault, a defect of the runtime, the end of the run, and a code no pipe raises. Write `stops_batch: true` beside it only when the failure says that something every item draws on is spent, such as the organization's credit, so that starting the items left would only repeat it.
 4. Run `make check-error-registry`, or the tests under `tests/unit/pipelex/errors/registry/`.
 
 A registered prefix's codes follow the standard's versioning: a new code or family is an addition, while a changed domain, retry verdict, step kind, status, tolerance or parameter type changes what the runtime emits and is a breaking change for whoever branches on it, noted as such in the changelog. A reworded title or template is neither.

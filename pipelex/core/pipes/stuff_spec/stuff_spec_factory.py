@@ -55,4 +55,9 @@ class StuffSpecFactory:
             ),
         )
 
-        return StuffSpec(concept=concept, multiplicity=parse_result.multiplicity, presence=parse_result.presence)
+        return StuffSpec(
+            concept=concept,
+            multiplicity=parse_result.multiplicity,
+            presence=parse_result.presence,
+            optional_items=parse_result.optional_items,
+        )

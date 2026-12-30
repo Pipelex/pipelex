@@ -23,6 +23,7 @@ from typing_extensions import override
 
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.search_result_content import SearchResultContent
@@ -76,7 +77,8 @@ class UndeclaredFileGuard(PrintGuard):
                 guard._held_concept_refs[input_name] = stuff.concept.concept_ref
                 value = stuff.content
             guard._index_files(input_name=input_name, root=value)
-            items = _items_of(value=value) or []
+            # A gap of a list is no file and no other value: it prints its reason, so it mixes nothing in.
+            items = [item for item in _items_of(value=value) or [] if not isinstance(item, GapContent)]
             if not (all(isinstance(item, ImageContent) for item in items) or all(isinstance(item, DocumentContent) for item in items)):
                 guard._mixed_list_names.add(input_name)
         return guard if guard._files_by_identity else None

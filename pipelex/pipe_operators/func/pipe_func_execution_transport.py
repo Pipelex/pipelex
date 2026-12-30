@@ -370,7 +370,7 @@ def _hydrate_response_output(*, response: PipeFuncExecutionResponse) -> Stuff:
     aliases: dict[str, str] = memory_raw.get("aliases", {})
     main_stuff_name = MAIN_STUFF_NAME if MAIN_STUFF_NAME in stuffs_raw else aliases.get(MAIN_STUFF_NAME, MAIN_STUFF_NAME)
     output_root = {main_stuff_name: stuffs_raw[main_stuff_name]} if main_stuff_name in stuffs_raw else {}
-    with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+    with charging_pattern_searches_to(budget=PatternSearchBudget.for_output(lets_work_refusals_out=True)):
         output_memory = hydrate_working_memory({"root": output_root, "aliases": aliases})
     return output_memory.get_main_stuff()
 

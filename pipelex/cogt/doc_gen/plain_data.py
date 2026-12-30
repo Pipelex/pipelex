@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from pipelex.core.stuffs.choice_content import ChoiceContent
 from pipelex.core.stuffs.date_content import DateContent
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.html_content import HtmlContent
 from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.list_content import ListContent
@@ -31,6 +32,8 @@ def plain_data(value: Any) -> Any:
     match value:
         case ListContent():
             return [plain_data(item) for item in value.items]  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+        case GapContent():
+            return value.reason
         case TextContent():
             return value.require_text()
         case HtmlContent():

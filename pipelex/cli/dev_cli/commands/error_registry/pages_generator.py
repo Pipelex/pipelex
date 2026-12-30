@@ -36,6 +36,7 @@ MTHDS_DOCS_URL = "https://mthds.ai/latest"
 MTHDS_PROTOCOL_URL = f"{MTHDS_DOCS_URL}/spec/protocol/"
 MTHDS_REGISTRY_URL = f"{MTHDS_DOCS_URL}/spec/error-registry/"
 MTHDS_TOLERANCE_URL = f"{MTHDS_DOCS_URL}/language/optionality/#tolerating-a-failure"
+MTHDS_BATCH_STOP_URL = f"{MTHDS_DOCS_URL}/spec/error-registry/#codes-that-stop-a-batch"
 MTHDS_CORE_CODES_URL = f"{MTHDS_DOCS_URL}/errors/"
 RELEASES_URL = "https://github.com/Pipelex/pipelex/releases"
 
@@ -171,6 +172,13 @@ def _tolerated_meaning(*, entry: RegistryEntry) -> str:
     return "no: the run fails, whatever the pipe's output declares"
 
 
+def _batch_stop_rows(*, entry: RegistryEntry) -> list[str]:
+    """The row saying that the code stops a batch, for the page of a code that does: any other page says nothing of batches."""
+    if not entry.is_batch_stopping:
+        return []
+    return [f"| [Stops a batch]({MTHDS_BATCH_STOP_URL}) | yes: once an item of a batch failed with this code, the batch starts no other item |"]
+
+
 def render_index_page(*, registry: ErrorRegistryDocument) -> str:
     """The index of the error codes: every Pipelex code by family, each linking to its page."""
     page = INDEX_PAGE
@@ -300,6 +308,7 @@ def render_code_page(*, registry: ErrorRegistryDocument, entry: RegistryEntry) -
         f"| [Retry]({MTHDS_PROTOCOL_URL}#retry) | `{entry.retry}`: {_retry_meaning(retry=entry.retry)} |",
         f"| HTTP status | {_status_cell(entry=entry)} |",
         f"| [Tolerated by `??`]({MTHDS_TOLERANCE_URL}) | {_tolerated_meaning(entry=entry)} |",
+        *_batch_stop_rows(entry=entry),
         f"| Raised as | {_raised_as_meaning(raised_as=entry.raised_as)} |",
         "",
         "## What it means",

@@ -19,6 +19,7 @@ from pipelex.tracing.trace_events import (
     PipeEndSkippedEvent,
     PipeEndSuccessEvent,
     PipeStartEvent,
+    StuffDataEvent,
 )
 
 # ---------------------------------------------------------------------------
@@ -178,6 +179,34 @@ class TestGraphSpecAssembler:
         assert result.pipe_registry["sourceful.sourceful_pipe"]["source"] == pipe_source
         assert result.concept_registry["sourceful.InputConcept"]["source"] == input_concept_source
         assert result.concept_registry["sourceful.OutputConcept"]["source"] == output_concept_source
+
+    def test_an_output_value_is_kept_when_the_start_of_its_node_is_missing(self) -> None:
+        """The steps reading the value name it by its digest, so the event that carries it counts even without its node."""
+        consumer_node = _node_id(_WF_A, 1)
+        output_data = {"text": "a report"}
+        end_event = PipeEndSuccessEvent(
+            pipe_code="producer",
+            pipe_ref=None,
+            pipe_type="PipeLLM",
+            **_base(_WF_A, 1),
+            node_id=_node_id(_WF_A, 0),
+            ended_at=_time_at(1),
+            output_spec=IOSpec(name="report", digest="stuff-report", data=output_data),
+        )
+        consumer_start_event = PipeStartEvent(
+            pipe_ref=None,
+            **_base(_WF_A, 2),
+            node_id=consumer_node,
+            pipe_code="consumer",
+            pipe_type="PipeLLM",
+            node_kind=NodeKind.OPERATOR,
+            input_specs=[_io_spec("report", "stuff-report")],
+        )
+
+        graph_spec = GraphSpecAssembler.assemble(events=[end_event, consumer_start_event], graph_id=_GRAPH_ID)
+
+        assert [node.node_id for node in graph_spec.nodes] == [consumer_node]
+        assert graph_spec.stuff_data == {"stuff-report": output_data}
 
     def test_skipped_plural_output_still_produces_data_edge(self) -> None:
         """A PipeEndSkippedEvent carrying the lifted pipe's real empty-list output spec (D4)
@@ -879,3 +908,26 @@ class TestGraphSpecAssembler:
         assembled_node = result.nodes[0]
         assert assembled_node.description is None
         assert assembled_node.domain_code is None
+
+    @pytest.mark.parametrize("is_stored_with_gaps", [True, False])
+    def test_a_list_keeps_its_gaps_whichever_copy_was_stored_beside_its_event(self, is_stored_with_gaps: bool) -> None:
+        """A pipe reading a list as `X[]` records the items that exist, under the digest of the list with its gaps."""
+        gap = {"_absent": True, "variable_name": "pages", "kind": "declared_absent", "reason": "Nothing to keep."}
+        with_gaps: dict[str, Any] = {"items": [{"text": "one"}, gap]}
+        without_gaps: dict[str, Any] = {"items": [{"text": "one"}]}
+        in_event, beside_event = (without_gaps, with_gaps) if is_stored_with_gaps else (with_gaps, without_gaps)
+        start_event = PipeStartEvent(
+            pipe_ref=None,
+            **_base(_WF_A, 0),
+            node_id=_node_id(_WF_A, 0),
+            pipe_code="read_pages",
+            pipe_type="PipeFunc",
+            node_kind=NodeKind.OPERATOR,
+            input_specs=[IOSpec(name="pages", digest="d_pages", data=in_event)],
+        )
+
+        graph = GraphSpecAssembler.assemble(
+            events=[start_event, StuffDataEvent.make_beside(event=start_event, rank=0, stuff_data={"d_pages": beside_event})], graph_id=_GRAPH_ID
+        )
+
+        assert graph.stuff_data == {"d_pages": with_gaps}
