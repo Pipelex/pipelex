@@ -44,12 +44,14 @@ import re
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Protocol, cast
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock
 from markdown_it.rules_core import StateCore
+from markdown_it.rules_core import linkify as markdown_it_linkify
 from markdown_it.token import Token
 from markdown_it.tree import SyntaxTreeNode
 from typing_extensions import override
@@ -95,8 +97,6 @@ LINE_ENDING: Final = re.compile(r"\r\n?|\n")
 _LINKED_SCHEME: Final = re.compile(r"(?:^|[^a-z0-9.+-])(https?|ftp)$", re.IGNORECASE)
 _SCHEME_LOOK_BACK: Final = len("https") + 1
 
-_EMAIL_SCHEME: Final = "mailto:"
-
 # An opening bracket and the text after it up to what no linked URL holds: a space or a control character, as linkify-it-py lists them.
 _TEXT_FROM_BRACKET: Final = re.compile(r"[(\[{][^\x00-\x20\x7f-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*")
 _BRACKET_PAIRS: Final = (("(", ")"), ("[", "]"), ("{", "}"))
@@ -120,6 +120,8 @@ def get_markdown_parser() -> MarkdownIt:
         msg = "markdown-it-py found no linkify-it-py: Pipelex requires markdown-it-py[linkify]."
         raise MarkdownParserDependencyError(msg)
     linkify.set({"fuzzy_link": False, "fuzzy_email": False})  # pyright: ignore[reportUnknownMemberType]
+    # markdown-it's types ask for a `LinkifyIt`, of which it calls the methods of this one alone.
+    parser.linkify = cast("Any", SchemedLinkifier(linkify=linkify))
     parser.inline.ruler.at("linkify", link_bare_url)
     parser.inline.ruler.at("link", link_text)
     parser.inline.ruler.at("image", show_image)
@@ -175,12 +177,63 @@ def link_bare_url(state: "StateInline", silent: bool) -> bool:  # kw-only: ignor
     return True
 
 
+@dataclass(frozen=True, slots=True)
+class _Address:
+    """An address found in a text, as markdown-it reads one from linkify-it-py."""
+
+    schema: str
+    index: int
+    last_index: int
+    text: str
+    url: str
+
+
+class SchemedLinkifier:
+    """linkify-it-py's `LinkifyIt` as markdown-it uses it, finding the addresses with a scheme alone, each matched once.
+
+    linkify-it-py matches an address at each scheme it finds, those within an address already found included, up to the next
+    space each time, and only then drops the ones it has no use for. Here one is matched only where it can be kept.
+    """
+
+    def __init__(self, *, linkify: Any) -> None:
+        self._linkify = linkify
+
+    # markdown-it calls these by position.
+    def pretest(self, text: str) -> bool:  # kw-only: ignore
+        return cast("bool", self._linkify.pretest(text))
+
+    def test(self, text: str) -> bool:  # kw-only: ignore
+        return next(self._addresses(text=text), None) is not None
+
+    def match(self, text: str) -> list[_Address] | None:  # kw-only: ignore
+        return list(self._addresses(text=text)) or None
+
+    def test_schema_at(self, text: str, name: str, position: int) -> int:  # kw-only: ignore
+        return cast("int", self._linkify.test_schema_at(text, name, position))
+
+    def _addresses(self, *, text: str) -> Generator[_Address, None, None]:
+        url_text = _without_unclosed_brackets(text=text)
+        end_of_last = 0
+        for found in re.finditer(self._linkify.re["schema_search"], text, flags=re.IGNORECASE):
+            scheme = found.group(2)
+            start, after_scheme = found.span(2)
+            # What starts within the last address, or at the `//` of a scheme linkify-it does not know, is no address.
+            if start < end_of_last or (scheme == "//" and text[max(start - 1, 0) : start] in {":", "/"}):
+                continue
+            length = self.test_schema_at(url_text, scheme, after_scheme)
+            if length:
+                end_of_last = after_scheme + length
+                address = text[start:end_of_last]
+                yield _Address(schema=scheme.lower(), index=start, last_index=end_of_last, text=address, url=address)
+
+
 def link_remaining_addresses(state: StateCore) -> None:  # kw-only: ignore - markdown-it calls its rules by position
-    """markdown-it's core `linkify`, linking in the parsed text the addresses its inline rule leaves, in time proportional to the text.
+    """markdown-it's core `linkify`, linking in the parsed text the addresses its inline rule leaves, one text token at a time.
 
     They are those that start with `//` or `mailto:`, and a few with another scheme. For each text token holding one,
-    markdown-it's rule copies the whole list of tokens to put the link in it. Here the new list is made once, from its end as
-    markdown-it goes through it. With raw HTML disabled, no token is an HTML link, whose text would have to be left as it is.
+    markdown-it's rule may copy the whole list of tokens to put the link in it. Here it is given that token alone, and the new
+    list is made once, from its end as markdown-it goes through it. With raw HTML disabled, no token is an HTML link, whose
+    text would have to be left as it is.
     """
     linkify = state.md.linkify
     if linkify is None:
@@ -194,76 +247,22 @@ def link_remaining_addresses(state: StateCore) -> None:  # kw-only: ignore - mar
         while index > 0:
             index -= 1
             token = tokens[index]
+            linked_from_end.append(token)
             if token.type == "link_close":
                 # The text of a link holds no other.
-                linked_from_end.append(token)
                 index -= 1
                 while tokens[index].level != token.level and tokens[index].type != "link_open":
                     linked_from_end.append(tokens[index])
                     index -= 1
                 linked_from_end.append(tokens[index])
-            elif token.type == "text":
-                # After an escaped character, what starts the text is no address: `http\://a.b` is written not to be one.
-                follows_escape = index > 0 and tokens[index - 1].type == "text_special"
-                linked_from_end.extend(reversed(_with_addresses_linked(token=token, follows_escape=follows_escape, state=state, linkify=linkify)))
-            else:
-                linked_from_end.append(token)
+            elif token.type == "text" and linkify.test(token.content):  # pyright: ignore[reportUnknownMemberType]
+                # The rule reads the token before too: `http\://a.b`, with its escaped character, is written not to be an address.
+                tokens_before = [tokens[index - 1]] if index > 0 and tokens[index - 1].type == "text_special" else []
+                piece = Token("inline", "", 0, content=token.content, children=[*tokens_before, token])
+                markdown_it_linkify(StateCore("", state.md, state.env, [piece]))
+                linked_from_end[-1:] = reversed((piece.children or [])[len(tokens_before) :])
         linked_from_end.reverse()
         inline_token.children = linked_from_end
-
-
-def _with_addresses_linked(*, token: Token, follows_escape: bool, state: StateCore, linkify: Any) -> list[Token]:
-    """The tokens a text token becomes once the addresses in it are linked: itself alone when it holds none."""
-    text = token.content
-    linked: list[Token] = []
-    end_of_last = 0
-    for start, end in _address_spans(text=text, linkify=linkify):
-        if start == 0 and follows_escape:
-            continue
-        address = text[start:end]
-        full_url = state.md.normalizeLink(address)
-        if not state.md.validateLink(full_url):
-            continue
-        if start > end_of_last:
-            linked.append(Token("text", "", 0, content=text[end_of_last:start], level=token.level))
-        linked.append(Token("link_open", "a", 1, attrs={"href": full_url}, level=token.level, markup="linkify", info="auto"))
-        linked.append(Token("text", "", 0, content=_address_text(address=address, state=state), level=token.level + 1))
-        linked.append(Token("link_close", "a", -1, level=token.level, markup="linkify", info="auto"))
-        end_of_last = end
-    if not linked:
-        return [token]
-    if end_of_last < len(text):
-        linked.append(Token("text", "", 0, content=text[end_of_last:], level=token.level))
-    return linked
-
-
-def _address_text(*, address: str, state: StateCore) -> str:
-    """An address as a link shows it: an email's is normalized after one more `mailto:`, as markdown-it does it."""
-    if address[: len(_EMAIL_SCHEME)].lower() == _EMAIL_SCHEME:
-        return state.md.normalizeLinkText(_EMAIL_SCHEME + address).removeprefix(_EMAIL_SCHEME)
-    return state.md.normalizeLinkText(address)
-
-
-def _address_spans(*, text: str, linkify: Any) -> Generator[tuple[int, int], None, None]:
-    """Where each address of a text starts and ends, the ones `LinkifyIt.match` finds when it looks for those with a scheme alone.
-
-    linkify-it-py matches an address at each scheme it finds, those within an address already found included, up to the next
-    space each time, and only then drops the ones it has no use for. Here one is matched only where it can be kept.
-    `linkify` is a `LinkifyIt`, which has no types.
-    """
-    url_text = _without_unclosed_brackets(text=text)
-    end_of_last = 0
-    schemes = re.finditer(linkify.re["schema_search"], text, flags=re.IGNORECASE)
-    for found in schemes:
-        scheme = found.group(2)
-        start, after_scheme = found.span(2)
-        # What starts within the last address, or at the `//` of a scheme linkify-it does not know, is no address.
-        if start < end_of_last or (scheme == "//" and text[max(start - 1, 0) : start] in {":", "/"}):
-            continue
-        length = cast("int", linkify.test_schema_at(url_text, scheme, after_scheme))
-        if length:
-            end_of_last = after_scheme + length
-            yield start, end_of_last
 
 
 def _url_text(*, state: "StateInline") -> str:

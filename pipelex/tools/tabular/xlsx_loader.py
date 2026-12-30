@@ -11,6 +11,7 @@ imports it only where it is installed.
 
 import io
 import zipfile
+from functools import cached_property
 from typing import IO, TYPE_CHECKING, Any, cast
 
 from mthds.protocol.problem.registry import InputTooLargeUnit
@@ -293,15 +294,19 @@ class _BoundedWorksheetReader(WorksheetReader):
 
 
 class _SharedFormula:
-    """A formula several cells share: its text, measured once, and the cell that states it."""
+    """A formula several cells share: its text and the cell that states it."""
 
     def __init__(self, *, text: str, row: int, column: int) -> None:
         self.text = text
-        self.nb_bytes = _nb_bytes_of(text=text)
         self.row = row
         self.column = column
         # The formula ready to be written in other cells, once one of them asks for it.
         self.filled_formula: FilledFormula | None = None
+
+    @cached_property
+    def nb_bytes(self) -> int:
+        """The size of the text, measured once, when the first of the other cells asks for it."""
+        return _nb_bytes_of(text=self.text)
 
 
 class _BoundedSheetParser(WorkSheetParser):

@@ -15,7 +15,23 @@ _LONG_LABEL = "a long label " * 12
 _LINK_PIECES = [
     *("[", "[", "![", "]", "]", "(", ")", "](", "][", "[]", "](/u)", "][r]", "[r]", "[ R ]", "[a](/u)", "![a](/i.png)"),
     *('(/u "t")', "(</u v> (t))", "( /u", "(javascript:x)", "<", ">", '"', "'", "`", "*", "_", "~~", "\\", "&amp;", "!"),
-    *("http://a.b/", "https://a.b/x", "http", "://", "//", "//a.b", "//a.b/", "mailto:a@b.co", "MAILTO:", "@", ":", "/", ".", "-"),
+    *(
+        "http://a.b/",
+        "https://a.b/x",
+        "http",
+        "://",
+        "//",
+        "//a.b",
+        "//a.b/",
+        "mailto:a@b.co",
+        "MAILTO:a@xn--bcher-kva.de",
+        "MAILTO:",
+        "@",
+        ":",
+        "/",
+        ".",
+        "-",
+    ),
     *(" ", " ", "  ", "\n", "\u00a0", "a", "é", "ß", "SS", "{", "}", _LONG_LABEL, _LONG_LABEL.upper()),
 ]
 _REFERENCES = f'[r]: /ref "t"\n[a]: /a\n[{_LONG_LABEL}]: /long\n[{_LONG_LABEL}ß]: /longer\n\n'
@@ -49,7 +65,7 @@ class TestMarkdownLinkRules:
         assert nb_links > 1_000
         assert nb_images > 300
 
-    @pytest.mark.parametrize("label", ["r", " R\n", _LONG_LABEL, _LONG_LABEL.upper(), f" {_LONG_LABEL}  SS "])
+    @pytest.mark.parametrize("label", ["r", " R\n", _LONG_LABEL, _LONG_LABEL.upper(), f" {_LONG_LABEL}  SS ", f"{_LONG_LABEL}ß"])
     @pytest.mark.parametrize("markdown_format", ["[{}]", "[{}][]", "[text][{}]", "![{}]", "![text][{}]"])
     def test_a_reference_is_found_by_its_label_however_long(self, label: str, markdown_format: str) -> None:
         document = _REFERENCES + markdown_format.format(label)
@@ -76,19 +92,20 @@ class TestMarkdownLinkRules:
         assert nb_steps[1] <= 2 * nb_steps[0] + 10
 
     @pytest.mark.parametrize(
-        ("text", "nb_matched"),
+        ("text", "nb_links"),
         [
             pytest.param("ahttp://a.b/" * 100, 0, id="a-scheme-that-is-not-linked"),
             pytest.param("//a.b/c," * 100 + "d", 1, id="one-address-holding-others"),
             pytest.param("//a.b/c " * 100, 100, id="addresses-side-by-side"),
         ],
     )
-    def test_an_address_is_matched_only_where_it_can_be_kept(self, mocker: MockerFixture, text: str, nb_matched: int) -> None:
+    def test_an_address_is_matched_only_where_it_can_be_kept(self, mocker: MockerFixture, text: str, nb_links: int) -> None:
         parser = get_markdown_parser()
         match_address = mocker.spy(parser.linkify, "test_schema_at")
 
         html = render_markdown_as_html(text)
 
-        assert match_address.call_count == nb_matched
-        assert html.count("<a ") == nb_matched
+        # The first one is also matched to tell whether the text holds any, by each of the two rules that ask.
+        assert match_address.call_count <= nb_links + 2
+        assert html.count("<a ") == nb_links
         assert html == _parser_with_markdown_it_rules().render(text)

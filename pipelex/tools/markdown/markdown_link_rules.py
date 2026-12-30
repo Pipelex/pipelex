@@ -7,7 +7,7 @@ text longer than any label it could match is not looked up, so the tokens are th
 more for each bracket.
 """
 
-import itertools
+from array import array
 from collections.abc import Generator
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 
@@ -56,8 +56,8 @@ class _FoundLinks:
         self.closing_brackets: dict[tuple[int, bool], dict[int, int]] = {}
         # By closing bracket, end of the text read and kind of link, None where nothing after the bracket can make one.
         self.endings: dict[tuple[int, int, bool], _Ending | None] = {}
-        # The length, as a label is compared, of the text up to each position, measured once a long text is looked up.
-        self.label_lengths: list[int] | None = None
+        # The length, as a label is compared, of the text up to each position, measured as far as a long text has been looked up.
+        self.label_lengths: array[int] = array("Q", [0])
 
 
 def link_text(state: "StateInline", silent: bool) -> bool:  # kw-only: ignore
@@ -246,18 +246,23 @@ def _label_lengths_of(*, state: "StateInline") -> frozenset[int]:
 
 def _label_length(*, state: "StateInline", start: int, end: int) -> int:
     """The length of the label the text from `start` to `end` is, as `normalizeReference` writes it, without writing it."""
-    found_links = _found_links_of(state=state)
-    if found_links.label_lengths is None:
-        found_links.label_lengths = list(itertools.accumulate(_label_character_lengths(text=state.src), initial=0))
-    lengths = found_links.label_lengths
+    lengths = _found_links_of(state=state).label_lengths
+    measured = len(lengths) - 1
+    if measured < end:
+        lengths.extend(_lengths_from(text=state.src, start=measured, end=end, length_before=lengths[measured]))
     # The spaces at each end of a label are left out of it. One that follows the opening bracket starts its own run.
     return lengths[end] - lengths[start] - state.src[start].isspace() - state.src[end - 1].isspace()
 
 
-def _label_character_lengths(*, text: str) -> Generator[int, None, None]:
-    """How many characters each one of a text stands for in a label: a run of spaces counts as one, and `ß` as the two of `SS`."""
-    follows_space = False
-    for character in text:
+def _lengths_from(*, text: str, start: int, end: int, length_before: int) -> Generator[int, None, None]:
+    """The length in a label of the text up to each position after `start`: a run of spaces counts as one character, and `ß` as the two of `SS`."""
+    length = length_before
+    follows_space = start > 0 and text[start - 1].isspace()
+    for character in text[start:end]:
         is_space = character.isspace()
-        yield (not follows_space) if is_space else len(character.lower().upper())
+        if not is_space:
+            length += len(character.lower().upper())
+        elif not follows_space:
+            length += 1
         follows_space = is_space
+        yield length
