@@ -30,7 +30,6 @@ class TestTemplateImageAnalyzer:
         assert len(result) == 1
         assert result[0].variable_path == "image"
         assert result[0].kind == ImageReferenceKind.DIRECT
-        assert result[0].nested_image_paths is None
 
     def test_nested_path_to_image_creates_direct_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
         """Test that a nested path to an Image field creates a DIRECT reference."""
@@ -93,24 +92,6 @@ class TestTemplateImageAnalyzer:
         assert len(result) == 1
         assert result[0].variable_path == "page"
         assert result[0].kind == ImageReferenceKind.NESTED
-        assert result[0].nested_image_paths is not None
-
-    def test_nested_reference_includes_image_paths(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that NESTED reference includes the paths to nested images."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateImageAnalyzer.analyze_template_for_images(
-            template_source="{{ page | with_images }}",
-            input_specs={"page": "Page"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 1
-        nested_paths = result[0].nested_image_paths
-        assert nested_paths is not None
-        # Page has text_and_images.images and page_view fields
-        assert "page_view" in nested_paths
-        assert "text_and_images.images" in nested_paths
 
     # --------------------------------------------------------------------------
     # No Images Cases

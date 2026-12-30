@@ -7,14 +7,19 @@ items hold images; a field typed by another structure class contributes that cla
 searched once, whatever the number of paths reaching it: a structure whose every level holds two fields of the level
 below is searched in time proportional to its classes, not to its paths.
 
+**The paths a class holds are counted without being written out** (`NestedImageSearch.image_path_count`), which is all the
+analysis of a template asks for. Only a union field whose members nest several structures has their paths compared, since a
+path several of them hold counts once.
+
 **The paths a class holds are bounded.** Their number grows with each level that holds the level below more than once,
 so a search refuses a class holding more than `[interpreter.method_limits] max_nested_image_paths` with
-`NestedImagePathLimitError`, a fault of the method, before it builds any more of them.
+`NestedImagePathLimitError`, a fault of the method, before it counts any more of them.
 """
 
 import types
 import typing
-from collections.abc import Sequence
+from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Any, cast
 
 from pipelex.config import get_config
@@ -40,6 +45,25 @@ def field_member_types(*, field_type: Any) -> list[Any]:
     return [field_type]
 
 
+@dataclass(frozen=True, slots=True)
+class _HeldImages:
+    """What a search found in one structure class: how many image paths it holds, and the fields they start from."""
+
+    path_count: int
+    image_fields: tuple[str, ...]
+    """The fields that are image paths themselves."""
+    nesting_fields: "tuple[tuple[str, tuple[_HeldImages, ...]], ...]"
+    """The fields nesting structures that hold images, with what each of them holds: several for a union field."""
+
+    def paths(self) -> Iterator[str]:
+        """The image paths, each once: the fields that are images, then the paths below the fields that nest some."""
+        yield from self.image_fields
+        for field_name, nested in self.nesting_fields:
+            # The structures of a union field may hold the same path, which counts once.
+            for nested_path in dict.fromkeys(path for held_images in nested for path in held_images.paths()):
+                yield f"{field_name}.{nested_path}"
+
+
 class NestedImageSearch:
     """One search for image fields, remembering what it found for each structure class so it searches each class once.
 
@@ -48,13 +72,20 @@ class NestedImageSearch:
 
     def __init__(self, *, max_paths: int | None = None) -> None:
         self._max_paths = max_paths if max_paths is not None else get_max_nested_image_paths()
-        self._paths_by_class: dict[type[StuffContent], tuple[str, ...]] = {}
+        self._held_images_by_class: dict[type[StuffContent], _HeldImages] = {}
         self._holds_image_by_class: dict[type[StuffContent], bool] = {}
-        self._path_list_by_classes: dict[tuple[type[StuffContent], ...], list[str]] = {}
         # The classes whose search is under way, which a class reaching itself again finds there and reads as holding no
         # image: concept cycles are refused when a method loads, so this only keeps a search from never ending.
-        self._paths_in_progress: set[type[StuffContent]] = set()
+        self._held_images_in_progress: set[type[StuffContent]] = set()
         self._holds_in_progress: set[type[StuffContent]] = set()
+
+    def image_path_count(self, *, content_class: type[StuffContent]) -> int:
+        """How many image fields `content_class` holds, at any depth, counted without listing their paths.
+
+        Raises:
+            NestedImagePathLimitError: The class holds more image paths than the search allows.
+        """
+        return self._held_images(content_class=content_class).path_count
 
     def image_paths(self, *, content_class: type[StuffContent]) -> tuple[str, ...]:
         """The paths of the image fields `content_class` holds, at any depth.
@@ -62,59 +93,67 @@ class NestedImageSearch:
         Raises:
             NestedImagePathLimitError: The class holds more image paths than the search allows.
         """
-        known_paths = self._paths_by_class.get(content_class)
-        if known_paths is not None:
-            return known_paths
-        if content_class in self._paths_in_progress:
-            return ()
-        self._paths_in_progress.add(content_class)
+        return tuple(self._held_images(content_class=content_class).paths())
+
+    def _held_images(self, *, content_class: type[StuffContent]) -> _HeldImages:
+        known = self._held_images_by_class.get(content_class)
+        if known is not None:
+            return known
+        if content_class in self._held_images_in_progress:
+            return _HeldImages(path_count=0, image_fields=(), nesting_fields=())
+        self._held_images_in_progress.add(content_class)
         try:
-            paths: list[str] = []
+            path_count = 0
+            image_fields: list[str] = []
+            nesting_fields: list[tuple[str, tuple[_HeldImages, ...]]] = []
             for field_name, field_info in content_class.model_fields.items():
-                # A path counts once, however many members of a union field reach it.
-                field_paths: dict[str, None] = {}
+                is_image = False
+                nested: list[_HeldImages] = []
+                nested_path_count = 0
+                # A path counts once, however many members of a union field reach it: only a second structure can hold a
+                # path already counted, so only then are the paths of the field's structures written out.
+                compared_paths: set[str] = set()
                 for member_type in field_member_types(field_type=field_info.annotation):
                     if self.is_image_field_type(member_type=member_type):
-                        field_paths[field_name] = None
-                        self._ensure_within_limit(content_class=content_class, path_count=len(paths) + len(field_paths))
+                        is_image = True
+                        self._ensure_within_limit(content_class=content_class, path_count=path_count + 1 + nested_path_count)
                         continue
                     nested_class = structure_class_of(member_type=member_type)
                     if nested_class is None:
                         continue
-                    nested_paths = self.image_paths(content_class=nested_class)
-                    self._ensure_within_limit(content_class=content_class, path_count=len(paths) + len(field_paths) + len(nested_paths))
-                    field_paths.update(dict.fromkeys(f"{field_name}.{nested_path}" for nested_path in nested_paths))
-                paths.extend(field_paths)
+                    member_images = self._held_images(content_class=nested_class)
+                    self._ensure_within_limit(
+                        content_class=content_class, path_count=path_count + int(is_image) + nested_path_count + member_images.path_count
+                    )
+                    if member_images.path_count == 0:
+                        continue
+                    if nested:
+                        if not compared_paths:
+                            compared_paths.update(nested[0].paths())
+                        compared_paths.update(member_images.paths())
+                        nested_path_count = len(compared_paths)
+                    else:
+                        nested_path_count = member_images.path_count
+                    nested.append(member_images)
+                path_count += int(is_image) + nested_path_count
+                if is_image:
+                    image_fields.append(field_name)
+                if nested:
+                    nesting_fields.append((field_name, tuple(nested)))
         finally:
-            self._paths_in_progress.discard(content_class)
-        found_paths = tuple(paths)
-        self._paths_by_class[content_class] = found_paths
-        return found_paths
-
-    def shared_image_paths(self, *, content_classes: Sequence[type[StuffContent]]) -> list[str]:
-        """The paths of the image fields any of `content_classes` holds, each once, in the order the search reaches them.
-
-        The same classes always give the same list, so however many references of a template reach a structure, its paths
-        are held once. The list is not to be changed.
-
-        Raises:
-            NestedImagePathLimitError: One of the classes holds more image paths than the search allows.
-        """
-        key = tuple(content_classes)
-        known_paths = self._path_list_by_classes.get(key)
-        if known_paths is None:
-            known_paths = list(dict.fromkeys(path for content_class in key for path in self.image_paths(content_class=content_class)))
-            self._path_list_by_classes[key] = known_paths
-        return known_paths
+            self._held_images_in_progress.discard(content_class)
+        held_images = _HeldImages(path_count=path_count, image_fields=tuple(image_fields), nesting_fields=tuple(nesting_fields))
+        self._held_images_by_class[content_class] = held_images
+        return held_images
 
     def holds_image(self, *, content_class: type[StuffContent]) -> bool:
         """Whether `content_class` holds an image field at any depth, answered without listing the paths."""
         known_answer = self._holds_image_by_class.get(content_class)
         if known_answer is not None:
             return known_answer
-        known_paths = self._paths_by_class.get(content_class)
-        if known_paths is not None:
-            return bool(known_paths)
+        known_images = self._held_images_by_class.get(content_class)
+        if known_images is not None:
+            return known_images.path_count > 0
         if content_class in self._holds_in_progress:
             return False
         self._holds_in_progress.add(content_class)

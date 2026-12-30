@@ -24,6 +24,21 @@ class _LabeledCard(StructuredContent):
     photo: ImageContent | _LabeledImage
 
 
+class _FrontPage(StructuredContent):
+    cover: ImageContent
+    photo: ImageContent
+
+
+class _BackPage(StructuredContent):
+    photo: ImageContent
+    back: ImageContent
+
+
+class _FramedPage(StructuredContent):
+    page: _FrontPage | _BackPage
+    logo: ImageContent
+
+
 # Every level of the album holds two pages of the level below, so its bottom, which holds a photo, is reached by 2^depth paths.
 _DEPTH = 20
 
@@ -81,22 +96,25 @@ class TestTemplateImageAnalyzerNesting:
         assert len(references_by_path) == len(photo_paths) + 1
         for photo_path in photo_paths:
             assert references_by_path[f"{photo_path}.photo"].kind == ImageReferenceKind.DIRECT
-        nested_reference = references_by_path[near_bottom]
-        assert nested_reference.kind == ImageReferenceKind.NESTED
-        assert sorted(nested_reference.nested_image_paths or []) == ["left.left.photo", "left.right.photo", "right.left.photo", "right.right.photo"]
+        assert references_by_path[near_bottom].kind == ImageReferenceKind.NESTED
 
-    def test_references_reaching_one_structure_share_the_list_of_its_image_fields(self, load_empty_library: Callable[[], str]) -> None:
-        _load_album(library_id=load_empty_library(), depth=2)
+    def test_references_into_structures_that_wrap_one_another_list_no_path(
+        self, load_empty_library: Callable[[], str], mocker: MockerFixture
+    ) -> None:
+        """Each reference reaches a structure of its own, and is judged on how many image fields it holds, never on their paths."""
+        _load_album(library_id=load_empty_library(), depth=6)
+        listed_paths = mocker.spy(image_field_search._HeldImages, "paths")  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+        variable_paths = ["album.right", "album.left", "album.left.right", "album.left.right.left"]
 
         references = analyze_template_file_references(
-            template_source="{{ album.left|with_images }} {{ album.right|with_images }}",
+            template_source=" ".join(f"{{{{ {variable_path}|with_images }}}}" for variable_path in variable_paths),
             input_specs={"album": "Level0"},
             domain_code="invented_album",
         )
 
-        by_path = {image_reference.variable_path: image_reference.nested_image_paths for image_reference in references.image_references}
-        assert by_path["album.left"] == ["left.photo", "right.photo"]
-        assert by_path["album.right"] is by_path["album.left"]
+        assert [image_reference.variable_path for image_reference in references.image_references] == variable_paths
+        assert {image_reference.kind for image_reference in references.image_references} == {ImageReferenceKind.NESTED}
+        assert listed_paths.call_count == 0
 
     @pytest.mark.parametrize("template_source", ["{{ album.left|with_images }}", "{{ album.right.left|with_images }}"])
     def test_a_structure_holding_more_image_fields_than_the_limit_is_refused(
@@ -131,7 +149,24 @@ class TestTemplateImageAnalyzerNesting:
         """A field typed as a union of image types is one image field, listed once and counted once against the limit."""
         image_search = image_field_search.NestedImageSearch(max_paths=1)
 
+        assert image_search.image_path_count(content_class=_LabeledCard) == 1
         assert image_search.image_paths(content_class=_LabeledCard) == ("photo",)
+
+    def test_an_image_field_held_by_several_structures_of_a_union_counts_once(self) -> None:
+        """The structures of a union field share the paths they both hold, so the count is that of the distinct paths."""
+        image_search = image_field_search.NestedImageSearch(max_paths=5)
+
+        assert image_search.image_path_count(content_class=_FramedPage) == 4
+        assert image_search.image_paths(content_class=_FramedPage) == ("logo", "page.cover", "page.photo", "page.back")
+
+    def test_the_structures_of_a_union_are_held_to_the_limit_before_their_shared_paths_are_set_aside(self) -> None:
+        """The limit is asked about both structures of a union field together, and names the structure holding the field."""
+        image_search = image_field_search.NestedImageSearch(max_paths=3)
+
+        with pytest.raises(NestedImagePathLimitError) as exc_info:
+            image_search.image_path_count(content_class=_FramedPage)
+
+        assert exc_info.value.problem_params() == {"structure": "_FramedPage", "limit": 3}
 
     def test_a_pipe_whose_template_reads_such_a_structure_is_refused_when_it_loads(
         self, load_empty_library: Callable[[], str], mocker: MockerFixture

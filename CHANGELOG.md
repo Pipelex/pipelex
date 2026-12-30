@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A method whose prompts read structures with `| with_images` loads faster and takes less memory**: the image fields a structure holds are counted, where their paths were listed again for each reference of each pipe. The same templates are accepted and refused, with the same messages, and the same images reach the model in the same order. An `ImageReference` therefore loses its `nested_image_paths`, and so do the image references in the graph's `pipe_registry`: each keeps its `variable_path`, its `kind` and `is_optional`.
+
 ## [v0.153.2] - 2026-12-30
 
 ### Fixed
