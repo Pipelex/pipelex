@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateSyntaxError
-from pipelex.tools.jinja2.jinja2_parsing import check_jinja2_parsing
+from pipelex.tools.jinja2.jinja2_parsing import are_authored_templates_trusted, check_jinja2_parsing
 from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_required_variables, parse_jinja2_read_paths
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.templating.templating_style import TemplatingStyle
@@ -28,6 +28,9 @@ class TemplateBlueprint(BaseModel):
 
     @model_validator(mode="after")
     def validate_template(self) -> "TemplateBlueprint":
+        # Only a judgment of the authored template: a build of templates already judged (`trusting_authored_templates`) skips it.
+        if are_authored_templates_trusted():
+            return self
         preprocessed = preprocess_template(self.template)
         try:
             check_jinja2_parsing(template_source=preprocessed, template_category=self.category)

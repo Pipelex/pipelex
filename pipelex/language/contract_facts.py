@@ -32,6 +32,7 @@ import re
 import string
 import sys
 import threading
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -989,6 +990,99 @@ def _class_comparisons(*, pattern: str, start: int, end: int, member: _MemberCom
     return comparisons
 
 
+_ESCAPED_CONTROL_CHARACTERS = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+
+
+def _character_named(*, written: str) -> str:
+    r"""The character that a character or an escape written in a pattern stands for, so that `a` and `\x61` read as one."""
+    if len(written) == 1:
+        return written
+    kind = written[1]
+    if kind in "xuU" and len(written) > 2:
+        return chr(int(written.lstrip("\\xuU"), 16))
+    if kind == "N" and len(written) > 2:
+        return unicodedata.lookup(written[3:-1])
+    if kind in string.octdigits:
+        return chr(int(written[1:], 8))
+    return _ESCAPED_CONTROL_CHARACTERS.get(kind, kind)
+
+
+def _only_member(*, pattern: str, start: int, end: int) -> str | None:
+    """The one character of the class written from `start` to `end`, as `[a]` and `[a-a]` hold, which the engine reads as that
+    character, or `None` for any other class.
+    """
+    last = end - 1
+    if pattern.startswith("^", start + 1) or _CLASS_ESCAPE.match(pattern, start + 1):
+        return None
+    member_end = _character_end(pattern=pattern, start=start + 1)
+    member = pattern[start + 1 : member_end]
+    if member_end == last:
+        return _character_named(written=member)
+    if pattern.startswith("-", member_end) and _character_end(pattern=pattern, start=member_end + 1) == last:
+        named = _character_named(written=member)
+        return named if named == _character_named(written=pattern[member_end + 1 : last]) else None
+    return None
+
+
+_RUN_PREPARATIONS_PER_COMPARISON = 50
+"""How much of a run's squared length, times how often the run repeats itself, takes the time of one comparison: what the engine
+works out once about a run before it searches for it. A run that hardly repeats itself adds next to nothing."""
+
+
+def _most_repeats(*, characters: Sequence[str]) -> int:
+    """How many times over a run of characters repeats one part of it without a break, at most: `aaaa` does four times, `xababab`
+    three and `abcd` once.
+
+    A part repeated twice or more covers two characters as far apart as it is long, both at multiples of that length, so only
+    those are compared before a repetition is followed both ways. No length is tried that could not beat the most found, so
+    the time stays far below the square of the run's length.
+    """
+    nb_characters = len(characters)
+    most = 1
+    length = 1
+    while nb_characters // length > most:
+        index = 0
+        while index + length < nb_characters:
+            start = index
+            while start > 0 and characters[start - 1] == characters[start - 1 + length]:
+                start -= 1
+            end = index
+            while end + length < nb_characters and characters[end] == characters[end + length]:
+                end += 1
+            most = max(most, (end - start) // length + 1)
+            index = max(index, end - end % length) + length
+        length += 1
+    return most
+
+
+class _LiteralRun:
+    """The characters of a pattern that follow one another, which the engine joins into one text and searches for as such.
+
+    Where a run repeats itself, as `aaaa` does, a text holding the same repetition matches a part of it from each of its
+    characters, so the engine compares that many characters there, in one step.
+    """
+
+    def __init__(self, *, member: _MemberComparisons) -> None:
+        self._member = member
+        self._is_case_ignored = member is _MEMBER_COMPARISONS_IGNORING_CASE
+        self._characters: list[str] = []
+        self.preparation_comparisons = 0
+        """What the engine works out about the runs ended so far before it searches for them, once for a pattern."""
+
+    def add(self, *, character: str) -> None:
+        self._characters.append(character.upper().casefold() if self._is_case_ignored else character)
+
+    def end(self) -> int:
+        """End the run: the comparisons one character of a text may take where the run repeats itself, or 0 when it does not."""
+        characters, self._characters = self._characters, []
+        repeats = _most_repeats(characters=characters)
+        if repeats == 1:
+            return 0
+        comparisons = repeats * self._member.character
+        self.preparation_comparisons += len(characters) ** 2 * comparisons // _RUN_PREPARATIONS_PER_COMPARISON
+        return comparisons
+
+
 class _Opening:
     """What a match of a part of a pattern may start with, which the engine gathers into one class: the different characters,
     and the comparisons of the classes.
@@ -1045,6 +1139,10 @@ class _OpenGroup:
             self.opening.characters.add(character)
         self._was_at_opening, self._is_at_opening = self._is_at_opening, False
 
+    def add_run(self, *, run: _LiteralRun) -> None:
+        """Read the end of a run of characters, each of them read as a place of its own already."""
+        self._add_widest(comparisons=run.end())
+
     def add_class(self, *, comparisons: int) -> None:
         """Read one class of the branch, or an escape naming one."""
         self._nb_places += 1
@@ -1085,11 +1183,28 @@ class _OpenGroup:
         return max(self._joined_branches, self._widest_apart)
 
 
-def _read_test_comparisons(*, pattern: str, member: _MemberComparisons) -> tuple[int, bool]:
+class PatternComparisons(NamedTuple):
+    """The comparisons of one character with another that the `regex` engine makes to search a text for a pattern."""
+
+    per_character: int
+    """About how many one character of the text may take between two looks at the clock."""
+    preparation: int
+    """About how many the engine makes before it looks at the clock, whatever the text: what it works out once about the runs
+    of characters it searches for."""
+
+    def for_text(self, *, text: str) -> int:
+        return len(text) * self.per_character + self.preparation
+
+
+def _read_test_comparisons(*, pattern: str, member: _MemberComparisons) -> tuple[PatternComparisons, bool]:
     """The comparisons `pattern_test_comparisons` counts, each kind of member taking what `member` says, and whether a group
     of the pattern turns the `i` flag on.
+
+    A run of characters goes on into a group, out of its last branch and past a comment or a repeat, since the engine may join
+    what is on either side of them, as it does around `(?:){2}`, and ends at a class, an anchor or the end of any other branch.
     """
     is_case_ignored = False
+    run = _LiteralRun(member=member)
     groups = [_OpenGroup(is_verbose=False)]
     index = 0
     while index < len(pattern):
@@ -1115,18 +1230,26 @@ def _read_test_comparisons(*, pattern: str, member: _MemberComparisons) -> tuple
             groups[-1].add_group(group=group)
             index += 1
         elif character == "|":
+            group.add_run(run=run)
             group.end_branch()
             index += 1
         elif group.is_verbose and (character == "#" or character.isspace()):
             index = _next_character(pattern=pattern, start=index, is_verbose=True)
         elif character == "[":
             class_end = _class_end(pattern=pattern, start=index)
+            only_member = _only_member(pattern=pattern, start=index, end=class_end)
+            if only_member is None:
+                group.add_run(run=run)
+            else:
+                run.add(character=only_member)
             group.add_class(comparisons=_class_comparisons(pattern=pattern, start=index, end=class_end, member=member))
             index = class_end
         elif _CLASS_ESCAPE.match(pattern, index):
+            group.add_run(run=run)
             group.add_class(comparisons=member.named_class)
             index += 2
         elif character in "^$" or _POSITION_ESCAPE.match(pattern, index):
+            group.add_run(run=run)
             group.add_position(comparisons=member.character)
             index = _character_end(pattern=pattern, start=index)
         elif character in "*+?":
@@ -1143,16 +1266,23 @@ def _read_test_comparisons(*, pattern: str, member: _MemberComparisons) -> tuple
             index = constraint_end
         else:
             character_end = _character_end(pattern=pattern, start=index)
-            group.add_character(character=pattern[index:character_end], comparisons=member.character)
+            written = pattern[index:character_end]
+            if character == ".":
+                group.add_run(run=run)
+            else:
+                run.add(character=_character_named(written=written))
+            group.add_character(character=written, comparisons=member.character)
             index = character_end
+    groups[0].add_run(run=run)
     comparisons = groups[0].end()
     opening = groups[0].opening
-    return max(comparisons, len(opening.characters) * member.character + opening.class_comparisons, 1), is_case_ignored
+    per_character = max(comparisons, len(opening.characters) * member.character + opening.class_comparisons, 1)
+    return PatternComparisons(per_character=per_character, preparation=run.preparation_comparisons), is_case_ignored
 
 
-def pattern_test_comparisons(*, pattern: str) -> int:
+def pattern_test_comparisons(*, pattern: str) -> PatternComparisons:
     """About how many comparisons one character of a text may take between two looks at the clock when it is searched for a
-    pattern that compiles, a comparison with one listed character being the unit.
+    pattern that compiles, a comparison with one listed character being the unit, and how many the engine makes beforehand.
 
     The `regex` engine tests a character against the members of a class one by one, and one step of a search may scan the
     whole text, once for what a repeat holds and once for what follows it. So the time a search takes past its limit follows
@@ -1160,8 +1290,13 @@ def pattern_test_comparisons(*, pattern: str) -> int:
     places of a sequence count together, and so do the branches of an alternation that may hold one place, which the engine
     joins into one class; of its other branches, the widest counts, even where the engine joins what follows a start they
     share, since it then tests one character at a step. The engine also looks for the next place where a match may start by
-    scanning the text for all that the pattern may start with, joined into one class, so this counts too when it is wider. A
-    pattern ignoring case anywhere counts the case forms tested. Read lexically, as `_expanded_size` reads a pattern.
+    scanning the text for all that the pattern may start with, joined into one class, so this counts too when it is wider.
+
+    A run of characters is searched for as one text, compared from its start or its end at each character of the text, so a
+    run that repeats itself, such as `aaaa`, counts as a place as wide as it repeats (`_LiteralRun`). Before its first search
+    the engine also works out how far it may move past such a run, in a time that follows the run and not the text.
+
+    A pattern ignoring case anywhere counts the case forms tested. Read lexically, as `_expanded_size` reads a pattern.
     """
     comparisons, is_case_ignored = _read_test_comparisons(pattern=pattern, member=_MEMBER_COMPARISONS)
     if is_case_ignored:
@@ -1317,7 +1452,7 @@ class _CompileVerdict(NamedTuple):
     error: str | None
     compile_characters: int | None
     """The pattern's `pattern_compile_characters`, or `None` when it is refused before the `regex` engine compiles it."""
-    test_comparisons: int | None
+    test_comparisons: PatternComparisons | None
     """The pattern's `pattern_test_comparisons`, or `None` when the pattern does not compile."""
 
 
@@ -1408,7 +1543,7 @@ def pattern_compile_error(*, pattern: str) -> str | None:
     return error
 
 
-def _kept_test_comparisons(*, pattern: str) -> int:
+def _kept_test_comparisons(*, pattern: str) -> PatternComparisons:
     """The `pattern_test_comparisons` of a pattern judged to compile (`pattern_compile_error`), kept with that verdict, so it is
     worked out for the pattern and not for each text searched.
     """
@@ -1776,7 +1911,7 @@ def _search_refusal(*, text: str, pattern: str, budget: PatternSearchBudget | No
     try:
         check_work(
             place=WorkPlace.PATTERN_SEARCH,
-            amounts={WorkMeasure.CHARACTERS: len(text), WorkMeasure.COMPARISONS: len(text) * _kept_test_comparisons(pattern=pattern)},
+            amounts={WorkMeasure.CHARACTERS: len(text), WorkMeasure.COMPARISONS: _kept_test_comparisons(pattern=pattern).for_text(text=text)},
         )
     except WorkRefusedError as exc:
         return exc
