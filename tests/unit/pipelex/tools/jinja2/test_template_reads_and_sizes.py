@@ -45,6 +45,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     RenderBudgetExceededError,
     data_conversion_units,
     data_text_bound,
+    json_indentation_units,
     key_indentation_units,
     repr_size,
     spending_from,
@@ -253,6 +254,15 @@ class TestTemplateReadsAndSizes:
             assert repr_size(value, limit=10**12, is_ascii=True) >= len(ascii(value))
             assert text_size(value, limit=10**12) >= len(str(value))
 
+    @pytest.mark.parametrize(
+        "content", [b"", b"plain bytes", b"it's\n\x00\xff", bytes(range(256)) * 600], ids=["empty", "plain", "escaped", "every_byte"]
+    )
+    def test_bytes_held_in_a_value_are_estimated_as_they_print(self, content: bytes) -> None:
+        for value in ([content], [bytearray(content)], [_PlainRecord(part=content)]):
+            assert len(repr(value)) <= repr_size(value, limit=10**12) <= 1.1 * len(repr(value)) + 200
+        # Only the first of the bytes are gone through when they already print past the limit.
+        assert repr_size([bytes(1_000_000)], limit=1_000) < 400_000
+
     @pytest.mark.parametrize("count", [2, 3, 4, 5, 6])
     def test_namespaces_holding_one_another_are_estimated_as_they_print(self, count: int) -> None:
         namespaces = _linked_namespaces(count=count)
@@ -263,9 +273,12 @@ class TestTemplateReadsAndSizes:
     def test_an_estimate_stops_at_its_limit_and_is_charged_for_what_it_counts_again(self) -> None:
         namespaces = _linked_namespaces(count=6)
         assert repr_size(namespaces[0], limit=1_000) > 1_000
+        # An estimate that adds nothing up stops too, at what going through the value again costs.
+        assert json_indentation_units(namespaces[0], indent=0, limit=1_000) > 1_000
         budget = RenderBudget(total=DEFAULT_RENDER_BUDGET_UNITS)
         with spending_from(budget=budget):
             repr_size([1, [2, 3]] * 100, limit=budget.total)
+            repr_size([_linked_namespaces(count=1)[0]] * 100, limit=budget.total)
             assert budget.remaining == budget.total
             repr_size(namespaces[0], limit=budget.total)
         assert budget.total - budget.remaining > len(repr(namespaces[0]))
@@ -278,7 +291,7 @@ class TestTemplateReadsAndSizes:
         printed = PipelexTemplateEnvironment().from_string(template_source).render(**{RENDER_BUDGET_KEY: budget})
         assert printed == f"{namespace}{[namespace] * 2}"
 
-    @pytest.mark.parametrize("part", ["a text", "l'été\n\t", 3, [], _Shade.LIGHT_GREY, date(2026, 1, 31), TextContent(text="a note")])
+    @pytest.mark.parametrize("part", ["a text", "l'été\n\t", 3, [], [_Shade.LIGHT_GREY] * 20, [date(2026, 1, 31)] * 20, TextContent(text="a note")])
     def test_the_names_a_model_prints_are_estimated(self, part: Any) -> None:
         record = _record_with_long_names(part=part)
         values: list[Any] = [record, _record_with_long_names(part=[record, record]), CompositeContent.model_validate({"inner": record})]
@@ -289,6 +302,11 @@ class TestTemplateReadsAndSizes:
                 text_length = len(repr(held))
                 assert text_length <= repr_size(held, limit=10**12) < 10 * text_length
                 assert repr_size(held, limit=10**12, is_ascii=True) >= len(ascii(held))
+
+    def test_the_escapes_of_a_held_text_are_estimated(self) -> None:
+        held = [_PlainText(text="l'été\n" * 200)]
+        assert repr_size(held, limit=10**12) >= len(repr(held))
+        assert repr_size(held, limit=10**12, is_ascii=True) >= len(ascii(held))
 
     def test_an_alias_a_model_is_written_with_is_estimated(self) -> None:
         class _Aliased(StructuredContent):

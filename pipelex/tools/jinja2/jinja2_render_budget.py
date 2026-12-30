@@ -611,11 +611,25 @@ def _escaped_text_length(*, text: str, limit: int, is_ascii: bool) -> int:
     return total
 
 
+def _escaped_bytes_length(*, value: bytes | bytearray, limit: int) -> int:
+    """At most the length of `repr(value)`, a byte that does not print taking up to four characters, stopping once past
+    `limit`: escaped a slice at a time, like a text.
+    """
+    total = value.count(b"'") + len("bytearray(b'')")
+    for start in range(0, len(value), _ESCAPED_SLICE):
+        total += len(repr(bytes(value[start : start + _ESCAPED_SLICE]))) - len("b''")
+        if total > limit:
+            break
+    return total
+
+
 def _repr_leaf_size(value: Any, *, limit: int, is_ascii: bool) -> int:
     """The length of `repr(value)`, or of `ascii(value)`, for an element inside a printed container."""
     if isinstance(value, str):
         # Markup prints inside its class name.
         return _escaped_text_length(text=value, limit=limit, is_ascii=is_ascii) + (8 if isinstance(value, Markup) else 0)
+    if isinstance(value, (bytes, bytearray)):
+        return _escaped_bytes_length(value=value, limit=limit)
     if isinstance(value, bool) or value is None:
         return 5
     if isinstance(value, int):
