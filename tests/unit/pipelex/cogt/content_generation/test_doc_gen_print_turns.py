@@ -232,7 +232,10 @@ class TestDocGenPrintTurns:
 
         assert engine.ended == ["Quick", *[PHOTO_URL] * max_prints]
 
-    async def test_a_print_starts_between_the_quick_reads_of_another_callers_prints(self, mocker: MockerFixture, engine: _ReadingEngine) -> None:
+    @pytest.mark.parametrize("image_url", [pytest.param(None, id="read by the engine"), pytest.param(PHOTO_URL, id="read before the print")])
+    async def test_a_print_starts_between_the_quick_reads_of_another_callers_prints(
+        self, mocker: MockerFixture, engine: _ReadingEngine, image_url: str | None
+    ) -> None:
         mocker.patch.object(doc_gen_generate, "_PRINT_TURNS", PrintTurns(max_working=4))
         mocker.patch.object(doc_gen_generate, "_QUICK_READ_SECONDS", WAIT_SECONDS)
         mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", mocker.AsyncMock(return_value=UriBytes(data=b"\x89PNG photo")))
@@ -242,6 +245,7 @@ class TestDocGenPrintTurns:
         def render(*, job: RenderJob, resources: RenderResources) -> RenderedDocument:
             assert job.layout is not None
             if job.layout.title == "Of another caller":
+                engine.ended.append(job.layout.title)
                 other_is_printed.set()
             else:
                 all_at_work.wait(WAIT_SECONDS)
@@ -249,11 +253,11 @@ class TestDocGenPrintTurns:
                     resources.load(uri=PHOTO_URL, position=f"image {number} of the document")
                     if other_is_printed.wait(0.005):
                         break
-            engine.ended.append(job.layout.title)
+                engine.ended.append(job.layout.title)
             return RenderedDocument(data=b"done")
 
         mocker.patch.object(engine, "render", side_effect=render)
-        reading = [asyncio.create_task(self._print(mocker=mocker, title="With images")) for _ in range(4)]
+        reading = [asyncio.create_task(self._print(mocker=mocker, title="With images", image_url=image_url)) for _ in range(4)]
         await _wait_until(are_at_work.is_set)
         other = asyncio.create_task(self._print(mocker=mocker, title="Of another caller", user_id="bob"))
         await asyncio.wait_for(asyncio.gather(other, *reading), timeout=WAIT_SECONDS)

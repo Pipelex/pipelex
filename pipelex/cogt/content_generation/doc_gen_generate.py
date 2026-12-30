@@ -337,6 +337,7 @@ class RunRenderResources(RenderResources):
     def load(self, *, uri: str, position: str) -> LoadedResource:
         preloaded = self._preloaded.get(uri)
         if preloaded is not None:
+            self._leave_turn_if_owed()
             return preloaded
         if threading.get_ident() == self._loop_thread_id:
             msg = "An engine reads its resources from the worker thread it prints in, never from the event loop's own thread."
@@ -345,7 +346,8 @@ class RunRenderResources(RenderResources):
         future = asyncio.run_coroutine_threadsafe(self._load(uri=uri, position=position, max_bytes=fetch_max_bytes()), self._loop)
         started_at = self._loop.time()
         wait([future], timeout=min(timeout, _QUICK_READ_SECONDS))
-        if self._print_turn is None or (future.done() and not _PRINT_TURNS.is_owed_to_another(turn=self._print_turn)):
+        if self._print_turn is None or future.done():
+            self._leave_turn_if_owed()
             return self._loaded_by(future=future, position=position, timeout=timeout, started_at=started_at)
         read_ended_at = started_at
         try:
@@ -357,6 +359,15 @@ class RunRenderResources(RenderResources):
         finally:
             # The wait for the print's next turn is no part of its reads.
             self.leave_out_of_reads(seconds=self._loop.time() - read_ended_at)
+
+    def _leave_turn_if_owed(self) -> None:
+        """Between two reads, give the print's turn to that of another caller it is owed to, and wait for the next one."""
+        if self._print_turn is None or not _PRINT_TURNS.is_owed_to_another(turn=self._print_turn):
+            return
+        left_at = self._loop.time()
+        with _PRINT_TURNS.reading(turn=self._print_turn):
+            pass
+        self.leave_out_of_reads(seconds=self._loop.time() - left_at)
 
     def _loaded_by(self, *, future: Future[LoadedResource], position: str, timeout: float, started_at: float) -> LoadedResource:
         """What the loop's read gives, waited for in the engine's thread until `timeout` seconds after `started_at`."""
