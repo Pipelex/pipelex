@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+
+- **An advisory covers request bodies read before authentication in `pipelex-api`**: on a self-hosted API server with `AUTH_MODE=api_key` or `jwt`, a client with no credential could make the server parse a large body before it was refused, which could exhaust its memory. Versions before 0.127.0 are affected, and 0.127.0 to 0.151.2 when installed with FastAPI 0.137.0 or later. Upgrade to 0.152.0 or later. See [GHSA-96v5-h3fv-f257](https://github.com/Pipelex/pipelex/security/advisories/GHSA-96v5-h3fv-f257).
+
 ## [v0.152.0] - 2026-12-29
 
 ### Highlights
