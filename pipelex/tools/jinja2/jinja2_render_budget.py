@@ -615,9 +615,11 @@ def _escaped_bytes_length(*, value: bytes | bytearray, limit: int) -> int:
     """At most the length of `repr(value)`, a byte that does not print taking up to four characters, stopping once past
     `limit`: escaped a slice at a time, like a text.
     """
-    total = value.count(b"'") + len("bytearray(b'')")
+    total = len("bytearray(b'')")
     for start in range(0, len(value), _ESCAPED_SLICE):
-        total += len(repr(bytes(value[start : start + _ESCAPED_SLICE]))) - len("b''")
+        part = bytes(value[start : start + _ESCAPED_SLICE])
+        # The quotes around the whole may differ from those around a slice, which then escapes no quote.
+        total += len(repr(part)) - len("b''") + part.count(b"'")
         if total > limit:
             break
     return total
@@ -650,7 +652,7 @@ def _container_names_size(*, value: object) -> int:
     kind = type(value)
     if kind in _UNNAMED_CONTAINER_TYPES:
         return 0
-    field_names: tuple[str, ...] = getattr(kind, "_fields", ())
+    field_names: tuple[str, ...] = getattr(kind, "_fields", ()) if issubclass(kind, tuple) else ()
     # A subclass of a list or of a dict may print its name around its brackets, and what it was made with.
     return len(kind.__name__) + ELEMENT_UNITS + sum(map(len, field_names)) + 3 * len(field_names)
 

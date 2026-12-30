@@ -115,6 +115,12 @@ class _Measure(NamedTuple):
     measured_height_in_millimetres_as_printed: int
 
 
+class _Rows(list[int]):
+    """A list with fields of its own, which it does not print."""
+
+    _fields = None
+
+
 class _Shade(Enum):
     LIGHT_GREY = "light grey"
 
@@ -319,6 +325,8 @@ class TestTemplateReadsAndSizes:
         assert data_text_bound(value, limit=10**12) >= len(value.rendered_json())
 
     def test_the_names_a_named_tuple_prints_are_estimated(self) -> None:
+        rows = _Rows([1, 2])
+        assert repr_size([rows], limit=10**12) >= len(repr([rows]))
         value = [_Measure(measured_length_in_millimetres_as_printed=1, measured_height_in_millimetres_as_printed=2)] * 5
         assert repr_size(value, limit=10**12) >= len(repr(value))
         assert data_text_bound(_PlainRecord(part=value), limit=10**12) >= len(str(_PlainRecord(part=value)))
