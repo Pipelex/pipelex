@@ -16,6 +16,7 @@ from pipelex.cogt.judgment.judgment_models import (
 from pipelex.cogt.judgment.judgment_setting import JudgmentModelChoice
 from pipelex.cogt.models.model_deck_check import check_judgment_choice_with_deck
 from pipelex.cogt.templating.template_blueprint import TemplateBlueprint
+from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
@@ -43,6 +44,7 @@ from pipelex.pipe_operators.pipe_operator import PipeOperator
 from pipelex.pipe_operators.shared.schema_mismatch_params import filling_schema_mismatch_params
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.tools.jinja2.jinja2_required_variables import parse_jinja2_read_paths
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 from pipelex.validation_error_types import PipeValidationErrorType
@@ -120,6 +122,13 @@ class PipeJudgeQuestion(BaseModel):
         return TemplateBlueprint(template=self.judgment_question.instructions, category=TemplateCategory.BASIC)
 
     @property
+    def read_paths(self) -> frozenset[str]:
+        """The read paths of `template_blueprint`, without the parse that building it costs each time."""
+        return parse_jinja2_read_paths(
+            template_category=TemplateCategory.BASIC, template_source=preprocess_template(self.judgment_question.instructions)
+        )
+
+    @property
     def file_variable_paths(self) -> list[str]:
         """The variables the question reads that hold an image or a document, which it cannot present."""
         return [
@@ -172,7 +181,7 @@ class PipeJudge(PipeOperator[PipeJudgeOutput]):
         """
         read_paths: set[str] = set(self.prompt_content.template.read_paths())
         for _, question in self.labelled_questions:
-            read_paths.update(question.template_blueprint.read_paths())
+            read_paths.update(question.read_paths)
         return frozenset(read_paths)
 
     @override
@@ -183,7 +192,7 @@ class PipeJudge(PipeOperator[PipeJudgeOutput]):
     def required_variables(self) -> set[str]:
         full_paths = self.prompt_content.template.required_variables()
         for _, question in self.labelled_questions:
-            full_paths |= question.template_blueprint.required_variables()
+            full_paths |= question.read_paths
         return {get_root_from_dotted_path(path) for path in full_paths if not path.startswith("_")}
 
     @override

@@ -1,11 +1,14 @@
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 
 import httpx
 import pytest
 from mthds.protocol.problem.registry import CoreCode
 from pytest_mock import MockerFixture
+from typing_extensions import override
 
 from pipelex.errors.problem import ProblemView
+from pipelex.system.exceptions import WorkRefusedError
+from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from pipelex.tools.document_conversion.exceptions import (
     ConversionLimitKind,
     DocumentConverterAnswerError,
@@ -21,6 +24,7 @@ from pipelex.tools.document_conversion.gotenberg_converter import (
     UNAVAILABLE_RETRY_DELAYS_SECONDS,
     GotenbergConverter,
 )
+from tests.helpers.recording_work_policy import REFUSAL, recording_work_policy
 
 BASE_URL = "http://gotenberg.test:3000"
 PDF_BYTES = b"%PDF-1.7\nthe pdf"
@@ -50,6 +54,25 @@ class _ScriptedGotenberg:
         if isinstance(answer, Exception):
             raise answer
         return answer
+
+
+class _PartedBody(httpx.AsyncByteStream):
+    """An answer's body that arrives part by part, and keeps how many parts were read and whether it was closed."""
+
+    def __init__(self, *, parts: list[bytes]) -> None:
+        self._parts = parts
+        self.nb_parts_read = 0
+        self.is_closed = False
+
+    @override
+    async def __aiter__(self) -> AsyncGenerator[bytes, None]:
+        for part in self._parts:
+            self.nb_parts_read += 1
+            yield part
+
+    @override
+    async def aclose(self) -> None:
+        self.is_closed = True
 
 
 def _make_converter(
@@ -277,6 +300,39 @@ class TestGotenbergConverter:
         with pytest.raises(DocumentConverterAnswerError) as exc_info:
             await converter.convert_to_pdf(data=SOURCE_BYTES, format_key="odp")
         assert exc_info.value.resolve_error_code() == CoreCode.RUNTIME_UNEXPECTED
+
+    async def test_the_policy_is_asked_before_each_part_of_the_pdf_is_kept(self) -> None:
+        body = _PartedBody(parts=[b"%PDF-", b"12345", b"678"])
+        gotenberg = _ScriptedGotenberg(answers=[httpx.Response(200, stream=body, headers={CONVERTER_VERSION_HEADER: GOTENBERG_VERSION})])
+
+        with recording_work_policy(limits={WorkPlace.CONVERTED_PDF: 13}) as policy:
+            converted = await _make_converter(gotenberg=gotenberg).convert_to_pdf(data=SOURCE_BYTES, format_key="docx")
+
+        assert converted.pdf_bytes == b"%PDF-12345678"
+        assert policy.amounts_at(place=WorkPlace.CONVERTED_PDF, measure=WorkMeasure.BYTES) == [5, 10, 13]
+
+    async def test_a_pdf_the_policy_refuses_is_read_no_further_and_final(self) -> None:
+        body = _PartedBody(parts=[b"%PDF-", b"12345", b"678", b"9"])
+        gotenberg = _ScriptedGotenberg(answers=[httpx.Response(200, stream=body, headers={CONVERTER_VERSION_HEADER: GOTENBERG_VERSION})])
+
+        with recording_work_policy(limits={WorkPlace.CONVERTED_PDF: 9}), pytest.raises(WorkRefusedError) as exc_info:
+            await _make_converter(gotenberg=gotenberg).convert_to_pdf(data=SOURCE_BYTES, format_key="docx")
+
+        assert (exc_info.value.place, exc_info.value.reason, exc_info.value.advice) == ("converted_pdf", REFUSAL.reason, REFUSAL.advice)
+        assert body.nb_parts_read == 2
+        assert body.is_closed
+        assert len(gotenberg.convert_requests) == 1
+
+    async def test_only_the_body_of_a_200_is_read(self) -> None:
+        body = _PartedBody(parts=[b"an answer"])
+        gotenberg = _ScriptedGotenberg(answers=[httpx.Response(500, stream=body), _pdf()])
+
+        with recording_work_policy() as policy:
+            await _make_converter(gotenberg=gotenberg).convert_to_pdf(data=SOURCE_BYTES, format_key="docx")
+
+        assert body.nb_parts_read == 0
+        assert body.is_closed
+        assert policy.amounts_at(place=WorkPlace.CONVERTED_PDF, measure=WorkMeasure.BYTES) == [len(PDF_BYTES)]
 
     async def test_a_source_past_the_limit_is_refused_before_anything_is_sent(self) -> None:
         gotenberg = _ScriptedGotenberg(answers=[])

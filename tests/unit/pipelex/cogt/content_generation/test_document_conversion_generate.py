@@ -19,6 +19,7 @@ from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.content_generation.document_conversion_generate import readable_pdf_of_document
 from pipelex.config import get_config
 from pipelex.errors.problem import ProblemView
+from pipelex.system.caller_identity import CallerIdentity, get_current_caller_identity
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.document_conversion.document_converter_protocol import (
@@ -62,6 +63,7 @@ class _StubConverter:
 
     def __init__(self, *, error: Exception | None = None) -> None:
         self.calls: list[str] = []
+        self.callers: list[CallerIdentity | None] = []
         self._error = error
 
     @property
@@ -70,6 +72,7 @@ class _StubConverter:
 
     async def convert_to_pdf(self, *, data: bytes, format_key: str) -> ConvertedPdf:
         self.calls.append(format_key)
+        self.callers.append(get_current_caller_identity())
         if self._error is not None:
             raise self._error
         assert data
@@ -165,6 +168,16 @@ class TestDocumentConversionGenerate:
             PDF_METADATA_CONVERTER_VERSION: CONVERTER_VERSION,
             PDF_METADATA_EXPORT_OPTIONS: EXPORT_OPTIONS_PRINTED_PAGES,
         }
+
+    async def test_a_file_is_converted_for_the_caller_of_its_run(self, mocker: MockerFixture):
+        """A worker runs the leaf with no caller current, and the work policy a converter asks is told whose file it converts."""
+        converter = _StubConverter()
+        await _store_source(storage=_wire(mocker=mocker, converter=converter))
+
+        await readable_pdf_of_document(conversion_assignment=_assignment())
+
+        assert converter.callers == [CallerIdentity(user_id="u")]
+        assert get_current_caller_identity() is None
 
     async def test_a_kept_pdf_is_reused_whatever_its_version(self, mocker: MockerFixture):
         converter = _StubConverter()

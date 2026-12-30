@@ -6,7 +6,7 @@ from typing_extensions import override
 from pipelex.cogt.models.model_deck_check import check_speech_gen_choice_with_deck
 from pipelex.cogt.speech_gen.speech_gen_models import SpeechOutputFormat
 from pipelex.cogt.speech_gen.speech_gen_setting import SPEECH_SPEED_MAX, SPEECH_SPEED_MIN, SpeechGenModelChoice
-from pipelex.cogt.templating.template_blueprint import TemplateBlueprint
+from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.pipes.exceptions import PipeValidationError
@@ -28,6 +28,7 @@ from pipelex.pipe_machinery.template_guard_lint import lint_authored_template
 from pipelex.pipe_operators.pipe_operator import PipeOperator
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.tools.jinja2.jinja2_required_variables import parse_jinja2_read_paths
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 from pipelex.validation_error_types import PipeValidationErrorType
@@ -54,8 +55,9 @@ class PipeSpeechGen(PipeOperator[PipeSpeechGenOutput]):
     output_format: SpeechOutputFormat | None = Field(default=None, strict=False)
 
     @property
-    def text_blueprint(self) -> TemplateBlueprint:
-        return TemplateBlueprint(template=self.text, category=TemplateCategory.BASIC)
+    def text_read_paths(self) -> frozenset[str]:
+        """The dotted paths through which the text reads its inputs, parsed once per source (`parse_jinja2_read_paths`)."""
+        return parse_jinja2_read_paths(template_category=TemplateCategory.BASIC, template_source=preprocess_template(self.text))
 
     @override
     def needed_inputs(self, *, visited_pipes: set[str] | None = None) -> InputStuffSpecs:
@@ -63,8 +65,7 @@ class PipeSpeechGen(PipeOperator[PipeSpeechGenOutput]):
 
     @override
     def required_variables(self) -> set[str]:
-        full_paths = self.text_blueprint.required_variables()
-        return {get_root_from_dotted_path(path) for path in full_paths if not path.startswith("_")}
+        return {get_root_from_dotted_path(path) for path in self.text_read_paths if not path.startswith("_")}
 
     @override
     def validate_inputs_static(self):
@@ -145,7 +146,7 @@ class PipeSpeechGen(PipeOperator[PipeSpeechGenOutput]):
         # reads are loaded through a leaf first, and a text reading only inline values dispatches nothing.
         await load_stored_values_read_from_memory(
             memory=working_memory,
-            read_paths=self.text_blueprint.read_paths(),
+            read_paths=self.text_read_paths,
             job_metadata=job_metadata,
             cogt_run_params=pipe_run_params.cogt_run_params,
         )

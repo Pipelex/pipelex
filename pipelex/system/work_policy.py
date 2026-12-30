@@ -113,6 +113,9 @@ class WorkPlace(StrEnum):
     # document that has none.
     EXTRACTED_IMAGES = "extracted_images"
 
+    # Reading the PDF a document converter answers for an Office file, as it arrives. BYTES: those kept, the next ones included.
+    CONVERTED_PDF = "converted_pdf"
+
     # Reading the files one printed document names: images, stylesheets, fonts. ITEMS: the files, the next one included. BYTES: what
     # those read hold.
     PRINT_FILES = "print_files"

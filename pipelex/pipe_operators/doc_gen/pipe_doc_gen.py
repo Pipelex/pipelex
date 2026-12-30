@@ -53,7 +53,7 @@ from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.runtime_hub import get_class_registry, get_content_generator
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
-from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_required_variables
+from pipelex.tools.jinja2.jinja2_required_variables import parse_jinja2_read_paths
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 from pipelex.tools.storage.storage_file_name import path_safe_file_name
@@ -154,6 +154,8 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
     def hold_template_file_text(self, *, template_file_text: str) -> None:
         """Keep the text of the step's HTML template file, read at load, for the load's checks."""
         self._template_file_text = template_file_text
+        # The checks made as the pipe was built had no text to read.
+        self._is_checked = False
 
     def hold_template_asset_tree_paths(self, *, asset_tree_paths: list[str]) -> None:
         """Keep the files of the tree the step's HTML template names by literal relative URLs, as the load resolved them."""
@@ -212,7 +214,7 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
         for template_source, category in ((html_template, TemplateCategory.HTML), (self.filename, TemplateCategory.BASIC)):
             if template_source is None:
                 continue
-            for path in detect_jinja2_required_variables(template_category=category, template_source=rewrite_template_sigils(template_source)):
+            for path in parse_jinja2_read_paths(template_category=category, template_source=rewrite_template_sigils(template_source)):
                 root = get_root_from_dotted_path(path)
                 if not root.startswith("_") and root != "place_holder":
                     roots.add(root)
