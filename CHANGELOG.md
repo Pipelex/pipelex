@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **The `comparisons` stated for a pattern search count repeated characters whatever their case forms**: a pattern that ignores case counts as repeated all the characters the search takes for one another, such as `i` and `İ`, where some of them counted as different. The patterns methods ordinarily use count the same. With no work policy installed, nothing changes.
+
 ## [v0.153.1] - 2026-12-30
 
 ### Fixed

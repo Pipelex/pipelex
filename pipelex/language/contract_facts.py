@@ -1024,6 +1024,28 @@ def _only_member(*, pattern: str, start: int, end: int) -> str | None:
     return None
 
 
+_SEARCH_ENGINE: Any = importlib.import_module("regex._regex")
+"""The compiled part of the `regex` engine, which holds the case forms it searches with: those of its own Unicode version, more
+than Python's `str` methods tell, such as `İ` beside `i`."""
+
+
+def _key_ignoring_case(*, character: str) -> str:
+    """The same key for all the characters the engine may take for one another where a pattern ignores case.
+
+    The engine takes `i` for `I` and for `İ`, but not `I` for `İ`: characters it relates through another share a key too, since
+    a text holding that other matches them all.
+    """
+    forms = {character}
+    pending = [character]
+    while pending:
+        for code_point in _SEARCH_ENGINE.get_all_cases(regex.IGNORECASE | regex.UNICODE, ord(pending.pop())):
+            form = chr(code_point)
+            if form not in forms:
+                forms.add(form)
+                pending.append(form)
+    return min(forms)
+
+
 _RUN_PREPARATIONS_PER_COMPARISON = 50
 """How much of a run's squared length, times how often the run repeats itself, takes the time of one comparison: what the engine
 works out once about a run before it searches for it. A run that hardly repeats itself adds next to nothing."""
@@ -1070,7 +1092,7 @@ class _LiteralRun:
         """What the engine works out about the runs ended so far before it searches for them, once for a pattern."""
 
     def add(self, *, character: str) -> None:
-        self._characters.append(character.upper().casefold() if self._is_case_ignored else character)
+        self._characters.append(_key_ignoring_case(character=character) if self._is_case_ignored else character)
 
     def end(self) -> int:
         """End the run: the comparisons one character of a text may take where the run repeats itself, or 0 when it does not."""
