@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **A plugin can cap the memory of the processes Pipelex starts for one piece of work**: it claims the answer with `claim_process_memory`, giving the bytes a process may hold and the refusal its caller reads past them. With no plugin claiming it, nothing is capped. The cap holds on Linux. See `docs/under-the-hood/work-policy-plugins.md`.
+- **The error code `pipelex.deployment.work_out_of_memory`**: a step whose process was stopped because the machine or the container ran out of memory says so, and may be retried.
+
+### Fixed
+
+- **A PDF is read in a process of its own**: drawing page views, counting pages and the built-in extraction start a process for the document, which ends with it, so a document that takes a lot of memory or that PDFium cannot read no longer weighs on the other runs of the same runtime. What is read is the same as before. A few pages are worked on at once, a cancelled reading stops at once, and the work policy is also asked about `pdf_text` and `extracted_images` each second that a page takes. See `docs/building-methods/pipes/pipe-operators/PipeExtract.md`.
+
 ## [v0.152.0] - 2026-12-29
 
 ### Highlights
@@ -19,8 +30,6 @@
 - **A host can bound the bytes of one download**: `bounding_fetched_bytes`, in `pipelex.tools.misc.fetched_byte_bounds`, holds the fetch of a URL to the bytes a host gives it, under `[runtime.network] max_fetch_bytes`, for the steps it runs in the block. A body past it is refused with `RemoteFilePastHostBoundError`, whose code `input.url_unreachable` invites a retry. Nothing changes where no host sets a bound. See `docs/under-the-hood/distributed-content-generation.md`.
 - **The work policy place `pattern_search`**: the work policy can be asked before a pattern is searched. It states the characters of the one text about to be searched, and a refusal refuses a run's input as any other broken constraint does, naming the input and the field, with the policy's reason and advice in an item `pipelex.deployment.work_refused` of the problem's `errors`. A value a step makes, such as an object a model writes or a structure a `construct` builds, ends the run with `pipelex.deployment.work_refused` itself, and the model is not asked again. See `docs/under-the-hood/work-policy-plugins.md`.
 - **The work policy place `pattern_compile`**: the work policy can be asked before the `pattern` facts of a method are compiled, as the method loads. It states how many different patterns the load holds and their length together with their repeats written out. A refusal is `pipelex.deployment.work_refused`, an item of the invalid verdict when the method is validated. Without a policy nothing changes. See `docs/under-the-hood/work-policy-plugins.md`.
-- **A plugin can cap the memory of the processes Pipelex starts for one piece of work**: it claims the answer with `claim_process_memory`, giving the bytes a process may hold and the refusal its caller reads past them. With no plugin claiming it, nothing is capped. The cap holds on Linux. See `docs/under-the-hood/work-policy-plugins.md`.
-- **The error code `pipelex.deployment.work_out_of_memory`**: a step whose process was stopped because the machine or the container ran out of memory says so, and may be retried.
 
 ### Changed
 
@@ -42,7 +51,6 @@
 - **The compiled patterns a process keeps are counted at the size the search engine states for them**: the bound on the memory they hold together took a pattern such as `(?:ab)+` for one copy of its group, where the engine makes two.
 - **The API server answers alike on every FastAPI release it supports**: with FastAPI 0.137.0 and later, a request whose credential is missing or refused and whose body is malformed was answered `422`. It is answered `401`, as with earlier releases.
 - **A run's trace events write each value once**: the first event to record a value carries it, and the later ones name it by its digest, where every step reading a value wrote it out again. The graph is the same, and the events of earlier runs are still read. In the DynamoDB event log, the inputs left out of an event too large for its row are written in rows of their own, the new `stuff_data` event kind, which an earlier version of pipelex does not read. See `docs/under-the-hood/execution-graph-tracing.md`.
-- **A PDF is read in a process of its own**: drawing page views, counting pages and the built-in extraction start a process for the document, which ends with it, so a document that takes a lot of memory or that PDFium cannot read no longer weighs on the other runs of the same runtime. What is read is the same as before. A few pages are worked on at once, a cancelled reading stops at once, and the work policy is also asked about `pdf_text` and `extracted_images` each second that a page takes. See `docs/building-methods/pipes/pipe-operators/PipeExtract.md`.
 
 ## [v0.151.2] - 2026-12-29
 
