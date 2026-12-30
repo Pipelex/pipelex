@@ -10,7 +10,7 @@ import tempfile
 import threading
 import tracemalloc
 from pathlib import Path
-from typing import IO, TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, Any
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
@@ -343,16 +343,111 @@ class TestPdfReadingProcess:
         assert given_up == [True]
         assert all(process.from_child.closed for process in processes)
 
-    @needs_signals
-    async def test_a_process_asked_to_stop_with_this_one_finishes_its_document(self, monkeypatch: pytest.MonkeyPatch):
+    async def test_a_rendering_given_up_twice_ends_after_the_storing(self):
+        is_storing = asyncio.Event()
+        ends: list[str] = []
+
+        async def store_and_tidy_up(_encoded: object) -> None:
+            is_storing.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    await asyncio.sleep(0.05)
+                    ends.append("storing")
+
+        rendering = asyncio.create_task(
+            pypdfium2_renderer.render_page_views(
+                pdf_input=blank_pages_pdf(page_sizes=[(20, 20)]),
+                dpi=72,
+                limits=PDF_READING_FALLBACK,
+                encode_page_view=_keep_pixels,
+                store_page_view=store_and_tidy_up,
+            )
+        )
+        rendering.add_done_callback(lambda _rendering: ends.append("rendering"))
+        await is_storing.wait()
+        for _ in range(2):
+            rendering.cancel()
+            await asyncio.sleep(0.2)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(rendering, timeout=5)
+
+        assert ends == ["storing", "rendering"]
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows does not replace or remove a file that is open")
+    @pytest.mark.parametrize("is_replaced", [True, False])
+    async def test_every_page_view_is_of_the_document_first_opened(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, is_replaced: bool):
+        monkeypatch.setattr(renderer_module, "_LONGEST_STORING_SECONDS_KEPT_OPEN", 0)
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temporary"))
+        (tmp_path / "temporary").mkdir()
+        pdf_path = tmp_path / "document.pdf"
+        pdf_path.write_bytes(blank_pages_pdf(page_sizes=[(20, 20), (30, 30), (40, 40)]))
+        other_path = tmp_path / "other.pdf"
+        other_path.write_bytes(blank_pages_pdf(page_sizes=[(50, 50)] * 2))
+
+        async def change_the_file(page_size: tuple[int, int]) -> tuple[int, int]:
+            await asyncio.sleep(0.05)
+            if is_replaced and other_path.exists():
+                other_path.replace(pdf_path)
+            elif not is_replaced:
+                pdf_path.unlink(missing_ok=True)
+            return page_size
+
+        page_sizes = await pypdfium2_renderer.render_page_views(
+            pdf_input=pdf_path,
+            dpi=72,
+            limits=PDF_READING_FALLBACK,
+            encode_page_view=lambda page_view: page_view.size,
+            store_page_view=change_the_file,
+        )
+
+        assert page_sizes == [(20, 20), (30, 30), (40, 40)]
+        assert list((tmp_path / "temporary").iterdir()) == []
+
+    async def test_a_pdf_held_in_memory_is_written_again_once_however_often_it_is_opened(
+        self, tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(renderer_module, "_LONGEST_STORING_SECONDS_KEPT_OPEN", 0)
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+        written = mocker.spy(pdf_session.tempfile, "mkstemp")
         processes = record_processes(monkeypatch=monkeypatch)
 
-        async def ask_to_stop(_encoded: object) -> int:  # ruff: ignore[unused-async]
-            process_id = processes[0]._process.pid  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
-            os.kill(process_id, signal.SIGTERM)
-            return len(processes)
+        async def store_slowly(page_size: tuple[int, int]) -> tuple[int, int]:
+            await asyncio.sleep(0.05)
+            return page_size
 
-        nb_processes = await pypdfium2_renderer.render_page_views(
+        await pypdfium2_renderer.render_page_views(
+            pdf_input=blank_pages_pdf(page_sizes=[(20, 20)] * 4),
+            dpi=72,
+            limits=PDF_READING_FALLBACK,
+            encode_page_view=lambda page_view: page_view.size,
+            store_page_view=store_slowly,
+        )
+
+        assert len(processes) == 4
+        assert written.call_count == 2
+        assert list(tmp_path.iterdir()) == []
+
+    @needs_signals
+    async def test_a_process_asked_to_stop_with_this_one_finishes_its_document(self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch):
+        read_here = mocker.spy(pdf_reader_program.PdfReader, "answer")
+        started: list[ChildProcess] = []
+
+        class _ProcessAskedToStop(ChildProcess):
+            def __init__(self, **kwargs: Any) -> None:
+                super().__init__(**kwargs)
+                started.append(self)
+                os.kill(self._process.pid, signal.SIGTERM)
+
+        monkeypatch.setattr(pdf_session, "ChildProcess", _ProcessAskedToStop)
+
+        async def ask_to_stop(_encoded: object) -> None:  # ruff: ignore[unused-async]
+            os.kill(started[0]._process.pid, signal.SIGTERM)  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+
+        page_views = await pypdfium2_renderer.render_page_views(
             pdf_input=blank_pages_pdf(page_sizes=[(20, 20)] * 2),
             dpi=72,
             limits=PDF_READING_FALLBACK,
@@ -360,7 +455,9 @@ class TestPdfReadingProcess:
             store_page_view=ask_to_stop,
         )
 
-        assert nb_processes == [1, 1]
+        assert len(page_views) == 2
+        assert len(started) == 1
+        read_here.assert_not_called()
 
     async def test_what_the_interpreter_prints_as_it_starts_is_passed_over(
         self, tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch

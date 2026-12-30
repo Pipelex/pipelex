@@ -281,7 +281,7 @@ pipelex/tools/network/standard_webhooks.py | sign_webhook | ValueError | invaria
 pipelex/tools/pdf/pdf_reader_program.py | PdfReader._current_image | LookupError | invariant
 pipelex/tools/pdf/pdf_reader_program.py | PdfReader._document | LookupError | invariant
 pipelex/tools/pdf/pdf_reader_program.py | PdfReader._take_text | LookupError | invariant
-pipelex/tools/pdf/pdf_session.py | _HeldPdf.__init__ | FileNotFoundError | carrier
+pipelex/tools/pdf/pdf_session.py | _HeldPdf._own_path | FileNotFoundError | carrier
 pipelex/tools/pdf/pdf_session.py | _ReaderInAProcess._raise_failure | OSError | carrier
 pipelex/tools/pdf/pdf_session.py | _ReaderInAProcess._raise_failure | PdfiumError | carrier
 pipelex/tools/pdf/pdf_session.py | _ReaderInAProcess._raise_failure | ValueError | carrier

@@ -2,7 +2,9 @@
 
 import json
 import os
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - it runs this interpreter on a file of the test
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -67,6 +69,31 @@ class TestChildProcess:
         output = _output_of(ChildProcess(program=program, place=ProcessPlace.PDF_READING_PROCESS, absent_modules=["colorsys"]))
 
         assert output.strip() == b"absent"
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows does not tell a process that its parent is gone")
+    def test_it_ends_after_the_program_that_started_it_whatever_it_is_doing(self, tmp_path: Path):
+        beats = tmp_path / "beats"
+        program = _program(directory=tmp_path, code=f"import time\nwhile True:\n    open({str(beats)!r}, 'a').write('.')\n    time.sleep(0.02)\n")
+        parent = tmp_path / "parent.py"
+        parent.write_text(
+            "import os, time\n"
+            "from pathlib import Path\n"
+            "from pipelex.system.child_process import ChildProcess\n"
+            "from pipelex.system.process_memory import ProcessPlace\n"
+            f"process = ChildProcess(program=Path({str(program)!r}), place=ProcessPlace.PDF_READING_PROCESS)\n"
+            f"while not Path({str(beats)!r}).exists():\n    time.sleep(0.02)\n"
+            "os._exit(0)\n",
+            encoding="utf-8",
+        )
+        subprocess.run([sys.executable, str(parent)], check=True, timeout=60)  # ruff: ignore[subprocess-without-shell-equals-true]
+
+        deadline = time.monotonic() + 20
+        nb_beats = -1
+        while (nb_beats_now := beats.stat().st_size) != nb_beats and time.monotonic() < deadline:
+            nb_beats = nb_beats_now
+            time.sleep(0.5)
+
+        assert nb_beats_now == nb_beats
 
     @needs_linux
     def test_linux_stops_it_first_when_memory_runs_out(self, tmp_path: Path):

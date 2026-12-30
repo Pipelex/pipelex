@@ -358,8 +358,8 @@ def _extract_found_image(
 class _PdfReading:
     """A PDF being read, a page or so at a time, by calls made off the event loop."""
 
-    def __init__(self, *, caller_id: str | None) -> None:
-        self.session = PdfSession()
+    def __init__(self, *, session: PdfSession, caller_id: str | None) -> None:
+        self.session = session
         self._caller_id = caller_id
 
     async def run(self, func: Callable[_P, _T], /, *args: _P.args, **kwargs: _P.kwargs) -> _T:
@@ -387,12 +387,15 @@ class _PdfReading:
 
 
 @asynccontextmanager
-async def _reading_pdf(*, pdf_input: PdfInput, unopened_advice: str | None = None) -> AsyncGenerator[tuple[_PdfReading, int], None]:
+async def _reading_pdf(
+    *, pdf_input: PdfInput, unopened_advice: str | None = None, session: PdfSession | None = None
+) -> AsyncGenerator[tuple[_PdfReading, int], None]:
     """Open a PDF for the block, once it is its turn, and give it with how many pages it has.
 
     Args:
         pdf_input: The PDF.
         unopened_advice: What follows the message that the file is no PDF PDFium opens. None lets PDFium's own error through.
+        session: What opens the PDF again after the block, for a caller who then closes it. None closes the PDF with the block.
 
     Raises:
         FileNotFoundError: The path names no file.
@@ -402,7 +405,7 @@ async def _reading_pdf(*, pdf_input: PdfInput, unopened_advice: str | None = Non
     caller_identity = get_current_caller_identity()
     caller_id = caller_identity.user_id if caller_identity is not None else None
     async with _DOCUMENT_TURNS.turn(caller_id=caller_id):
-        reading = _PdfReading(caller_id=caller_id)
+        reading = _PdfReading(session=session or PdfSession(), caller_id=caller_id)
         try:
             try:
                 nb_pages = await reading.run(reading.session.open, pdf_input=pdf_input)
@@ -414,7 +417,7 @@ async def _reading_pdf(*, pdf_input: PdfInput, unopened_advice: str | None = Non
             yield reading, nb_pages
         finally:
             # Shielded, so that a second cancellation cannot leave the process and the file behind.
-            await asyncio.shield(PDF_READING_THREADS.run(reading.session.close))
+            await asyncio.shield(PDF_READING_THREADS.run(reading.session.close if session is None else reading.session.leave))
 
 
 class PyPdfium2Renderer:
@@ -605,9 +608,14 @@ class PyPdfium2Renderer:
         page_scales: list[float] | None = None
         stored_page_views: list[StoredPageView] = []
         storing: asyncio.Future[StoredPageView] | None = None
+        # The same from one opening to the next, so that every page is of the document whose pages were sized.
+        session = PdfSession()
         try:
             while page_scales is None or len(stored_page_views) < len(page_scales):
-                async with _reading_pdf(pdf_input=pdf_input, unopened_advice=" Page views are drawn from a PDF.") as (reading, nb_pages):
+                async with _reading_pdf(pdf_input=pdf_input, unopened_advice=" Page views are drawn from a PDF.", session=session) as (
+                    reading,
+                    nb_pages,
+                ):
                     if page_scales is None:
                         page_scales = await reading.run(
                             self._plan_page_views_sync, pdf_session=reading.session, nb_pages=nb_pages, scale=scale, limits=limits
@@ -628,10 +636,13 @@ class PyPdfium2Renderer:
                     stored_page_views.append(await storing)
             return stored_page_views
         finally:
-            if storing is not None:
-                # Still under way when the rendering is given up: it ends before this does.
-                storing.cancel()
-                await asyncio.gather(storing, return_exceptions=True)
+            try:
+                if storing is not None:
+                    # Still under way when the rendering is given up: it ends before this does.
+                    storing.cancel()
+                    await asyncio.gather(storing, return_exceptions=True)
+            finally:
+                await asyncio.shield(PDF_READING_THREADS.run(session.close))
 
     async def count_pdf_pages(self, *, pdf_input: PdfInput) -> int:
         """The number of pages of a PDF, read without drawing any of them.

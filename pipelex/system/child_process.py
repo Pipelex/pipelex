@@ -19,12 +19,12 @@ import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - it runs this interpreter on a file of the package
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from pathlib import Path
 from typing import IO
 
 from pipelex.system import child_launcher
-from pipelex.system.child_launcher import MEMORY_CAP_EXIT_CODE
+from pipelex.system.child_launcher import MEMORY_CAP_EXIT_CODE, REQUESTS_TO_STOP
 from pipelex.system.exceptions import ProcessOutOfMemoryError, WorkRefusedError
 from pipelex.system.process_memory import ProcessPlace, process_memory_cap
 
@@ -64,6 +64,22 @@ def _child_environment() -> dict[str, str]:
     return environment
 
 
+@contextlib.contextmanager
+def _requests_to_stop_held_back() -> Generator[None, None, None]:
+    """Hold the requests to stop back from this thread for the block, and for good from a process started in it.
+
+    Without this they would end a process that is still starting, before it can pass over them.
+    """
+    if sys.platform == "win32":
+        yield
+        return
+    received = signal.pthread_sigmask(signal.SIG_BLOCK, REQUESTS_TO_STOP)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, received)
+
+
 class ChildProcess:
     """A process running one Python file, which it is spoken to through its standard input and output.
 
@@ -91,15 +107,16 @@ class ChildProcess:
             "max_memory_bytes": self._cap.max_bytes if self._cap is not None else None,
             "absent_modules": list(absent_modules),
         }
-        self._process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true]
-            [sys.executable, "-P", child_launcher.__file__, json.dumps(settings)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=_child_environment(),
-            # A console window would open for it on Windows. The flag exists there alone.
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        with _requests_to_stop_held_back():
+            self._process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true]
+                [sys.executable, "-P", child_launcher.__file__, json.dumps(settings)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=_child_environment(),
+                # A console window would open for it on Windows. The flag exists there alone.
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
         if self._process.stdin is None or self._process.stdout is None:
             msg = "The process was started without its pipes."
             raise RuntimeError(msg)

@@ -25,6 +25,10 @@ _SECONDS_BETWEEN_LOOKS = 0.005
 # Of the processes of a machine or a container out of memory, Linux stops the one with the highest score, which grows with the
 # memory held. This is the most a process may add to its own.
 _FIRST_TO_BE_STOPPED = "1000"
+# What asks a program to stop, from its terminal or from the system.
+REQUESTS_TO_STOP = (signal.SIGINT, signal.SIGTERM)
+# How often the process looks whether the program that started it is still there.
+_SECONDS_BETWEEN_LOOKS_AT_THE_PARENT = 1.0
 _LINUX_MEMORY_FILE = "/proc/self/statm"
 
 
@@ -61,12 +65,20 @@ def _end_past(*, max_memory_bytes: int) -> None:
     os._exit(MEMORY_CAP_EXIT_CODE)
 
 
+def _end_after(*, parent_id: int) -> None:
+    """End the process once the one that started it is gone, whatever it is doing. On Windows the parent never changes."""
+    while os.getppid() == parent_id:
+        time.sleep(_SECONDS_BETWEEN_LOOKS_AT_THE_PARENT)
+    os._exit(1)
+
+
 def main() -> None:
     settings = json.loads(sys.argv[1])
     # Asked to stop together with the program that started it, as when a service is, this process leaves it to that program to
     # finish its work or not: it ends when that program stops it or is gone.
-    for asking_to_stop in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(asking_to_stop, signal.SIG_IGN)
+    for request_to_stop in REQUESTS_TO_STOP:
+        signal.signal(request_to_stop, signal.SIG_IGN)
+    threading.Thread(target=_end_after, kwargs={"parent_id": os.getppid()}, daemon=True).start()
     _be_stopped_first()
     max_memory_bytes: int | None = settings["max_memory_bytes"]
     if max_memory_bytes is not None and can_hold_a_cap():

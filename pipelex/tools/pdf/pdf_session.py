@@ -9,14 +9,16 @@ Pipelex did before, PDFium being called by one thread at a time. A reading that 
 """
 
 import contextlib
+import io
 import os
 import queue
+import shutil
 import tempfile
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import IO, Any, TypeVar
 
 import pypdfium2 as pdfium
 from pydantic import BaseModel, ConfigDict
@@ -117,44 +119,85 @@ class _ReaderLink(ABC):
 
 
 class _HeldPdf:
-    """A PDF where a reader finds it: at its own path, or in a temporary file for one held in memory, which is then read as it is needed."""
+    """A PDF where its readers find it, the same for each: at its own path, or in a temporary file, read as it is needed.
+
+    The temporary file is written for a PDF held in memory, and for one whose path has come to name another file, or none,
+    since it was first opened.
+    """
 
     def __init__(self, *, pdf_input: PdfInput) -> None:
-        """Find the file, or write it.
+        self._pdf_input = pdf_input
+        self._path: Path | None = None
+        self._first_opened: IO[bytes] | None = None
+        self._written_path: Path | None = None
+        self._was_opened = False
+
+    def opening_request(self) -> Frame:
+        """What asks a reader to open the PDF.
 
         Raises:
             FileNotFoundError: The path names no file.
         """
-        self.request: Frame
-        self._written_path: Path | None = None
-        if isinstance(pdf_input, bytes):
+        if self._written_path is None:
+            source: IO[bytes]
+            if isinstance(self._pdf_input, bytes):
+                source = io.BytesIO(self._pdf_input)
+            else:
+                path = self._own_path(pdf_input=self._pdf_input)
+                if self._first_opened is None or self._is_first_opened(path=path):
+                    return Frame(header={"call": "open", "path": str(path)})
+                source = self._first_opened
             try:
-                self._written_path = self._write(data=pdf_input)
+                self._written_path = self._write(source=source)
             except OSError:
                 # No directory to write to, or no room in it: the bytes themselves are handed over.
-                self.request = Frame(header={"call": "open"}, body=pdf_input)
-            else:
-                self.request = Frame(header={"call": "open", "path": str(self._written_path)})
-            return
-        path = Path(pdf_input).expanduser().resolve()
-        if not path.is_file():
-            raise FileNotFoundError(pdf_input)
-        self.request = Frame(header={"call": "open", "path": str(path)})
+                source.seek(0)
+                return Frame(header={"call": "open"}, body=source.read())
+        return Frame(header={"call": "open", "path": str(self._written_path)})
+
+    def _own_path(self, *, pdf_input: str | Path) -> Path:
+        if self._path is None:
+            path = Path(pdf_input).expanduser().resolve()
+            if not path.is_file():
+                raise FileNotFoundError(pdf_input)
+            self._path = path
+            # A file that cannot be opened is left to the reader, which says so.
+            with contextlib.suppress(OSError):
+                self._first_opened = path.open("rb")
+        return self._path
+
+    def _is_first_opened(self, *, path: Path) -> bool:
+        try:
+            return self._first_opened is not None and os.path.samestat(path.stat(), os.fstat(self._first_opened.fileno()))
+        except OSError:
+            return False
 
     @staticmethod
-    def _write(*, data: bytes) -> Path:
+    def _write(*, source: IO[bytes]) -> Path:
         descriptor, name = tempfile.mkstemp(prefix="pipelex-", suffix=".pdf")
         path = Path(name)
         try:
             with os.fdopen(descriptor, "wb") as pdf_file:
-                pdf_file.write(data)
+                source.seek(0)
+                shutil.copyfileobj(source, pdf_file)
         except OSError:
             path.unlink(missing_ok=True)
             raise
         return path
 
+    def note_opened(self) -> None:
+        """Remove the file written for the first reader, which has it open. One written for a later reader is kept for the next."""
+        if not self._was_opened:
+            self._was_opened = True
+            self._remove_written()
+
     def forget(self) -> None:
-        """Remove the file written, if it can be yet: Windows keeps one that is open."""
+        self._remove_written()
+        if self._first_opened is not None:
+            self._first_opened.close()
+
+    def _remove_written(self) -> None:
+        # Windows keeps a file that is open.
         if self._written_path is not None:
             with contextlib.suppress(OSError):
                 self._written_path.unlink(missing_ok=True)
@@ -302,7 +345,10 @@ class _ReaderHere(_ReaderLink):
 
 
 class PdfSession:
-    """One PDF open for reading, until it is closed. Its calls block, and are made from one thread at a time, but for `stop`."""
+    """One PDF open for reading, until it is closed. Its calls block, and are made from one thread at a time, but for `stop`.
+
+    Between `leave` and the next `open` nothing reads the PDF, whose pages stay the same.
+    """
 
     def __init__(self) -> None:
         self._reader: _ReaderLink | None = None
@@ -310,7 +356,7 @@ class PdfSession:
         self._is_stopped = False
 
     def open(self, *, pdf_input: PdfInput) -> int:
-        """Open the PDF and return how many pages it has.
+        """Open the PDF, for the first time or again once it was left, and return how many pages it has.
 
         Raises:
             FileNotFoundError: The path names no file.
@@ -320,10 +366,12 @@ class PdfSession:
             WorkRefusedError: The reading needed more memory than the installed plugin allows.
             ProcessOutOfMemoryError: Memory ran out.
         """
-        self._held_pdf = _HeldPdf(pdf_input=pdf_input)
+        if self._held_pdf is None:
+            self._held_pdf = _HeldPdf(pdf_input=pdf_input)
+        opening_request = self._held_pdf.opening_request()
         reader = self._start_reader()
-        answer = reader.answer(self._held_pdf.request, while_waiting=None)
-        self._held_pdf.forget()
+        answer = reader.answer(opening_request, while_waiting=None)
+        self._held_pdf.note_opened()
         return OpenedPdf.model_validate(answer.header).nb_pages
 
     def _start_reader(self) -> _ReaderLink:
@@ -338,9 +386,7 @@ class PdfSession:
                 return self._keep(reader=_ReaderInAProcess())
             except _ProcessNotStartedError as exc:
                 reason = str(exc)
-                if self._reader is not None:
-                    self._reader.close()
-                    self._reader = None
+                self.leave()
         if self._is_stopped:
             # A process stopped as it starts looks like one that could not start.
             msg = "The PDF was not read: its reading was given up."
@@ -395,8 +441,13 @@ class PdfSession:
         if self._reader is not None:
             self._reader.stop()
 
-    def close(self) -> None:
+    def leave(self) -> None:
+        """End what reads the PDF, which may be opened again."""
         if self._reader is not None:
             self._reader.close()
+            self._reader = None
+
+    def close(self) -> None:
+        self.leave()
         if self._held_pdf is not None:
             self._held_pdf.forget()
