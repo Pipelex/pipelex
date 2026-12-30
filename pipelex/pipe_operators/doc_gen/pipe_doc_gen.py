@@ -53,7 +53,7 @@ from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.runtime_hub import get_class_registry, get_content_generator
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
-from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_required_variables
+from pipelex.tools.jinja2.jinja2_required_variables import parse_jinja2_read_paths
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 from pipelex.tools.storage.storage_file_name import path_safe_file_name
@@ -212,7 +212,7 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
         for template_source, category in ((html_template, TemplateCategory.HTML), (self.filename, TemplateCategory.BASIC)):
             if template_source is None:
                 continue
-            for path in detect_jinja2_required_variables(template_category=category, template_source=rewrite_template_sigils(template_source)):
+            for path in parse_jinja2_read_paths(template_category=category, template_source=rewrite_template_sigils(template_source)):
                 root = get_root_from_dotted_path(path)
                 if not root.startswith("_") and root != "place_holder":
                     roots.add(root)

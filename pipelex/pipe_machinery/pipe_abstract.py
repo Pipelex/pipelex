@@ -1,6 +1,7 @@
 import asyncio
 import traceback
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NamedTuple, Self, cast, final
@@ -9,7 +10,7 @@ import shortuuid
 from mthds.protocol.problem.registry import CoreCode
 from opentelemetry import trace
 from opentelemetry.trace import NonRecordingSpan, Span, SpanContext, SpanKind, Status, StatusCode, TraceFlags
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 from typing_extensions import override
 
 from pipelex import log
@@ -69,6 +70,7 @@ from pipelex.system.telemetry.replay_safe_spans import opening_pipe_span, pipe_s
 from pipelex.system.telemetry.span_content import SpanContentCapture, make_span_content, scoped_span_content_tally
 from pipelex.system.telemetry.telemetry_identity import make_run_identity_span_attributes
 from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
+from pipelex.tools.jinja2.jinja2_parsing import are_authored_templates_trusted
 from pipelex.tools.log.console_layouts import LogLayout
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
 from pipelex.tools.log.summary_event import SummaryEvent
@@ -200,6 +202,8 @@ class PipeAbstract(ABC, BaseModel):
     # The alias of the dependency package the pipe was loaded from, set by the dependency load; None for the consumer's own
     # pipe. Runtime identity only: no member of the pipe as the graph or any payload writes it.
     package_alias: str | None = Field(default=None, exclude=True)
+    # Whether `validate_pipe` checked this pipe as it stands.
+    _is_checked: bool = PrivateAttr(default=False)
 
     @property
     def pipe_ref(self) -> str:
@@ -437,9 +441,21 @@ class PipeAbstract(ABC, BaseModel):
 
     @model_validator(mode="after")
     def validate_pipe(self) -> Self:
+        # Pydantic calls this again each time a built pipe is put into another model, such as the `PipeJob` of each of its steps.
+        if self._is_checked:
+            return self
         self.generic_validate_inputs_static()
         self.generic_validate_output_static()
+        # Built from templates trusted to be judged already, it is checked once by the first model it is put into.
+        self._is_checked = not are_authored_templates_trusted()
         return self
+
+    @override
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        copied = super().model_copy(update=update, deep=deep)
+        if update:
+            copied._is_checked = False  # ruff: ignore[private-member-access] - the same class's own attribute, on its copy
+        return copied
 
     @final
     def validate_with_libraries(self):

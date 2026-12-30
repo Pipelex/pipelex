@@ -7,6 +7,7 @@
 - **A converted PDF is read as it arrives, and a host can limit its size**: the PDF that a Gotenberg converter makes from an Office file no longer takes twice its size in memory while it is read, and the work policy is asked at the new place `converted_pdf` about the bytes kept so far. A refusal closes the connection and keeps nothing. With no work policy installed, no PDF is refused. See `docs/under-the-hood/work-policy-plugins.md`.
 - **The `comparisons` stated for a pattern search count repeated characters whatever their case forms**: a pattern that ignores case counts as repeated all the characters the search takes for one another, such as `i` and `İ`, where some of them counted as different. The patterns methods ordinarily use count the same. With no work policy installed, nothing changes.
 - **A cancelled document print ends once its engine has**: a `PipeDocGen` print cancelled while its engine is at work is waited for, since its thread cannot be stopped, and one whose engine has not begun still ends at once and is never printed.
+- **A step no longer parses its templates again**: the templates of a pipe, checked and parsed when its method loads, were parsed twice more at every start of its step to find the inputs they read and to check them, which added up when a method runs a pipe with a long template many times. They are now parsed once, and a pipe built from a changed copy is still checked.
 
 ## [v0.153.1] - 2026-12-30
 
