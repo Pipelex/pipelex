@@ -4,10 +4,9 @@ import asyncio
 import os
 import threading
 from collections import Counter, deque
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator
 from concurrent.futures import Future
-from contextlib import asynccontextmanager, contextmanager
-from functools import partial
+from contextlib import asynccontextmanager
 from typing import NamedTuple
 
 from pipelex.tools.misc.async_utils import loop_takes_callbacks_from_other_threads
@@ -16,31 +15,6 @@ from pipelex.tools.misc.async_utils import loop_takes_callbacks_from_other_threa
 class _AskedTurn(NamedTuple):
     caller_id: str | None
     given: "Future[None]"
-
-
-class HeldTurn:
-    """A turn while it is held, which may be given back before the block that holds it ends."""
-
-    def __init__(self, *, give_back: Callable[[], None] | None) -> None:
-        self._give_back = give_back
-
-    def give_back(self) -> None:
-        """Give the turn back, once: the calls after the first do nothing."""
-        give_back, self._give_back = self._give_back, None
-        if give_back is not None:
-            give_back()
-
-    @contextmanager
-    def given_back_after(self, *, seconds: float) -> Generator[None, None, None]:
-        """Give the turn back, for good, if the block lasts longer than that."""
-        if self._give_back is None:
-            yield
-            return
-        timer = asyncio.get_running_loop().call_later(seconds, self.give_back)
-        try:
-            yield
-        finally:
-            timer.cancel()
 
 
 class ReadingTurns:
@@ -66,21 +40,20 @@ class ReadingTurns:
         self._waiting: deque[_AskedTurn] = deque()
 
     @asynccontextmanager
-    async def turn(self, *, caller_id: str | None) -> AsyncGenerator[HeldTurn, None]:
+    async def turn(self, *, caller_id: str | None) -> AsyncGenerator[None, None]:
         """Hold a turn for the block, waiting for it first."""
         if not loop_takes_callbacks_from_other_threads(loop=asyncio.get_running_loop()):
-            yield HeldTurn(give_back=None)
+            yield
             return
         asked = _AskedTurn(caller_id=caller_id, given=Future())
         with self._lock:
             self._waiting.append(asked)
         self._give_turns()
-        held = HeldTurn(give_back=partial(self._give_back, asked=asked))
         try:
             await asyncio.wrap_future(asked.given)
-            yield held
+            yield
         finally:
-            held.give_back()
+            self._give_back(asked=asked)
 
     def _may_hold_one_more(self, *, caller_id: str | None) -> bool:
         return caller_id is None or self._caller_turn_counts[caller_id] < max(self.max_turns - 1, 1)

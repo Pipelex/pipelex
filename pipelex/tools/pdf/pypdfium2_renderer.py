@@ -20,7 +20,7 @@ from pipelex.config import fetch_max_bytes
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.system.caller_identity import get_current_caller_identity
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
-from pipelex.tools.misc.async_utils import WorkerThreads
+from pipelex.tools.misc.async_utils import WorkerThreads, loop_takes_callbacks_from_other_threads
 from pipelex.tools.misc.file_fetch_utils import fetch_file_from_url_httpx
 from pipelex.tools.misc.image_utils import ImageFormat
 from pipelex.tools.pdf.exceptions import PdfDocumentUnreadableError, PdfTooManyPagesError
@@ -36,7 +36,7 @@ from pipelex.tools.pdf.pdf_session import (
     PdfInput,
     PdfSession,
 )
-from pipelex.tools.pdf.reading_turns import HeldTurn, ReadingTurns
+from pipelex.tools.pdf.reading_turns import ReadingTurns
 from pipelex.tools.uri.resolved_uri import (
     ResolvedBase64DataUrl,
     ResolvedHttpUrl,
@@ -75,9 +75,9 @@ _PAGE_TURNS = ReadingTurns(max_turns=min(max(os.cpu_count() or 1, 2), 4))
 # How many PDFs are open at once. Between two of its pages, as while a page view is stored, a document leaves the turn to
 # another one, and its process then usually holds a few tens of megabytes.
 _DOCUMENT_TURNS = ReadingTurns(max_turns=2 * _PAGE_TURNS.max_turns)
-# A document that waits longer than this for one page view to be stored no longer counts among them, so that a storage that
-# answers slowly or not at all never holds up the PDFs that do not wait for it.
-_LONGEST_COUNTED_STORING_SECONDS = 1.0
+# A document that waits longer than this for one page view to be stored is closed, and opened again for its next page once it
+# is its turn, so that a storage that answers slowly or not at all neither holds up the other PDFs nor keeps a process for each.
+_LONGEST_STORING_SECONDS_KEPT_OPEN = 1.0
 # Each reading waits for its process in one of these threads, one call at a time.
 PDF_READING_THREADS = WorkerThreads(name="pipelex-pdf-reading", max_workers=_DOCUMENT_TURNS.max_turns)
 # Encoding a page view to PNG is Pillow's work, done in this process: its `run` waits for a call that has started
@@ -358,9 +358,8 @@ def _extract_found_image(
 class _PdfReading:
     """A PDF being read, a page or so at a time, by calls made off the event loop."""
 
-    def __init__(self, *, turn: HeldTurn, caller_id: str | None) -> None:
-        self.session = PdfSession()
-        self.turn = turn
+    def __init__(self, *, session: PdfSession, caller_id: str | None) -> None:
+        self.session = session
         self._caller_id = caller_id
 
     async def run(self, func: Callable[_P, _T], /, *args: _P.args, **kwargs: _P.kwargs) -> _T:
@@ -388,12 +387,15 @@ class _PdfReading:
 
 
 @asynccontextmanager
-async def _reading_pdf(*, pdf_input: PdfInput, unopened_advice: str | None = None) -> AsyncGenerator[tuple[_PdfReading, int], None]:
+async def _reading_pdf(
+    *, pdf_input: PdfInput, unopened_advice: str | None = None, session: PdfSession | None = None
+) -> AsyncGenerator[tuple[_PdfReading, int], None]:
     """Open a PDF for the block, once it is its turn, and give it with how many pages it has.
 
     Args:
         pdf_input: The PDF.
         unopened_advice: What follows the message that the file is no PDF PDFium opens. None lets PDFium's own error through.
+        session: What opens the PDF again after the block, for a caller who then closes it. None closes the PDF with the block.
 
     Raises:
         FileNotFoundError: The path names no file.
@@ -402,8 +404,8 @@ async def _reading_pdf(*, pdf_input: PdfInput, unopened_advice: str | None = Non
     """
     caller_identity = get_current_caller_identity()
     caller_id = caller_identity.user_id if caller_identity is not None else None
-    async with _DOCUMENT_TURNS.turn(caller_id=caller_id) as turn:
-        reading = _PdfReading(turn=turn, caller_id=caller_id)
+    async with _DOCUMENT_TURNS.turn(caller_id=caller_id):
+        reading = _PdfReading(session=session or PdfSession(), caller_id=caller_id)
         try:
             try:
                 nb_pages = await reading.run(reading.session.open, pdf_input=pdf_input)
@@ -415,7 +417,7 @@ async def _reading_pdf(*, pdf_input: PdfInput, unopened_advice: str | None = Non
             yield reading, nb_pages
         finally:
             # Shielded, so that a second cancellation cannot leave the process and the file behind.
-            await asyncio.shield(PDF_READING_THREADS.run(reading.session.close))
+            await asyncio.shield(PDF_READING_THREADS.run(reading.session.close if session is None else reading.session.leave))
 
 
 class PyPdfium2Renderer:
@@ -581,8 +583,8 @@ class PyPdfium2Renderer:
 
         The pages are sized before any is drawn, within `limits`. Each page is drawn by the PDF's own process, then encoded
         by `encode_page_view` in a thread of this one, which frees the page's pixel buffer before `store_page_view` is
-        awaited, so this process holds at most one page bitmap per document, and none while storing. A cancellation
-        stops the page being drawn.
+        awaited, so this process holds at most one page bitmap per document, and none while storing. A document whose page
+        view is slow to be stored is closed meanwhile. A cancellation stops the page being drawn, or the storing.
 
         Args:
             pdf_input: PDF file path, bytes, or pathlib.Path
@@ -601,17 +603,46 @@ class PyPdfium2Renderer:
             ProcessOutOfMemoryError: Memory ran out.
         """
         scale = dpi / PDFIUM2_REFERENCE_DPI
-        async with _reading_pdf(pdf_input=pdf_input, unopened_advice=" Page views are drawn from a PDF.") as (reading, nb_pages):
-            page_scales = await reading.run(self._plan_page_views_sync, pdf_session=reading.session, nb_pages=nb_pages, scale=scale, limits=limits)
-            stored_page_views: list[StoredPageView] = []
-            for page_index, page_scale in enumerate(page_scales):
-                page_view = await reading.run(self._render_page_sync, pdf_session=reading.session, page_index=page_index, scale=page_scale)
-                encoded_page_view = await PAGE_VIEW_ENCODE_THREADS.run(
-                    self._encode_page_view_sync, page_view=page_view, encode_page_view=encode_page_view
-                )
-                with reading.turn.given_back_after(seconds=_LONGEST_COUNTED_STORING_SECONDS):
-                    stored_page_views.append(await store_page_view(encoded_page_view))
+        # A loop that takes no callbacks from other threads takes no turns either, so nothing is gained there by closing the PDF.
+        may_close = loop_takes_callbacks_from_other_threads(loop=asyncio.get_running_loop())
+        page_scales: list[float] | None = None
+        stored_page_views: list[StoredPageView] = []
+        storing: asyncio.Future[StoredPageView] | None = None
+        # The same from one opening to the next, so that every page is of the document whose pages were sized.
+        session = PdfSession()
+        try:
+            while page_scales is None or len(stored_page_views) < len(page_scales):
+                async with _reading_pdf(pdf_input=pdf_input, unopened_advice=" Page views are drawn from a PDF.", session=session) as (
+                    reading,
+                    nb_pages,
+                ):
+                    if page_scales is None:
+                        page_scales = await reading.run(
+                            self._plan_page_views_sync, pdf_session=reading.session, nb_pages=nb_pages, scale=scale, limits=limits
+                        )
+                    for page_index in range(len(stored_page_views), len(page_scales)):
+                        page_view = await reading.run(
+                            self._render_page_sync, pdf_session=reading.session, page_index=page_index, scale=page_scales[page_index]
+                        )
+                        encoded_page_view = await PAGE_VIEW_ENCODE_THREADS.run(
+                            self._encode_page_view_sync, page_view=page_view, encode_page_view=encode_page_view
+                        )
+                        storing = asyncio.ensure_future(store_page_view(encoded_page_view))
+                        await asyncio.wait({storing}, timeout=_LONGEST_STORING_SECONDS_KEPT_OPEN if may_close else None)
+                        if not storing.done():
+                            break
+                        stored_page_views.append(storing.result())
+                if storing is not None and len(stored_page_views) < len(page_scales):
+                    stored_page_views.append(await storing)
             return stored_page_views
+        finally:
+            try:
+                if storing is not None:
+                    # Still under way when the rendering is given up: it ends before this does.
+                    storing.cancel()
+                    await asyncio.gather(storing, return_exceptions=True)
+            finally:
+                await asyncio.shield(PDF_READING_THREADS.run(session.close))
 
     async def count_pdf_pages(self, *, pdf_input: PdfInput) -> int:
         """The number of pages of a PDF, read without drawing any of them.

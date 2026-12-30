@@ -10,7 +10,7 @@ import tempfile
 import threading
 import tracemalloc
 from pathlib import Path
-from typing import IO, TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, Any
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
@@ -289,19 +289,175 @@ class TestPdfReadingProcess:
 
         assert nb_pages_of_others == [2, 2]
 
-    async def test_a_document_whose_page_view_is_slow_to_be_stored_holds_up_no_other(self, monkeypatch: pytest.MonkeyPatch):
+    async def test_a_document_whose_page_view_is_slow_to_be_stored_holds_up_no_other_and_no_process(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(renderer_module, "_DOCUMENT_TURNS", ReadingTurns(max_turns=1))
-        monkeypatch.setattr(renderer_module, "_LONGEST_COUNTED_STORING_SECONDS", 0.01)
-        pdf = blank_pages_pdf(page_sizes=[(20, 20)] * 2)
+        monkeypatch.setattr(renderer_module, "_LONGEST_STORING_SECONDS_KEPT_OPEN", 0.01)
+        processes = record_processes(monkeypatch=monkeypatch)
+        pdf = blank_pages_pdf(page_sizes=[(20, 20), (30, 30)])
+        nb_open: list[int] = []
 
-        async def read_another(_encoded: object) -> int:
-            return await asyncio.wait_for(pypdfium2_renderer.count_pdf_pages(pdf_input=pdf), timeout=20)
+        async def read_another(page_size: tuple[int, int]) -> tuple[int, int]:
+            assert await asyncio.wait_for(pypdfium2_renderer.count_pdf_pages(pdf_input=pdf), timeout=20) == 2
+            nb_open.append(sum(1 for process in processes if not process.from_child.closed))
+            return page_size
 
-        nb_pages_of_others = await pypdfium2_renderer.render_page_views(
-            pdf_input=pdf, dpi=72, limits=PDF_READING_FALLBACK, encode_page_view=_keep_pixels, store_page_view=read_another
+        page_sizes = await pypdfium2_renderer.render_page_views(
+            pdf_input=pdf, dpi=72, limits=PDF_READING_FALLBACK, encode_page_view=lambda page_view: page_view.size, store_page_view=read_another
         )
 
-        assert nb_pages_of_others == [2, 2]
+        assert page_sizes == [(20, 20), (30, 30)]
+        assert nb_open == [0, 0]
+
+    @pytest.mark.parametrize("seconds_kept_open", [0.01, 60])
+    async def test_a_rendering_given_up_while_a_page_view_is_stored_gives_up_the_storing(
+        self, monkeypatch: pytest.MonkeyPatch, seconds_kept_open: float
+    ):
+        monkeypatch.setattr(renderer_module, "_LONGEST_STORING_SECONDS_KEPT_OPEN", seconds_kept_open)
+        processes = record_processes(monkeypatch=monkeypatch)
+        is_storing = asyncio.Event()
+        given_up: list[bool] = []
+
+        async def store_without_end(_encoded: object) -> None:
+            is_storing.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                given_up.append(True)
+                raise
+
+        rendering = asyncio.create_task(
+            pypdfium2_renderer.render_page_views(
+                pdf_input=blank_pages_pdf(page_sizes=[(20, 20)] * 2),
+                dpi=72,
+                limits=PDF_READING_FALLBACK,
+                encode_page_view=_keep_pixels,
+                store_page_view=store_without_end,
+            )
+        )
+        await is_storing.wait()
+        await asyncio.sleep(0.1)
+        rendering.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(rendering, timeout=5)
+
+        assert given_up == [True]
+        assert all(process.from_child.closed for process in processes)
+
+    async def test_a_rendering_given_up_twice_ends_after_the_storing(self):
+        is_storing = asyncio.Event()
+        ends: list[str] = []
+
+        async def store_and_tidy_up(_encoded: object) -> None:
+            is_storing.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    await asyncio.sleep(0.05)
+                    ends.append("storing")
+
+        rendering = asyncio.create_task(
+            pypdfium2_renderer.render_page_views(
+                pdf_input=blank_pages_pdf(page_sizes=[(20, 20)]),
+                dpi=72,
+                limits=PDF_READING_FALLBACK,
+                encode_page_view=_keep_pixels,
+                store_page_view=store_and_tidy_up,
+            )
+        )
+        rendering.add_done_callback(lambda _rendering: ends.append("rendering"))
+        await is_storing.wait()
+        for _ in range(2):
+            rendering.cancel()
+            await asyncio.sleep(0.2)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(rendering, timeout=5)
+
+        assert ends == ["storing", "rendering"]
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows does not replace or remove a file that is open")
+    @pytest.mark.parametrize("is_replaced", [True, False])
+    async def test_every_page_view_is_of_the_document_first_opened(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, is_replaced: bool):
+        monkeypatch.setattr(renderer_module, "_LONGEST_STORING_SECONDS_KEPT_OPEN", 0)
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temporary"))
+        (tmp_path / "temporary").mkdir()
+        pdf_path = tmp_path / "document.pdf"
+        pdf_path.write_bytes(blank_pages_pdf(page_sizes=[(20, 20), (30, 30), (40, 40)]))
+        other_path = tmp_path / "other.pdf"
+        other_path.write_bytes(blank_pages_pdf(page_sizes=[(50, 50)] * 2))
+
+        async def change_the_file(page_size: tuple[int, int]) -> tuple[int, int]:
+            await asyncio.sleep(0.05)
+            if is_replaced and other_path.exists():
+                other_path.replace(pdf_path)
+            elif not is_replaced:
+                pdf_path.unlink(missing_ok=True)
+            return page_size
+
+        page_sizes = await pypdfium2_renderer.render_page_views(
+            pdf_input=pdf_path,
+            dpi=72,
+            limits=PDF_READING_FALLBACK,
+            encode_page_view=lambda page_view: page_view.size,
+            store_page_view=change_the_file,
+        )
+
+        assert page_sizes == [(20, 20), (30, 30), (40, 40)]
+        assert list((tmp_path / "temporary").iterdir()) == []
+
+    async def test_a_pdf_held_in_memory_is_written_again_once_however_often_it_is_opened(
+        self, tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(renderer_module, "_LONGEST_STORING_SECONDS_KEPT_OPEN", 0)
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+        written = mocker.spy(pdf_session.tempfile, "mkstemp")
+        processes = record_processes(monkeypatch=monkeypatch)
+
+        async def store_slowly(page_size: tuple[int, int]) -> tuple[int, int]:
+            await asyncio.sleep(0.05)
+            return page_size
+
+        await pypdfium2_renderer.render_page_views(
+            pdf_input=blank_pages_pdf(page_sizes=[(20, 20)] * 4),
+            dpi=72,
+            limits=PDF_READING_FALLBACK,
+            encode_page_view=lambda page_view: page_view.size,
+            store_page_view=store_slowly,
+        )
+
+        assert len(processes) == 4
+        assert written.call_count == 2
+        assert list(tmp_path.iterdir()) == []
+
+    @needs_signals
+    async def test_a_process_asked_to_stop_with_this_one_finishes_its_document(self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch):
+        read_here = mocker.spy(pdf_reader_program.PdfReader, "answer")
+        started: list[ChildProcess] = []
+
+        class _ProcessAskedToStop(ChildProcess):
+            def __init__(self, **kwargs: Any) -> None:
+                super().__init__(**kwargs)
+                started.append(self)
+                os.kill(self._process.pid, signal.SIGTERM)
+
+        monkeypatch.setattr(pdf_session, "ChildProcess", _ProcessAskedToStop)
+
+        async def ask_to_stop(_encoded: object) -> None:  # ruff: ignore[unused-async]
+            os.kill(started[0]._process.pid, signal.SIGTERM)  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+
+        page_views = await pypdfium2_renderer.render_page_views(
+            pdf_input=blank_pages_pdf(page_sizes=[(20, 20)] * 2),
+            dpi=72,
+            limits=PDF_READING_FALLBACK,
+            encode_page_view=_keep_pixels,
+            store_page_view=ask_to_stop,
+        )
+
+        assert len(page_views) == 2
+        assert len(started) == 1
+        read_here.assert_not_called()
 
     async def test_what_the_interpreter_prints_as_it_starts_is_passed_over(
         self, tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
@@ -346,6 +502,15 @@ class TestPdfReadingProcess:
 
         with pytest.raises(ProcessOutOfMemoryError):
             await pypdfium2_renderer.extract_text_from_pdf_pages(pdf_input=text_pages_pdf(page_texts=["Note"]))
+
+    async def test_no_room_for_the_first_words_of_the_process_says_that_memory_ran_out(self, monkeypatch: pytest.MonkeyPatch):
+        def have_no_room(*, stream: IO[bytes]) -> None:  # ruff: ignore[unused-function-argument]
+            raise MemoryError
+
+        monkeypatch.setattr(pdf_session, "skip_to_start", have_no_room)
+
+        with pytest.raises(ProcessOutOfMemoryError):
+            await pypdfium2_renderer.count_pdf_pages(pdf_input=blank_pages_pdf(page_sizes=[(20, 20)]))
 
     @needs_signals
     async def test_a_process_paused_as_it_answers_gives_its_whole_answer(self, monkeypatch: pytest.MonkeyPatch):
