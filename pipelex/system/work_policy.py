@@ -69,7 +69,8 @@ class WorkPlace(StrEnum):
     INPUT_CONTRACT_CHECK = "input_contract_check"
 
     # Searching one text for the `pattern` its site declares. CHARACTERS: those of the text. COMPARISONS: those characters times the
-    # comparisons each takes at the widest place of the pattern, such as a class listing hundreds of characters.
+    # comparisons each takes at the widest place of the pattern, such as a class listing hundreds of characters, and those the engine
+    # makes once to prepare the search of a long repetition.
     PATTERN_SEARCH = "pattern_search"
 
     # Compiling the `pattern` facts a method declares. ITEMS: the different patterns of one load. CHARACTERS: what they hold together
