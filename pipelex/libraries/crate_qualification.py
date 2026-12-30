@@ -48,7 +48,7 @@ from pipelex.core.concepts.choice_options import OutcomeValue
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint, ConceptStructureBlueprintType
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint
-from pipelex.core.pipes.variable_multiplicity import MultiplicityParseResult, parse_concept_with_multiplicity
+from pipelex.core.pipes.variable_multiplicity import OPTIONAL_ITEMS_SUFFIX, MultiplicityParseResult, parse_concept_with_multiplicity
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.libraries.exceptions import CrateNormalizationError
 from pipelex.libraries.library_crate import LibraryCrate
@@ -226,7 +226,9 @@ def _qualify_io_ref(io_ref: str, *, domain: str) -> str:
 
 
 def _render_ref_with_markers(concept_ref: str, *, parsed: MultiplicityParseResult) -> str:
-    if parsed.multiplicity is True:
+    if parsed.optional_items:
+        suffix = OPTIONAL_ITEMS_SUFFIX
+    elif parsed.multiplicity is True:
         suffix = "[]"
     elif isinstance(parsed.multiplicity, int):
         suffix = f"[{parsed.multiplicity}]"

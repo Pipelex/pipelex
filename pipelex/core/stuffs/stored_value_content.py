@@ -302,7 +302,13 @@ class StoredValueContent(StuffContent):
         """
         if self.url is None:
             return
-        self._loaded_value = self._decode_loaded_text(text=text)
+        self.accept_loaded_value(value=self._decode_loaded_text(text=text))
+
+    def accept_loaded_value(self, *, value: StoredValue) -> None:
+        """Keep a value of the content's kind beside its reference, as `accept_loaded_text` does with the value it decodes."""
+        if self.url is None:
+            return
+        self._loaded_value = value
 
     def _decode_loaded_text(self, *, text: str) -> StoredValue:
         """The value a stored text holds: the text itself, for a text or HTML content.

@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
     from pipelex.cogt.content_generation.content_generator_protocol import ContentGeneratorProtocol
+    from pipelex.language.contract_facts import ConstraintBreak
     from pipelex.system.job_metadata import JobMetadata
 
 _FACTS_MTHDS = """
@@ -522,7 +523,7 @@ class TestContractFactProjection:
         checking_threads: set[str] = set()
         real_contract_break = input_contract_check.contract_break
 
-        def recording_contract_break(**kwargs: Any) -> str | None:
+        def recording_contract_break(**kwargs: Any) -> ConstraintBreak | None:
             checking_threads.add(threading.current_thread().name)
             return real_contract_break(**kwargs)
 

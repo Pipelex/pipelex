@@ -23,7 +23,7 @@ from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.plugins.orchestrator_registry import OrchestratorRegistry
 from pipelex.runtime_bridge.payloads import PipelexPipeDispatchAck, PipelexPipeRunOutput
 from pipelex.runtime_bridge.serialization import serialize_completed_output
-from pipelex.system.storage_scope import LOCAL_STORAGE_SCOPE, SINGLE_TENANT_USER_ID
+from pipelex.system.storage_scope import DRY_RUN_STORAGE_SCOPE, LOCAL_STORAGE_SCOPE, SINGLE_TENANT_USER_ID
 from pytest_mock import MockerFixture
 
 from pipelex_api.api_config import ApiConfig
@@ -133,10 +133,11 @@ class TestReadScopeRefusals:
         assert_problem(response, status=422, code="request.invalid", field="read_scope")
         assert orchestrator.run_metadatas == []
 
-    def test_storage_scope_outside_the_read_scope_is_a_422(self, mocker: MockerFixture, route: str) -> None:
+    @pytest.mark.parametrize("storage_scope", ["org_other/mt_1/run_7", DRY_RUN_STORAGE_SCOPE])
+    def test_storage_scope_outside_the_read_scope_is_a_422(self, mocker: MockerFixture, route: str, storage_scope: str) -> None:
         client, orchestrator = _build_client(mocker)
 
-        response = client.post(route, json=_run_body(storage_scope="org_other/mt_1/run_7", read_scope="org_acme"))
+        response = client.post(route, json=_run_body(storage_scope=storage_scope, read_scope="org_acme"))
 
         assert_problem(response, status=422, code="request.invalid", field="read_scope")
         assert orchestrator.run_metadatas == []

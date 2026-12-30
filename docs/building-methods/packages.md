@@ -116,6 +116,8 @@ A bundle refers to a pipe or a concept of another package by the package's addre
 github.com/owner/repository/package->domain.code
 ```
 
+A concept reference holds one `->` at most, and what precedes it is a package address, written with letters, digits, `.`, `_`, `-` and `/`, which may pin a tag, as in `github.com/owner/repository/package@v1.2.0->domain.Concept`. The address may also be the URL of the package's folder on GitHub, whose branch name may hold other characters. Any other text there is refused when the bundle is read. The `domain` a bundle declares is a domain of its own package, so it holds no `->`.
+
 Example:
 
 ```toml

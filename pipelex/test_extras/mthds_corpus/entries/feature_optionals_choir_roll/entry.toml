@@ -1,0 +1,10 @@
+name = "feature_optionals_choir_roll"
+description = "The roll of a choir, whose templates tell a singer from a vacant place"
+
+validity = "valid"
+tier = "offline"
+granularity = "focused"
+
+covers = [
+  "feature.optionals",
+]

@@ -38,7 +38,7 @@ Runs a pipe by code from your project's pipe library: the `-L` directories, else
 - `--graph` / `--no-graph` - Enable/disable execution graph visualization
 - `--graph-full-data` / `--graph-no-data` - Include full data in the graph visualization
 - `--dry-run` - Dry-run the pipeline without calling AI providers; no inference credentials are needed
-- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`)
+- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`). On the direct orchestrator, the run reads the files in the inputs you give and uses stand-in texts for those the method names: see [Values That Name a File](../../features/validation-dry-run.md#values-that-name-a-file)
 - `--costs` / `--no-costs` - Emit usage (cost) tracing events and render the end-of-run cost report, on by default (see [Cost Tracking](../../features/cost-tracking.md))
 - `--orchestrator NAME` - Boot this process under the named orchestrator plugin, such as `temporal`; without it, the run executes in-process (see [Durable Execution](../../reliability/durable-execution.md))
 - `--dynamic-output-concept`, `-O` - The concept ref, such as `document_qa.ReferenceCount`, that resolves a pipe whose output is declared `Dynamic`
@@ -102,7 +102,7 @@ The run prints the digest of the tree it read with its recap, listed once, befor
 - `--graph` / `--no-graph` - Enable/disable execution graph visualization
 - `--graph-full-data` / `--graph-no-data` - Include full data in the graph visualization
 - `--dry-run` - Dry-run the pipeline without calling AI providers; no inference credentials are needed
-- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`)
+- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`). On the direct orchestrator, the run reads the files in the inputs you give and uses stand-in texts for those the method names: see [Values That Name a File](../../features/validation-dry-run.md#values-that-name-a-file)
 - `--costs` / `--no-costs` - Emit usage (cost) tracing events and render the end-of-run cost report, on by default (see [Cost Tracking](../../features/cost-tracking.md))
 - `--orchestrator NAME` - Boot this process under the named orchestrator plugin, such as `temporal`; without it, the run executes in-process (see [Durable Execution](../../reliability/durable-execution.md))
 - `--dynamic-output-concept`, `-O` - The concept ref, such as `document_qa.ReferenceCount`, that resolves a pipe whose output is declared `Dynamic`
@@ -158,7 +158,7 @@ Runs a pipeline from a method package: an installed one, one in a local director
 - `--graph` / `--no-graph` - Enable/disable execution graph visualization
 - `--graph-full-data` / `--graph-no-data` - Include full data in the graph visualization
 - `--dry-run` - Dry-run the pipeline without calling AI providers; no inference credentials are needed
-- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`)
+- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`). On the direct orchestrator, the run reads the files in the inputs you give and uses stand-in texts for those the method names: see [Values That Name a File](../../features/validation-dry-run.md#values-that-name-a-file)
 - `--costs` / `--no-costs` - Emit usage (cost) tracing events and render the end-of-run cost report, on by default (see [Cost Tracking](../../features/cost-tracking.md))
 - `--orchestrator NAME` - Boot this process under the named orchestrator plugin, such as `temporal`; without it, the run executes in-process (see [Durable Execution](../../reliability/durable-execution.md))
 - `--dynamic-output-concept`, `-O` - The concept ref, such as `document_qa.ReferenceCount`, that resolves a pipe whose output is declared `Dynamic`
@@ -334,6 +334,8 @@ When a [work policy plugin](../../under-the-hood/work-policy-plugins.md) is inst
 ### Absent main output
 
 A run whose main output resolves as a recorded absence (an optional `?` output that produced nothing — e.g. a `PipeCondition` `continue` outcome, a skipped producer, or a failure tolerated by a `??` output) is a **successful** run, with exit code 0. The CLI prints the reason the value is missing, and `--save-main-stuff` writes an explicit absence artifact instead of a value dump: `main_stuff.json` is the [absence document](../../building-methods/pipes/understanding-optionality.md#absence-records-and-provenance), marked `"_absent": true`, and `main_stuff.md` is a human-readable summary including the provenance chain (no HTML render or interactive viewer is produced — there is nothing to view). `--save-csv` fails with an explicit error and a non-zero exit code, the same way it does for any main output that is not a flat list — there is no tabular value to save.
+
+A main output declared `X?[]` is a list whose items may be missing. The run succeeds, `main_stuff.json` holds an absence document in the place of each missing item, and `--save-csv` writes the items that exist, or fails when one is missing because of a failure. See [Lists whose items may be missing](../../building-methods/pipes/understanding-optionality.md#lists-whose-items-may-be-missing).
 
 ## An Invalid Bundle
 

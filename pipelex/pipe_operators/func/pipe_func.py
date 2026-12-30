@@ -14,6 +14,7 @@ from pipelex import log
 from pipelex.base_exceptions import PipelexError
 from pipelex.config import is_pipe_func_sandbox_hosted
 from pipelex.core.concepts.concept_factory import ConceptFactory
+from pipelex.core.concepts.refused_search import work_refusal_under
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.method_trees.building_bundle import BuildingBundle
@@ -417,6 +418,12 @@ class PipeFunc(PipeOperator[PipeFuncOutput]):
             # PipeFunc runs arbitrary user code — in-process, or (in hosted mode) inside a sandbox
             # reached through a Temporal activity — whose failure surface is not enumerable; any
             # failure is wrapped into a diagnostic PipeRunError below. Re-raises, never swallows.
+            # A value the function built and let be refused, because the work policy refused to search a text it holds, is
+            # the policy's refusal, as for a value any other step makes. It is read here rather than by the executor,
+            # which also runs in a process that reports to this one only what the function raised.
+            work_refusal = work_refusal_under(exc=exc)
+            if work_refusal is not None:
+                raise work_refusal from None
             # The message names the step's inputs, never their values: those are this run's content.
             inputs_desc = ", ".join(self.inputs.root) or "none"
             output_desc = self.output.to_bundle_representation()
@@ -508,7 +515,11 @@ class PipeFunc(PipeOperator[PipeFuncOutput]):
             structure_class=return_type,
             multiplicity=mock_multiplicity,
         )
-        mock_content = (await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, stuff_spec)).content
+        mock_content = (
+            await run_dry_run_mock_build(
+                WorkingMemoryFactory.make_mock_stuff, stuff_spec, pipe_code=self.code, dry_run_place=job_metadata.dry_run_place
+            )
+        ).content
 
         output_stuff = StuffFactory.make_stuff(
             name=output_name,

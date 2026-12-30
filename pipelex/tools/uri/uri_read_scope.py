@@ -17,13 +17,15 @@ On a run that carries a read scope:
   and an outbound fetch is the SSRF guard's concern. A ``data:`` URL that is not base64 is refused as
   a URL in a form the runtime does not read.
 
-A run without a read scope reads exactly as it always did.
+A run without a read scope reads exactly as it always did. In a dry run on mock inputs, the addresses the
+caller gave are checked, and the others have a stand-in (`pipelex.system.read_stand_ins`).
 
 The check performs no IO, so a refusal says nothing about whether the file exists.
 """
 
 from pydantic import BaseModel, ConfigDict
 
+from pipelex.system.read_stand_ins import get_read_stand_ins_for
 from pipelex.system.storage_scope import is_key_within_read_scope
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME
 from pipelex.tools.uri.data_url_exceptions import DataUrlError
@@ -70,7 +72,7 @@ def authorize_uri_read(*, uri: str, read_scope: str | None, position: str, input
     Raises:
         UriReadRefusedError: the URL is a storage key outside the read scope, or a local path.
     """
-    if read_scope is None:
+    if read_scope is None or get_read_stand_ins_for(address=uri) is not None:
         return
     reason: UriReadRefusalReason
     try:

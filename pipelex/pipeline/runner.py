@@ -687,6 +687,7 @@ class PipelexMTHDSProtocol(MTHDSProtocol["PipeOutput"]):
             library_dirs_are_callers=self.library_dirs_are_callers,
             submitted_files=self.submitted_files,
             max_declared_item_count=self.max_declared_item_count,
+            read_scope=self.read_scope,
         )
 
     @override

@@ -55,10 +55,13 @@ from __future__ import annotations
 
 import inspect
 import types
+from collections.abc import Collection
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn, cast
 
+from jinja2.environment import Template
+from jinja2.exceptions import TemplateNotFound
 from jinja2.runtime import BlockReference, Context, LoopContext, Macro, Undefined
 from jinja2.sandbox import ImmutableSandboxedEnvironment, safe_range
 from jinja2.utils import Cycler, Joiner, Namespace, generate_lorem_ipsum
@@ -66,10 +69,11 @@ from markupsafe import Markup
 from pydantic import BaseModel
 from typing_extensions import override
 
-from pipelex.tools.jinja2.exceptions import SandboxRefusalError
+from pipelex.tools.jinja2.exceptions import MissingItemReadError, SandboxRefusalError
 from pipelex.tools.jinja2.jinja2_render_budget import (
     DEFAULT_RENDER_BUDGET_UNITS,
     ELEMENT_UNITS,
+    PLAIN_TYPES,
     READ_UNITS,
     BudgetKind,
     DescribedOperation,
@@ -91,7 +95,7 @@ from pipelex.tools.jinja2.jinja2_render_rewrite import rewrite_for_render_budget
 from pipelex.tools.jinja2.template_surface import get_template_surface
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection
+    from collections.abc import Callable, Iterable
 
     from jinja2 import nodes
 
@@ -294,6 +298,17 @@ def _describe_call(*, obj: object) -> DescribedOperation:
 _READING = "reading an attribute or an item"
 
 
+def _refuse_field_of_a_value_without_fields(*, obj: object) -> None:
+    """Fail the render that reads a field of a value whose type declares it has none, the gap of a list.
+
+    Raises:
+        MissingItemReadError: The value's type declares a surface without fields.
+    """
+    surface = get_template_surface(obj)
+    if surface is not None and not surface.has_fields:
+        raise MissingItemReadError
+
+
 def _reads_value_field(*, obj: object, name: str) -> bool:
     """Whether reading `name` on `obj` reads a value held in storage (`ValueFieldReadable`).
 
@@ -391,6 +406,7 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
         # `__getattr__`, and never reaches Jinja's fallback to `obj[attribute]`, which it does not check.
         if _is_private_name(name=attribute) and not isinstance(obj, Undefined) and not _declares_private_name(obj=obj, name=attribute):
             self.unsafe_undefined(obj, attribute)
+        _refuse_field_of_a_value_without_fields(obj=obj)
         # A value held in storage reads as its value, or refuses unloaded, wherever the template reaches it: its field holds None.
         if _reads_value_field(obj=obj, name=attribute):
             return cast("ValueFieldReadable", obj).require_value()
@@ -412,16 +428,20 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
             and not _declares_private_name(obj=obj, name=argument)
         ):
             self.unsafe_undefined(obj, argument)
+        _refuse_field_of_a_value_without_fields(obj=cast("object", obj))
         if isinstance(argument, str) and _reads_value_field(obj=cast("object", obj), name=argument):
             return cast("ValueFieldReadable", obj).require_value()
         if isinstance(argument, str):
             _charge_computed_read(obj=cast("object", obj), name=argument)
         key: object = argument
-        if isinstance(key, tuple):
-            # Reading with a tuple key hashes every element of it again, nested ones included.
+        if type(key) not in PLAIN_TYPES:
+            # Reading an item hashes its key, and the undefined value given for a key that is not found writes it in its
+            # message.
             budget = active_render_budget()
             if budget is not None:
-                budget.charge(units=compare_weight(key, limit=budget.remaining), operation="reading an item by a tuple key", kind=BudgetKind.LOOP)
+                budget.charge(
+                    units=compare_weight(key, limit=budget.remaining), operation="reading an item by a key holding others", kind=BudgetKind.LOOP
+                )
         return super().getitem(obj, argument)
 
     @override
@@ -455,6 +475,24 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
         # template's own macro, so the budget's message names it, but only where the template spells its name: one read
         # by `obj[key]` or `obj | attr(key)` is named by a value of the run's data.
         return charged_call(context=context, obj=obj, args=args, kwargs=kwargs, operation=lambda: _describe_call(obj=obj))
+
+    @override
+    def get_template(self, name: Any, *args: Any, **kwargs: Any) -> Template:
+        # Called for the template `extends` and `import` name, by any value of the template. An undefined name goes
+        # through to Jinja's own error for it.
+        if not isinstance(name, (str, Undefined, Template)):
+            msg = f"A template is named by a text, not by a value of type '{type(cast('object', name)).__name__}'."
+            raise TemplateNotFound(None, message=msg)
+        return super().get_template(cast("str | Template", name), *args, **kwargs)
+
+    @override
+    def select_template(self, names: Any, *args: Any, **kwargs: Any) -> Template:
+        # Called for the templates `include` names when it is given several. One that is no name reaches no template.
+        # Names drawn from a lazy value stay lazy: Jinja stops at the first template it finds.
+        if not isinstance(names, Undefined):
+            kept = (name for name in cast("Iterable[object]", names) if isinstance(name, (str, Undefined, Template)))
+            names = list(kept) if isinstance(names, Collection) else kept
+        return super().select_template(names, *args, **kwargs)
 
     @override
     def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:

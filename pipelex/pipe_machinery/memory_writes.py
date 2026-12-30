@@ -283,10 +283,21 @@ def possible_values(
 
 
 def is_same_value_spec(*, first_spec: StuffSpec | None, second_spec: StuffSpec | None) -> bool:
-    """Whether two specs type the same value: the same concept and multiplicity. Presence aside, which an absence carries."""
+    """Whether two specs type the same value: the same concept and multiplicity. Presence aside, which an absence carries, and
+    whether a list may hold gaps, since `X?[]` is an open list wherever multiplicities are compared (`spec_of_either_value`).
+    """
     if first_spec is None or second_spec is None:
         return False
     return first_spec.concept == second_spec.concept and first_spec.multiplicity == second_spec.multiplicity
+
+
+def spec_of_either_value(*, first_spec: StuffSpec | None, second_spec: StuffSpec | None) -> StuffSpec | None:
+    """The spec of a name holding one of two values of the same spec (`is_same_value_spec`): a list that may hold failed items
+    when either may, since validation cannot tell which of the two the run leaves.
+    """
+    if first_spec is not None and second_spec is not None and second_spec.optional_items:
+        return second_spec
+    return first_spec
 
 
 class AlternativeWrites(NamedTuple):
@@ -317,9 +328,12 @@ def merge_alternative_writes(*, alternatives: Sequence[AlternativeWrites]) -> di
         stored_writes = [name_write for _, name_write in labeled_writes]
         first_spec = stored_writes[0].stuff_spec
         is_typed = all(is_same_value_spec(first_spec=first_spec, second_spec=name_write.stuff_spec) for name_write in stored_writes)
+        merged_spec = first_spec
+        for name_write in stored_writes[1:]:
+            merged_spec = spec_of_either_value(first_spec=merged_spec, second_spec=name_write.stuff_spec)
         absences = [name_write.absence for name_write in stored_writes if name_write.absence is not None]
         merged_writes[written_name] = MemoryWrite(
-            stuff_spec=first_spec if is_typed else None,
+            stuff_spec=merged_spec if is_typed else None,
             disagreement=None if is_typed else _alternatives_disagreement(labeled_writes=labeled_writes),
             absence=absences[0] if absences else None,
             is_always_written=len(stored_writes) == len(alternatives) and all(name_write.is_always_written for name_write in stored_writes),

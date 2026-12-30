@@ -226,6 +226,30 @@ class TestLlmPromptRenderInLeaf:
         assert rendered.user_text == "Read: B-TEXT"
         assert not unread_value.is_loaded
 
+    async def test_an_alias_storing_a_value_of_its_own_has_it_loaded(self) -> None:
+        """An alias of a list with gaps stores the list with them while a pipe reads the list without them."""
+        storage = InMemoryStorageProvider()
+        storage.root[_READ_KEY] = b"B-TEXT"
+        memory = WorkingMemoryFactory.make_from_multiple_stuffs(
+            stuff_list=[
+                StuffFactory.make_stuff(
+                    concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.TEXT),
+                    content=TextContent(url=f"pipelex-storage://{_READ_KEY}"),
+                    name=name,
+                )
+                for name in ("notes", "fast")
+            ]
+        )
+        memory.aliases["fast"] = "notes"
+
+        unrendered_prompt = prepare_llm_prompt(
+            prompt_content=LlmPromptContent(user_template=_template("Read: {{ fast.text }}")), memory=memory, templating_style=_STYLE
+        )
+        assert set(unrendered_prompt.context.working_memory_raw["root"]) == {"fast"}
+        rendered = await render_llm_prompt(unrendered_prompt=unrendered_prompt, read_scope=_READ_SCOPE, storage_provider=storage)
+
+        assert rendered.user_text == "Read: B-TEXT"
+
     @pytest.mark.builds_problems_without_required_params(reason="renders outside any pipe, whose failure location names the pipe")
     @pytest.mark.parametrize(
         ("topic", "user_template_field", "template_owner", "expected_field", "expected_code"),

@@ -13,13 +13,14 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Collection, Mapping, Sized
+from collections.abc import Collection, Mapping, Sequence, Sized
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol, cast
 
 import jinja2.filters
 import jinja2.tests
+from jinja2.exceptions import FilterArgumentError
 from jinja2.runtime import Undefined
 from markupsafe import Markup
 from pydantic import BaseModel
@@ -49,7 +50,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
 from pipelex.tools.jinja2.jinja2_with_images_filter import with_images
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator
 
 
 class CostInputs(NamedTuple):
@@ -95,12 +96,16 @@ class OperationCost(NamedTuple):
       method is bound to), which is then charged by its size, like its result. One that does not, such
       as `len` or `dict.get`, reads a fixed part of its value and returns a reference into it or a small
       value, so it is charged a step and its arguments only.
+    - `reads_arguments`: whether the operation may go through an argument that holds others, to convert it to
+      text, hash it or compare it, which is then charged before the operation runs. One that hands its
+      argument back as it is, such as `default`, does not.
     """
 
     estimate: CostEstimate | None = None
     work: CostEstimate | None = None
     materializes: bool = False
     reads_value: bool = True
+    reads_arguments: bool = True
 
 
 # Charged by its inputs and its result only.
@@ -655,7 +660,7 @@ PLAIN_VALUE_METHOD_COSTS: Final[dict[type, dict[str, OperationCost]]] = {
     tuple: dict.fromkeys(("count", "index"), _SEARCH_COST),
     dict: {
         "copy": LINEAR,
-        "get": OperationCost(work=_key_hashing_work, reads_value=False),
+        "get": OperationCost(work=_key_hashing_work, reads_value=False, reads_arguments=False),
         **dict.fromkeys(("items", "keys", "values"), CONSTANT),
     },
     set: _FROZENSET_METHOD_COSTS,
@@ -881,9 +886,12 @@ def _tojson(*, inputs: CostInputs) -> int:
 
 
 def _pprint(*, inputs: CostInputs) -> int:
-    # An item of a dict is printed on lines indented past its key, besides one space for each level.
+    # An item of a dict is printed on lines indented past its key, besides one space for each level. Each level converts
+    # what it holds to tell whether it fits on a line, and is charged for it at every call.
     text = text_size(inputs.value, limit=inputs.limit)
-    serialisation = 12 * text + text * _nesting_depth(value=inputs.value)
+    if 12 * text > inputs.limit:
+        return 12 * text
+    serialisation = 12 * text + (text + compare_weight(inputs.value, limit=inputs.limit)) * _nesting_depth(value=inputs.value)
     if serialisation > inputs.limit:
         return serialisation
     return serialisation + key_indentation_units(inputs.value, limit=inputs.limit)
@@ -1306,12 +1314,18 @@ def _rendered_with_images(*, inputs: CostInputs) -> int:
 
 def _rounding_work(*, inputs: CostInputs) -> int:
     """What `round(precision, method)` spends on the power of ten it computes in full: `10 ** precision` to round up or
-    down, and `10 ** -precision` to round an integer to a negative precision.
+    down, and `10 ** -precision` to round an integer to a negative precision. Rounding up or down multiplies the value
+    by that power, so a value that is no number is refused before it.
     """
+    method = inputs.arg(index=1, name="method", default="common")
+    value_type = type(cast("object", inputs.value))
+    if method != "common" and issubclass(value_type, Sequence):
+        msg = f"The filter 'round' takes a number, not a value of type '{value_type.__name__}'."
+        raise FilterArgumentError(msg)
     precision = inputs.arg(index=0, name="precision", default=0)
     if not isinstance(precision, int):
         return 0
-    if inputs.arg(index=1, name="method", default="common") == "common":
+    if method == "common":
         digits = -precision if precision < 0 and isinstance(inputs.value, int) else 0
     else:
         digits = abs(precision)
@@ -1335,7 +1349,7 @@ FILTER_COSTS: Final[dict[Callable[..., Any], OperationCost]] = {
     _FILTERS["center"]: OperationCost(estimate=_centered),
     # `count` is `length`, and `len` reads no element.
     _FILTERS["count"]: CONSTANT,
-    _FILTERS["default"]: CONSTANT,
+    _FILTERS["default"]: OperationCost(reads_value=False, reads_arguments=False),
     _FILTERS["dictsort"]: OperationCost(estimate=_materialized, work=_dict_sorting_work),
     _FILTERS["escape"]: OperationCost(estimate=_escaped_text),
     _FILTERS["filesizeformat"]: LINEAR,
@@ -1354,7 +1368,7 @@ FILTER_COSTS: Final[dict[Callable[..., Any], OperationCost]] = {
     _FILTERS["map"]: LINEAR,
     _FILTERS["max"]: OperationCost(work=_extremum_work, materializes=True),
     _FILTERS["min"]: OperationCost(work=_extremum_work, materializes=True),
-    _FILTERS["pprint"]: OperationCost(estimate=_pprint),
+    _FILTERS["pprint"]: OperationCost(work=_pprint),
     _FILTERS["random"]: CONSTANT,
     _FILTERS["reject"]: LINEAR,
     _FILTERS["rejectattr"]: LINEAR,
@@ -1401,10 +1415,13 @@ INTEGER_FILTERS: Final[frozenset[Callable[..., Any]]] = frozenset({_FILTERS["int
 
 
 class TestCost(NamedTuple):
-    """How the budget treats a test: a comparison is charged like the operator it spells."""
+    """How the budget treats a test: a comparison is charged like the operator it spells, and a test that looks its value
+    up by name for hashing it.
+    """
 
     comparison: str | None = None
     scans_text: bool = False
+    hashes_value: bool = False
 
 
 _TESTS: Final = cast("dict[str, Callable[..., Any]]", jinja2.tests.TESTS)
@@ -1422,7 +1439,6 @@ TEST_COSTS: Final[dict[Callable[..., Any], TestCost]] = {
             "escaped",
             "even",
             "false",
-            "filter",
             "float",
             "integer",
             "iterable",
@@ -1433,11 +1449,11 @@ TEST_COSTS: Final[dict[Callable[..., Any], TestCost]] = {
             "sameas",
             "sequence",
             "string",
-            "test",
             "true",
             "undefined",
         )
     },
+    **{_TESTS[name]: TestCost(hashes_value=True) for name in ("filter", "test")},
     **{_TESTS[name]: _EQUALITY for name in ("==", "!=")},
     **{_TESTS[name]: _ORDERING for name in ("<", "<=", ">", ">=")},
     _TESTS["in"]: TestCost(comparison="in"),

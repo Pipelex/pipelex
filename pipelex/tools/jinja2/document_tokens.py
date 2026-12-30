@@ -1,9 +1,10 @@
-"""The tokens a prompt prints for the documents its templates read through a field of an input.
+"""The tokens a prompt prints for the documents its templates read through a field of an input, and for its lists of files.
 
 A document that is an input itself is replaced by its token in the render's variables. A document held in a field
 (`claim.form`) cannot be, since the input holding it is immutable, so the value stays where it is and its token is
 looked up when the template prints it: by the `format` and `tag` filters, and by the render's `finalize` for a plain
-`{{ claim.form }}`. Everything else the template asks of the value, a field of it, whether it is there or the items of
+`{{ claim.form }}`. So does a list of images or documents that is an input, which a template may loop over, and each document in
+it. Everything else the template asks of the value, a field of it, whether it is there or the items of
 a list, still reads the value.
 """
 

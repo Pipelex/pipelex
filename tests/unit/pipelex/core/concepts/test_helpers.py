@@ -52,6 +52,9 @@ class TestStripMarkersFromConceptStringOrCode:
             ("ConceptCode[]?", "ConceptCode"),
             ("ConceptCode[3]!", "ConceptCode"),
             ("my_domain.ConceptCode[]?", "my_domain.ConceptCode"),
+            # A list whose items may be missing
+            ("ConceptCode?[]", "ConceptCode"),
+            ("my_domain.ConceptCode?[]", "my_domain.ConceptCode"),
         ],
     )
     def test_strip_markers(self, input_string: str, expected_output: str):

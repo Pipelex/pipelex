@@ -13,6 +13,7 @@ from pipelex.core.pipes.declared_count_bounds import DECLARED_ITEM_COUNT_CEILING
 from pipelex.system.entry_file_reads import EntryFileRead, EntryFileReads
 from pipelex.system.exceptions import RunParameterError
 from pipelex.system.fetched_file_constraints import FetchedFileConstraints
+from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.run_extras import validate_run_extras
 from pipelex.system.storage_scope import validate_read_scope, validate_storage_scope, validate_storage_scope_within_read_scope
 from pipelex.system.telemetry.otel_context import OtelContext
@@ -474,6 +475,12 @@ class JobMetadata(BaseModel):
     # (`pipelex.pipe_machinery.received_file_formats.checking_fetched_files`). Left out of a dump when there is none.
     fetched_file_constraints: FetchedFileConstraints = Field(default=(), exclude_if=operator.not_)
 
+    # Where the running pipe stands in a dry run: the segment each enclosing controller gave the pipe it ran, the
+    # outermost first, whether or not the run is traced. The mocks of a dry run draw from it
+    # (`pipelex.cogt.content_generation.mock_draws`). A live run mocks nothing and leaves it empty, and it is left out of a
+    # dump when empty.
+    dry_run_place: tuple[str, ...] = Field(default=(), exclude_if=operator.not_)
+
     @property
     def duration(self) -> float | None:
         if self.started_at is not None and self.completed_at is not None:
@@ -496,19 +503,23 @@ class JobMetadata(BaseModel):
             pipe_run_id=self.pipe_run_id,
         )
 
-    def for_child_at(self, *, segment: str) -> "JobMetadata":
+    def for_child_at(self, *, segment: str, run_mode: PipeRunMode) -> "JobMetadata":
         """A copy of this metadata for a pipe a controller runs, naming that pipe's place under the controller.
 
         The segment rides on the trace context, beside the controller's own invocation path, and the pipe's start
-        derives its path from the two (see ``TraceContext.invocation_path``). Without a trace context there is no
-        path to derive, so the metadata is returned as it is.
+        derives its path from the two (see ``TraceContext.invocation_path``). In a dry run it is also added to
+        ``dry_run_place``, traced or not. An untraced live run has nothing to name, so its metadata is returned as it is.
 
         Args:
             segment: The pipe's segment under its controller, from ``pipelex.system.invocation_path``.
+            run_mode: Whether the controller runs the pipe live or in a dry run.
         """
-        if self.trace_context is None:
-            return self
-        return self.model_copy(update={"trace_context": self.trace_context.with_child_segment(segment=segment)})
+        updates: dict[str, Any] = {}
+        if self.trace_context is not None:
+            updates["trace_context"] = self.trace_context.with_child_segment(segment=segment)
+        if run_mode.is_dry:
+            updates["dry_run_place"] = (*self.dry_run_place, segment)
+        return self.model_copy(update=updates) if updates else self
 
     def copy_with_update(
         self,

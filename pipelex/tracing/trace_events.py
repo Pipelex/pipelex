@@ -17,7 +17,7 @@ from typing_extensions import override
 
 from pipelex.errors.problem import PipelexProblem
 from pipelex.graph.condition_output_merge import ConditionOutputMerge
-from pipelex.graph.graphspec import MAX_PREVIEW_LENGTH, EdgeKind, IOSpec, NodeKind, cap_error_stack
+from pipelex.graph.graphspec import MAX_PREVIEW_LENGTH, EdgeKind, IOData, IOSpec, NodeKind, cap_error_stack
 from pipelex.reporting.reporting_types import AnyTokensUsage
 from pipelex.system.execution_chain import ExecutionAttempt, execution_chain_key
 from pipelex.system.pipe_run_mode import PipeRunMode
@@ -45,6 +45,7 @@ class TraceEventKind(StrEnum):
     USAGE_REPORT = "usage_report"
     FILE_CONVERTED = "file_converted"
     AUDIO_CONVERTED = "audio_converted"
+    STUFF_DATA = "stuff_data"
 
 
 class TraceEvent(BaseModel):
@@ -143,6 +144,10 @@ class TraceEvent(BaseModel):
         is emptied, which the graph reads as an entry it does not have. The event's kind, ids, chain, sequence and
         timing never change, so the copy keeps the store key of the event.
 
+        The values of the io items left out are returned beside the copy, with the digest naming each, so that the store
+        writes in records of their own those that fit one (`StuffDataEvent`): the event is the only one to carry them,
+        since the events after it name them by their digest.
+
         What leaving each value out saves is known beforehand (`BulkyValueOmission.saved_bytes`), so the values to leave
         out are chosen without writing the event out again for each of them, and left out in one copy.
 
@@ -154,20 +159,24 @@ class TraceEvent(BaseModel):
                 record, 0 or less for an event that fits.
 
         Returns:
-            The event that fits, or the fully reduced copy, and the fields that were left out, by their path in the event.
+            The event that fits, or the fully reduced copy, the fields that were left out, by their path in the event,
+            and the values among them that a digest names.
         """
         reduced_fields: dict[str, Any] = {}
         left_out: list[str] = []
+        left_out_values: list[LeftOutValue] = []
         if excess_bytes > 0:
             for omission in sorted(self._bulky_value_omissions(), key=lambda omission: (omission.tier, -omission.size)):
                 omission.leave_out(reduced_fields=reduced_fields)
                 left_out.append(omission.field_path)
+                if omission.io_spec is not None and omission.io_spec.digest and omission.io_spec.data is not None:
+                    left_out_values.append(LeftOutValue(field_path=omission.field_path, digest=omission.io_spec.digest, data=omission.io_spec.data))
                 excess_bytes -= omission.saved_bytes
                 if excess_bytes <= 0:
                     break
         if not left_out:
-            return ReducedTraceEvent(event=self, left_out=[])
-        return ReducedTraceEvent(event=self.model_copy(update=reduced_fields), left_out=left_out)
+            return ReducedTraceEvent(event=self, left_out=[], left_out_values=[])
+        return ReducedTraceEvent(event=self.model_copy(update=reduced_fields), left_out=left_out, left_out_values=left_out_values)
 
     def _bulky_value_omissions(self) -> list["BulkyValueOmission"]:
         """The values of this event that can be left out for size, each with the way to leave it out of a copy.
@@ -218,16 +227,33 @@ class TraceEventValueLeaver(Protocol):
     def __call__(self, *, reduced_fields: dict[str, Any]) -> None: ...
 
 
+class LeftOutValue(NamedTuple):
+    """The value of an io item left out of an event for size: its path in the event, the digest naming it, and the value."""
+
+    field_path: str
+    digest: str
+    data: IOData
+
+    @property
+    def entry_bytes(self) -> int:
+        """The bytes the value adds to the JSON of the `StuffDataEvent` holding it, its digest and a comma counted."""
+        return _field_json_size(value={self.digest: self.data}) - 1
+
+
 class ReducedTraceEvent(NamedTuple):
-    """An event as a size-limited store writes it, and the fields left out of it to fit, by their path in the event."""
+    """An event as a size-limited store writes it, the fields left out of it to fit, by their path in the event, and the
+    values among them that a digest names, which the store can write in records of their own.
+    """
 
     event: "TraceEvent"
     left_out: list[str]
+    left_out_values: list[LeftOutValue]
 
 
 class BulkyValueOmission(NamedTuple):
     """One value an event can leave out for size: its path, its size, its tier, how many bytes the event's JSON loses once
-    it is left out, its marker counted, which is negative where the marker is the longer, and the way to leave it out.
+    it is left out, its marker counted, which is negative where the marker is the longer, the way to leave it out, and the io
+    item it is the data of, when it is one's.
     """
 
     field_path: str
@@ -235,6 +261,7 @@ class BulkyValueOmission(NamedTuple):
     tier: int
     saved_bytes: int
     leave_out: TraceEventValueLeaver
+    io_spec: IOSpec | None = None
 
 
 class _IOSpecReduction(NamedTuple):
@@ -267,10 +294,13 @@ def _input_spec_omission(*, input_specs: list[IOSpec], index_spec: int) -> Bulky
         tier=_DATA_VALUE_TIER,
         saved_bytes=reduction.saved_bytes,
         leave_out=leave_out,
+        io_spec=input_specs[index_spec],
     )
 
 
-def _field_omission(*, field_name: str, field_path: str, value: Any, reduced_value: Any, size: int, tier: int) -> BulkyValueOmission:
+def _field_omission(
+    *, field_name: str, field_path: str, value: Any, reduced_value: Any, size: int, tier: int, io_spec: IOSpec | None = None
+) -> BulkyValueOmission:
     """Replacing the whole value of the field `field_name` of an event with `reduced_value`."""
 
     def leave_out(*, reduced_fields: dict[str, Any]) -> None:
@@ -282,6 +312,7 @@ def _field_omission(*, field_name: str, field_path: str, value: Any, reduced_val
         tier=tier,
         saved_bytes=_field_json_size(value=value) - _field_json_size(value=reduced_value),
         leave_out=leave_out,
+        io_spec=io_spec,
     )
 
 
@@ -295,6 +326,7 @@ def _output_spec_omission(*, io_spec: IOSpec) -> BulkyValueOmission:
         reduced_value=reduction.io_spec,
         size=reduction.size,
         tier=_DATA_VALUE_TIER,
+        io_spec=io_spec,
     )
 
 
@@ -669,6 +701,46 @@ class AudioConvertedEvent(TraceEvent):
     """How long the conversion took; None when it was kept."""
 
 
+class StuffDataEvent(TraceEvent):
+    """Values an event left out for size, written by the store beside it, in a record of their own.
+
+    The graph's tracer writes each value once, in the event of the first node to record it, and names it by its digest
+    afterwards. A store that limits the size of one record, such as DynamoDB, may have no room there for every value of
+    the event, a start event carrying several large inputs for instance: it leaves some out (`TraceEvent.reduced_to_fit`)
+    and writes those that fit a record in as few of these as hold them. No emitter writes one. It carries the keys of the
+    event it comes from, its sequence included, and its rank, so a replay writes it again under the same key.
+    """
+
+    event_kind: Literal[TraceEventKind.STUFF_DATA] = TraceEventKind.STUFF_DATA
+    rank: int = Field(ge=0)
+    """The rank of this record among those holding the values left out of one event."""
+    stuff_data: dict[str, IOData]
+    """The full serialized content of each stuff, by the digest that the io items name it by."""
+
+    @classmethod
+    def make_beside(cls, *, event: TraceEvent, rank: int, stuff_data: dict[str, IOData]) -> Self:
+        """The event carrying the values in `stuff_data`, which were left out of `event`."""
+        return cls(
+            pipeline_run_id=event.pipeline_run_id,
+            workflow_id=event.workflow_id,
+            attempt=event.attempt,
+            lineage=event.lineage,
+            path=event.path,
+            writer_id=event.writer_id,
+            mode=event.mode,
+            timestamp=event.timestamp,
+            sequence=event.sequence,
+            rank=rank,
+            stuff_data=stuff_data,
+        )
+
+    @property
+    @override
+    def store_key(self) -> tuple[str, str, str, int]:
+        """The key of the event it comes from, with the rank beside its kind, since one event can need several of these."""
+        return (self.chain_key, self.writer_id, f"{type(self).__name__}:{self.rank}", self.sequence)
+
+
 # ---------------------------------------------------------------------------
 # Discriminated union for deserialization
 # ---------------------------------------------------------------------------
@@ -689,7 +761,8 @@ AnyTraceEvent = Annotated[
     | ExecutionDataEvent
     | UsageReportEvent
     | FileConvertedEvent
-    | AudioConvertedEvent,
+    | AudioConvertedEvent
+    | StuffDataEvent,
     Field(discriminator="event_kind"),
 ]
 

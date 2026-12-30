@@ -30,9 +30,13 @@ class Briefing(StructuredContent):
     data: JSONContent
 
 
-def _object_assignment(*, object_class: type[StructuredContent] | type[TextContent], nb_items: int | None = None) -> ObjectAssignment:
+def _object_assignment(
+    *, object_class: type[StructuredContent] | type[TextContent], nb_items: int | None = None, pipe_code: str | None = None
+) -> ObjectAssignment:
     llm_assignment = LLMAssignment(
-        job_metadata=JobMetadata(run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="u", pipeline_run_id="run_schema")),
+        job_metadata=JobMetadata(
+            run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="u", pipeline_run_id="run_schema"), pipe_code=pipe_code
+        ),
         cogt_run_params=CogtRunParams(run_mode=PipeRunMode.DRY),
         llm_setting=LLMSetting(model="gpt-4o", temperature=0.5),
         llm_prompt=LLMPrompt(),
@@ -93,9 +97,10 @@ class TestStoredValueGenerationSchema:
     def test_a_dry_mock_rebuilt_from_the_schema_revalidates_into_the_real_class(self, mocker: MockerFixture) -> None:
         """The boundary arm rebuilds the class from the schema, mocks it, and the workflow validates the mock into the real class."""
         mocker.patch("pipelex.cogt.content_generation.dry_mock.get_report_delegate")
-        for _ in range(10):
-            raw_topic = dry_llm_gen_object(_object_assignment(object_class=Topic), object_class=None)
-            raw_briefings = dry_llm_gen_object_list(_object_assignment(object_class=Briefing, nb_items=3), object_class=None)
+        for index_pipe in range(10):
+            pipe_code = f"pipe_{index_pipe}"
+            raw_topic = dry_llm_gen_object(_object_assignment(object_class=Topic, pipe_code=pipe_code), object_class=None)
+            raw_briefings = dry_llm_gen_object_list(_object_assignment(object_class=Briefing, nb_items=3, pipe_code=pipe_code), object_class=None)
 
             topic = revalidate_leaf_object(raw_topic, object_class=Topic, is_mock_built=True, dump_mode="json")
             briefings = [

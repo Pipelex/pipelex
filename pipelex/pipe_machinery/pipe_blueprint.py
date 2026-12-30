@@ -14,6 +14,7 @@ from pipelex.core.concepts.validation import validate_concept_ref_or_code
 from pipelex.core.pipes.exceptions import PipeValidationError
 from pipelex.core.pipes.variable_multiplicity import (
     MULTIPLICITY_PATTERN,
+    OPTIONAL_ITEMS_SUFFIX,
     PipeVariableMultiplicityError,
     fixed_count_from_digits,
     has_misplaced_markers,
@@ -61,19 +62,25 @@ _ADVERTISABLE_SIGNATURE_KEYS: tuple[str, ...] = ("description", "inputs", "outpu
 # Why `??` never stands beside brackets, and the remedy the standard asks a refusal of it to name.
 _TOLERANT_BESIDE_BRACKETS = (
     "The marker '??' cannot be combined with multiplicity: it lets the failure of a pipe that gives one value become an absence, "
-    "and a list is never absent. Write '??' on the output of a pipe that gives one value."
+    "and a list is never absent. To keep the results of a batch whose items may fail, write '??' on the output of the pipe the batch "
+    "runs, and declare the list with '?[]', as in 'Image?[]'."
 )
+
+# Where `?[]` may stand, for the refusal of any other combination of a marker and brackets.
+_OPTIONAL_ITEMS_FORM = "To say that items of an open list may be missing, write '?[]' alone, as in 'Image?[]'."
 
 
 def _misplaced_markers_message(*, slot: str, concept_spec: str) -> str:
     """The refusal of a concept reference carrying two presence markers, or one written before its brackets."""
     message = (
         f"Invalid {slot}: '{concept_spec}'. A concept reference carries at most one presence marker ('?', '??' or '!'), written after it, "
-        "and none beside brackets."
+        "and none beside brackets, '?[]' aside."
     )
-    if "??" in concept_spec and "[" in concept_spec:
+    if "[" not in concept_spec:
+        return message
+    if "??" in concept_spec:
         return f"{message} {_TOLERANT_BESIDE_BRACKETS}"
-    return message
+    return f"{message} {_OPTIONAL_ITEMS_FORM}"
 
 
 def explicit_signature_tag_migration_message(pipe_code: Any) -> str:
@@ -206,6 +213,49 @@ class PipeType(StrEnum):
                 return PipeCategory.PIPE_CONTROLLER
             case PipeType.PIPE_SEQUENCE:
                 return PipeCategory.PIPE_CONTROLLER
+
+    @property
+    def may_give_optional_items(self) -> bool:
+        """Whether a pipe of this type may declare its output `X?[]`: only one whose list comes from the runs of other pipes."""
+        match self:
+            case PipeType.PIPE_BATCH | PipeType.PIPE_CONDITION | PipeType.PIPE_SEQUENCE:
+                return True
+            case (
+                PipeType.PIPE_FUNC
+                | PipeType.PIPE_IMG_GEN
+                | PipeType.PIPE_COMPOSE
+                | PipeType.PIPE_LLM
+                | PipeType.PIPE_EXTRACT
+                | PipeType.PIPE_SEARCH
+                | PipeType.PIPE_STRUCTURE
+                | PipeType.PIPE_DOC_GEN
+                | PipeType.PIPE_JUDGE
+                | PipeType.PIPE_TRANSCRIBE
+                | PipeType.PIPE_SPEECH_GEN
+                | PipeType.PIPE_PARALLEL
+            ):
+                return False
+
+    @property
+    def may_read_optional_items(self) -> bool:
+        """Whether a pipe of this type may declare an input `X?[]`, and so be handed a list with its gaps."""
+        match self:
+            case (
+                PipeType.PIPE_BATCH
+                | PipeType.PIPE_CONDITION
+                | PipeType.PIPE_PARALLEL
+                | PipeType.PIPE_SEQUENCE
+                | PipeType.PIPE_FUNC
+                | PipeType.PIPE_IMG_GEN
+                | PipeType.PIPE_COMPOSE
+                | PipeType.PIPE_LLM
+                | PipeType.PIPE_SEARCH
+                | PipeType.PIPE_JUDGE
+                | PipeType.PIPE_SPEECH_GEN
+            ):
+                return True
+            case PipeType.PIPE_EXTRACT | PipeType.PIPE_STRUCTURE | PipeType.PIPE_DOC_GEN | PipeType.PIPE_TRANSCRIBE:
+                return False
 
 
 def valid_pipe_type_tags() -> list[str]:
@@ -571,7 +621,7 @@ class PipeBlueprint(ABC, BaseModel):
 
                 # Validate the concept spec format: optional multiplicity brackets then optional
                 # presence marker. Pattern allows: ConceptName, domain.ConceptName, ConceptName[],
-                # ConceptName[N], ConceptName?, ConceptName!
+                # ConceptName[N], ConceptName?, ConceptName!, and ConceptName?[], whose items may be missing
                 match = re.match(MULTIPLICITY_PATTERN, concept_spec)
                 if not match:
                     if has_misplaced_markers(concept_spec=concept_spec):
@@ -587,7 +637,11 @@ class PipeBlueprint(ABC, BaseModel):
                     )
                     raise ValueError(msg)
 
-                bracket_content = match.group(2)
+                if match.group("optional_items") is not None:
+                    self._refuse_optional_items_on_unfit_input(input_name=input_name, concept_spec=concept_spec)
+                    bracket_content = ""
+                else:
+                    bracket_content = match.group("brackets")
                 # A count written with more digits than any runtime allows is refused on the string, naming the input,
                 # before it is converted; whether it passes the maximum in force is the load's check.
                 if bracket_content and fixed_count_from_digits(digits=bracket_content, slot=f"the input '{input_name}'") <= 0:
@@ -599,7 +653,7 @@ class PipeBlueprint(ABC, BaseModel):
                 # is not plural: it is the single form with its count written out, so it takes a marker
                 # exactly as a bare ref does. Reading the projection rather than the bracket text is
                 # what keeps this in step with the output half, which parses before it decides.
-                presence = presence_from_symbol(symbol=match.group(3))
+                presence = presence_from_symbol(symbol=match.group("marker"))
                 multiplicity = multiplicity_from_bracket_content(bracket_content=bracket_content)
                 if presence.is_tolerant:
                     # `??` tolerates the failure of the pipe that gives the value, so an input has nothing to say with it.
@@ -626,7 +680,7 @@ class PipeBlueprint(ABC, BaseModel):
                     )
 
                 # Extract the concept part (without markers) and validate it
-                concept_ref_or_code = match.group(1)
+                concept_ref_or_code = match.group("concept")
                 try:
                     validate_concept_ref_or_code(concept_ref_or_code=concept_ref_or_code)
                 except ConceptStringError as exc:
@@ -640,6 +694,30 @@ class PipeBlueprint(ABC, BaseModel):
             validate_input_names(input_specs={input_name: slot_concept_spec(slot_value) for input_name, slot_value in self.inputs.items()})
 
         self.validate_inputs()
+
+    @property
+    def _may_give_optional_items(self) -> bool:
+        """Whether the output may be declared `X?[]`: a signature's may, and a controller's that gives a list."""
+        return self.is_signature or PipeType(self.type).may_give_optional_items
+
+    def _refuse_optional_items_on_unfit_input(self, *, input_name: str, concept_spec: str) -> None:
+        """Refuse an input declared `X?[]` on a pipe that has nothing to do with a gap.
+
+        Raises:
+            PipeValidationError: ``OPTIONAL_MARKER_INVALID`` naming the input, and the declaration that reads the items there are.
+        """
+        if self.is_signature or PipeType(self.type).may_read_optional_items:
+            return
+        msg = (
+            f"Invalid input '{input_name}': '{concept_spec}'. A {self.type} cannot read a list whose items may be missing. Declare "
+            f"'{concept_spec.removesuffix(OPTIONAL_ITEMS_SUFFIX)}[]': the pipe then reads the items that exist, and the list keeps its "
+            "missing ones for the pipes that run later."
+        )
+        raise PipeValidationError(
+            message=msg,
+            error_type=PipeValidationErrorType.OPTIONAL_MARKER_INVALID,
+            variable_names=[input_name],
+        )
 
     @final
     def generic_validate_output(self):
@@ -678,6 +756,23 @@ class PipeBlueprint(ABC, BaseModel):
             msg = (
                 f"Invalid output: '{self.output}'. The optional marker '?' cannot be combined with multiplicity: "
                 f"a plural slot is never absent — when nothing is found, it is the empty list."
+            )
+            raise PipeValidationError(
+                message=msg,
+                error_type=PipeValidationErrorType.OPTIONAL_MARKER_INVALID,
+            )
+
+        if output_parse_result.optional_items and not self._may_give_optional_items:
+            reason: str
+            if self.type == PipeType.PIPE_PARALLEL:
+                reason = "A PipeParallel gives one structure, never a list."
+            else:
+                reason = (
+                    f"A {self.type} gives its whole list from one run, so a failure leaves no item to keep and no item of the list may be missing."
+                )
+            msg = (
+                f"Invalid output: '{self.output}'. {reason} To keep the items that succeed, declare a pipe that gives one value with the "
+                f"output '{output_parse_result.concept_ref_or_code}??' and run it in a batch, whose list is '{self.output}'."
             )
             raise PipeValidationError(
                 message=msg,

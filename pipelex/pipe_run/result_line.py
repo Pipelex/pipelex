@@ -306,7 +306,8 @@ def derive_result_line(*, stuff: Stuff) -> str | None:
     if isinstance(content, ListContent):
         if verdict is None:
             return None
-        items: list[StuffContent] = list(content.items)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
+        # A missing item has no verdict to count.
+        items = cast("ListContent[StuffContent]", content).values
         return _counted_line(records=items, field_name=verdict[0], options=verdict[1])
     if not isinstance(content, StructuredContent):
         return None
