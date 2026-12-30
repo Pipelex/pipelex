@@ -1,13 +1,16 @@
 """How many comparisons one character of a text takes in the search for a pattern, stated to the work policy with the text's length."""
 
+import sys
 from typing import Any
 
 import pytest
+import regex
 from pytest_mock import MockerFixture
 
 from pipelex.language import contract_facts
 from pipelex.language.contract_facts import (
     _COMPILE_VERDICTS,  # pyright: ignore[reportPrivateUsage]
+    _MEMBER_COMPARISONS_IGNORING_CASE,  # pyright: ignore[reportPrivateUsage]
     ContractFactKey,
     constraint_break_message,
     pattern_compile_error,
@@ -19,6 +22,12 @@ from tests.helpers.recording_work_policy import REFUSAL, recording_work_policy
 _LETTERS = "bcdfghjklm"
 _PATTERN = f"a[{_LETTERS}]*"
 _FACTS: dict[str, Any] = {ContractFactKey.PATTERN: _PATTERN}
+
+
+def _matched_characters(*, pattern: str, text: str) -> list[str]:
+    engine: Any = regex
+    matched: list[str] = engine.findall(pattern, text)
+    return matched
 
 
 class TestPatternTestComparisons:
@@ -70,6 +79,9 @@ class TestPatternTestComparisons:
             pytest.param("a(?:){2}aa", 4, id="a_repeated_character_around_a_repeat_of_nothing"),
             pytest.param(r"a\x61\u0061\141[a][a-a]", 12, id="a_repeated_character_written_in_different_ways"),
             pytest.param("(?i)aAaA", 20, id="a_repeated_character_in_either_case"),
+            pytest.param("(?i)" + r"i\u0130" * 2, 20, id="a_repeated_character_with_a_dot_above"),
+            pytest.param("(?i)" + r"I\u0130" * 2, 20, id="characters_related_through_another"),
+            pytest.param(r"i\u0130" * 2, 3, id="a_character_with_a_dot_above_where_case_counts"),
             pytest.param("aa[xy]aa", 4, id="repeated_characters_on_either_side_of_a_class"),
             pytest.param("aa|aa", 3, id="repeated_characters_in_two_branches"),
             pytest.param("a.a.a", 2, id="characters_between_any_characters"),
@@ -78,6 +90,22 @@ class TestPatternTestComparisons:
     def test_a_pattern_counts_its_widest_places(self, pattern: str, comparisons: int) -> None:
         assert pattern_compile_error(pattern=pattern) is None
         assert pattern_test_comparisons(pattern=pattern).per_character == comparisons
+
+    def test_characters_the_engine_takes_for_one_another_count_as_one_repeated(self) -> None:
+        """The engine itself says which characters it relates while ignoring case, so another version of its tables is read too."""
+        weight = _MEMBER_COMPARISONS_IGNORING_CASE.character
+        every_character = "".join(chr(code_point) for code_point in range(sys.maxunicode + 1) if not 0xD800 <= code_point <= 0xDFFF)
+        cased = "".join(_matched_characters(pattern=r"[\p{Cased}\p{Changes_When_Casemapped}\p{Changes_When_Casefolded}]", text=every_character))
+        related = {character: _matched_characters(pattern=f"(?i){character}", text=cased) for character in cased}
+        assert "\u0130" in related["i"]
+        assert max(len(others) for others in related.values()) <= weight
+        counted_apart = [
+            (character, other)
+            for character, others in related.items()
+            for other in others
+            if other != character and pattern_test_comparisons(pattern=f"(?i){character}{other}").per_character != 3 * weight
+        ]
+        assert counted_apart == []
 
     @pytest.mark.parametrize("prefix", ["", "(?i)"])
     @pytest.mark.parametrize(

@@ -76,5 +76,6 @@ class DocumentConverterProtocol(Protocol):
             DocumentConverterAnswerError: The converter answered something that is not a PDF.
             DocumentConverterMisconfiguredError: The converter cannot be used as deployed, such as a Gotenberg that
                 does not name its version.
+            WorkRefusedError: The work policy refuses to keep a PDF as large as the one the converter answers.
         """
         ...

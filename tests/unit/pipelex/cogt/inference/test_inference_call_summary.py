@@ -677,7 +677,7 @@ class TestInferenceCallSummary:
     async def test_a_document_print_cancelled_from_outside_ends_cancelled_once_whatever_its_thread_does_after(
         self, caplog: pytest.LogCaptureFixture, mocker: MockerFixture
     ) -> None:
-        """The event follows the coroutine awaiting the print: the engine's thread, which nothing stops, ends its render unheard."""
+        """The event follows the coroutine awaiting the print: the engine, which nothing stops, ends its render and is not reported."""
         engine = _BlockingEngine()
         mocker.patch.object(DocGenWorkerFactory, "make_doc_gen_worker", return_value=engine)
         print_pool = ThreadPoolExecutor(max_workers=1)
@@ -689,9 +689,10 @@ class TestInferenceCallSummary:
             )
             assert await asyncio.to_thread(engine.has_started.wait, 10)
             print_task.cancel()
+            # The cancelled print waits for its engine.
+            engine.release.set()
             with pytest.raises(asyncio.CancelledError):
                 await print_task
-            engine.release.set()
             # The engine's thread has returned from its render once the pool it ran on has shut down.
             await asyncio.to_thread(print_pool.shutdown, wait=True)
 

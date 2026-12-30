@@ -21,12 +21,16 @@ What Gotenberg's answers mean was measured for the platform's converter (pipelex
 - **A connection dropped after the budget**, a read timeout included, is a hostile file outrunning it: too slow,
   `input.too_large`, never retried. The client's read timeout allows for the six minutes such a file was measured to
   hold a connection.
+
+The PDF is read as it arrives. The work policy is asked before each part of it is kept (`WorkPlace.CONVERTED_PDF`), and a
+refusal closes the connection and keeps nothing.
 """
 
 import asyncio
 from collections.abc import Sequence
 from enum import StrEnum
 from http import HTTPStatus
+from io import BytesIO
 from time import monotonic
 from typing import NamedTuple
 
@@ -34,6 +38,7 @@ import httpx
 from typing_extensions import override
 
 from pipelex import log
+from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
 from pipelex.tools.document_conversion.document_converter_protocol import (
     PDF_MAGIC,
     ConvertedPdf,
@@ -179,18 +184,34 @@ class GotenbergConverter(DocumentConverterProtocol):
             DocumentTooLargeToConvertError: The file is too large, or its conversion outran its budget.
             DocumentConverterAnswerError: The converter answered `200` with something that is not a PDF.
             DocumentConverterMisconfiguredError: The converter answered a PDF without naming its version.
+            WorkRefusedError: The work policy refuses the PDF, which is not read further.
         """
         files = {"files": (f"document.{format_key}", data, "application/octet-stream")}
         started = monotonic()
         async with self._make_client() as client:
             try:
-                response = await client.post(f"{self._base_url}{_CONVERT_PATH}", files=files)
+                async with client.stream("POST", f"{self._base_url}{_CONVERT_PATH}", files=files) as response:
+                    # Only a PDF is read: any other answer says all it has to say in its status.
+                    content = await self._read_pdf(response=response) if response.status_code == HTTPStatus.OK else b""
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 msg = f"The converter could not be reached: {type(exc).__name__}."
                 return _RetryableAnswer(kind=_RetryableAnswerKind.UNAVAILABLE, message=msg)
             except httpx.TransportError as exc:
                 return self._closed_connection(exc=exc, elapsed=monotonic() - started, format_key=format_key)
-        return self._read_answer(response=response, elapsed=monotonic() - started, data_size=len(data), format_key=format_key)
+        return self._read_answer(response=response, content=content, elapsed=monotonic() - started, data_size=len(data), format_key=format_key)
+
+    async def _read_pdf(self, *, response: httpx.Response) -> bytes:
+        """The body of a `200`, asking the work policy before each part of it is kept.
+
+        Raises:
+            WorkRefusedError: The policy refuses the size reached: the rest is not read.
+        """
+        # A buffer and not a list of parts, which joining would hold twice.
+        kept = BytesIO()
+        async for part in response.aiter_bytes():
+            check_work(place=WorkPlace.CONVERTED_PDF, amounts={WorkMeasure.BYTES: kept.tell() + len(part)})
+            kept.write(part)
+        return kept.getvalue()
 
     def _closed_connection(self, *, exc: httpx.TransportError, elapsed: float, format_key: str) -> _RetryableAnswer:
         """What a connection that ended with no answer means, by when it ended.
@@ -209,8 +230,10 @@ class GotenbergConverter(DocumentConverterProtocol):
         msg = f"The connection ended with no answer {elapsed:.0f} seconds in, before the converter's budget: {type(exc).__name__}."
         return _RetryableAnswer(kind=_RetryableAnswerKind.UNAVAILABLE, message=msg)
 
-    def _read_answer(self, *, response: httpx.Response, elapsed: float, data_size: int, format_key: str) -> ConvertedPdf | _RetryableAnswer:
-        """The PDF of a `200` and the version its answer names, or an answer worth another attempt.
+    def _read_answer(
+        self, *, response: httpx.Response, content: bytes, elapsed: float, data_size: int, format_key: str
+    ) -> ConvertedPdf | _RetryableAnswer:
+        """The PDF of a `200`, its `content`, and the version its answer names, or an answer worth another attempt.
 
         Raises:
             DocumentTooLargeToConvertError: The file is too large, or its conversion ran out of time.
@@ -219,11 +242,13 @@ class GotenbergConverter(DocumentConverterProtocol):
                 or a proxy stripping the header.
         """
         status = response.status_code
-        log.debug(f"Gotenberg answered status {status} after {elapsed:.1f} seconds with {len(response.content)} bytes")
+        log.debug(
+            f"Gotenberg answered status {status} after {elapsed:.1f} seconds" + (f" with {len(content)} bytes" if status == HTTPStatus.OK else "")
+        )
         match status:
             case HTTPStatus.OK:
-                if not response.content.startswith(PDF_MAGIC):
-                    msg = f"The converter answered 200 with {len(response.content)} bytes that are not a PDF."
+                if not content.startswith(PDF_MAGIC):
+                    msg = f"The converter answered 200 with {len(content)} bytes that are not a PDF."
                     raise DocumentConverterAnswerError(msg)
                 converter_version = response.headers.get(CONVERTER_VERSION_HEADER, "").strip()
                 if not converter_version:
@@ -233,7 +258,7 @@ class GotenbergConverter(DocumentConverterProtocol):
                         "or stop the proxy in front of it from stripping the header."
                     )
                     raise DocumentConverterMisconfiguredError(msg)
-                return ConvertedPdf(pdf_bytes=response.content, converter_name=GOTENBERG_CONVERTER_NAME, converter_version=converter_version)
+                return ConvertedPdf(pdf_bytes=content, converter_name=GOTENBERG_CONVERTER_NAME, converter_version=converter_version)
             case HTTPStatus.TOO_MANY_REQUESTS:
                 msg = "The converter's queue is full (429)."
                 return _RetryableAnswer(kind=_RetryableAnswerKind.UNAVAILABLE, message=msg)

@@ -225,6 +225,24 @@ class TestPipeDocGenTemplateFiles:
         assert isinstance(pipe, PipeDocGen)
         assert pipe.template_file_text == template_bytes.decode("utf-8")
 
+    @pytest.mark.usefixtures("stub_engines")
+    async def test_an_html_template_file_reading_an_optional_input_unguarded_is_refused(self, tmp_path: Path) -> None:
+        """The file's text is checked as an inline template is, though the step holds it only once it is built."""
+        (tmp_path / "METHODS.toml").write_text(METHOD_MANIFEST, encoding="utf-8")
+        (tmp_path / "invoice.html").write_text("<h1>{{ invoice.number }}</h1><p>{{ note.text }}</p>", encoding="utf-8")
+        bundle_path = tmp_path / "invoice.mthds"
+        bundle_path.write_text(
+            PipeDocGenCases.bundle(step_fields='format = "pdf"\ntemplate_file = "invoice.html"').replace(
+                'inputs      = { invoice = "Invoice" }', 'inputs      = { invoice = "Invoice", note = "Text?" }'
+            ),
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValidateBundleError) as exc_info:
+            await validate_bundle(mthds_file_path=bundle_path)
+
+        assert "In the template file 'invoice.html' of pipe 'print_invoice', the reference '{{ note.text }}'" in refusal_messages(exc_info.value)
+
     async def test_the_engine_s_checker_findings_fail_the_dry_run(self, tmp_path: Path, stub_engines: StubEngines) -> None:
         """The dry run hands the checker the file's bytes, the inputs' shapes and the mock data, and an error finding fails it."""
         (tmp_path / "invoice.docx").write_bytes(b"docx bytes")

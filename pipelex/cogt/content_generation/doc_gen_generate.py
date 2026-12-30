@@ -58,6 +58,7 @@ import asyncio
 import contextvars
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mthds.method_tree.exceptions import MethodTreeRefusedError
@@ -96,6 +97,7 @@ from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identit
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, sharing_markdown_allowance
 from pipelex.tools.misc.archive_entries import ask_for_archive_entries
+from pipelex.tools.misc.async_utils import wait_for_thread_call
 from pipelex.tools.misc.image_utils import without_repeated_exif
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.tabular.exceptions import TableRangeUnclearError
@@ -627,8 +629,8 @@ async def _print_document(*, render_assignment: RenderDocumentAssignment, storag
     The event is entered before the checks that may refuse the print, the read scope, the engine's model and its
     installation, so a refused print ends with it too, as a refused call of any other family does. It is logged on
     this coroutine rather than on the engine's thread, so its outcome is the awaiting coroutine's: a print cancelled
-    from outside ends `cancelled`, once, while the thread, which nothing can stop, finishes its render and logs
-    nothing more. An engine reports no usage, so the event carries no tokens and no cost, never a zero standing for
+    from outside ends `cancelled`, once, when the thread, which nothing can stop, has finished its render, and at once
+    when its engine has not begun. An engine reports no usage, so the event carries no tokens and no cost, never a zero standing for
     either.
 
     Raises:
@@ -748,7 +750,8 @@ async def _print_document(*, render_assignment: RenderDocumentAssignment, storag
 
             print_turn.thread_future = thread_future = _PRINT_THREADS.submit(caller_id=print_turn.caller_id, work=_render)
             try:
-                return await asyncio.wrap_future(thread_future)
+                # Cancelled, a print whose engine is at work is waited for: its thread cannot be stopped, and holds what the print holds.
+                return await wait_for_thread_call(thread_future=thread_future, give_up=partial(_PRINT_TURNS.give_up, turn=print_turn))
             except PipelexError:
                 # Already classified: a refused read, or a failure the engine reported as a `DocGenRenderError`.
                 raise

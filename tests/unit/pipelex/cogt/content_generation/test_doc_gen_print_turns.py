@@ -259,8 +259,10 @@ class TestDocGenPrintTurns:
         await self._print(mocker=mocker, title="Next")
         assert engine.ended == ["Next"]
 
-    async def test_a_print_is_counted_until_its_engine_ends(self, mocker: MockerFixture, engine: _ReadingEngine) -> None:
-        """A caller that stops waiting leaves its engine working, which still counts among its prints."""
+    async def test_a_cancelled_print_ends_with_its_engine_and_one_that_has_not_started_at_once(
+        self, mocker: MockerFixture, engine: _ReadingEngine
+    ) -> None:
+        """An engine at work cannot be stopped, so its print ends, and stops counting among its caller's, only once it has ended."""
         is_rendering, may_end = threading.Event(), threading.Event()
 
         def render(**_kwargs: object) -> RenderedDocument:
@@ -268,19 +270,32 @@ class TestDocGenPrintTurns:
             assert may_end.wait(WAIT_SECONDS)
             return RenderedDocument(data=b"done")
 
-        mocker.patch.object(engine, "render", side_effect=render)
+        render_spy = mocker.patch.object(engine, "render", side_effect=render)
+        # One thread for the caller, so the second print waits for it.
+        threads = PrintThreads(executor=doc_gen_generate._PRINT_EXECUTOR, max_caller_threads=1)  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+        mocker.patch.object(doc_gen_generate, "_PRINT_THREADS", threads)
+        submit = mocker.spy(threads, "submit")
         with recording_work_policy() as policy:
-            abandoned = asyncio.create_task(self._print(mocker=mocker, title="Abandoned"))
+            at_work = asyncio.create_task(self._print(mocker=mocker, title="At work"))
             await _wait_until(is_rendering.is_set)
-            abandoned.cancel()
+            not_started = asyncio.create_task(self._print(mocker=mocker, title="Not started"))
+            await _wait_until(lambda: submit.call_count == 2)
+            for print_task in (at_work, not_started):
+                print_task.cancel()
             with pytest.raises(asyncio.CancelledError):
-                await abandoned
-            second = asyncio.create_task(self._print(mocker=mocker, title="Second"))
-            await _wait_until(lambda: len(policy.requests) == 2)
+                await asyncio.wait_for(not_started, timeout=WAIT_SECONDS)
+            assert not at_work.done()
+            at_work.cancel()
+            following = asyncio.create_task(self._print(mocker=mocker, title="Following"))
+            await _wait_until(lambda: submit.call_count == 3)
+            assert not at_work.done()
             may_end.set()
-            await asyncio.wait_for(second, timeout=WAIT_SECONDS)
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(at_work, timeout=WAIT_SECONDS)
+            await asyncio.wait_for(following, timeout=WAIT_SECONDS)
 
-        assert policy.amounts_at(place=WorkPlace.DOCUMENT_PRINTS, measure=WorkMeasure.ITEMS) == [1, 2]
+        assert policy.amounts_at(place=WorkPlace.DOCUMENT_PRINTS, measure=WorkMeasure.ITEMS) == [1, 2, 2]
+        assert render_spy.call_count == 2
 
     async def test_the_wait_to_resume_is_no_part_of_the_time_the_reads_may_take(self, mocker: MockerFixture, engine: _ReadingEngine) -> None:
         assert engine.ended == []

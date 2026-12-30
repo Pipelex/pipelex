@@ -72,15 +72,18 @@ class PrintTurns:
         try:
             yield turn
         finally:
-            with self._condition:
-                if not turn.has_begun:
-                    # The caller stopped waiting: a thread waiting for this print's turn gives it up.
-                    turn.is_over = True
-                    self._condition.notify_all()
+            self.give_up(turn=turn)
             if turn.thread_future is None:
                 self._stop_counting(turn=turn)
             else:
                 turn.thread_future.add_done_callback(lambda _: self._stop_counting(turn=turn))
+
+    def give_up(self, *, turn: PrintTurn) -> None:
+        """Say that the caller stopped waiting: a thread waiting for the print's first turn takes none, and one at work goes on."""
+        with self._condition:
+            if not turn.has_begun:
+                turn.is_over = True
+                self._condition.notify_all()
 
     def _stop_counting(self, *, turn: PrintTurn) -> None:
         with self._condition:
