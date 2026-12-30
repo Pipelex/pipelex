@@ -244,6 +244,8 @@ This is the same shape as `HubSlot.ISOLATED_EXECUTION_PROBE`: a defaulted callab
 
 `HubSlot.WORK_POLICY`, the policy a plugin claims to answer the question costly work asks before it is done, is held in `work_policy_slot` (`pipelex/system/work_policy.py`), because the places asking are in every layer, `pipelex.tools` included. `RuntimeBoot` installs the claimed policy and both teardown paths reset the slot; empty, it lets every question pass. See [Work Policy Plugins](../under-the-hood/work-policy-plugins.md).
 
+`HubSlot.PROCESS_MEMORY`, how much memory a process started for one piece of work may hold, stands beside it in `process_memory_slot` (`pipelex/system/process_memory.py`), installed and reset at the same points; empty, it caps nothing.
+
 ### The print stage's template file stage crosses downward too
 
 A `PipeDocGen` step's print stage is a kernel-layer leaf, and rendering its HTML template file needs the method: the step's data typed by the concepts of the run's crate, and the `PipeCompose` HTML stack. So the kernel layer holds only the seam, `TemplateFileStageProtocol` in `pipelex/cogt/doc_gen/template_file_stage.py`, read through `runtime_hub.get_template_file_stage`, and `Pipelex.setup` installs the interpreter's implementation, `pipelex/pipe_operators/doc_gen/template_file_stage.py`, once the interpreter is up. Unlike the slots above it has no default: a kernel-only boot prints no template file, and asking for the stage there raises, naming why. Teardown releases it. The method file store beside it, `get_method_file_store`, is a kernel-tier slot with a core default, `LOCAL_METHOD_FILES`, that a plugin may claim (`HubSlot.METHOD_FILE_STORE`).

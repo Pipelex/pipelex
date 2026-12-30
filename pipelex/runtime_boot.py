@@ -34,6 +34,7 @@ after the layer under its former name; only ``runtime_bridge`` means "runtime" i
 orchestration-venue sense and keeps the word for good.
 """
 
+import platform
 import types
 from collections.abc import Callable, Iterable
 from enum import StrEnum
@@ -96,12 +97,14 @@ from pipelex.providers.builtins import KERNEL_BUILTIN_PLUGINS, KERNEL_CORE_UNCON
 from pipelex.reporting.reporting_manager import ReportingManager
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.runtime_hub import RuntimeHub, set_runtime_hub
+from pipelex.system.child_launcher import can_hold_a_cap
 from pipelex.system.configuration.config_loader import CONFIG_REFUSED, config_manager
 from pipelex.system.configuration.config_root import ConfigRoot
 from pipelex.system.configuration.config_surface import INFERENCE_BACKEND_CONFIG_SURFACE_ID, PIPELEX_CONFIG_SURFACE_ID
 from pipelex.system.configuration.configs import PipelexConfig
 from pipelex.system.configuration.ignored_project_files import log_ignored_project_files
 from pipelex.system.error_tracking.error_tracking import install_error_trackers, reset_error_trackers
+from pipelex.system.process_memory import process_memory_slot
 from pipelex.system.registries.class_registry_access import class_registry_scoping
 from pipelex.system.registries.singleton import MetaSingleton
 from pipelex.system.runtime import IntegrationMode, runtime_manager
@@ -736,6 +739,15 @@ If you need help, drop by our Discord: we're happy to assist: {URLs.discord}.
         if work_policy_factory is not None:
             work_policy_slot.install(policy=work_policy_factory())
 
+        # --- Process memory --------------------------------------------------------------------
+        # The one plugin that says how much memory a process started for one piece of work may hold. Unclaimed, the slot
+        # stays empty and no process has a cap. Teardown resets it.
+        process_memory_factory = plugin_registrar.slot_claims.get(HubSlot.PROCESS_MEMORY)
+        if process_memory_factory is not None:
+            process_memory_slot.install(process_memory=process_memory_factory())
+            if not can_hold_a_cap():
+                log.warning("This system cannot hold a process to a memory cap", fields={"platform": platform.system()})
+
         # --- Method file store -----------------------------------------------------------------
         # Where an activity reads a method file, by its tree's digest: a PipeFunc call's tree, a PipeDocGen step's
         # template file. Claimed by a host whose activities run apart from the process that listed the run's trees
@@ -851,6 +863,7 @@ If you need help, drop by our Discord: we're happy to assist: {URLs.discord}.
             class_registry_scoping.reset()
             workflow_execution_slot.reset()
             work_policy_slot.reset()
+            process_memory_slot.reset()
             # The same three ``_release_after_failed_boot`` releases, deliberately kept identical: these are
             # the ones that *poison* the next boot rather than merely dangle, so they must not sit above a
             # step that can raise. ``KajsonManager`` is the sharp one, and it is easy to get backwards — it
@@ -973,6 +986,7 @@ If you need help, drop by our Discord: we're happy to assist: {URLs.discord}.
             class_registry_scoping.reset()
             workflow_execution_slot.reset()
             work_policy_slot.reset()
+            process_memory_slot.reset()
             KajsonManager.teardown()
             TemplateLoader.reset()
             TemplateRegistry.clear()

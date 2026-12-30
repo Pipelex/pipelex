@@ -5,6 +5,12 @@
 ### Added
 
 - **A host can hand a step a file it has already fetched**: `handing_files`, in `pipelex.tools.misc.handed_files`, takes the bytes of an `http(s)` URL with their media type, and the steps it runs in the block read them in place of downloading the file again. The size limits and the file formats of the inputs apply as they do to a download. See `docs/under-the-hood/distributed-content-generation.md`.
+- **A plugin can cap the memory of the processes Pipelex starts for one piece of work**: it claims the answer with `claim_process_memory`, giving the bytes a process may hold and the refusal its caller reads past them. With no plugin claiming it, nothing is capped. The cap holds on Linux. See `docs/under-the-hood/work-policy-plugins.md`.
+- **The error code `pipelex.deployment.work_out_of_memory`**: a step whose process was stopped because the machine or the container ran out of memory says so, and may be retried.
+
+### Fixed
+
+- **A PDF is read in a process of its own**: drawing page views, counting pages and the built-in extraction start a process for the document, which ends with it, so a document that takes a lot of memory or that PDFium cannot read no longer weighs on the other runs of the same runtime. What is read is the same as before. A few pages are worked on at once, a cancelled reading stops at once, and the work policy is also asked about `pdf_text` and `extracted_images` each second that a page takes. See `docs/building-methods/pipes/pipe-operators/PipeExtract.md`.
 
 ## [v0.152.0] - 2026-12-29
 

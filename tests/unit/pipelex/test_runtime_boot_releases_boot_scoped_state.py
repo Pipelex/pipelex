@@ -34,6 +34,7 @@ from pipelex.runtime_hub import (
     is_dry_run_forced,
     is_in_isolated_execution,
 )
+from pipelex.system.process_memory import ProcessMemoryCap, ProcessMemoryRequest, process_memory_slot
 from pipelex.system.runtime import IntegrationMode, runtime_manager
 from pipelex.system.telemetry.workflow_execution import WorkflowExecutionProtocol, get_workflow_execution, workflow_execution_slot
 from pipelex.system.work_policy import WorkRefusal, WorkRequest, work_policy_slot
@@ -117,10 +118,13 @@ class TestTeardownReleasesBootScopedHubState:
             workflow_execution_slot.reset()
             Pipelex.teardown_if_needed()
 
-    def test_a_boot_installs_the_claimed_work_policy_and_teardown_releases_it(self, mocker: MockerFixture) -> None:
-        """An installed kernel-group plugin answers the work policy from boot to teardown, with no boot orchestrator named."""
+    def test_a_boot_installs_the_claimed_work_policy_and_process_memory_and_teardown_releases_them(self, mocker: MockerFixture) -> None:
+        """An installed kernel-group plugin answers the work policy, and the memory a process may hold, from boot to teardown."""
 
         def pass_everything(_request: WorkRequest, /) -> WorkRefusal | None:
+            return None
+
+        def cap_nothing(_request: ProcessMemoryRequest, /) -> ProcessMemoryCap | None:
             return None
 
         class WorkPolicyPlugin:
@@ -129,6 +133,7 @@ class TestTeardownReleasesBootScopedHubState:
 
             def register(self, registrar: PluginRegistrar) -> None:
                 registrar.claim_work_policy(lambda: pass_everything)
+                registrar.claim_process_memory(lambda: cap_nothing)
 
         entry_point = SimpleNamespace(name=WorkPolicyPlugin.name, load=WorkPolicyPlugin)
 
@@ -143,12 +148,15 @@ class TestTeardownReleasesBootScopedHubState:
                 needs_inference=False,
             )
             assert work_policy_slot.current() is pass_everything
+            assert process_memory_slot.current() is cap_nothing
 
             Pipelex.teardown_if_needed()
 
             assert work_policy_slot.current() is None
+            assert process_memory_slot.current() is None
         finally:
             work_policy_slot.reset()
+            process_memory_slot.reset()
             Pipelex.teardown_if_needed()
 
 
