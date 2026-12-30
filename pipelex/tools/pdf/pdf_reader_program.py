@@ -270,8 +270,8 @@ class PdfReader:
             nb_objects += 1
         image: dict[str, Any] | None = None
         if self._image is not None:
-            width, height = self._image.get_size()
-            image = {"width": width, "height": height, "position": self._image.get_pos(), "filters": self._image.get_filters()}
+            width, height = self._image.get_px_size()
+            image = {"width": width, "height": height, "position": self._image.get_bounds(), "filters": self._image.get_filters()}
         return Frame(header={"nb_objects": nb_objects, "image": image, "is_over": self._next_object is None})
 
     def _image_data(self) -> Frame:
@@ -286,7 +286,12 @@ class PdfReader:
 
     def _image_encoded(self, *, image_format: str) -> Frame:
         """The image decoded by PDFium, then encoded by Pillow in one of its formats."""
-        pil_image = self._current_image.get_bitmap().to_pil()
+        try:
+            pil_image = self._current_image.get_bitmap().to_pil()
+        except pdfium.PdfiumError as exc:
+            # pypdfium2 names the image by its address in memory, which changes from one reading of a document to the next.
+            msg = "Failed to get bitmap buffer (null pointer returned)"
+            raise pdfium.PdfiumError(msg) from exc
         encoded = BytesIO()
         pil_image.save(encoded, format=image_format)
         pil_image.close()

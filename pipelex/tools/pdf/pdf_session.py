@@ -36,8 +36,6 @@ from pipelex.tools.pdf.pdf_reader_program import Frame, PdfReader, read_frame, s
 PdfInput = str | Path | bytes
 
 _PROGRAM = Path(pdf_reader_program.__file__)
-# pypdfium2 imports numpy when it is installed, for a conversion the program never makes, and that is most of its own start.
-_ABSENT_MODULES = ("numpy",)
 # How often a reading that waits for an answer asks whether it may go on waiting.
 _SECONDS_BETWEEN_QUESTIONS = 1.0
 
@@ -218,7 +216,7 @@ class _ReaderInAProcess(_ReaderLink):
             _ProcessNotStartedError: The system could not start it, or the thread that reads its answers.
         """
         try:
-            self._process = ChildProcess(program=_PROGRAM, place=ProcessPlace.PDF_READING_PROCESS, absent_modules=_ABSENT_MODULES)
+            self._process = ChildProcess(program=_PROGRAM, place=ProcessPlace.PDF_READING_PROCESS)
         except OSError as exc:
             msg = f"The process that reads a PDF could not be started: {exc}"
             raise _ProcessNotStartedError(msg) from exc
