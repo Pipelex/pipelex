@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A template's estimate of a printed value counts all that the value prints**: the names of a structure's class and fields, or their aliases, count with their values, and so do the escaped characters of the texts it holds inside a list. Namespaces that hold one another are sized as they print. What a template renders is unchanged, and printing an ordinary value spends the same. See `docs/under-the-hood/template-sandbox.md`.
+
 ## [v0.153.2] - 2026-12-30
 
 ### Fixed
