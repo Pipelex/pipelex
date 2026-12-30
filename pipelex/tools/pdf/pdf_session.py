@@ -199,10 +199,12 @@ class _ReaderInAProcess(_ReaderLink):
             WorkRefusedError: It needed more memory than the installed plugin allows.
             ProcessOutOfMemoryError: Memory ran out.
         """
-        if self._answers.get() is None:
+        first = self._answers.get()
+        if first is None:
             self._process.raise_if_out_of_memory()
             msg = f"The process that reads a PDF ended as it started, with exit code {self._process.wait_for_exit()}."
             raise _ProcessNotStartedError(msg)
+        self._raise_failure(header=first.header)
 
     def _read_answers(self) -> None:
         try:

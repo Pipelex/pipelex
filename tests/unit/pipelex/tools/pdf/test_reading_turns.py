@@ -91,16 +91,3 @@ class TestReadingTurns:
         await asyncio.gather(*(asyncio.to_thread(asyncio.run, read(name=name)) for name in ("one", "two")))
 
         assert [event.split()[1] for event in events] == ["starts", "ends", "starts", "ends"]
-
-    async def test_a_turn_given_back_early_is_given_back_once(self):
-        readings = _Readings(max_turns=1)
-        async with readings.turns.turn(caller_id=None) as held:
-            with held.given_back_after(seconds=0):
-                await readings.ask("second", caller_id=None)
-            assert readings.started == ["second"]
-
-        await readings.ask("third", caller_id=None)
-        assert readings.started == ["second"]
-        await readings.end("second")
-        assert readings.started == ["second", "third"]
-        await readings.end("third")

@@ -63,8 +63,10 @@ def _end_past(*, max_memory_bytes: int) -> None:
 
 def main() -> None:
     settings = json.loads(sys.argv[1])
-    # Interrupting the program that started this process is that program's to handle, and it ends this process then.
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    # Asked to stop together with the program that started it, as when a service is, this process leaves it to that program to
+    # finish its work or not: it ends when that program stops it or is gone.
+    for asking_to_stop in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(asking_to_stop, signal.SIG_IGN)
     _be_stopped_first()
     max_memory_bytes: int | None = settings["max_memory_bytes"]
     if max_memory_bytes is not None and can_hold_a_cap():
