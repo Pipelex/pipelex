@@ -68,7 +68,8 @@ class WorkPlace(StrEnum):
     # Checking the inputs of a run against what its method declares of them. ITEMS: the values checked. CHARACTERS: the texts they hold.
     INPUT_CONTRACT_CHECK = "input_contract_check"
 
-    # Searching one text for the `pattern` its site declares. CHARACTERS: those of the text.
+    # Searching one text for the `pattern` its site declares. CHARACTERS: those of the text. COMPARISONS: those characters times the
+    # comparisons each takes at the widest place of the pattern, such as a class listing hundreds of characters.
     PATTERN_SEARCH = "pattern_search"
 
     # Compiling the `pattern` facts a method declares. ITEMS: the different patterns of one load. CHARACTERS: what they hold together
@@ -184,6 +185,8 @@ class WorkMeasure(StrEnum):
 
     BYTES = "bytes"
     CHARACTERS = "characters"
+    # Comparisons of one character with another, for work whose time follows both a text and what it is compared with.
+    COMPARISONS = "comparisons"
     ITEMS = "items"
     # The bytes of the one item about to be worked on, for work whose cost follows its largest item. The one measure that is no running total.
     ITEM_BYTES = "item_bytes"

@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **The work policy place `pattern_search` states `comparisons`**: the characters of the text about to be searched, times about how many comparisons each takes in the pattern, so that a host can hold the time limit of a pattern search for wide character classes. With no work policy installed, nothing changes.
+
+### Changed
+
+- **A library crate already validated loads without judging its examples again**: a run's decode of its crate no longer searches the examples and defaults of the structure fields for their `pattern`, as it already left out the checks of its templates. A method is judged in full where it is loaded and validated, with the same messages.
+
 ## [v0.152.0] - 2026-12-29
 
 ### Highlights

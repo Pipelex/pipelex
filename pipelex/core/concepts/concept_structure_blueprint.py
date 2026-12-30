@@ -29,6 +29,7 @@ from pipelex.language.contract_facts import (
 )
 from pipelex.language.file_formats import FILE_FORMATS_KEY, not_a_file_site_message
 from pipelex.system.pipe_run_param_key import PipeRunParamKey
+from pipelex.tools.jinja2.jinja2_parsing import are_authored_templates_trusted
 
 # Reserved field names that cannot be used in concept structures
 # These are either Pydantic BaseModel reserved attributes or internal metadata fields
@@ -383,6 +384,9 @@ class ConceptStructureBlueprint(ContractFactsBlueprint):
         `integer` field is an integer, whether its facts contradict each other, and whether its examples and its default
         are valid values of it. A `concept` field is judged on what holds whatever its concept's class: two lower or two
         upper bounds, an empty range, and lengths that cross. A concept holds any number, never only integers.
+
+        The examples and the default are judged where the method is loaded and validated: a build from a crate already
+        validated (`trusting_authored_templates`) skips that judgment, which searches each of them for the field's `pattern`.
         """
         facts = self.contract_facts
         if not facts:
@@ -403,7 +407,7 @@ class ConceptStructureBlueprint(ContractFactsBlueprint):
             if findings:
                 return findings
         findings = contradiction_findings(facts=facts, is_integer=site_type.is_integer)
-        if findings:
+        if findings or are_authored_templates_trusted():
             return findings
         return value_findings(facts=facts, site_type=site_type, default_value=self.default_value)
 

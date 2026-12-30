@@ -933,6 +933,161 @@ def pattern_compile_characters(*, pattern: str) -> int:
     return max(len(pattern), written_out) + groups * groups // _SQUARED_GROUPS_PER_CHARACTER
 
 
+class _MemberComparisons(NamedTuple):
+    """What testing a character against each kind of member of a class takes, in comparisons with one listed character."""
+
+    character: int
+    range: int
+    named_class: int
+    """An escape naming many characters, such as `\\d`, or a POSIX class."""
+
+
+# As measured with the `regex` engine, which ignores case by testing each case form of the text's character: up to four.
+_MEMBER_COMPARISONS = _MemberComparisons(character=1, range=6, named_class=14)
+_MEMBER_COMPARISONS_IGNORING_CASE = _MemberComparisons(character=4, range=8, named_class=30)
+_FLAGS_OPENING = re.compile(r"\(\?[a-zA-Z]")
+_IGNORE_CASE_FLAG = "i"
+
+_CLASS_ESCAPE = re.compile(r"\\[dDsSwW]")
+# One escape with the digits or the name it is written with, so that `\u4e00` reads as one character.
+_ESCAPE = re.compile(r"\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|N\{[^}]*\}|[0-7]{1,3}|.)", re.DOTALL)
+
+
+def _character_end(*, pattern: str, start: int) -> int:
+    """The index just past the character or the escape written at `start`."""
+    escape = _ESCAPE.match(pattern, start)
+    return start + 1 if escape is None else escape.end()
+
+
+def _class_comparisons(*, pattern: str, start: int, end: int, member: _MemberComparisons) -> int:
+    """The comparisons that testing one character against the class written from `start` to `end` takes: the engine goes
+    through its members in turn, a repeated one again.
+    """
+    comparisons = 0
+    index = start + 1
+    last = end - 1
+    while index < last:
+        posix_class_end = _posix_class_end(pattern=pattern, start=index)
+        if posix_class_end is not None:
+            comparisons += member.named_class
+            index = posix_class_end
+            continue
+        member_end = _character_end(pattern=pattern, start=index)
+        if _CLASS_ESCAPE.match(pattern, index):
+            comparisons += member.named_class
+        elif pattern.startswith("-", member_end) and member_end + 1 < last:
+            comparisons += member.range
+            member_end = _character_end(pattern=pattern, start=member_end + 1)
+        else:
+            comparisons += member.character
+        index = member_end
+    return comparisons
+
+
+class _OpenGroup:
+    """What the group being read holds so far, in comparisons: its ended branches that the engine may join into one class,
+    together, the widest of its other branches, and the two widest places of the branch being read.
+    """
+
+    def __init__(self, *, is_verbose: bool) -> None:
+        self.is_verbose = is_verbose
+        self._joined_branches = 0
+        self._widest_apart = 0
+        self._start_branch()
+
+    def _start_branch(self) -> None:
+        self._widest_place = 0
+        self._next_widest_place = 0
+        self._nb_places = 0
+        self._holds_count = False
+
+    def add_place(self, *, comparisons: int) -> None:
+        """Read one character, escape or class of the branch."""
+        self._nb_places += 1
+        self.add_group(comparisons=comparisons)
+
+    def add_group(self, *, comparisons: int) -> None:
+        """Read a group of the branch, which may hold nothing, so it is no sign that the branch holds more than one place."""
+        _, self._next_widest_place, self._widest_place = sorted((self._widest_place, self._next_widest_place, comparisons))
+
+    def add_count(self) -> None:
+        """Read a counted repetition, which may leave out what it repeats."""
+        self._holds_count = True
+
+    def end_branch(self) -> None:
+        comparisons = self._widest_place + self._next_widest_place
+        if self._nb_places > 1 and not self._holds_count:
+            self._widest_apart = max(self._widest_apart, comparisons)
+        else:
+            self._joined_branches += comparisons
+        self._start_branch()
+
+    def end(self) -> int:
+        """End the group: the comparisons one character may take in it."""
+        self.end_branch()
+        return max(self._joined_branches, self._widest_apart)
+
+
+def pattern_test_comparisons(*, pattern: str) -> int:
+    """About how many comparisons one character of a text may take between two looks at the clock when it is searched for a
+    pattern that compiles, a comparison with one listed character being the unit.
+
+    The `regex` engine tests a character against the members of a class one by one, and one step of a search may scan the
+    whole text, once for what a repeat holds and once for what follows it. So the time a search takes past its limit follows
+    this number and the length of the text. A class counts its members, and any other place one character. The two widest
+    places of a sequence count together, and so do the branches of an alternation that hold one place, which the engine joins
+    into one class; of its other branches, the widest counts. A pattern ignoring case anywhere counts the case forms tested.
+    Read lexically, as `_expanded_size` reads a pattern.
+    """
+    flags_matches = (_INLINE_FLAGS.match(pattern, group.start()) for group in _FLAGS_OPENING.finditer(pattern))
+    is_case_ignored = any(flags_match is not None and _IGNORE_CASE_FLAG in flags_match.group(1) for flags_match in flags_matches)
+    member = _MEMBER_COMPARISONS_IGNORING_CASE if is_case_ignored else _MEMBER_COMPARISONS
+    groups = [_OpenGroup(is_verbose=False)]
+    index = 0
+    while index < len(pattern):
+        character = pattern[index]
+        group = groups[-1]
+        if pattern.startswith("(?#", index):
+            index = _inline_comment_end(pattern=pattern, start=index)
+        elif character == "(":
+            is_verbose_inside, is_set_for_the_pattern = _verbose_inside_group(pattern=pattern, start=index, is_verbose=group.is_verbose)
+            if is_set_for_the_pattern:
+                for open_group in groups:
+                    open_group.is_verbose = True
+            flags_match = _INLINE_FLAGS.match(pattern, index)
+            if flags_match is not None and flags_match.group(3) == ")":
+                index = flags_match.end()
+                continue
+            groups.append(_OpenGroup(is_verbose=is_verbose_inside))
+            index = _group_body_start(pattern=pattern, start=index)
+        elif character == ")" and len(groups) > 1:
+            groups.pop()
+            groups[-1].add_group(comparisons=group.end())
+            index += 1
+        elif character == "|":
+            group.end_branch()
+            index += 1
+        elif group.is_verbose and (character == "#" or character.isspace()):
+            index = _next_character(pattern=pattern, start=index, is_verbose=True)
+        elif character == "[":
+            class_end = _class_end(pattern=pattern, start=index)
+            group.add_place(comparisons=_class_comparisons(pattern=pattern, start=index, end=class_end, member=member))
+            index = class_end
+        elif character == "\\":
+            is_class_escape = _CLASS_ESCAPE.match(pattern, index) is not None
+            group.add_place(comparisons=member.named_class if is_class_escape else member.character)
+            index = _character_end(pattern=pattern, start=index)
+        elif character in "*+?":
+            index += 1
+        elif character == "{":
+            group.add_count()
+            index += 1
+        else:
+            group.add_place(comparisons=member.character)
+            index += 1
+    return max(groups[0].end(), 1)
+
+
 class PatternCompileTally:
     """The different patterns one piece of work compiled, such as one method load, and what they hold written out together, stated
     to the work policy before each new one is compiled. Shared by the threads of the work.
@@ -1081,6 +1236,8 @@ class _CompileVerdict(NamedTuple):
     error: str | None
     compile_characters: int | None
     """The pattern's `pattern_compile_characters`, or `None` when it is refused before the `regex` engine compiles it."""
+    test_comparisons: int | None
+    """The pattern's `pattern_test_comparisons`, or `None` when the pattern does not compile."""
 
 
 _COMPILE_VERDICTS: _SizedCache[_CompileVerdict] = _SizedCache(max_entries=_COMPILE_VERDICT_CACHE_ENTRIES, max_size=_COMPILE_VERDICT_CACHE_CHARACTERS)
@@ -1164,8 +1321,20 @@ def pattern_compile_error(*, pattern: str) -> str | None:
         compile_characters = pattern_compile_characters(pattern=pattern)
         _ask_to_compile(pattern=pattern, characters=compile_characters)
         error = _engine_compile_error(pattern=pattern)
-    _COMPILE_VERDICTS.put(key=pattern, value=_CompileVerdict(error=error, compile_characters=compile_characters), size=len(pattern))
+    test_comparisons = pattern_test_comparisons(pattern=pattern) if error is None else None
+    verdict = _CompileVerdict(error=error, compile_characters=compile_characters, test_comparisons=test_comparisons)
+    _COMPILE_VERDICTS.put(key=pattern, value=verdict, size=len(pattern))
     return error
+
+
+def _kept_test_comparisons(*, pattern: str) -> int:
+    """The `pattern_test_comparisons` of a pattern judged to compile (`pattern_compile_error`), kept with that verdict, so it is
+    worked out for the pattern and not for each text searched.
+    """
+    cached = _COMPILE_VERDICTS.get(key=pattern)
+    if isinstance(cached, _CacheMiss) or cached.test_comparisons is None:
+        return pattern_test_comparisons(pattern=pattern)
+    return cached.test_comparisons
 
 
 def _compiled_pattern(*, pattern: str) -> "regex.Pattern[str]":
@@ -1239,7 +1408,7 @@ def pattern_search_overruns(*, value: Any, facts: Mapping[str, Any]) -> bool:
         isinstance(value, str)
         and isinstance(pattern, str)
         and pattern_compile_error(pattern=pattern) is None
-        and _search_refusal(text=value, budget=None) is None
+        and _search_refusal(text=value, pattern=pattern, budget=None) is None
         and search_pattern(text=value, pattern=pattern) is None
     )
 
@@ -1489,7 +1658,7 @@ def find_constraint_break(*, value: Any, facts: Mapping[str, Any], pattern_budge
             return ConstraintBreak(ContractFactKey.MAX_LENGTH, f"{shown} holds more than {max_length} characters")
         pattern = facts.get(ContractFactKey.PATTERN)
         if isinstance(pattern, str) and pattern_compile_error(pattern=pattern) is None:
-            work_refusal = _search_refusal(text=value, budget=pattern_budget)
+            work_refusal = _search_refusal(text=value, pattern=pattern, budget=pattern_budget)
             if work_refusal is not None:
                 return ConstraintBreak(
                     ContractFactKey.PATTERN,
@@ -1515,8 +1684,8 @@ def find_constraint_break(*, value: Any, facts: Mapping[str, Any], pattern_budge
     return None
 
 
-def _search_refusal(*, text: str, budget: PatternSearchBudget | None) -> WorkRefusedError | None:
-    """The work policy's refusal to search a text as long, or `None` when the search may go on.
+def _search_refusal(*, text: str, pattern: str, budget: PatternSearchBudget | None) -> WorkRefusedError | None:
+    """The work policy's refusal to search a text as long for a pattern as wide, or `None` when the search may go on.
 
     Nothing is asked once a budget the search would be charged to is spent: no search is made then, and the refusal names
     the budget.
@@ -1524,7 +1693,10 @@ def _search_refusal(*, text: str, budget: PatternSearchBudget | None) -> WorkRef
     if spent_pattern_search_budget(budget=budget) is not None:
         return None
     try:
-        check_work(place=WorkPlace.PATTERN_SEARCH, amounts={WorkMeasure.CHARACTERS: len(text)})
+        check_work(
+            place=WorkPlace.PATTERN_SEARCH,
+            amounts={WorkMeasure.CHARACTERS: len(text), WorkMeasure.COMPARISONS: len(text) * _kept_test_comparisons(pattern=pattern)},
+        )
     except WorkRefusedError as exc:
         return exc
     return None
