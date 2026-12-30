@@ -63,11 +63,21 @@ class TestPatternTestComparisons:
             pytest.param(r"[(?i)]\(?i", 5, id="a_flag_spelled_in_characters"),
             pytest.param("x(?#[uvw]|[xyz])", 1, id="a_comment"),
             pytest.param("(?x)[xyz] # or [uvw]|[rst]\n", 3, id="a_verbose_comment"),
+            pytest.param("x*baaaa", 5, id="a_repeated_character"),
+            pytest.param("x*cababab", 4, id="a_repeated_part"),
+            pytest.param("aaaa[xyz]", 7, id="a_repeated_character_and_a_class"),
+            pytest.param("(?:ba(?:a)){1}(?#z)(a)|b", 6, id="a_repeated_character_across_groups"),
+            pytest.param("a(?:){2}aa", 4, id="a_repeated_character_around_a_repeat_of_nothing"),
+            pytest.param(r"a\x61\u0061\141[a][a-a]", 12, id="a_repeated_character_written_in_different_ways"),
+            pytest.param("(?i)aAaA", 20, id="a_repeated_character_in_either_case"),
+            pytest.param("aa[xy]aa", 4, id="repeated_characters_on_either_side_of_a_class"),
+            pytest.param("aa|aa", 3, id="repeated_characters_in_two_branches"),
+            pytest.param("a.a.a", 2, id="characters_between_any_characters"),
         ],
     )
     def test_a_pattern_counts_its_widest_places(self, pattern: str, comparisons: int) -> None:
         assert pattern_compile_error(pattern=pattern) is None
-        assert pattern_test_comparisons(pattern=pattern) == comparisons
+        assert pattern_test_comparisons(pattern=pattern).per_character == comparisons
 
     @pytest.mark.parametrize("prefix", ["", "(?i)"])
     @pytest.mark.parametrize(
@@ -78,10 +88,29 @@ class TestPatternTestComparisons:
             "^[A-Za-zÀ-ÖØ-öø-ÿ' .-]+$",
             r"^[\w\s.,;:!?'()/-]+$",
             "^(?:draft|final|archived)$",
+            "^-----BEGIN [A-Z ]+-----$",
+            r"^https?://www\.",
         ],
     )
     def test_an_ordinary_pattern_counts_few_comparisons(self, prefix: str, pattern: str) -> None:
-        assert pattern_test_comparisons(pattern=prefix + pattern) < 150
+        comparisons = pattern_test_comparisons(pattern=prefix + pattern)
+        assert comparisons.per_character < 150
+        assert comparisons.preparation < 150
+
+    def test_only_a_long_run_that_repeats_itself_counts_a_long_preparation(self) -> None:
+        sentence = "The supplier delivers the goods within thirty days of the order and invoices them at the agreed price. " * 2
+        assert pattern_test_comparisons(pattern=sentence).preparation < 10_000
+        assert pattern_test_comparisons(pattern="b" + "a" * 1_000).preparation > 15_000_000
+        assert pattern_test_comparisons(pattern="[ab]" * 1_000).preparation == 0
+
+    def test_the_policy_is_told_the_preparation_whatever_the_text(self) -> None:
+        pattern = "b" + "a" * 100
+        comparisons = pattern_test_comparisons(pattern=pattern)
+        with recording_work_policy() as policy:
+            assert constraint_break_message(value="abc", facts={ContractFactKey.PATTERN: pattern}) is not None
+        stated = policy.amounts_at(place=WorkPlace.PATTERN_SEARCH, measure=WorkMeasure.COMPARISONS)
+        assert stated == [3 * comparisons.per_character + comparisons.preparation]
+        assert comparisons.preparation > 0
 
     def test_the_policy_is_asked_about_the_text_and_the_pattern_together(self) -> None:
         with recording_work_policy() as policy:

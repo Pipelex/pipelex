@@ -105,13 +105,14 @@ def trusting_authored_templates() -> Generator[None, None, None]:
     """Build the pipes and blueprints inside this block from a method already judged, skipping the checks that only judge its
     templates, and the examples and defaults of its structure fields.
 
-    The judgments of an authored template, whether it parses, what the template lints refuse and whether it reads
-    exactly the inputs its pipe declares, are made where its method is loaded and validated, and so is the judgment of a
-    field's examples and default, each searched for the field's `pattern`. A library crate that such a load produced,
-    decoded and loaded again by the same pipelex for a run (the worker's handling of the crate its runner validated),
-    holds templates and values that passed them, so they are not made again. Nothing a run reads is skipped:
-    the analyses that build a pipe's state, such as the images and documents a prompt presents, still run, and the
-    render refuses a template that does not parse or reads a private name. A scope opened inside another changes nothing.
+    The judgments of an authored template, whether it parses, whether each `@input` stands alone on its line, what the
+    template lints refuse and whether it reads exactly the inputs its pipe declares, are made where its method is loaded
+    and validated, and so is the judgment of a field's examples and default, each searched for the field's `pattern`. A
+    library crate that such a load produced, decoded and loaded again by the same pipelex for a run (the worker's handling
+    of the crate its runner validated), holds templates and values that passed them, so they are not made again. Nothing a
+    run reads is skipped: the analyses that build a pipe's state, such as the images and documents a prompt presents,
+    still run, and the render refuses a template that does not parse or reads a private name. A scope opened inside
+    another changes nothing.
     """
     token = _are_authored_templates_trusted.set(True)
     try:

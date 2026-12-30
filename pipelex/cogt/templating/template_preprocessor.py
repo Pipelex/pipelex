@@ -5,6 +5,7 @@ from enum import StrEnum
 from re import Match
 
 from pipelex.cogt.templating.exceptions import TemplateSigilSyntaxError
+from pipelex.tools.jinja2.jinja2_parsing import are_authored_templates_trusted
 from pipelex.tools.jinja2.template_limits import REWRITTEN_TEMPLATES_CACHE_BYTES, REWRITTEN_TEMPLATES_CACHE_ENTRY_BYTES
 from pipelex.tools.misc.byte_budget_cache import ByteBudgetCache
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
@@ -154,7 +155,12 @@ def validate_template_sigils(template: str, *, declared_inputs: set[str]) -> Non
     (Python/Java decorators) are common in HTML/CSS templates, so raising on every inline `@`
     would be hostile. By gating on `declared_inputs`, the validator only fires on identifiers
     the author actually plans to use — i.e. the "real typo" cases.
+
+    An authored template's judgment, so it is skipped inside `trusting_authored_templates`: several analyses of one pipe
+    ask for it, each about the whole text, the system prompt a pipe inherits from its domain included.
     """
+    if are_authored_templates_trusted():
+        return
     prepared = _normalize_and_escape(template)
     _validate_at_sigil_alone_on_line(prepared, declared_inputs=declared_inputs)
 
