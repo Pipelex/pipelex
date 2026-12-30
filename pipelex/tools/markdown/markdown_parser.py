@@ -13,7 +13,10 @@ The parser joins the text fragments emphasis leaves behind in one pass (`join_te
 markdown-it's own rule holds a copy of every prefix of a run of fragments at once: 64,000 characters of
 unclosed `**a ` peaked at 1.5 GB with it and at 19 MB with this one, for the same tokens. It links a bare URL without
 reading the whole line again at each `://` (`link_bare_url`), for the same tokens too, except in a link whose text
-holds a URL, which markdown-it-py reads otherwise from 4.4.
+holds a URL, which markdown-it-py reads otherwise from 4.4. It reads a link or an image without going
+through the same text again for each opening bracket (`markdown_link_rules.py`), for the same tokens. The addresses that
+start with `//` or `mailto:`, linked once the text is parsed, are found without matching again the text of one already
+found (`link_remaining_addresses`), for the same tokens.
 
 A conversion to HTML that a template sets off is charged to that template's render budget
 (`jinja2_render_budget.py`), wherever it happens: the `markdown` filter, and markupsafe's `__html__`, which
@@ -46,6 +49,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Protocol, cas
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock
+from markdown_it.rules_core import StateCore
 from markdown_it.token import Token
 from markdown_it.tree import SyntaxTreeNode
 from typing_extensions import override
@@ -59,6 +63,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
 )
 from pipelex.tools.markdown.exceptions import MarkdownParserDependencyError, MarkdownTooLargeError
 from pipelex.tools.markdown.markdown_conversion_config import markdown_conversion_limits_slot
+from pipelex.tools.markdown.markdown_link_rules import link_text, show_image
 
 if TYPE_CHECKING:
     from markdown_it.rules_inline import StateInline
@@ -90,6 +95,8 @@ LINE_ENDING: Final = re.compile(r"\r\n?|\n")
 _LINKED_SCHEME: Final = re.compile(r"(?:^|[^a-z0-9.+-])(https?|ftp)$", re.IGNORECASE)
 _SCHEME_LOOK_BACK: Final = len("https") + 1
 
+_EMAIL_SCHEME: Final = "mailto:"
+
 # An opening bracket and the text after it up to what no linked URL holds: a space or a control character, as linkify-it-py lists them.
 _TEXT_FROM_BRACKET: Final = re.compile(r"[(\[{][^\x00-\x20\x7f-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*")
 _BRACKET_PAIRS: Final = (("(", ")"), ("[", "]"), ("{", "}"))
@@ -114,6 +121,9 @@ def get_markdown_parser() -> MarkdownIt:
         raise MarkdownParserDependencyError(msg)
     linkify.set({"fuzzy_link": False, "fuzzy_email": False})  # pyright: ignore[reportUnknownMemberType]
     parser.inline.ruler.at("linkify", link_bare_url)
+    parser.inline.ruler.at("link", link_text)
+    parser.inline.ruler.at("image", show_image)
+    parser.core.ruler.at("linkify", link_remaining_addresses)
     parser.inline.ruler2.at("fragments_join", join_text_fragments)
     return parser
 
@@ -163,6 +173,97 @@ def link_bare_url(state: "StateInline", silent: bool) -> bool:  # kw-only: ignor
         closing.info = "auto"
     state.pos += len(url) - len(scheme)
     return True
+
+
+def link_remaining_addresses(state: StateCore) -> None:  # kw-only: ignore - markdown-it calls its rules by position
+    """markdown-it's core `linkify`, linking in the parsed text the addresses its inline rule leaves, in time proportional to the text.
+
+    They are those that start with `//` or `mailto:`, and a few with another scheme. For each text token holding one,
+    markdown-it's rule copies the whole list of tokens to put the link in it. Here the new list is made once, from its end as
+    markdown-it goes through it. With raw HTML disabled, no token is an HTML link, whose text would have to be left as it is.
+    """
+    linkify = state.md.linkify
+    if linkify is None:
+        return
+    for inline_token in state.tokens:
+        if inline_token.type != "inline" or not linkify.pretest(inline_token.content):  # pyright: ignore[reportUnknownMemberType]
+            continue
+        tokens = inline_token.children or []
+        linked_from_end: list[Token] = []
+        index = len(tokens)
+        while index > 0:
+            index -= 1
+            token = tokens[index]
+            if token.type == "link_close":
+                # The text of a link holds no other.
+                linked_from_end.append(token)
+                index -= 1
+                while tokens[index].level != token.level and tokens[index].type != "link_open":
+                    linked_from_end.append(tokens[index])
+                    index -= 1
+                linked_from_end.append(tokens[index])
+            elif token.type == "text":
+                # After an escaped character, what starts the text is no address: `http\://a.b` is written not to be one.
+                follows_escape = index > 0 and tokens[index - 1].type == "text_special"
+                linked_from_end.extend(reversed(_with_addresses_linked(token=token, follows_escape=follows_escape, state=state, linkify=linkify)))
+            else:
+                linked_from_end.append(token)
+        linked_from_end.reverse()
+        inline_token.children = linked_from_end
+
+
+def _with_addresses_linked(*, token: Token, follows_escape: bool, state: StateCore, linkify: Any) -> list[Token]:
+    """The tokens a text token becomes once the addresses in it are linked: itself alone when it holds none."""
+    text = token.content
+    linked: list[Token] = []
+    end_of_last = 0
+    for start, end in _address_spans(text=text, linkify=linkify):
+        if start == 0 and follows_escape:
+            continue
+        address = text[start:end]
+        full_url = state.md.normalizeLink(address)
+        if not state.md.validateLink(full_url):
+            continue
+        if start > end_of_last:
+            linked.append(Token("text", "", 0, content=text[end_of_last:start], level=token.level))
+        linked.append(Token("link_open", "a", 1, attrs={"href": full_url}, level=token.level, markup="linkify", info="auto"))
+        linked.append(Token("text", "", 0, content=_address_text(address=address, state=state), level=token.level + 1))
+        linked.append(Token("link_close", "a", -1, level=token.level, markup="linkify", info="auto"))
+        end_of_last = end
+    if not linked:
+        return [token]
+    if end_of_last < len(text):
+        linked.append(Token("text", "", 0, content=text[end_of_last:], level=token.level))
+    return linked
+
+
+def _address_text(*, address: str, state: StateCore) -> str:
+    """An address as a link shows it: an email's is normalized after one more `mailto:`, as markdown-it does it."""
+    if address[: len(_EMAIL_SCHEME)].lower() == _EMAIL_SCHEME:
+        return state.md.normalizeLinkText(_EMAIL_SCHEME + address).removeprefix(_EMAIL_SCHEME)
+    return state.md.normalizeLinkText(address)
+
+
+def _address_spans(*, text: str, linkify: Any) -> Generator[tuple[int, int], None, None]:
+    """Where each address of a text starts and ends, the ones `LinkifyIt.match` finds when it looks for those with a scheme alone.
+
+    linkify-it-py matches an address at each scheme it finds, those within an address already found included, up to the next
+    space each time, and only then drops the ones it has no use for. Here one is matched only where it can be kept.
+    `linkify` is a `LinkifyIt`, which has no types.
+    """
+    url_text = _without_unclosed_brackets(text=text)
+    end_of_last = 0
+    schemes = re.finditer(linkify.re["schema_search"], text, flags=re.IGNORECASE)
+    for found in schemes:
+        scheme = found.group(2)
+        start, after_scheme = found.span(2)
+        # What starts within the last address, or at the `//` of a scheme linkify-it does not know, is no address.
+        if start < end_of_last or (scheme == "//" and text[max(start - 1, 0) : start] in {":", "/"}):
+            continue
+        length = cast("int", linkify.test_schema_at(url_text, scheme, after_scheme))
+        if length:
+            end_of_last = after_scheme + length
+            yield start, end_of_last
 
 
 def _url_text(*, state: "StateInline") -> str:

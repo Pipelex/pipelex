@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Markdown with many links converts faster**: links, images, references and bare addresses are each read once as a line is parsed. The HTML, the printed documents and the views made from Markdown are the same.
+- **A spreadsheet's filled-down formulas load faster**: a formula that a workbook states once for many cells is measured once for all of them. The cells read, the limits applied and what the work policy is asked are the same.
+
 ## [v0.153.2] - 2026-12-30
 
 ### Fixed
