@@ -236,10 +236,11 @@ class TestDocGenPrintTurns:
     async def test_a_print_starts_between_the_quick_reads_of_another_callers_prints(
         self, mocker: MockerFixture, engine: _ReadingEngine, image_url: str | None
     ) -> None:
-        mocker.patch.object(doc_gen_generate, "_PRINT_TURNS", PrintTurns(max_working=4))
+        turns = PrintTurns(max_working=4)
+        mocker.patch.object(doc_gen_generate, "_PRINT_TURNS", turns)
         mocker.patch.object(doc_gen_generate, "_QUICK_READ_SECONDS", WAIT_SECONDS)
         mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", mocker.AsyncMock(return_value=UriBytes(data=b"\x89PNG photo")))
-        are_at_work, other_is_printed = threading.Event(), threading.Event()
+        are_at_work, may_read, other_is_printed = threading.Event(), threading.Event(), threading.Event()
         all_at_work = threading.Barrier(4, action=are_at_work.set)
 
         def render(*, job: RenderJob, resources: RenderResources) -> RenderedDocument:
@@ -249,6 +250,7 @@ class TestDocGenPrintTurns:
                 other_is_printed.set()
             else:
                 all_at_work.wait(WAIT_SECONDS)
+                assert may_read.wait(WAIT_SECONDS)
                 for number in range(200):
                     resources.load(uri=PHOTO_URL, position=f"image {number} of the document")
                     if other_is_printed.wait(0.005):
@@ -260,6 +262,8 @@ class TestDocGenPrintTurns:
         reading = [asyncio.create_task(self._print(mocker=mocker, title="With images", image_url=image_url)) for _ in range(4)]
         await _wait_until(are_at_work.is_set)
         other = asyncio.create_task(self._print(mocker=mocker, title="Of another caller", user_id="bob"))
+        await _wait_until(lambda: turns.nb_waiting == 1)
+        may_read.set()
         await asyncio.wait_for(asyncio.gather(other, *reading), timeout=WAIT_SECONDS)
 
         assert engine.ended == ["Of another caller", *["With images"] * 4]
