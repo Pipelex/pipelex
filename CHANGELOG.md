@@ -5,6 +5,7 @@
 ### Fixed
 
 - **A template's estimate of a printed value counts all that the value prints**: the names of a structure's class and fields, or their aliases, count with their values, and so do the escaped characters of the texts it holds inside a list. Namespaces that hold one another are sized as they print. What a template renders is unchanged, and printing an ordinary value spends the same. See `docs/under-the-hood/template-sandbox.md`.
+- **Documents printed for different callers take turns more evenly**: when a `PipeDocGen` print waits while the prints of one other caller are the only ones at work, it takes the turn of one of them as soon as that print ends or has read a file, in place of waiting behind them all. A caller whose prints are alone still has as many at work at once as before.
 
 ## [v0.153.2] - 2026-12-30
 
