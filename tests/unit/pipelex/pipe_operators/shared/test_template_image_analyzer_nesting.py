@@ -1,6 +1,8 @@
 from collections.abc import Callable
+from typing import Any
 
 import pytest
+from pydantic import create_model
 from pytest_mock import MockerFixture
 
 from pipelex.core.pipes.exceptions import PipeLoadRefusalError
@@ -35,8 +37,8 @@ class _BackPage(StructuredContent):
 
 
 class _FramedPage(StructuredContent):
-    page: _FrontPage | _BackPage
     logo: ImageContent
+    page: _FrontPage | _BackPage
 
 
 # Every level of the album holds two pages of the level below, so its bottom, which holds a photo, is reached by 2^depth paths.
@@ -103,7 +105,7 @@ class TestTemplateImageAnalyzerNesting:
     ) -> None:
         """Each reference reaches a structure of its own, and is judged on how many image fields it holds, never on their paths."""
         _load_album(library_id=load_empty_library(), depth=6)
-        listed_paths = mocker.spy(image_field_search._HeldImages, "paths")  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+        listed_paths = mocker.spy(image_field_search._HeldImages.paths, "func")  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
         variable_paths = ["album.right", "album.left", "album.left.right", "album.left.right.left"]
 
         references = analyze_template_file_references(
@@ -160,13 +162,28 @@ class TestTemplateImageAnalyzerNesting:
         assert image_search.image_paths(content_class=_FramedPage) == ("logo", "page.cover", "page.photo", "page.back")
 
     def test_the_structures_of_a_union_are_held_to_the_limit_before_their_shared_paths_are_set_aside(self) -> None:
-        """The limit is asked about both structures of a union field together, and names the structure holding the field."""
-        image_search = image_field_search.NestedImageSearch(max_paths=3)
+        """The limit is asked about the paths of both structures of a union field, the shared one twice, before they are compared."""
+        image_search = image_field_search.NestedImageSearch(max_paths=4)
 
         with pytest.raises(NestedImagePathLimitError) as exc_info:
             image_search.image_path_count(content_class=_FramedPage)
 
-        assert exc_info.value.problem_params() == {"structure": "_FramedPage", "limit": 3}
+        assert exc_info.value.problem_params() == {"structure": "_FramedPage", "limit": 4}
+
+    def test_a_structure_nested_by_several_unions_has_its_paths_written_out_once(self, mocker: MockerFixture) -> None:
+        """Pages holding a choice between two pages, level after level, are compared from what was already written out."""
+        front_page: type[StructuredContent] = _FrontPage
+        back_page: type[StructuredContent] = _BackPage
+        level_count = 10
+        for index_level in range(level_count):
+            page_type: Any = front_page | back_page
+            front_page = create_model(f"FrontPage{index_level}", __base__=StructuredContent, page=(page_type, ...))
+            back_page = create_model(f"BackPage{index_level}", __base__=StructuredContent, page=(page_type, ...))
+        written_paths = mocker.spy(image_field_search._HeldImages.paths, "func")  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+        image_search = image_field_search.NestedImageSearch(max_paths=6)
+
+        assert image_search.image_path_count(content_class=front_page) == 3
+        assert written_paths.call_count == 2 * level_count
 
     def test_a_pipe_whose_template_reads_such_a_structure_is_refused_when_it_loads(
         self, load_empty_library: Callable[[], str], mocker: MockerFixture

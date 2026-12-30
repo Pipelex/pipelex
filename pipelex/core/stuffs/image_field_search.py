@@ -18,8 +18,8 @@ so a search refuses a class holding more than `[interpreter.method_limits] max_n
 
 import types
 import typing
-from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, cast
 
 from pipelex.config import get_config
@@ -45,7 +45,7 @@ def field_member_types(*, field_type: Any) -> list[Any]:
     return [field_type]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class _HeldImages:
     """What a search found in one structure class: how many image paths it holds, and the fields they start from."""
 
@@ -55,13 +55,18 @@ class _HeldImages:
     nesting_fields: "tuple[tuple[str, tuple[_HeldImages, ...]], ...]"
     """The fields nesting structures that hold images, with what each of them holds: several for a union field."""
 
-    def paths(self) -> Iterator[str]:
-        """The image paths, each once: the fields that are images, then the paths below the fields that nest some."""
-        yield from self.image_fields
+    @cached_property
+    def paths(self) -> tuple[str, ...]:
+        """The image paths, each once: the fields that are images, then the paths below the fields that nest some.
+
+        Written out only when asked for, and then kept, so a structure nested by several others is written out once.
+        """
+        paths = list(self.image_fields)
         for field_name, nested in self.nesting_fields:
             # The structures of a union field may hold the same path, which counts once.
-            for nested_path in dict.fromkeys(path for held_images in nested for path in held_images.paths()):
-                yield f"{field_name}.{nested_path}"
+            nested_paths = dict.fromkeys(path for held_images in nested for path in held_images.paths)
+            paths.extend(f"{field_name}.{nested_path}" for nested_path in nested_paths)
+        return tuple(paths)
 
 
 class NestedImageSearch:
@@ -93,7 +98,7 @@ class NestedImageSearch:
         Raises:
             NestedImagePathLimitError: The class holds more image paths than the search allows.
         """
-        return tuple(self._held_images(content_class=content_class).paths())
+        return self._held_images(content_class=content_class).paths
 
     def _held_images(self, *, content_class: type[StuffContent]) -> _HeldImages:
         known = self._held_images_by_class.get(content_class)
@@ -129,8 +134,8 @@ class NestedImageSearch:
                         continue
                     if nested:
                         if not compared_paths:
-                            compared_paths.update(nested[0].paths())
-                        compared_paths.update(member_images.paths())
+                            compared_paths.update(nested[0].paths)
+                        compared_paths.update(member_images.paths)
                         nested_path_count = len(compared_paths)
                     else:
                         nested_path_count = member_images.path_count
