@@ -3355,7 +3355,7 @@ A fact that does not apply where it is written, two facts that contradict each o
 
 A pattern runs against values a caller sends, so the runtime keeps it from holding a run:
 
-- **Each search has a time limit of a tenth of a second.** A pattern you mean answers in microseconds; only one that backtracks catastrophically, such as `^(a|aa)+$`, whose branches can match the same characters in many ways, reaches the limit. A value whose search is stopped is refused as breaking the pattern, never let through unchecked, and a pattern that cannot be searched in its own example or default within the limit is refused as `malformed`. Write each part so that a character can match only one way: `^a+$` rather than `^(a|aa)+$`. The values a caller sends for one input, the items of a list included, share one second of search time at the run's entry pipe, so a long list of values that each take just under the limit is refused once that second is spent rather than holding the run for as many tenths of a second as it has items. The items of a structured input whose fields carry a pattern share that second the same way while they are shaped, and so do, while they are checked, the objects a model writes for one step, the structure a web search returns, the rows a `PipeStructure` step reads from one table, the output a `PipeFunc` step brings back from a sandbox, the results a `PipeParallel` combines, the values of a run's memory typed again in another process, and the structure one `construct` composes, nested structures and list items included, each answer a model is asked for again getting the whole second anew. Beyond one input, the searches of all of a run's inputs share `max_run_input_pattern_search_seconds` while they are shaped, and again at the entry pipe, and the searches of the examples and defaults of one method load share `max_method_load_pattern_search_seconds`, as the mocks of one validation's dry runs do on a budget of their own, both five seconds by default under `[interpreter.method_limits]` ([How Long Pattern Searches May Take](../../configuration/config-technical/library-config.md#how-long-pattern-searches-may-take)): a load that spends its budget refuses the pattern as `malformed`, and a value searched past the run's is refused as not checked.
+- **Each search has a time limit of a tenth of a second.** A pattern you mean answers in microseconds; only one that backtracks catastrophically, such as `^(a|aa)+$`, whose branches can match the same characters in many ways, reaches the limit. A value whose search is stopped is refused as breaking the pattern, never let through unchecked, and a pattern that cannot be searched in its own example or default within the limit is refused as `malformed`. Write each part so that a character can match only one way: `^a+$` rather than `^(a|aa)+$`. A deployment may also bound how long a text may be for a pattern whose classes list many characters: write a range rather than its characters, and leave out `(?i)` where the class can list both cases. The values a caller sends for one input, the items of a list included, share one second of search time at the run's entry pipe, so a long list of values that each take just under the limit is refused once that second is spent rather than holding the run for as many tenths of a second as it has items. The items of a structured input whose fields carry a pattern share that second the same way while they are shaped, and so do, while they are checked, the objects a model writes for one step, the structure a web search returns, the rows a `PipeStructure` step reads from one table, the output a `PipeFunc` step brings back from a sandbox, the results a `PipeParallel` combines, the values of a run's memory typed again in another process, and the structure one `construct` composes, nested structures and list items included, each answer a model is asked for again getting the whole second anew. Beyond one input, the searches of all of a run's inputs share `max_run_input_pattern_search_seconds` while they are shaped, and again at the entry pipe, and the searches of the examples and defaults of one method load share `max_method_load_pattern_search_seconds`, as the mocks of one validation's dry runs do on a budget of their own, both five seconds by default under `[interpreter.method_limits]` ([How Long Pattern Searches May Take](../../configuration/config-technical/library-config.md#how-long-pattern-searches-may-take)): a load that spends its budget refuses the pattern as `malformed`, and a value searched past the run's is refused as not checked.
 - **A pattern is written with at most 4,096 characters.** A longer one is refused as `malformed` before it is compiled: the engines that judge and search it hold memory and time in proportion to its source, and no pattern a value is checked against needs that many.
 - **Counted repetitions are bounded.** A pattern whose counts, written out and multiplied through nested groups, pass 10,000 positions, such as `(ab){1000000}`, is refused as `malformed`: the engine that searches it would hold memory in proportion to the counts. A character or an escape is one position, and a character class counts as many positions as the characters it is written with, its brackets included, so `[a-z]{2000}` holds 10,000 positions and `[A-Za-z0-9+/]{1000}` passes the bound. `{0,1000000}` writes out nothing and is accepted. Each copy of a group that matches nothing, such as `()`, counts as one position too. Braces the engine reads as a limit on a match's errors, allowing none, are no part of the pattern. A pattern in verbose mode, `(?x)`, is counted as the engine reads it: its whitespace and `#` comments are no part of it, and a count may hold whitespace and comments, so `(?x)(ab){ 1000000}`, and the same count with a comment line inside its braces, are refused like `(ab){1000000}`.
 - **A deployment may bound what the patterns of a method hold together.** Before it compiles a pattern, Pipelex works out its length with its repeats written out, `+` and `*` included and the copies of nested repeats multiplied, and asks the deployment's [work policy](../../under-the-hood/work-policy-plugins.md) about the total of the method. A refusal is `pipelex.deployment.work_refused`, whose reason names the limit. Without a policy nothing is refused here. A pattern whose repeats nest two or three deep stays short: write `^[a-z]+(-[a-z]+)*$` rather than groups of groups of repeats.
@@ -8919,6 +8919,16 @@ max_embedded_images_pixels = 2_000_000_000
 When the extraction's model is the built-in `pypdfium2-extract-pdf`, it reads the embedded images page by page and stops once it holds `max_page_images` images. An image it would have to decode into more than `max_embedded_image_pixels` pixels is left out, and so is an image that would take the pixels decoded from one document past `max_embedded_images_pixels`, while a later, smaller image that still fits is decoded and kept; a warning is logged when any is left out. An embedded JPEG returned as it is decodes nothing and counts toward neither limit. A JPEG 2000 image is counted at the size it holds itself when that is larger than the one the PDF declares for it, with the pixels of each of its components when it has more of them than CMYK and a transparency, and is left out when that size cannot be read.
 
 The defaults leave every ordinary document untouched. If you run the runtime yourself, raise them in your `.pipelex/pipelex.toml` for documents that need more.
+
+### The process a PDF is read in
+
+The runtime draws page views, and reads a PDF with `pypdfium2-extract-pdf`, in a process of its own that it starts for the document and that ends with it. A few pages are worked on at once, as many as the machine has processors but at least two and at most four, and the pages of other documents wait for their turn. A caller the runtime knows leaves at least one of these turns to the others. Twice as many documents may be open at once. One that waits more than a second for a page view to be stored is closed meanwhile, and opened again for its next page, so a slow storage neither holds up the other documents nor keeps a process for each. Nothing needs to be set, and what is read does not depend on the process. Where no process can be started, as in an application frozen into one executable, the runtime reads the PDF itself, one page at a time.
+
+If you run the runtime yourself, this is what you see when a PDF does not go well:
+
+- **The machine or the container runs out of memory.** On Linux the kernel stops the process reading the PDF before it stops the runtime. The step fails with [`pipelex.deployment.work_out_of_memory`](../../../errors/pipelex/deployment/work_out_of_memory.md), an HTTP 503 that may be retried, and the runtime and its other runs go on. The kernel's log names a `python` process that it killed: `dmesg` shows it on the machine, and some container platforms report an out-of-memory kill in a container that keeps running. Some setups stop every process of a container or a service when one of them runs out of memory, so the runtime stops too and its runs end with it: Kubernetes does with cgroup v2 unless the kubelet sets `singleProcessOOMKill`, and systemd does unless the unit sets `OOMPolicy=continue`. If it happens often, give the runtime more memory, or have fewer documents read at once by running fewer methods together. On macOS and Windows the system decides which program it stops.
+- **PDFium cannot read the document and ends the process.** The step fails with `input.file_unreadable`, as for any PDF that cannot be read.
+- **A plugin caps the memory of the process, and the document needs more.** The step fails with `pipelex.deployment.work_refused`, with the plugin's reason and advice. See [Work Policy Plugins](../../../under-the-hood/work-policy-plugins.md#capping-the-memory-of-a-process).
 
 ### Example: Processing a PDF
 
@@ -26234,7 +26244,7 @@ A refusal a security rule makes during a run logs one [security event](./error-m
 
 A leaf that fetches a file from an `http(s)` address in a process of its own does not see what the pipes running it hold that file to, so each assignment carries it in `job_metadata.fetched_file_constraints`. A host puts it in force around every leaf with `checking_fetched_files(constraints=job_metadata.fetched_file_constraints)`, in the one scope its leaves share, and does nothing where it dispatches them: each assignment already carries everything in force for its step, and a batch branch's job what concerns that branch. See [a fetched file is held to the slots that receive it](distributed-content-generation.md#a-fetched-file-is-held-to-the-slots-that-receive-it).
 
-A host that sets memory aside for the files of a leaf can also hold each of their downloads to what it set aside, with `bounding_fetched_bytes`: see [a host can bound one download](distributed-content-generation.md#a-host-can-bound-one-download).
+A host that sets memory aside for the files of a leaf can also hold each of their downloads to what it set aside, with `bounding_fetched_bytes`: see [a host can bound one download](distributed-content-generation.md#a-host-can-bound-one-download). When it has read one of them already, it can give the leaf that file with `handing_files`: see [a host can hand over a file it has fetched](distributed-content-generation.md#a-host-can-hand-over-a-file-it-has-fetched).
 
 ### A run's delivery is two steps
 
@@ -27362,7 +27372,7 @@ Publish the plugin under the `pipelex.plugins.kernel` entry-point group, since a
 | field | what it says |
 | --- | --- |
 | `place` | The place asking, a `WorkPlace`. |
-| `amounts` | What the work will have spent in all if it goes on, by `WorkMeasure` (`bytes`, `characters`, `items`, `item_bytes`, `seconds`, `values`). It is the total of the piece of work, what it already spent included, so a policy compares it with a limit and keeps no tally. `item_bytes` alone is no total: it is the size of the one item about to be worked on. |
+| `amounts` | What the work will have spent in all if it goes on, by `WorkMeasure` (`bytes`, `characters`, `comparisons`, `items`, `item_bytes`, `seconds`, `values`). It is the total of the piece of work, what it already spent included, so a policy compares it with a limit and keeps no tally. `item_bytes` alone is no total: it is the size of the one item about to be worked on. |
 | `caller_identity` | The `CallerIdentity` the work is done for, its `user_id` and the `extras` the host attached to the run, or `None` when the host stated none. |
 
 Read an amount with `.get()`, since a place states only what it knows before it spends it. Let a place or a measure you do not know pass: a Pipelex release may add one without raising `PLUGIN_API_VERSION`.
@@ -27374,8 +27384,8 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 | `method_repository_clone` | Before git starts to download from the repository of a method package, and several times a second while it does. `bytes` is what git has downloaded so far, compressed as it was sent, so `0` at first. A refusal stops the download. |
 | `method_package_fetch` | Once the package is found in its repository. First `items`, the files it holds, before any is downloaded; then `items` and `bytes`, their size as written, before any is written. |
 | `method_fetch_queue` | Before a package missing while a method loads waits for its turn to be fetched. `items` is how many such fetches the caller has running or waiting in this process, this one included. |
-| `pdf_text` | Before the built-in extraction reads the text of each page of a PDF, and again once the page's length is known. `items` is the pages of the document, `characters` those the pages read and the next one hold, what lies outside a page's edges included, and `seconds` the time the pages read so far took. |
-| `extracted_images` | Before an extraction keeps each image: as the built-in extraction reads it from a PDF, and again as it is fetched, when a model's answer names it by URL, and stored. The built-in extraction also asks before it looks for images in each page of the PDF, and while it goes through a page of many objects. `items` is the images, each place that shows one counted, `bytes` what they hold, the same image counted once, and `seconds` the time taken so far to look for them and to keep them. |
+| `pdf_text` | Before the built-in extraction reads the text of each page of a PDF, and again once the page's length is known. `items` is the pages of the document, `characters` those the pages read and the next one hold, what lies outside a page's edges included, and `seconds` the time the pages read so far took. It also asks each second that a page takes, with that page's time counted. |
+| `extracted_images` | Before an extraction keeps each image: as the built-in extraction reads it from a PDF, and again as it is fetched, when a model's answer names it by URL, and stored. The built-in extraction also asks before it looks for images in each page of the PDF, while it goes through a page of many objects, and each second that a page takes. `items` is the images, each place that shows one counted, `bytes` what they hold, the same image counted once, and `seconds` the time taken so far to look for them and to keep them. |
 | `print_files` | Before each file a printed document names is read, and once it is. `items` is the files, this one included, and `bytes` what those read hold. An image the layout shows several times is read and counted once. |
 | `document_prints` | Before a document is printed, ahead of its template and images being read. `items` is how many prints the caller has working or waiting in this process, this one included, and `bytes` what the files read for those prints hold together. Then as each file is read, the document's template or one it names, with `bytes` alone, this file included. |
 | `archive_entries` | Before the directory of a zip archive is read, as a spreadsheet or an Office template is opened, whether a run input, the host or the method gives it. `items` is the entries the directory lists, and may be a few more when the archive holds another one. |
@@ -27395,7 +27405,7 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 | `stored_json_parse` | Before a stored JSON text is parsed into a value, and while its values are counted. A function's stored inputs that its host loads within a `StoredValuesBudget` are held to that budget instead. `values`: the JSON values, an object's keys left out, of every tree the run parsed. |
 | `run_memory` | Before a run goes on with what a step gave, once its operator ends, and before it keeps a stored text or parses a stored JSON value. `values`: what the run's steps gave and the values it parsed, in all, a part that several steps give counted at each. `characters`: the texts they hold and the texts read, in all. What a later step replaces stays counted. |
 | `input_contract_check` | Before a run's input is checked against the options, patterns and bounds its method declares. `items`: the values checked for the run's inputs. `characters`: the texts they hold. |
-| `pattern_search` | Before a text is searched for the `pattern` its field, input or concept declares: an input of a run, a value a step produced or typed again, an example or a default of the method, or a mock text a dry run tries. `characters`: those of that one text, never a running total. A text already refused for its length asks nothing, and neither does one whose search time is already spent. |
+| `pattern_search` | Before a text is searched for the `pattern` its field, input or concept declares: an input of a run, a value a step produced or typed again, an example or a default of the method, or a mock text a dry run tries. `characters`: those of that one text, never a running total. `comparisons`: those characters times about how many comparisons each takes at the widest places of the pattern, since the engine tests a character against the members of a class one by one. A listed character counts one, a range six, and an escape such as `\d` or a POSIX class fourteen; where the pattern ignores case (`(?i)`), four, eight and thirty. The two widest places of a sequence count together, as do the branches of an alternation that are one character or one class each. All the characters and classes a match may start with count together when they are more. The time a search takes past its limit follows this amount, which is an estimate: it may count far more than an ordinary search does. A text already refused for its length asks nothing, and neither does one whose search time is already spent. |
 | `pattern_compile` | Before the `pattern` a field or an input declares is compiled, as a method loads. A pattern Python's `re` or the bound on written-out positions refuses asks nothing; one that only the search engine refuses, such as `[[:unknown:]]`, is asked about first, since compiling it is what tells. `items`: the different patterns of the load, those of the packages loaded with the method included. `characters`: what they hold together once the engine wrote their repeats out. A character, an escape, a group and a repeat count one each and a character class the characters it is written with; a repeated part counts for each copy the engine makes of it, one for each repeat its lower count asks for and one for the further ones, so `(?:ab)+` holds two copies of `(?:ab)`, and the copies of nested repeats are multiplied. A pattern counts its length at least, and thousands of groups count more than one each. Outside a load, as when a value is checked, it asks about the one pattern alone. |
 | `stored_output_rendering` | Before a run's output is written as Markdown and HTML. `characters`: about what its stored values write, counted at each place that holds one. |
 | `trace_events_read` | Before the trace events of a run are read back, and before each further page of them. `bytes`: the size of the events read. `items`: how many, when that is known before they are decoded. |
@@ -27444,7 +27454,7 @@ check_work(
 
 - **In synchronous and asynchronous code**, it is the same call, with nothing to await.
 - **In a loop**, state the running total with the next step included, and ask before that step. When counting the amount is itself costly, guard the count with `has_work_policy()`, which is false when nobody will answer. In a tight loop, ask once every so many steps rather than at each.
-- **Before a subprocess**, ask in the parent, before starting it. The policy is held by the process that booted the runtime, and a child process does not hold it, so a question asked there passes. When only the child can measure the work, it reports the amount to the parent, which asks.
+- **Before a subprocess**, ask in the parent, before starting it. The policy is held by the process that booted the runtime, and a child process does not hold it, so a question asked there passes. When only the child can measure the work, it reports the amount to the parent, which asks. How much memory the child may hold is [another question](#capping-the-memory-of-a-process), answered before it starts.
 - **In an activity of a distributed worker**, ask as anywhere else: the worker booted the runtime and holds the policy.
 - **In workflow code that an orchestrator replays**, as Temporal does, the policy of the process is never asked. The replay may run on a worker whose policy holds another limit, and a refusal the first execution did not meet departs from the recorded history. There the question goes to [the policy the run carries](#a-policy-carried-by-a-run). Work done in an activity is asked about in the activity, whose outcome the orchestrator records.
 
@@ -27483,6 +27493,64 @@ with scoped_run_work_policy(policy=make_policy_from(limits=workflow_argument.wor
 `WorkRefusedError` (`pipelex/system/exceptions.py`) carries [`pipelex.deployment.work_refused`](../errors/pipelex/deployment/work_refused.md), an HTTP 422 that is never retried. Its parameters are the `place`, the policy's `reason` and its `advice`, and its sentence states both.
 
 Like every [coded error](error-model.md), it keeps its code through the wrappers that take their cause's code and across a worker boundary. Raised while a method loads or validates, it is the method's to fix, so it becomes an item of the invalid verdict, whose message holds the reason and the advice. A place that catches broad exceptions around its work lets this one through. The API server checks the Python a request sends before it loads the method, so a refusal of that check answers the request with the 422 itself.
+
+---
+
+## Capping the memory of a process
+
+The amounts of a work policy are known before the work is done. The memory that some work takes is not, so Pipelex does that work in a process of its own, started for it and gone when it ends:
+
+| place | the work |
+| --- | --- |
+| `pdf_reading_process` | Reading one PDF with PDFium: its text and its embedded images when the extraction is the built-in one, its page views, or how many pages it has. |
+| `document_print_process` | Printing one document, asked by a print engine that prints in a process of its own. No engine Pipelex ships does. |
+
+One plugin may say how much memory such a process may hold. It claims the answer with `claim_process_memory`, giving a factory that boot calls once, and under the same terms as the work policy: any plugin may claim it, one holds it, and a plugin may hold both.
+
+```python
+from pipelex.plugins.registrar import PluginRegistrar
+from pipelex.system.process_memory import ProcessMemoryCap, ProcessMemoryFn, ProcessMemoryRequest, ProcessPlace
+from pipelex.system.work_policy import WorkRefusal
+
+
+def make_process_memory() -> ProcessMemoryFn:
+    max_pdf_bytes = read_my_settings().max_pdf_bytes
+
+    def process_memory(request: ProcessMemoryRequest, /) -> ProcessMemoryCap | None:
+        match request.place:
+            case ProcessPlace.PDF_READING_PROCESS:
+                return ProcessMemoryCap(
+                    max_bytes=max_pdf_bytes,
+                    refusal=WorkRefusal(
+                        reason="Reading this PDF takes more memory than a run may use here.",
+                        advice="Split the PDF into documents with fewer pages, or make its images smaller.",
+                    ),
+                )
+            case _:
+                return None
+
+    return process_memory
+
+
+class MyProcessMemoryPlugin:
+    name = "my_process_memory"
+    targets_api = 19
+
+    def register(self, registrar: PluginRegistrar) -> None:
+        registrar.claim_process_memory(make_process_memory)
+```
+
+The function is asked before each process starts, with the `place` and the `caller_identity`, and `None` sets no cap. When nothing claims it, no process has one. `max_bytes` counts all the memory the process holds, what it loads to start included, which is a few tens of megabytes for a PDF. It bounds one process: several may run at once.
+
+**Past its cap the process ends itself**, and the step fails with `pipelex.deployment.work_refused`, whose parameters are the place and the cap's reason and advice. It watches the memory it holds rather than have the system refuse it memory, because a library that is refused some may leave out what it was for, such as an image on a page view, and go on without an error. So it may pass the cap by a few megabytes before it ends.
+
+**The cap holds on Linux**, where a process can read how much memory it holds. On macOS and Windows the process runs without a cap, and the runtime logs a warning at boot when a plugin claims the answer.
+
+**A reading with a cap is never done without its process.** Where Pipelex cannot start a process to read a PDF, it reads the PDF in its own, but not when the plugin gives a cap: the step then fails with `runtime.unexpected`.
+
+What an operator sees when the machine itself runs out of memory, with or without a cap, is in [The process a PDF is read in](../building-methods/pipes/pipe-operators/PipeExtract.md#the-process-a-pdf-is-read-in).
+
+A print engine that starts a process of its own applies the same terms by starting it with `ChildProcess` (`pipelex/system/child_process.py`).
 
 ## Related
 
@@ -28539,7 +28607,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates. The last column says whether the output marker [`??`](https://mthds.ai/latest/language/optionality/#tolerating-a-failure) tolerates a failure with the code.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.152.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.153.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -28686,6 +28754,7 @@ The policies of a runner deployment.
 | [`pipelex.deployment.repeated_values_over_limit`](pipelex/deployment/repeated_values_over_limit.md) | A value of the run repeats its shared parts more than this runtime writes out | `method` | `no` | `422` | no |
 | [`pipelex.deployment.validation_deadline_exceeded`](pipelex/deployment/validation_deadline_exceeded.md) | The dry runs of a validation of the method took longer than this runtime allows | `method` | `no` | `422` | no |
 | [`pipelex.deployment.work_refused`](pipelex/deployment/work_refused.md) | This runtime's work policy refused the work | `method` | `no` | `422` | no |
+| [`pipelex.deployment.work_out_of_memory`](pipelex/deployment/work_out_of_memory.md) | The runtime ran out of memory | `runtime` | `yes` | `503` | no |
 | [`pipelex.deployment.token_claims_invalid`](pipelex/deployment/token_claims_invalid.md) | The token's claims cannot be used | `operator` | `no` | `500` | no |
 
 ## pipelex.docgen { #pipelex-docgen }
@@ -28834,7 +28903,7 @@ The submitter builds a `LibraryCrate` from its loaded library (`pipelex/librarie
 
 A load ends by validating the whole library (`Library.validate_library`), which checks every pipe against the concepts and pipes it depends on. That check is pure — it raises or returns, and leaves nothing behind that a run later reads — and the crate a worker receives was built from a library the submitter already loaded and validated. So a worker running the same pipelex version as its submitter can call `load_from_crate(library_id=…, crate=…, is_crate_prevalidated=True)`, which skips that final validation and the judgments of each pipe's authored templates, and nothing else: fingerprint idempotency, domain and concept loading with the registration of the dynamic classes, the resolution of their references to one another, the concept-cycle check, pipe construction with each pipe's other static checks, and source tracking all still run. The precondition belongs to the host: pass it only where submitter and worker ship on the same pipelex, as a deployment that builds them from one lockfile does. A crate from anywhere else keeps the default, validating load.
 
-The judgments of an authored template are whether it parses (`check_jinja2_parsing`), the template lints (the private-name lint and the guard-lint on optional inputs, `pipelex/pipe_machinery/template_guard_lint.py`), and the checks that a pipe's templates read exactly the inputs it declares, made by its blueprint's validator when the blueprint is built or decoded (a `PipeCompose` template or construct, a `PipeLLM` prompt and system prompt, a `PipeImgGen`, `PipeSearch`, `PipeJudge` or `PipeDocGen` template) and again by a built `PipeLLM`, together with the parse and compile check of a `PipeCondition` expression. Each judges what the author wrote, each was made where the submitter validated the library, and none leaves anything behind that a run reads, so a prevalidated load builds its pipes inside `trusting_authored_templates()` (`pipelex/tools/jinja2/jinja2_parsing.py`), which skips them. Those judgments dominate the load of a method with large templates, each parsing the template again, and a worker loads the crate on the workflow thread, inside Temporal's 2 s deadlock window. What a run reads is still built from the templates: the images and documents a prompt presents, the paths a template reads. A host decoding a validated crate, as a worker decodes a run's start argument, opens the same scopes around the decode, so the blueprints' validators parse none of its templates there. A template a run renders is parsed again by the render, which refuses one that does not parse, and the template sandbox refuses at render time the private reads the lint would have refused at load.
+The judgments of an authored template are whether it parses (`check_jinja2_parsing`), the template lints (the private-name lint and the guard-lint on optional inputs, `pipelex/pipe_machinery/template_guard_lint.py`), and the checks that a pipe's templates read exactly the inputs it declares, made by its blueprint's validator when the blueprint is built or decoded (a `PipeCompose` template or construct, a `PipeLLM` prompt and system prompt, a `PipeImgGen`, `PipeSearch`, `PipeJudge` or `PipeDocGen` template) and again by a built `PipeLLM`, together with the parse and compile check of a `PipeCondition` expression. Each judges what the author wrote, each was made where the submitter validated the library, and none leaves anything behind that a run reads, so a prevalidated load builds its pipes inside `trusting_authored_templates()` (`pipelex/tools/jinja2/jinja2_parsing.py`), which skips them. Those judgments dominate the load of a method with large templates, each parsing the template again, and a worker loads the crate on the workflow thread, inside Temporal's 2 s deadlock window. What a run reads is still built from the templates: the images and documents a prompt presents, the paths a template reads. A host decoding a validated crate, as a worker decodes a run's start argument, opens the same scopes around the decode, so the blueprints' validators parse none of its templates there. The same scope skips the judgment of the examples and the default of a structure field, each searched for the field's `pattern`, which the validation made too: a library crate already validated is decoded and loaded without judging its examples again. A template a run renders is parsed again by the render, which refuses one that does not parse, and the template sandbox refuses at render time the private reads the lint would have refused at load.
 
 Every crate load, prevalidated or not, also reads each template through `sharing_template_parses()`: the checks and analyses that read a template, which each parsed it on their own, share one parse of it for the whole load (`read_jinja2_template`). A prevalidated load therefore parses each authored template at most once, only for the state a run reads, and a validating load once for all its checks. A shared tree is only ever read; a render, which rewrites the tree it compiles, parses its own (`parse_jinja2_template`).
 
@@ -29168,6 +29237,27 @@ with bounding_fetched_bytes(max_bytes_by_url={"https://files.example.com/report.
 
 A body past its bound is refused as soon as it passes, or unread when its declared length already does, with `RemoteFilePastHostBoundError`. It is not a `RemoteFileTooLargeError`, which stays the refusal of a file past the fetch's own limit, a declared length past that limit included, so a host tells the two apart by class. Its code is `input.url_unreachable`, which invites a retry: the length of a page or of a file can change between the host's question and the fetch, so the host works out its bounds again for the next attempt, and may set a larger one there. A step that turns a failed download into an error of its own, such as a `PipeFunc` reading its input files, keeps the code. A reading of a file's first bytes, and a generated image whose remote URL Pipelex can keep, treat this refusal as they treat any failed download.
 
+### A host can hand over a file it has fetched
+
+A host may have to read a file before it runs the step that reads it, to count the cells of a table or measure the pages of a PDF. It can hand that file over, so that the step reads the same bytes rather than downloading them again (`pipelex/tools/misc/handed_files.py`):
+
+```python
+from pipelex.tools.misc.handed_files import HandedFile, handing_files
+from pipelex.tools.uri.uri_bytes import load_bytes_and_mime_type_from_any_uri
+
+loaded = await load_bytes_and_mime_type_from_any_uri(url, max_bytes=most_bytes)
+...  # count what reading the file takes
+with handing_files(files_by_url={url: HandedFile(raw_bytes=loaded.data, media_type=loaded.mime_type)}):
+    ...  # run the leaf
+```
+
+- **Which fetches it answers**: every fetch of that `http(s)` URL the block makes through the shared fetch helper, as often as the step makes one, and the read of its first bytes. The file rides a context variable, as a host's bound does, so tasks and threads started from the block are given it, and another process is not.
+- **Which URL to name**: the one the value carries. A step that fetches another address in its place, such as the export of a Google Docs link, still downloads it, under the host's bound when there is one.
+- **What still applies**: `max_fetch_bytes`, the step's own limit and the file formats of the slots the URL fills, with the same errors as for a download. A bound set with `bounding_fetched_bytes` is on a download, so it does not concern a file handed over.
+- **What it holds**: one copy of the file, the host's own, until the block ends.
+
+A URL may answer a new file to each request, such as an export that carries the time it was made. Since the step makes no request, a host that counts the file it hands over has counted the one that is read.
+
 ### Prompts render in the leaf
 
 Large texts take the same path as binary data in the other direction: a `Text`, `Markdown`, `Html` or `JSON` value may live in storage and travel as a reference, so a prompt that reads one can only be rendered where storage may be read, which is the leaf, never workflow code. The LLM entries of `ContentGeneratorProtocol` therefore take the prompt unrendered and return what they rendered beside what they generated, a change of plugin API 12 (`PLUGIN_API_VERSION` in `pipelex/plugins/contract.py`), so a content generator written against 11 is refused when its plugin is discovered. Plugin API 13 then made `make_llm_text` take the output's MIME type and return the generated text as a content the leaf may have stored (see [Large texts are stored where they are produced](#large-texts-are-stored-where-they-are-produced)), so one written against 12 is refused too:
@@ -29214,6 +29304,7 @@ Pipelex calls `kajson.loads()` with the per-call scoped class registry (see [Run
 | Storing large texts, and reading them back | `pipelex/core/stuffs/stored_value_storer.py`, `pipelex/core/stuffs/stored_value_loader.py`, `pipelex/tools/uri/uri_text.py` |
 | Constraints on fetched files | `pipelex/system/fetched_file_constraints.py`, `pipelex/tools/misc/fetched_file_checks.py`, `pipelex/pipe_machinery/received_file_formats.py`, `pipelex/pipe_controllers/batch/branch_file_constraints.py` |
 | A host's bound on one download | `pipelex/tools/misc/fetched_byte_bounds.py`, `pipelex/tools/misc/file_fetch_utils.py` |
+| A file a host hands over | `pipelex/tools/misc/handed_files.py`, `pipelex/tools/misc/file_fetch_utils.py` |
 | Kajson serialization | `kajson` (external PyPI package) |
 | ImageContent model | `pipelex/core/stuffs/image_content.py` |
 | PageContent model | `pipelex/core/stuffs/page_content.py` |
@@ -29879,6 +29970,8 @@ This is the same shape as `HubSlot.ISOLATED_EXECUTION_PROBE`: a defaulted callab
 ### The work policy sits below both hubs too
 
 `HubSlot.WORK_POLICY`, the policy a plugin claims to answer the question costly work asks before it is done, is held in `work_policy_slot` (`pipelex/system/work_policy.py`), because the places asking are in every layer, `pipelex.tools` included. `RuntimeBoot` installs the claimed policy and both teardown paths reset the slot; empty, it lets every question pass. See [Work Policy Plugins](../under-the-hood/work-policy-plugins.md).
+
+`HubSlot.PROCESS_MEMORY`, how much memory a process started for one piece of work may hold, stands beside it in `process_memory_slot` (`pipelex/system/process_memory.py`), installed and reset at the same points; empty, it caps nothing.
 
 ### The print stage's template file stage crosses downward too
 
