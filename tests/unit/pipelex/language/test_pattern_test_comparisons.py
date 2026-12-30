@@ -52,6 +52,8 @@ class TestPatternTestComparisons:
             pytest.param(r"\b[xyz]a|\b[uvw]a|\b[rst]a", 9, id="the_classes_a_match_may_start_with"),
             pytest.param("x?[uvw]a|(?:y*|[rs]{0,2})z", 8, id="what_an_optional_start_is_followed_by"),
             pytest.param("(?=[xyz])[uvw]{,3}a|b{0}c", 9, id="what_a_look_around_or_a_count_of_none_is_followed_by"),
+            pytest.param("(?:[xyz]{e<=0}|[uvw]{e<=0})", 6, id="a_constraint_the_engine_drops"),
+            pytest.param("(?x)(?:[xyz]{ e <= 0 }|[uvw])", 6, id="a_verbose_constraint_the_engine_drops"),
             pytest.param("a[xyz]b|a[uvw]b", 4, id="classes_past_the_start"),
             pytest.param("(?i)[xyz]", 12, id="case_ignored"),
             pytest.param("(?i:x)[a-z]", 12, id="case_ignored_in_a_group"),

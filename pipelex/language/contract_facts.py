@@ -1138,6 +1138,9 @@ def _read_test_comparisons(*, pattern: str, member: _MemberComparisons) -> tuple
         elif character == "{" and (count_from_none := _COUNT_FROM_NONE.match(pattern, index)) is not None:
             group.add_repeat(may_be_none=True, is_count=True)
             index = count_from_none.end()
+        elif character == "{" and (constraint_end := _dropped_fuzzy_constraint_end(pattern=pattern, start=index, is_verbose=group.is_verbose)):
+            # A constraint the engine drops, no part of the pattern.
+            index = constraint_end
         else:
             character_end = _character_end(pattern=pattern, start=index)
             group.add_character(character=pattern[index:character_end], comparisons=member.character)
@@ -1155,9 +1158,10 @@ def pattern_test_comparisons(*, pattern: str) -> int:
     whole text, once for what a repeat holds and once for what follows it. So the time a search takes past its limit follows
     this number and the length of the text. A class counts its members, and any other place one character. The two widest
     places of a sequence count together, and so do the branches of an alternation that may hold one place, which the engine
-    joins into one class; of its other branches, the widest counts. The engine also looks for the next place where a match may
-    start by scanning the text for all that the pattern may start with, joined into one class, so this counts too when it is
-    wider. A pattern ignoring case anywhere counts the case forms tested. Read lexically, as `_expanded_size` reads a pattern.
+    joins into one class; of its other branches, the widest counts, even where the engine joins what follows a start they
+    share, since it then tests one character at a step. The engine also looks for the next place where a match may start by
+    scanning the text for all that the pattern may start with, joined into one class, so this counts too when it is wider. A
+    pattern ignoring case anywhere counts the case forms tested. Read lexically, as `_expanded_size` reads a pattern.
     """
     comparisons, is_case_ignored = _read_test_comparisons(pattern=pattern, member=_MEMBER_COMPARISONS)
     if is_case_ignored:
