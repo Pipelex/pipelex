@@ -41,6 +41,7 @@ from pipelex.cogt.content_generation.assignment_models import DocumentConversion
 from pipelex.cogt.content_generation.read_authorization import authorize_assignment_reads
 from pipelex.config import get_config
 from pipelex.runtime_hub import get_optional_document_converter, get_storage_provider
+from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.tools.document_conversion.document_converter_protocol import (
     EXPORT_OPTIONS_PRINTED_PAGES,
     PDF_METADATA_CONVERTER_VERSION,
@@ -123,6 +124,8 @@ async def readable_pdf_of_document(*, conversion_assignment: DocumentConversionA
     max_source_bytes = get_config().runtime.document_conversion.max_source_bytes
     source_uri = conversion_assignment.source_uri
     storage_scope = conversion_assignment.job_metadata.run_metadata.storage_scope
+    # A worker's activity runs this leaf with no caller current: the work policy is asked for the run's.
+    caller_identity = CallerIdentity.make_from_run_metadata(run_metadata=conversion_assignment.job_metadata.run_metadata)
 
     source_bytes: bytes
     match resolve_uri(source_uri):
@@ -153,6 +156,7 @@ async def readable_pdf_of_document(*, conversion_assignment: DocumentConversionA
                     )
                     return await _convert_and_keep(
                         converter=converter,
+                        caller_identity=caller_identity,
                         storage_provider=storage_provider,
                         source_bytes=source_bytes,
                         format_key=format_key,
@@ -182,6 +186,7 @@ async def readable_pdf_of_document(*, conversion_assignment: DocumentConversionA
         # No PDF can be found at the key, which only names the one made now.
         return await _convert_and_keep(
             converter=converter,
+            caller_identity=caller_identity,
             storage_provider=storage_provider,
             source_bytes=source_bytes,
             format_key=format_key,
@@ -204,6 +209,7 @@ async def readable_pdf_of_document(*, conversion_assignment: DocumentConversionA
         case _KeptLookup.ABSENT:
             return await _convert_and_keep(
                 converter=converter,
+                caller_identity=caller_identity,
                 storage_provider=storage_provider,
                 source_bytes=source_bytes,
                 format_key=format_key,
@@ -274,6 +280,7 @@ async def _kept_readable_pdf(*, storage_provider: StorageProviderAbstract, pdf_k
 async def _convert_and_keep(
     *,
     converter: DocumentConverterProtocol,
+    caller_identity: CallerIdentity,
     storage_provider: StorageProviderAbstract,
     source_bytes: bytes,
     format_key: str,
@@ -289,7 +296,8 @@ async def _convert_and_keep(
     """
     started_at = time.monotonic()
     try:
-        converted_pdf = await converter.convert_to_pdf(data=source_bytes, format_key=format_key)
+        with scoped_caller_identity(caller_identity=caller_identity):
+            converted_pdf = await converter.convert_to_pdf(data=source_bytes, format_key=format_key)
     except DocumentConversionError as exc:
         if input_name is not None:
             exc.with_input(input_name=input_name)
