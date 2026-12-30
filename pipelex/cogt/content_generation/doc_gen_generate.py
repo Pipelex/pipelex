@@ -46,7 +46,8 @@ local file read, a DNS lookup, a cloud storage call). Were the engines on the de
 concurrent prints as it has threads would hold every one of them, and each read would wait behind them until
 it timed out. A few prints work at once, and a print whose engine waits for a file slow to come, as an HTML document's
 engine may, leaves its turn to another (`pipelex.cogt.doc_gen.print_turns`). The prints of one caller hold part of the
-threads at most, so that others print however long its own wait for their files.
+threads at most, so that others print however long its own wait for their files, and leave a turn to the print of another
+caller that waits.
 
 The work policy is asked how many prints the caller has working or waiting in the process, as each one starts, and about
 the files one print reads, before each is read and once it is, whether the layout or the engine names it. As each file is
@@ -112,7 +113,8 @@ _RESOURCE_LOAD_TIMEOUT_SECONDS = 120
 # during a slow one. The pool holds the threads of the prints that wait for a file as well.
 _PRINT_TURNS = PrintTurns(max_working=4)
 _MAX_STARTED_PRINTS = 8
-# How long a read may last before the print gives its turn up: one that reads many files quickly keeps its turn throughout.
+# How long a read may last before the print gives its turn up: one that reads many files quickly keeps its turn throughout,
+# unless its caller has every turn while the print of another waits.
 _QUICK_READ_SECONDS = 1.0
 _PRINT_EXECUTOR = ThreadPoolExecutor(max_workers=_MAX_STARTED_PRINTS, thread_name_prefix="pipelex-doc-gen")
 # How many of these threads the prints of one caller hold, its others waiting: more than print at once, so that some may wait
@@ -343,7 +345,7 @@ class RunRenderResources(RenderResources):
         future = asyncio.run_coroutine_threadsafe(self._load(uri=uri, position=position, max_bytes=fetch_max_bytes()), self._loop)
         started_at = self._loop.time()
         wait([future], timeout=min(timeout, _QUICK_READ_SECONDS))
-        if self._print_turn is None or future.done():
+        if self._print_turn is None or (future.done() and not _PRINT_TURNS.is_owed_to_another(turn=self._print_turn)):
             return self._loaded_by(future=future, position=position, timeout=timeout, started_at=started_at)
         read_ended_at = started_at
         try:
