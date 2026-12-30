@@ -68,7 +68,8 @@ class WorkPlace(StrEnum):
     # Checking the inputs of a run against what its method declares of them. ITEMS: the values checked. CHARACTERS: the texts they hold.
     INPUT_CONTRACT_CHECK = "input_contract_check"
 
-    # Searching one text for the `pattern` its site declares. CHARACTERS: those of the text.
+    # Searching one text for the `pattern` its site declares. CHARACTERS: those of the text. COMPARISONS: those characters times the
+    # comparisons each takes at the widest place of the pattern, such as a class listing hundreds of characters.
     PATTERN_SEARCH = "pattern_search"
 
     # Compiling the `pattern` facts a method declares. ITEMS: the different patterns of one load. CHARACTERS: what they hold together
@@ -102,12 +103,13 @@ class WorkPlace(StrEnum):
 
     # Reading the text of a PDF with the built-in extraction. ITEMS: the pages of the document. CHARACTERS: those the pages read
     # hold, the next one's included, with what lies outside a page's edges, which is read and left out. SECONDS: the time the
-    # pages read so far took.
+    # pages read so far took, the one being read included: this place also asks each second a page takes.
     PDF_TEXT = "pdf_text"
 
     # Keeping the images of one extraction, read from a PDF or named by an extraction model's answer. ITEMS: the images, each place
     # that shows one counted. BYTES: what they hold, the same image counted once. SECONDS: the time taken to read or fetch them so far.
-    # A PDF's extraction also asks before it looks for images in each page, with those it kept: 0 in a document that has none.
+    # A PDF's extraction also asks before it looks for images in each page, and each second it looks, with those it kept: 0 in a
+    # document that has none.
     EXTRACTED_IMAGES = "extracted_images"
 
     # Reading the files one printed document names: images, stylesheets, fonts. ITEMS: the files, the next one included. BYTES: what
@@ -184,6 +186,8 @@ class WorkMeasure(StrEnum):
 
     BYTES = "bytes"
     CHARACTERS = "characters"
+    # Comparisons of one character with another, for work whose time follows both a text and what it is compared with.
+    COMPARISONS = "comparisons"
     ITEMS = "items"
     # The bytes of the one item about to be worked on, for work whose cost follows its largest item. The one measure that is no running total.
     ITEM_BYTES = "item_bytes"

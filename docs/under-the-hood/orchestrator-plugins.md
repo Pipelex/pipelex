@@ -83,7 +83,7 @@ A refusal a security rule makes during a run logs one [security event](./error-m
 
 A leaf that fetches a file from an `http(s)` address in a process of its own does not see what the pipes running it hold that file to, so each assignment carries it in `job_metadata.fetched_file_constraints`. A host puts it in force around every leaf with `checking_fetched_files(constraints=job_metadata.fetched_file_constraints)`, in the one scope its leaves share, and does nothing where it dispatches them: each assignment already carries everything in force for its step, and a batch branch's job what concerns that branch. See [a fetched file is held to the slots that receive it](distributed-content-generation.md#a-fetched-file-is-held-to-the-slots-that-receive-it).
 
-A host that sets memory aside for the files of a leaf can also hold each of their downloads to what it set aside, with `bounding_fetched_bytes`: see [a host can bound one download](distributed-content-generation.md#a-host-can-bound-one-download).
+A host that sets memory aside for the files of a leaf can also hold each of their downloads to what it set aside, with `bounding_fetched_bytes`: see [a host can bound one download](distributed-content-generation.md#a-host-can-bound-one-download). When it has read one of them already, it can give the leaf that file with `handing_files`: see [a host can hand over a file it has fetched](distributed-content-generation.md#a-host-can-hand-over-a-file-it-has-fetched).
 
 ### A run's delivery is two steps
 

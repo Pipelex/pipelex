@@ -7,7 +7,7 @@ description: "Every Pipelex error code, with its title, domain, retry verdict, H
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates. The last column says whether the output marker [`??`](https://mthds.ai/latest/language/optionality/#tolerating-a-failure) tolerates a failure with the code.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.152.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.153.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -154,6 +154,7 @@ The policies of a runner deployment.
 | [`pipelex.deployment.repeated_values_over_limit`](pipelex/deployment/repeated_values_over_limit.md) | A value of the run repeats its shared parts more than this runtime writes out | `method` | `no` | `422` | no |
 | [`pipelex.deployment.validation_deadline_exceeded`](pipelex/deployment/validation_deadline_exceeded.md) | The dry runs of a validation of the method took longer than this runtime allows | `method` | `no` | `422` | no |
 | [`pipelex.deployment.work_refused`](pipelex/deployment/work_refused.md) | This runtime's work policy refused the work | `method` | `no` | `422` | no |
+| [`pipelex.deployment.work_out_of_memory`](pipelex/deployment/work_out_of_memory.md) | The runtime ran out of memory | `runtime` | `yes` | `503` | no |
 | [`pipelex.deployment.token_claims_invalid`](pipelex/deployment/token_claims_invalid.md) | The token's claims cannot be used | `operator` | `no` | `500` | no |
 
 ## pipelex.docgen { #pipelex-docgen }

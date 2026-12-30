@@ -89,7 +89,7 @@ def restored_library() -> Generator[None, None, None]:
 
 class TestPatternSearchWorkPolicy:
     def test_the_policy_is_asked_with_the_characters_of_each_text(self) -> None:
-        with recording_work_policy(limits=_LIMITS) as policy:
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS) as policy:
             assert constraint_break_message(value="ab", facts=_FACTS) is None
             assert constraint_break_message(value=_WITHIN, facts=_FACTS) is None
             message = constraint_break_message(value=_PAST, facts=_FACTS)
@@ -105,7 +105,7 @@ class TestPatternSearchWorkPolicy:
 
     def test_only_a_text_about_to_be_searched_is_asked_about(self) -> None:
         """A site without a pattern asks nothing, nor does a text its length already refuses."""
-        with recording_work_policy(limits=_LIMITS) as policy:
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS) as policy:
             assert constraint_break_message(value=_PAST, facts={ContractFactKey.MIN_LENGTH: 1}) is None
             message = constraint_break_message(value=_PAST, facts={**_FACTS, ContractFactKey.MAX_LENGTH: 3})
         assert message is not None
@@ -115,7 +115,7 @@ class TestPatternSearchWorkPolicy:
     def test_a_refused_text_spends_no_search_time(self, mocker: MockerFixture) -> None:
         clock = SearchClock.install(mocker=mocker)
         budget = PatternSearchBudget(seconds=1.0, holder="the values of one input")
-        with recording_work_policy(limits=_LIMITS), charging_pattern_searches_to(budget=budget):
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS), charging_pattern_searches_to(budget=budget):
             assert constraint_break_message(value=_PAST, facts=_FACTS) is not None
             assert budget.remaining == 1.0
             assert clock.searched_texts == []
@@ -127,7 +127,7 @@ class TestPatternSearchWorkPolicy:
         """No search is made once the budget is spent, so nothing is asked and the refusal names the budget."""
         budget = PatternSearchBudget(seconds=0, holder="the values of one input")
         without_policy = constraint_break_message(value=text, facts=_FACTS, pattern_budget=budget)
-        with recording_work_policy(limits=_LIMITS) as policy:
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS) as policy:
             assert constraint_break_message(value=text, facts=_FACTS, pattern_budget=budget) == without_policy
             with charging_pattern_searches_to(budget=budget):
                 assert constraint_break_message(value=text, facts=_FACTS) == without_policy
@@ -136,7 +136,7 @@ class TestPatternSearchWorkPolicy:
         assert _searched_characters(policy=policy) == []
 
     def test_an_example_and_a_default_are_refused_in_the_words_of_the_policy(self) -> None:
-        with recording_work_policy(limits=_LIMITS):
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS):
             findings = value_findings(facts={**_FACTS, ContractFactKey.EXAMPLES: [_PAST]}, site_type=FactSiteType.TEXT, default_value=_PAST)
         assert [finding.fact for finding in findings] == [ContractFactKey.EXAMPLES, ContractFactKey.PATTERN]
         assert all(finding.message.endswith(_REFUSED) for finding in findings)
@@ -152,7 +152,7 @@ class TestPatternSearchWorkPolicy:
         rebuilt_class = SchemaToModelFactory.make_from_json_schema(schema=schema, class_name="Note")
         authored_class = create_model("Note", word=(constrained_annotation(annotation=str, facts=_FACTS), ...))
         for note_class in (rebuilt_class, authored_class):
-            with recording_work_policy(limits=_LIMITS):
+            with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS):
                 note_class.model_validate({"word": _WITHIN})
                 with pytest.raises(ValidationError, match="could not be checked against the pattern") as exc_info:
                     note_class.model_validate({"word": _PAST})
@@ -165,7 +165,7 @@ class TestPatternSearchWorkPolicy:
         note_class = create_model(
             "Note", word=(constrained_annotation(annotation=str, facts={**_FACTS, ContractFactKey.MIN_LENGTH: _LIMIT * 2}), ...)
         )
-        with recording_work_policy(limits=_LIMITS) as policy:
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS) as policy:
             note = DryRunFactory.make_dry_run_factory(note_class).build(factory_use_construct=True)
         assert len(note.model_dump()["word"]) >= _LIMIT * 2
         assert max(_searched_characters(policy=policy)) > _LIMIT
@@ -173,7 +173,7 @@ class TestPatternSearchWorkPolicy:
 
     def test_workflow_code_asks_the_policy_of_its_run_alone(self, mocker: MockerFixture) -> None:
         mocker.patch("pipelex.system.work_policy.get_workflow_execution", return_value=mocker.MagicMock())
-        run_policy = RecordingWorkPolicy(limits=_LIMITS)
+        run_policy = RecordingWorkPolicy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS)
         with recording_work_policy(limits={WorkPlace.PATTERN_SEARCH: 0}) as process_policy:
             assert constraint_break_message(value=_PAST, facts=_FACTS) is None
             with scoped_run_work_policy(policy=run_policy):
@@ -196,7 +196,7 @@ class TestPatternSearchWorkPolicy:
     )
     async def test_a_run_input_is_refused_naming_it_in_the_words_of_the_policy(self, inputs: dict[str, Any], refused_input: str, field: str) -> None:
         """The caller reads the input and the field as for any other constraint, and the policy's reason and advice beside them."""
-        with recording_work_policy(limits=_LIMITS):
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS):
             problem = await _refusal_of_run(inputs=inputs)
         assert problem.code == CoreCode.INPUT_INVALID
         assert problem.params is not None
@@ -215,7 +215,7 @@ class TestPatternSearchWorkPolicy:
     async def test_a_row_of_a_table_is_refused_in_the_words_of_the_policy(self, tmp_path: Path) -> None:
         table_path = tmp_path / "notes.csv"
         table_path.write_text(f"word\nabc\n{_PAST}\n", encoding="utf-8")
-        with recording_work_policy(limits=_LIMITS):
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS):
             problem = await _refusal_of_run(inputs={"notes": {"url": str(table_path)}})
         assert problem.code == CoreCode.INPUT_INVALID
         assert problem.params is not None
@@ -228,7 +228,7 @@ class TestPatternSearchWorkPolicy:
     @pytest.mark.parametrize("inputs", [{"plain": "ABC"}, {"note": {"word": "ABC"}}, {"notes": [{"word": "ABC"}]}])
     async def test_any_other_broken_constraint_names_the_input_and_the_field_alone(self, inputs: dict[str, Any]) -> None:
         """The reason of any other break may hold the pattern or the text, so the caller's problem lists nothing of it."""
-        with recording_work_policy(limits=_LIMITS):
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS):
             problem = await _refusal_of_run(inputs=inputs)
         assert problem.code == CoreCode.INPUT_INVALID
         assert problem.errors is None
@@ -238,5 +238,5 @@ class TestPatternSearchWorkPolicy:
     @pytest.mark.usefixtures("restored_library")
     async def test_an_input_without_a_pattern_is_never_refused(self) -> None:
         runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)
-        with recording_work_policy(limits=_LIMITS):
+        with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS):
             assert (await runner.execute(mthds_contents=[_NOTES_MTHDS], inputs={**_INPUTS, "free": "a" * 500})).pipe_output is not None

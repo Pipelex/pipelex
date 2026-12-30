@@ -46,6 +46,7 @@ from pipelex.plugins.plugin_model_declarations import PluginDocGenDefault, Plugi
 from pipelex.plugins.secrets_provider_registry import SecretsProviderFactoryFn
 from pipelex.plugins.storage_provider_registry import StorageProviderFactoryFn
 from pipelex.runtime_bridge.orchestration_mode import OrchestrationMode
+from pipelex.system.process_memory import ProcessMemoryFn
 from pipelex.system.work_policy import WorkPolicyFn
 from pipelex.tools.audio_conversion.audio_conversion_config import RESERVED_AUDIO_CONVERSION_BACKENDS
 from pipelex.tools.audio_conversion.audio_converter_factory import AudioConverterFactoryFn
@@ -90,7 +91,7 @@ class _HttpErrorMapperContribution(NamedTuple):
 
 
 class HubSlot(StrEnum):
-    """A process-global capability slot one plugin may claim, a boot-orchestrator plugin for every slot but the work policy."""
+    """A process-global capability slot one plugin may claim: a boot orchestrator, or any plugin for the work policy and the process memory."""
 
     CONTENT_GENERATOR = "content_generator"
     PIPE_FUNC_EXECUTOR = "pipe_func_executor"
@@ -101,6 +102,7 @@ class HubSlot(StrEnum):
     WORKFLOW_EXECUTION_PROBE = "workflow_execution_probe"
     METHOD_FILE_STORE = "method_file_store"
     WORK_POLICY = "work_policy"
+    PROCESS_MEMORY = "process_memory"
 
     @property
     def is_interpreter_layer(self) -> bool:
@@ -130,6 +132,7 @@ class HubSlot(StrEnum):
                 | HubSlot.WORKFLOW_EXECUTION_PROBE
                 | HubSlot.METHOD_FILE_STORE
                 | HubSlot.WORK_POLICY
+                | HubSlot.PROCESS_MEMORY
             ):
                 return False
 
@@ -667,6 +670,16 @@ class PluginRegistrar:
         in either group, whether or not it is the boot orchestrator; unclaimed, every question passes.
         """
         self._claim(slot=HubSlot.WORK_POLICY, factory=factory)
+
+    def claim_process_memory(self, factory: Callable[[], ProcessMemoryFn]) -> None:
+        """Claim how much memory a process started for one piece of work may hold: the factory returns a ``ProcessMemoryFn``.
+
+        The function (``pipelex/system/process_memory.py``) receives a ``ProcessMemoryRequest``, the work the process is
+        started for and for whom, and returns a ``ProcessMemoryCap``, the bytes with the refusal of a work that needs more,
+        or ``None``, which sets no cap. The factory runs once at boot, as the work policy's does, and any plugin may claim
+        it, whether or not it is the boot orchestrator; unclaimed, no process has a cap.
+        """
+        self._claim(slot=HubSlot.PROCESS_MEMORY, factory=factory)
 
     def add_teardown(self, callback: Callable[[], None]) -> None:
         self.teardown_callbacks.append(callback)
