@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
+from pypdfium2 import PdfiumError
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -13,6 +14,7 @@ if TYPE_CHECKING:
 from pipelex.cogt.exceptions import ExtractJobFailureError, find_inference_error_category_in_chain
 from pipelex.errors.problem import PipelexProblem, ProblemDiagnostics, ProblemView
 from pipelex.providers.pypdfium2.pypdfium2_worker import Pypdfium2Worker
+from pipelex.tools.pdf.exceptions import PdfReadingStoppedError
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME
 from pipelex.tools.uri.exceptions import UriContentTooLargeError
@@ -75,6 +77,25 @@ class TestPypdfium2WorkerErrorHandling:
         assert find_inference_error_category_in_chain(error) == "content"
         assert problem.is_retryable is False
         assert _diagnostics_of(problem).error_class == "ExtractJobFailureError"
+
+    @pytest.mark.builds_problems_without_required_params(reason="an extract worker reads its source by URI and never learns the input it came from")
+    @pytest.mark.parametrize("pdf_error", [PdfiumError("Failed to load page."), PdfReadingStoppedError("The process reading the PDF ended.")])
+    async def test_a_pdf_pdfium_cannot_read_is_an_unreadable_file(self, mocker: MockerFixture, pdf_error: Exception) -> None:
+        """Whether PDFium refuses the document or does not survive it, the caller is told the same."""
+        worker = _make_pypdfium2_worker(mocker)
+        mocker.patch.object(worker, "_resolve_pdf_uri", new_callable=mocker.AsyncMock, return_value=b"")
+        mocker.patch(
+            "pipelex.providers.pypdfium2.pypdfium2_worker.pypdfium2_renderer.extract_text_from_pdf_pages",
+            new_callable=mocker.AsyncMock,
+            side_effect=pdf_error,
+        )
+
+        with pytest.raises(ExtractJobFailureError) as exc_info:
+            await worker._extract_pages(extract_job=_make_extract_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        problem = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert problem.code == CoreCode.INPUT_FILE_UNREADABLE
+        assert problem.is_retryable is False
 
     async def test_problem_for_os_error_is_the_runtime_s(self, mocker: MockerFixture) -> None:
         """A local disk failure is this machine's, not the input's and not one a retry is known to clear: runtime.unexpected."""
