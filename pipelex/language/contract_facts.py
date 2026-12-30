@@ -945,12 +945,16 @@ class _MemberComparisons(NamedTuple):
 # As measured with the `regex` engine, which ignores case by testing each case form of the text's character: up to four.
 _MEMBER_COMPARISONS = _MemberComparisons(character=1, range=6, named_class=14)
 _MEMBER_COMPARISONS_IGNORING_CASE = _MemberComparisons(character=4, range=8, named_class=30)
-_FLAGS_OPENING = re.compile(r"\(\?[a-zA-Z]")
 _IGNORE_CASE_FLAG = "i"
 
 _CLASS_ESCAPE = re.compile(r"\\[dDsSwW]")
+_POSITION_ESCAPE = re.compile(r"\\[AbBZz]")
+"""An escape that matches a position of the text and no character."""
 # One escape with the digits or the name it is written with, so that `\u4e00` reads as one character.
 _ESCAPE = re.compile(r"\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|N\{[^}]*\}|[0-7]{1,3}|.)", re.DOTALL)
+_COUNT_FROM_NONE = re.compile(r"\{\s*,\s*[0-9]*\s*\}")
+"""A count with no lower bound, such as `{,3}`."""
+_LOOK_AROUND = re.compile(r"\(\?<?[=!]")
 
 
 def _character_end(*, pattern: str, start: int) -> int:
@@ -961,10 +965,11 @@ def _character_end(*, pattern: str, start: int) -> int:
 
 def _class_comparisons(*, pattern: str, start: int, end: int, member: _MemberComparisons) -> int:
     """The comparisons that testing one character against the class written from `start` to `end` takes: the engine goes
-    through its members in turn, a repeated one again.
+    through its members in turn, a repeated one again. A negated class counts one more.
     """
-    comparisons = 0
-    index = start + 1
+    is_negated = pattern.startswith("^", start + 1)
+    comparisons = member.character if is_negated else 0
+    index = start + (2 if is_negated else 1)
     last = end - 1
     while index < last:
         posix_class_end = _posix_class_end(pattern=pattern, start=index)
@@ -984,13 +989,33 @@ def _class_comparisons(*, pattern: str, start: int, end: int, member: _MemberCom
     return comparisons
 
 
-class _OpenGroup:
-    """What the group being read holds so far, in comparisons: its ended branches that the engine may join into one class,
-    together, the widest of its other branches, and the two widest places of the branch being read.
+class _Opening:
+    """What a match of a part of a pattern may start with, which the engine gathers into one class: the different characters,
+    and the comparisons of the classes.
     """
 
-    def __init__(self, *, is_verbose: bool) -> None:
+    def __init__(self) -> None:
+        self.characters: set[str] = set()
+        self.class_comparisons = 0
+
+    def add(self, *, other: "_Opening") -> None:
+        # The larger set is the one kept, so that nested groups do not copy it at each level.
+        smaller, larger = sorted((self.characters, other.characters), key=len)
+        larger.update(smaller)
+        self.characters = larger
+        self.class_comparisons += other.class_comparisons
+
+
+class _OpenGroup:
+    """What the group being read holds so far, in comparisons: its ended branches that the engine may join into one class,
+    together, the widest of its other branches, the two widest places of the branch being read, and what a match of the
+    group may start with, all its branches together.
+    """
+
+    def __init__(self, *, is_verbose: bool, is_look_around: bool = False) -> None:
         self.is_verbose = is_verbose
+        self.opening = _Opening()
+        self.may_be_empty = is_look_around
         self._joined_branches = 0
         self._widest_apart = 0
         self._start_branch()
@@ -1000,19 +1025,50 @@ class _OpenGroup:
         self._next_widest_place = 0
         self._nb_places = 0
         self._holds_count = False
+        self._is_at_opening = True
+        self._was_at_opening = False
 
-    def add_place(self, *, comparisons: int) -> None:
-        """Read one character, escape or class of the branch."""
-        self._nb_places += 1
-        self.add_group(comparisons=comparisons)
-
-    def add_group(self, *, comparisons: int) -> None:
-        """Read a group of the branch, which may hold nothing, so it is no sign that the branch holds more than one place."""
+    def _add_widest(self, *, comparisons: int) -> None:
         _, self._next_widest_place, self._widest_place = sorted((self._widest_place, self._next_widest_place, comparisons))
 
-    def add_count(self) -> None:
-        """Read a counted repetition, which may leave out what it repeats."""
-        self._holds_count = True
+    def add_position(self, *, comparisons: int) -> None:
+        """Read an anchor or an escape that matches no character, so that what follows it may still start a match."""
+        self._nb_places += 1
+        self._add_widest(comparisons=comparisons)
+        self._was_at_opening = False
+
+    def add_character(self, *, character: str, comparisons: int) -> None:
+        """Read one character of the branch, as the pattern writes it."""
+        self._nb_places += 1
+        self._add_widest(comparisons=comparisons)
+        if self._is_at_opening:
+            self.opening.characters.add(character)
+        self._was_at_opening, self._is_at_opening = self._is_at_opening, False
+
+    def add_class(self, *, comparisons: int) -> None:
+        """Read one class of the branch, or an escape naming one."""
+        self._nb_places += 1
+        self._add_widest(comparisons=comparisons)
+        if self._is_at_opening:
+            self.opening.class_comparisons += comparisons
+        self._was_at_opening, self._is_at_opening = self._is_at_opening, False
+
+    def add_group(self, *, group: "_OpenGroup") -> None:
+        """Read a group of the branch, which may hold nothing, so it is no sign that the branch holds more than one place."""
+        self._add_widest(comparisons=group.end())
+        if self._is_at_opening:
+            self.opening.add(other=group.opening)
+        self._was_at_opening = self._is_at_opening
+        self._is_at_opening = self._is_at_opening and group.may_be_empty
+
+    def add_repeat(self, *, may_be_none: bool, is_count: bool = False) -> None:
+        """Read a repeat, which may leave out what it repeats: what follows may then start a match too, and the engine drops
+        what a count of none repeats, which may leave one place in the branch.
+        """
+        if may_be_none:
+            self._holds_count = self._holds_count or is_count
+            self._is_at_opening = self._is_at_opening or self._was_at_opening
+        self._was_at_opening = False
 
     def end_branch(self) -> None:
         comparisons = self._widest_place + self._next_widest_place
@@ -1020,6 +1076,7 @@ class _OpenGroup:
             self._widest_apart = max(self._widest_apart, comparisons)
         else:
             self._joined_branches += comparisons
+        self.may_be_empty = self.may_be_empty or self._is_at_opening
         self._start_branch()
 
     def end(self) -> int:
@@ -1028,20 +1085,11 @@ class _OpenGroup:
         return max(self._joined_branches, self._widest_apart)
 
 
-def pattern_test_comparisons(*, pattern: str) -> int:
-    """About how many comparisons one character of a text may take between two looks at the clock when it is searched for a
-    pattern that compiles, a comparison with one listed character being the unit.
-
-    The `regex` engine tests a character against the members of a class one by one, and one step of a search may scan the
-    whole text, once for what a repeat holds and once for what follows it. So the time a search takes past its limit follows
-    this number and the length of the text. A class counts its members, and any other place one character. The two widest
-    places of a sequence count together, and so do the branches of an alternation that hold one place, which the engine joins
-    into one class; of its other branches, the widest counts. A pattern ignoring case anywhere counts the case forms tested.
-    Read lexically, as `_expanded_size` reads a pattern.
+def _read_test_comparisons(*, pattern: str, member: _MemberComparisons) -> tuple[int, bool]:
+    """The comparisons `pattern_test_comparisons` counts, each kind of member taking what `member` says, and whether a group
+    of the pattern turns the `i` flag on.
     """
-    flags_matches = (_INLINE_FLAGS.match(pattern, group.start()) for group in _FLAGS_OPENING.finditer(pattern))
-    is_case_ignored = any(flags_match is not None and _IGNORE_CASE_FLAG in flags_match.group(1) for flags_match in flags_matches)
-    member = _MEMBER_COMPARISONS_IGNORING_CASE if is_case_ignored else _MEMBER_COMPARISONS
+    is_case_ignored = False
     groups = [_OpenGroup(is_verbose=False)]
     index = 0
     while index < len(pattern):
@@ -1055,14 +1103,16 @@ def pattern_test_comparisons(*, pattern: str) -> int:
                 for open_group in groups:
                     open_group.is_verbose = True
             flags_match = _INLINE_FLAGS.match(pattern, index)
+            is_case_ignored = is_case_ignored or (flags_match is not None and _IGNORE_CASE_FLAG in flags_match.group(1))
             if flags_match is not None and flags_match.group(3) == ")":
                 index = flags_match.end()
                 continue
-            groups.append(_OpenGroup(is_verbose=is_verbose_inside))
+            is_look_around = _LOOK_AROUND.match(pattern, index) is not None
+            groups.append(_OpenGroup(is_verbose=is_verbose_inside, is_look_around=is_look_around))
             index = _group_body_start(pattern=pattern, start=index)
         elif character == ")" and len(groups) > 1:
             groups.pop()
-            groups[-1].add_group(comparisons=group.end())
+            groups[-1].add_group(group=group)
             index += 1
         elif character == "|":
             group.end_branch()
@@ -1071,21 +1121,48 @@ def pattern_test_comparisons(*, pattern: str) -> int:
             index = _next_character(pattern=pattern, start=index, is_verbose=True)
         elif character == "[":
             class_end = _class_end(pattern=pattern, start=index)
-            group.add_place(comparisons=_class_comparisons(pattern=pattern, start=index, end=class_end, member=member))
+            group.add_class(comparisons=_class_comparisons(pattern=pattern, start=index, end=class_end, member=member))
             index = class_end
-        elif character == "\\":
-            is_class_escape = _CLASS_ESCAPE.match(pattern, index) is not None
-            group.add_place(comparisons=member.named_class if is_class_escape else member.character)
+        elif _CLASS_ESCAPE.match(pattern, index):
+            group.add_class(comparisons=member.named_class)
+            index += 2
+        elif character in "^$" or _POSITION_ESCAPE.match(pattern, index):
+            group.add_position(comparisons=member.character)
             index = _character_end(pattern=pattern, start=index)
         elif character in "*+?":
+            group.add_repeat(may_be_none=character != "+")
             index += 1
-        elif character == "{":
-            group.add_count()
-            index += 1
+        elif character == "{" and (count := _count_at(pattern=pattern, start=index, is_verbose=group.is_verbose)) is not None:
+            digits, _, index = count
+            group.add_repeat(may_be_none=not digits.strip("0"), is_count=True)
+        elif character == "{" and (count_from_none := _COUNT_FROM_NONE.match(pattern, index)) is not None:
+            group.add_repeat(may_be_none=True, is_count=True)
+            index = count_from_none.end()
         else:
-            group.add_place(comparisons=member.character)
-            index += 1
-    return max(groups[0].end(), 1)
+            character_end = _character_end(pattern=pattern, start=index)
+            group.add_character(character=pattern[index:character_end], comparisons=member.character)
+            index = character_end
+    comparisons = groups[0].end()
+    opening = groups[0].opening
+    return max(comparisons, len(opening.characters) * member.character + opening.class_comparisons, 1), is_case_ignored
+
+
+def pattern_test_comparisons(*, pattern: str) -> int:
+    """About how many comparisons one character of a text may take between two looks at the clock when it is searched for a
+    pattern that compiles, a comparison with one listed character being the unit.
+
+    The `regex` engine tests a character against the members of a class one by one, and one step of a search may scan the
+    whole text, once for what a repeat holds and once for what follows it. So the time a search takes past its limit follows
+    this number and the length of the text. A class counts its members, and any other place one character. The two widest
+    places of a sequence count together, and so do the branches of an alternation that may hold one place, which the engine
+    joins into one class; of its other branches, the widest counts. The engine also looks for the next place where a match may
+    start by scanning the text for all that the pattern may start with, joined into one class, so this counts too when it is
+    wider. A pattern ignoring case anywhere counts the case forms tested. Read lexically, as `_expanded_size` reads a pattern.
+    """
+    comparisons, is_case_ignored = _read_test_comparisons(pattern=pattern, member=_MEMBER_COMPARISONS)
+    if is_case_ignored:
+        comparisons, _ = _read_test_comparisons(pattern=pattern, member=_MEMBER_COMPARISONS_IGNORING_CASE)
+    return comparisons
 
 
 class PatternCompileTally:
