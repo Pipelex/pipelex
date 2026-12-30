@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **A converted PDF is read as it arrives, and a host can limit its size**: the PDF that a Gotenberg converter makes from an Office file no longer takes twice its size in memory while it is read, and the work policy is asked at the new place `converted_pdf` about the bytes kept so far. A refusal closes the connection and keeps nothing. With no work policy installed, no PDF is refused. See `docs/under-the-hood/work-policy-plugins.md`.
 - **The `comparisons` stated for a pattern search count repeated characters whatever their case forms**: a pattern that ignores case counts as repeated all the characters the search takes for one another, such as `i` and `İ`, where some of them counted as different. The patterns methods ordinarily use count the same. With no work policy installed, nothing changes.
 
 ## [v0.153.1] - 2026-12-30

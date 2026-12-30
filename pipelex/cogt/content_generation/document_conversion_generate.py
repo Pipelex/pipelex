@@ -104,6 +104,7 @@ async def readable_pdf_of_document(*, conversion_assignment: DocumentConversionA
         KeptPdfConflictError: The run's own key, or the key a concurrent writer won, holds an object that is not a
             printed-pages PDF PDFium opens.
         RemoteFileFetchError: The source could not be fetched.
+        WorkRefusedError: The work policy refuses to keep a PDF as large as the one the converter answers.
     """
     authorize_assignment_reads(job_metadata=conversion_assignment.job_metadata, uri_references=conversion_assignment.referenced_uris())
     input_name = conversion_assignment.input_name
