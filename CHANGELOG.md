@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **A host can hand a step a file it has already fetched**: `handing_files`, in `pipelex.tools.misc.handed_files`, takes the bytes of an `http(s)` URL with their media type, and the steps it runs in the block read them in place of downloading the file again. The size limits and the file formats of the inputs apply as they do to a download. See `docs/under-the-hood/distributed-content-generation.md`.
+
 ## [v0.152.0] - 2026-12-29
 
 ### Highlights

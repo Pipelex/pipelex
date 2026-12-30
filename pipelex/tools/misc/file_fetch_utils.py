@@ -8,11 +8,12 @@ from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.config import fetch_max_bytes, fetch_timeout_seconds, is_fetch_ssrf_guard_enabled
 from pipelex.system.read_stand_ins import ensure_reads_not_stood_in
-from pipelex.tools.misc.bounded_body_decoder import ACCEPTED_CONTENT_CODINGS, BoundedBodyDecoder, content_coding_of
+from pipelex.tools.misc.bounded_body_decoder import ACCEPTED_CONTENT_CODINGS, BoundedBodyDecoder, ContentCoding, content_coding_of
 from pipelex.tools.misc.exceptions import RemoteFileFetchError, RemoteFilePastHostBoundError, RemoteFileTooLargeError
 from pipelex.tools.misc.fetched_byte_bounds import fetched_bytes_bound
 from pipelex.tools.misc.fetched_file_checks import judge_fetched_file
 from pipelex.tools.misc.filetype_utils import FILE_HEAD_NB_BYTES, reported_media_type
+from pipelex.tools.misc.handed_files import handed_file
 from pipelex.tools.misc.http_utils import get_user_agent
 from pipelex.tools.network.ssrf_guard import SsrfGuardedTransport
 
@@ -81,10 +82,19 @@ async def _guarded_get(
     ``host_bound`` is the most decoded bytes the host lets this download take, or ``None``. When it is under ``limit``, it
     is what the body is held to, and a body past it is refused in its name rather than the limit's.
 
+    A file the host handed over for ``url`` is returned in place of a request, held to ``limit`` alone.
+
     The body is read whole, unless ``head_nb_bytes`` asks for its first bytes only, and returned with the response's raw
     `Content-Type`. `fetch_file_and_content_type_from_url_httpx` says what is guarded, bounded and refused.
     """
     ensure_reads_not_stood_in(what="a remote file")
+    file_in_hand = handed_file(url=url)
+    if file_in_hand is not None:
+        if head_nb_bytes is None:
+            body_decoder = BoundedBodyDecoder(coding=ContentCoding.IDENTITY, limit=limit)
+            body_decoder.refuse_declared_length_past_bound(declared_length=len(file_in_hand.raw_bytes))
+        # Without a head to cut, the slice is the file itself, not a copy.
+        return file_in_hand.raw_bytes[:head_nb_bytes], file_in_hand.media_type
     if transport is None and is_fetch_ssrf_guard_enabled():
         transport = SsrfGuardedTransport()
     user_agent = get_user_agent()
@@ -226,7 +236,9 @@ async def fetch_file_and_content_type_from_url_httpx(
     request is ended and its connection closed.
 
     A host may bound the download of this URL further (`pipelex.tools.misc.fetched_byte_bounds`): the bound holds the
-    decoded bytes, whatever the redirects lead to, and its refusal is an error of its own.
+    decoded bytes, whatever the redirects lead to, and its refusal is an error of its own. A host that already has the
+    file may hand it over (`pipelex.tools.misc.handed_files`): it is then returned with no request, under the same cap
+    and constraints.
 
     Args:
         url: The http(s) URL to fetch.
