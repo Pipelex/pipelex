@@ -39,6 +39,19 @@ class PdfDocumentUnreadableError(ToolError):
         return {"input": self.input_name, "file_type": "pdf", "reason": "pdf_load_failed"}
 
 
+class PdfReadingStoppedError(PdfDocumentUnreadableError, RuntimeError):
+    """The process reading a PDF ended before it was done, for a reason that is neither memory nor a refusal.
+
+    PDFium could not survive the document, whatever was read from it: its text, its images or its page views. Also a
+    ``RuntimeError``, as pypdfium2's own error for a document PDFium cannot open is, so an extraction reports both alike.
+    """
+
+    error_code = CoreCode.INPUT_FILE_UNREADABLE
+    user_action = UserAction(
+        kind=UserActionKind.CHANGE_INPUT, detail="Open the PDF in a PDF reader and save or export it again, then run the method with that file."
+    )
+
+
 class PdfTooManyPagesError(ToolError):
     """A PDF has more pages than the runtime draws page views of, ``[runtime.pdf_reading] max_page_views_pages``.
 
