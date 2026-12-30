@@ -19,7 +19,8 @@ from tests.unit.pipelex.tools.misc.served_response import served_response
 
 FILE_URL = "https://files.example.com/exports/orders.csv?token=signed-link-4471"
 OTHER_URL = "https://files.example.com/exports/customers.csv"
-HANDED = HandedFile(raw_bytes=b"id,total\n" + b"1,20\n" * 1000, media_type="text/csv")
+# Longer than the first bytes a head read asks for.
+HANDED = HandedFile(raw_bytes=b"id,total\n" + b"1,20\n" * FILE_HEAD_NB_BYTES, media_type="text/csv")
 
 
 def _transport_answering(content: bytes) -> httpx.MockTransport:
@@ -64,6 +65,15 @@ class TestHandedFiles:
             await fetch_file_and_content_type_from_url_httpx(FILE_URL, transport=_transport_never_asked())
 
         judge.assert_called_once_with(url=FILE_URL, head=HANDED.raw_bytes[:FILE_HEAD_NB_BYTES], media_type="text/csv")
+
+    @pytest.mark.parametrize("is_handed", [True, False], ids=["handed-over", "downloaded"])
+    async def test_a_head_past_the_limit_of_every_fetch_is_refused(self, mocker: MockerFixture, is_handed: bool) -> None:
+        mocker.patch.object(file_fetch_utils, "fetch_max_bytes", return_value=FILE_HEAD_NB_BYTES - 1)
+
+        with handing_files(files_by_url={FILE_URL: HANDED} if is_handed else {}), pytest.raises(RemoteFileTooLargeError) as exc_info:
+            await fetch_file_head_from_url_httpx(url=FILE_URL, transport=_transport_answering(HANDED.raw_bytes))
+
+        assert exc_info.value.limit == FILE_HEAD_NB_BYTES - 1
 
     async def test_a_head_is_cut_from_the_file(self) -> None:
         with handing_files(files_by_url={FILE_URL: HANDED}):

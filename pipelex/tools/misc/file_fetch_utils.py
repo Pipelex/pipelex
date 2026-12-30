@@ -90,11 +90,10 @@ async def _guarded_get(
     ensure_reads_not_stood_in(what="a remote file")
     file_in_hand = handed_file(url=url)
     if file_in_hand is not None:
-        if head_nb_bytes is None:
-            body_decoder = BoundedBodyDecoder(coding=ContentCoding.IDENTITY, limit=limit)
-            body_decoder.refuse_declared_length_past_bound(declared_length=len(file_in_hand.raw_bytes))
         # Without a head to cut, the slice is the file itself, not a copy.
-        return file_in_hand.raw_bytes[:head_nb_bytes], file_in_hand.media_type
+        asked_bytes = file_in_hand.raw_bytes[:head_nb_bytes]
+        BoundedBodyDecoder(coding=ContentCoding.IDENTITY, limit=limit).refuse_declared_length_past_bound(declared_length=len(asked_bytes))
+        return asked_bytes, file_in_hand.media_type
     if transport is None and is_fetch_ssrf_guard_enabled():
         transport = SsrfGuardedTransport()
     user_agent = get_user_agent()
