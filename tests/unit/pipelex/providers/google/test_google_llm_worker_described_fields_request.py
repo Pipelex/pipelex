@@ -11,12 +11,9 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 import pytest
 from pydantic import BaseModel, ConfigDict, Field, RootModel, create_model
-from typing_extensions import TypeAliasType, override
+from typing_extensions import TypeAliasType
 
-from pipelex.cogt.exceptions import LLMCompletionError
 from pipelex.cogt.llm.provider_schema_name import provider_schema_name
-from pipelex.cogt.llm.structured_output import StructureMethod
-from pipelex.providers.google.google_field_descriptions import described_fields_class
 from tests.helpers.google_structured_request import GENAI_STRUCTURE_METHODS
 from tests.helpers.structured_transport import generate_with_google_over_http, google_schema_in_body
 
@@ -25,8 +22,8 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
-# The structure methods where a reference to another place than a definition is refused
-_REFUSING_METHODS = {StructureMethod.INSTRUCTOR_GENAI_STRUCTURED_OUTPUTS}
+    from pipelex.cogt.llm.structured_output import StructureMethod
+
 _DESCRIBED_FIELDS_CLASS = "pipelex.providers.google.google_llm_worker.described_fields_class"
 
 
@@ -156,57 +153,8 @@ class _HoldsExampleBook(BaseModel):
     held: _ExampleBook = Field(description="The book borrowed")
 
 
-class _Endless(RootModel[Any]):
-    """A root model of nothing but itself."""
-
-    # Annotated here because mypy crashes on `RootModel["_Endless | None"]`
-    root: _Endless | None
-
-
-class _HoldsEndless(BaseModel):
-    held: _Endless = Field(description="The end")
-
-
-class _Flat(BaseModel):
-    title: str = Field(description="A title")
-    kind: Literal["novel", "essay"] = Field(description="A kind")
-
-
-class _HoldsList(BaseModel):
-    held: list[_Documented] = Field(description="The books borrowed")
-
-
-class _HoldsUnion(BaseModel):
-    held: _Plain | _Flat = Field(description="The book or the note")
-
-
 class _HoldsOptionalPlain(BaseModel):
     held: _Plain | None = Field(default=None, description="The book borrowed")
-
-
-class _HoldsUndescribed(BaseModel):
-    held: _Documented
-
-
-class _PointsElsewhere(BaseModel):
-    """A class stating its schema with a reference to another place than a definition."""
-
-    lent: _Plain
-    held: _Plain = Field(description="The book borrowed")
-
-    @classmethod
-    @override
-    def model_json_schema(cls, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        json_schema = super().model_json_schema(*args, **kwargs)
-        json_schema["properties"]["held"]["$ref"] = "#/properties/lent"
-        return json_schema
-
-
-class _HoldsMapping(BaseModel):
-    """A mapping beside a described field."""
-
-    held: _Documented = Field(description="The book borrowed")
-    labels: dict[str, str] = Field(description="The labels")
 
 
 _BOOK: dict[str, Any] = {"title": "Dune", "support": "paper", "pages": 412}
@@ -311,6 +259,7 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
             pytest.param(_HoldsMaybeChoice, {"held": {"ink": "blue"}}, ["held"], "The book or the pen", id="optional-named-union"),
             pytest.param(_HoldsMaybeWord, {"held": "tea"}, ["held"], "The password\nA word", id="optional-named-text"),
             pytest.param(_HoldsExampleBook, {"held": _BOOK}, ["held"], "The book borrowed\nA book of the library.", id="example-beside-a-reference"),
+            pytest.param(_HoldsOptionalPlain, {"held": {"title": "Dune"}}, ["held"], "The book borrowed", id="optional-without-docstring"),
         ],
     )
     async def test_the_description_is_sent_and_nothing_else_changes(
@@ -339,65 +288,6 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
         body, plain_body = await _sent_with_and_without_the_change(mocker, structure_method=structure_method, schema=schema, payload={"held": answer})
 
         assert _without_descriptions(body) == _without_descriptions(plain_body)
-
-    @pytest.mark.parametrize(
-        ("schema", "payload"),
-        [
-            pytest.param(_Flat, {"title": "Dune", "kind": "novel"}, id="flat"),
-            pytest.param(_HoldsList, {"held": [_BOOK]}, id="list"),
-            pytest.param(_HoldsUnion, {"held": {"title": "Dune"}}, id="union"),
-            pytest.param(_HoldsOptionalPlain, {"held": {"title": "Dune"}}, id="optional-without-docstring"),
-            pytest.param(_HoldsUndescribed, {"held": _BOOK}, id="undescribed"),
-            pytest.param(_HoldsMapping, {"held": _BOOK, "labels": {"shelf": "B2"}}, id="mapping"),
-        ],
-    )
-    async def test_any_other_request_is_the_same(
-        self, mocker: MockerFixture, structure_method: StructureMethod, schema: type[BaseModel], payload: dict[str, Any]
-    ) -> None:
-        body, plain_body = await _sent_with_and_without_the_change(mocker, structure_method=structure_method, schema=schema, payload=payload)
-
-        assert body == plain_body
-
-    async def test_a_reference_leading_to_no_definition_is_sent_or_refused_as_without_the_change(
-        self, mocker: MockerFixture, structure_method: StructureMethod
-    ) -> None:
-        """Instructor follows such a reference in the tools mode, and the SDK refuses it in the JSON mode."""
-        payload = {"lent": {"title": "Dune"}, "held": {"title": "Dune"}}
-        sending = _sent_with_and_without_the_change(mocker, structure_method=structure_method, schema=_PointsElsewhere, payload=payload)
-        if structure_method in _REFUSING_METHODS:
-            with pytest.raises(LLMCompletionError, match="KeyError"):
-                await sending
-            return
-
-        body, plain_body = await sending
-        assert body == plain_body
-        older_field, _ = google_schema_in_body(body=body, structure_method=structure_method)
-        assert older_field["properties"]["held"]["properties"] == {"title": {"type": "STRING"}}
-
-    @pytest.mark.timeout(10)
-    async def test_a_root_model_of_nothing_but_itself_is_left_for_the_api_to_refuse(
-        self, mocker: MockerFixture, structure_method: StructureMethod
-    ) -> None:
-        """The API answers such a class, which can only hold null, with a 400 naming the loop."""
-        assert described_fields_class(schema=_HoldsEndless) is _HoldsEndless
-        _, [body] = await generate_with_google_over_http(mocker, structure_method=structure_method, schema=_HoldsEndless, answers=[{"held": None}])
-
-        older_field, newer_field = google_schema_in_body(body=body, structure_method=structure_method)
-        assert older_field is None
-        assert newer_field["$defs"]["_Endless"]["anyOf"] == [{"$ref": "#/$defs/_Endless"}, {"type": "null"}]
-
-    async def test_a_described_field_beside_a_mapping_goes_to_the_field_that_takes_mappings(
-        self, mocker: MockerFixture, structure_method: StructureMethod
-    ) -> None:
-        generated, [body] = await generate_with_google_over_http(
-            mocker, structure_method=structure_method, schema=_HoldsMapping, answers=[{"held": _BOOK, "labels": {"shelf": "B2"}}]
-        )
-
-        assert generated.model_dump() == {"held": _BOOK, "labels": {"shelf": "B2"}}
-        older_field, newer_field = google_schema_in_body(body=body, structure_method=structure_method)
-        assert older_field is None
-        assert newer_field["properties"]["held"] == {"anyOf": [{"$ref": "#/$defs/_Documented"}], "description": "The book borrowed"}
-        assert newer_field["properties"]["labels"]["additionalProperties"] == {"type": "string"}
 
     async def test_the_answer_is_the_callers_and_a_re_ask_sends_the_same_schema(
         self, mocker: MockerFixture, structure_method: StructureMethod

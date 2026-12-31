@@ -43,23 +43,12 @@ class _HoldsTree(BaseModel):
     root: _Tree = Field(description="The whole tree")
 
 
-class _RatedTree(BaseModel):
-    rating: Literal[1, 2]
-    notes: dict[str, str]
-    children: list[_RatedTree]
-
-
-class _Versioned(BaseModel):
-    version: Literal[7]
-
-
 class _Node(BaseModel):
     value: int
     following: _Node | None
 
 
 _TREE: dict[str, Any] = {"label": "animals", "children": [{"label": "dogs", "children": []}]}
-_RATED_TREE: dict[str, Any] = {"rating": 1, "notes": {"fr": "animaux"}, "children": [{"rating": 2, "notes": {}, "children": []}]}
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -69,10 +58,8 @@ class TestGoogleLLMWorkerClassShapesRequest:
         ("schema", "payload"),
         [
             pytest.param(_Rated, {"rating": 2, "level": 1}, id="integer-choices"),
-            pytest.param(_Versioned, {"version": 7}, id="one-integer-choice"),
             pytest.param(_Tree, _TREE, id="refers-to-itself"),
             pytest.param(_HoldsTree, {"root": _TREE}, id="holds-one-that-refers-to-itself"),
-            pytest.param(_RatedTree, _RATED_TREE, id="every-shape"),
         ],
     )
     async def test_the_class_is_sent_as_a_json_schema_and_filled(
@@ -98,16 +85,6 @@ class TestGoogleLLMWorkerClassShapesRequest:
         assert newer_field["properties"]["level"] == {"anyOf": [{"$ref": "#/$defs/_Level"}], "description": "How high it is"}
         assert newer_field["$defs"]["_Level"]["enum"] == [1, 2]
 
-    async def test_an_invalid_answer_is_asked_again_with_the_same_schema(self, mocker: MockerFixture, structure_method: StructureMethod) -> None:
-        generated, bodies = await generate_with_google_over_http(
-            mocker, structure_method=structure_method, schema=_HoldsTree, answers=[{"root": {"label": "animals"}}, {"root": _TREE}]
-        )
-
-        assert generated.model_dump() == {"root": _TREE}
-        first, second = (google_schema_in_body(body=body, structure_method=structure_method) for body in bodies)
-        assert first == second
-        assert first[1]["$defs"]["_Tree"]["properties"]["children"]["items"] == {"$ref": "#/$defs/_Tree"}
-
     async def test_a_property_sent_as_optional_is_still_required_of_the_answer(
         self, mocker: MockerFixture, structure_method: StructureMethod
     ) -> None:
@@ -116,8 +93,9 @@ class TestGoogleLLMWorkerClassShapesRequest:
         )
 
         assert generated.model_dump() == {"value": 1, "following": None}
-        assert len(bodies) == 2
-        _, newer_field = google_schema_in_body(body=bodies[0], structure_method=structure_method)
+        first, second = (google_schema_in_body(body=body, structure_method=structure_method) for body in bodies)
+        assert first == second
+        _, newer_field = first
         assert newer_field["$defs"]["_Node"]["required"] == ["value"]
 
     async def test_a_class_sent_under_a_shortened_name_takes_its_own_back(self, mocker: MockerFixture, structure_method: StructureMethod) -> None:

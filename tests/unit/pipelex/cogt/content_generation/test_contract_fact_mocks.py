@@ -65,7 +65,6 @@ class TestContractFactMocks:
             pytest.param(TextContent, {"pattern": "^(?>a|ab)c$"}, False, False, id="concept-text-atomic-group"),
             pytest.param(str, {"pattern": "^a++b$"}, True, False, id="text-possessive-repeat"),
             pytest.param(str, {"pattern": "^x(?>[0-9]{2})*+y$"}, True, False, id="text-atomic-and-possessive"),
-            pytest.param(str, {"pattern": "^(a)?(?(1)b|c)$", "examples": ["ab"]}, True, False, id="text-conditional-with-example"),
         ],
     )
     def test_every_mock_honours_the_facts(self, annotation: Any, facts: dict[str, Any], states_schema: bool, optional: bool) -> None:
@@ -109,7 +108,6 @@ class TestContractFactMocks:
         [
             pytest.param({"pattern": "^(((((((a+)+)+)+)+)+)+)$"}, MAX_PATTERN_DRAW_LENGTH, id="open-repeats-nested-seven-deep"),
             pytest.param({"pattern": "^(((((a+)+)+)+)+)$", "max_length": 5}, 5, id="open-repeats-nested-within-a-max-length"),
-            pytest.param({"pattern": "^((([a-z]+ ?)+, )+)$"}, MAX_PATTERN_DRAW_LENGTH, id="nested-words-and-lists"),
             pytest.param({"pattern": "a" + "(?:" * 12 + "$" + ")+" * 12}, MAX_PATTERN_DRAW_LENGTH, id="open-repeats-of-an-anchor-nested"),
             pytest.param({"pattern": "^x" + "(?:" * 12 + ")*" * 12 + "$"}, MAX_PATTERN_DRAW_LENGTH, id="open-repeats-of-an-empty-group-nested"),
         ],

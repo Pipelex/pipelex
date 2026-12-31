@@ -301,6 +301,13 @@ def _field(**blueprint: Any) -> ConceptStructureBlueprint:
     return ConceptStructureBlueprint.model_validate({"description": "A field", **blueprint})
 
 
+class ModelWithIndentedDescription(BaseModel):
+    # Assigned rather than written as a docstring, which the formatter would reflow.
+    __doc__ = "\n    Indented first line.\nThen a line that is not.\n"
+
+    note: str
+
+
 class SchemaRebuildCases:
     # Shapes outside the subset and names no field can take, each with a fragment its refusal names.
     REFUSED_SCHEMAS: ClassVar[list[tuple[str, dict[str, Any], str]]] = [
@@ -416,6 +423,7 @@ class SchemaRebuildCases:
         BoundedDicts,
         ModelChain,
         SharedTitles,
+        ModelWithIndentedDescription,
     ]
 
     # Classes and values valid for them, which must survive the boundary's rebuild, by-alias dump and validation.
