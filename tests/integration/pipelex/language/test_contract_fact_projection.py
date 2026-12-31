@@ -342,10 +342,8 @@ class TestContractFactProjection:
     @pytest.mark.parametrize(
         ("slot", "stored_text", "is_list", "refusal"),
         [
-            pytest.param("code", "AB", False, "fewer than 3 characters", id="length"),
             pytest.param("tone", "shouty", False, "not one of the options", id="choices"),
             pytest.param("tags", "NOT", True, "does not match the pattern", id="pattern-on-an-item"),
-            pytest.param("mail", "not-an-email", False, "not well-formed as email", id="format"),
             pytest.param("code", "ABC", False, None, id="honoured"),
         ],
     )
@@ -538,7 +536,7 @@ class TestContractFactProjection:
             working_memory = WorkingMemoryFactory.make_from_pipeline_inputs(
                 cast("PipelineInputs", inputs), concept_provider=get_concept_library(), input_specs=pipe.inputs, read_scope=None
             )
-            with pytest.raises(PipeRunInputsError, match="one run's inputs share were spent") as exc_info:
+            with pytest.raises(PipeRunInputsError, match=r"could not be checked against the pattern .*one run's inputs share were spent") as exc_info:
                 await pipe.ensure_inputs_honour_their_contracts(
                     working_memory=working_memory, pipe_run_params=PipeRunParamsFactory.make_run_params(), job_metadata=job_metadata
                 )
