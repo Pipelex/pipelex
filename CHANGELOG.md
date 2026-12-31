@@ -5,9 +5,11 @@
 ### Changed
 
 - **The documentation says what to check before using a method you did not write**: Project Trust has a new section, "Methods You Did Not Write", and the pages it links now state that checking a method, with `pipelex validate` for instance, imports its Python files and so runs their top-level code, that an inputs file can name any file you can read, that HTML results are untrusted, and that an API server started with `AUTH_MODE=none` belongs on a trusted network only. The API server's quick start and its other examples without authentication now publish the port to your own machine alone, with `-p 127.0.0.1:8081:8081`. None of these behaviours changed.
+- **The documentation site keeps recent versions only**: docs.pipelex.com serves the newest patch of each recent minor version, and a pre-release while it is newer than the latest release. A link to an older version opens the same page of the latest documentation. The documentation of any release remains in the repository, at its tag.
 
 ### Fixed
 
+- **docs.pipelex.com serves the current release again**: it had stayed at 0.140.0 since that release, because the site had grown past what GitHub Pages publishes.
 - **`| with_images` accepts an input holding its images in a list or at any depth**: `{{ gallery|with_images }}` is accepted and sends the images when the structure of `gallery` holds a list of images, a list of structures holding some, or a structure holding some further down, where the method was refused with "the type has no nested images". An input whose structure holds no image is still refused, and so is a `Dynamic` or `Anything` one. A structure read this way is held to `max_nested_image_paths` like any other.
 
 ### Removed

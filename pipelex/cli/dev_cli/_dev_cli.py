@@ -19,6 +19,15 @@ from pipelex.cli.dev_cli.commands.check_mthds_schema_cmd import check_mthds_sche
 from pipelex.cli.dev_cli.commands.check_rich_imports_cmd import check_rich_imports_cmd
 from pipelex.cli.dev_cli.commands.check_rules_sync_cmd import check_rules_sync_cmd
 from pipelex.cli.dev_cli.commands.check_urls_cmd import DEFAULT_TIMEOUT, check_urls_cmd
+from pipelex.cli.dev_cli.commands.docs_site.docs_site_cmd import (
+    docs_site_check_cmd,
+    docs_site_check_size_cmd,
+    docs_site_prune_cmd,
+    docs_site_stamp_cmd,
+    docs_site_verify_cmd,
+)
+from pipelex.cli.dev_cli.commands.docs_site.live_site import PUBLICATION_TIMEOUT_SECONDS
+from pipelex.cli.dev_cli.commands.docs_site.site_branch import DeploymentStamp
 from pipelex.cli.dev_cli.commands.drift.drift_cmd import drift_app
 from pipelex.cli.dev_cli.commands.error_registry.error_registry_cmd import (
     check_error_registry_cmd,
@@ -64,6 +73,11 @@ class PipelexDevCLI(PipelexRootGroup):
             "check-rich-imports",
             "check-rules",
             "check-urls",
+            "docs-site-check",
+            "docs-site-check-size",
+            "docs-site-prune",
+            "docs-site-stamp",
+            "docs-site-verify",
             "drift",
             "generate-corpus-vocabulary",
             "generate-error-identity",
@@ -296,6 +310,124 @@ def write_error_type_redirects_command(
     """Write the type URI redirect stubs into a checkout of the published site."""
     try:
         write_error_type_redirects_cmd(site_root=Path(site_root), quiet=quiet)
+    except (typer.Exit, typer.Abort):
+        # Typer control-flow exits carry an intended exit code — not a failure. Let them through.
+        raise
+    except Exception:  # ruff: ignore[blind-except]
+        # Dev CLI command root: print a traceback for any unexpected failure and exit non-zero.
+        console = get_console()
+        console.print()
+        console.print("[bold red]Unexpected error occurred[/bold red]")
+        console.print()
+        console.print(Traceback())
+        sys.exit(1)
+
+
+@app.command(
+    name="docs-site-prune",
+    help="Remove from the local gh-pages branch the documentation versions that no longer stay online",
+)
+def docs_site_prune_command() -> None:
+    """Keep the newest patch of the most recent minor versions, within the site's size budget, and push nothing."""
+    try:
+        docs_site_prune_cmd()
+    except (typer.Exit, typer.Abort):
+        # Typer control-flow exits carry an intended exit code — not a failure. Let them through.
+        raise
+    except Exception:  # ruff: ignore[blind-except]
+        # Dev CLI command root: print a traceback for any unexpected failure and exit non-zero.
+        console = get_console()
+        console.print()
+        console.print("[bold red]Unexpected error occurred[/bold red]")
+        console.print()
+        console.print(Traceback())
+        sys.exit(1)
+
+
+@app.command(
+    name="docs-site-stamp",
+    help="Write, at the root of the published documentation, which deployment it is",
+)
+def docs_site_stamp_command(
+    site_root: Annotated[str, typer.Option("--site-root", help="The root of the published site: a checkout of its gh-pages branch")],
+    version: Annotated[str, typer.Option("--version", help="The version deployed")],
+    alias: Annotated[str, typer.Option("--alias", help="The alias it is deployed under")],
+    commit: Annotated[str, typer.Option("--commit", help="The commit it was built from")],
+    deployment: Annotated[str, typer.Option("--deployment", help="What tells this deployment from another of the same version")],
+) -> None:
+    """Write the stamp the live site is recognised by."""
+    try:
+        docs_site_stamp_cmd(
+            site_root=Path(site_root),
+            stamp=DeploymentStamp(version=version, alias=alias, commit=commit, deployment=deployment),
+        )
+    except (typer.Exit, typer.Abort):
+        # Typer control-flow exits carry an intended exit code — not a failure. Let them through.
+        raise
+    except Exception:  # ruff: ignore[blind-except]
+        # Dev CLI command root: print a traceback for any unexpected failure and exit non-zero.
+        console = get_console()
+        console.print()
+        console.print("[bold red]Unexpected error occurred[/bold red]")
+        console.print()
+        console.print(Traceback())
+        sys.exit(1)
+
+
+@app.command(
+    name="docs-site-check-size",
+    help="Fail when the local gh-pages branch is over the size budget of the documentation site",
+)
+def docs_site_check_size_command() -> None:
+    """Measure the site as GitHub Pages packs it."""
+    try:
+        docs_site_check_size_cmd()
+    except (typer.Exit, typer.Abort):
+        # Typer control-flow exits carry an intended exit code — not a failure. Let them through.
+        raise
+    except Exception:  # ruff: ignore[blind-except]
+        # Dev CLI command root: print a traceback for any unexpected failure and exit non-zero.
+        console = get_console()
+        console.print()
+        console.print("[bold red]Unexpected error occurred[/bold red]")
+        console.print()
+        console.print(Traceback())
+        sys.exit(1)
+
+
+@app.command(
+    name="docs-site-verify",
+    help="Wait until docs.pipelex.com serves the deployment the local gh-pages branch holds, and fail when it does not",
+)
+def docs_site_verify_command(
+    timeout: Annotated[int, typer.Option("--timeout", help="How long to wait, in seconds")] = PUBLICATION_TIMEOUT_SECONDS,
+) -> None:
+    """Read the live site until it carries the branch's stamp."""
+    try:
+        docs_site_verify_cmd(timeout_seconds=timeout)
+    except (typer.Exit, typer.Abort):
+        # Typer control-flow exits carry an intended exit code — not a failure. Let them through.
+        raise
+    except Exception:  # ruff: ignore[blind-except]
+        # Dev CLI command root: print a traceback for any unexpected failure and exit non-zero.
+        console = get_console()
+        console.print()
+        console.print("[bold red]Unexpected error occurred[/bold red]")
+        console.print()
+        console.print(Traceback())
+        sys.exit(1)
+
+
+@app.command(
+    name="docs-site-check",
+    help="Check that docs.pipelex.com serves the newest release and what its branch holds",
+)
+def docs_site_check_command(
+    ref: Annotated[str, typer.Option("--ref", help="The published site's branch, as fetched")] = "origin/gh-pages",
+) -> None:
+    """Compare the live site with PyPI and with its branch."""
+    try:
+        docs_site_check_cmd(ref=ref)
     except (typer.Exit, typer.Abort):
         # Typer control-flow exits carry an intended exit code — not a failure. Let them through.
         raise

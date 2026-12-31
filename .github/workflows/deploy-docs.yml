@@ -5,6 +5,18 @@ on:
     branches:
       - main
       - pre-release/v*
+  # From `main`, deploys the current release again. From `dev`, deploys nothing, which is how the Slack message is tested.
+  workflow_dispatch:
+    inputs:
+      notify:
+        description: Post this run's outcome to Slack, whatever it is, to test the notification
+        type: boolean
+        default: false
+
+# Two deployments never push gh-pages at once, and one under way is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -15,8 +27,12 @@ env:
   DO_NOT_TRACK: "1"
 
 jobs:
+  # Succeeds only once docs.pipelex.com serves what it pushed: GitHub publishes the
+  # branch afterwards, in a run of its own whose failure nobody would see.
   deploy:
+    if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/pre-release/') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       VIRTUAL_ENV: ${{ github.workspace }}/.venv
     steps:
@@ -52,3 +68,45 @@ jobs:
             echo "Deploying pre-release docs..."
             make docs-deploy-specific-version-pre-release
           fi
+
+      - name: Say what GitHub Pages answered
+        if: ${{ failure() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pages/builds/latest" --jq '"The latest Pages build is \(.status), for \(.commit): \(.error.message // "no error given")"'
+
+  # Posts one message to #alerting-github when a deployment from `main` does not end
+  # with the site online, and the outcome of a dispatched run that ticked `notify`.
+  # The webhook comes from the `slack-notify` Environment, which admits `dev` and
+  # `main` only, so a pre-release's failure is reported by `docs-site-check.yml`.
+  # Without a webhook the job FAILS rather than skipping.
+  notify:
+    name: notify
+    needs: [deploy]
+    if: ${{ always() && ((github.ref == 'refs/heads/main' && needs.deploy.result != 'success') || (github.event_name == 'workflow_dispatch' && inputs.notify)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: slack-notify
+    permissions: {}
+    steps:
+      - name: Post to Slack
+        env:
+          WEBHOOK: ${{ secrets.SLACK_ALERTING_GITHUB_WEBHOOK_URL }}
+          RESULT: ${{ needs.deploy.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GUIDE_URL: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/docs/CLAUDE.md#when-the-site-is-not-published
+        run: |
+          set -euo pipefail
+          if [ -z "$WEBHOOK" ]; then
+            echo "::error::the slack-notify Environment holds no SLACK_ALERTING_GITHUB_WEBHOOK_URL, so nothing was posted"
+            exit 1
+          fi
+          jq -n --arg result "$RESULT" --arg repository "$GITHUB_REPOSITORY" --arg branch "$GITHUB_REF_NAME" \
+            --arg sha "${GITHUB_SHA:0:12}" --arg run "$RUN_URL" --arg guide "$GUIDE_URL" '
+            {text: (if $result == "success"
+              then ":large_green_circle: The documentation of `\($repository)` was deployed from `\($branch)` at `\($sha)` and is online. This message tests the Slack notification. <\($run)|Open the run>."
+              elif $result == "skipped"
+              then ":large_green_circle: Nothing was deployed from `\($branch)`: this message only tests the Slack notification of the documentation of `\($repository)`. <\($run)|Open the run>."
+              else ":red_circle: The documentation of `\($repository)` was not published from `\($branch)` at `\($sha)`, so docs.pipelex.com may be out of date. <\($run)|Open the run>. <\($guide)|What to do>."
+              end)}' \
+            | curl --fail-with-body -sS --retry 3 --max-time 30 -H 'Content-Type: application/json' --data @- "$WEBHOOK"
