@@ -31,7 +31,7 @@ dependencies = [
   "json2html>=1.3.0",
   "kajson==0.10.0",
   "markdown-it-py[linkify]>=3.0.0", # the Markdown concept, the `markdown` filter and the built-in PDF engine
-  "mthds==0.36.0",
+  "mthds==0.36.1",
   "networkx>=3.4.2",
   # Capped: version 3 has not been assessed against the OpenAI workers. Raising it takes live text,
   # structured, image and Responses calls on version 3 (L-261227-169003).
@@ -46,7 +46,7 @@ dependencies = [
   # The client for the hosted Pipelex API, behind hosted runs (pipelex/hosted/). Pinned exactly, like
   # mthds: each pipelex-sdk release pins mthds exactly too, so the release chosen here must pin the
   # same mthds as this file, and the two pins move together (the bump-mthds skill says so).
-  "pipelex-sdk==0.98.0",
+  "pipelex-sdk==0.100.0",
   "polyfactory>=2.21.0",
   # Capped: on version 8 the test proving that customers' source lines are stripped from what is sent can no
   # longer observe what the client sends. Raising it takes that proof on version 8 (L-261227-7c25ea).
