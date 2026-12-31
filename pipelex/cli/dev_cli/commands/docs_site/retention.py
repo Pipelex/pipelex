@@ -60,6 +60,25 @@ def version_with_alias(*, versions: list[PublishedVersion], alias: str) -> str |
     return next((entry.version for entry in versions if alias in entry.aliases), None)
 
 
+def find_newer_version(*, versions: list[PublishedVersion], version: str, alias: str) -> str | None:
+    """The published version that a deployment would step back from, or None when nothing stands in its way.
+
+    An alias never moves to an older version, which is what running an old deployment again would do. A pre-release
+    must also be newer than ``latest``, since ``plan_retention`` removes one that is not.
+
+    Raises:
+        DocsSiteError: When a version's name is no version number.
+    """
+    candidate = parse_version(version=version)
+    current = version_with_alias(versions=versions, alias=alias)
+    if current is not None and candidate < parse_version(version=current):
+        return current
+    latest = version_with_alias(versions=versions, alias=LATEST_ALIAS)
+    if alias == PRE_RELEASE_ALIAS and latest is not None and candidate <= parse_version(version=latest):
+        return latest
+    return None
+
+
 def plan_retention(
     *,
     versions: list[PublishedVersion],

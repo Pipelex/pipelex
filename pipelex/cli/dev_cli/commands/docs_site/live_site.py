@@ -64,10 +64,10 @@ def _get(*, client: httpx.Client, url: str) -> httpx.Response:
         raise DocsSiteError(msg) from exc
 
 
-def _get_text(*, client: httpx.Client, url: str) -> str:
-    """Read a URL that must answer, trying again when it does not."""
+def _find_text(*, client: httpx.Client, url: str, attempts: int) -> str | None:
+    """Read a URL, trying again when it does not answer, or None when the site has no such page."""
     fault = ""
-    for attempt in range(REQUEST_ATTEMPTS):
+    for attempt in range(attempts):
         if attempt:
             time.sleep(RETRY_DELAY_SECONDS)
         try:
@@ -77,8 +77,19 @@ def _get_text(*, client: httpx.Client, url: str) -> str:
             continue
         if response.is_success:
             return response.text
+        if response.status_code == HTTP_NOT_FOUND:
+            return None
         fault = f"{url} answers {response.status_code}"
     raise DocsSiteError(fault)
+
+
+def _get_text(*, client: httpx.Client, url: str) -> str:
+    """Read a URL that must exist."""
+    text = _find_text(client=client, url=url, attempts=REQUEST_ATTEMPTS)
+    if text is None:
+        msg = f"{url} answers {HTTP_NOT_FOUND}"
+        raise DocsSiteError(msg)
+    return text
 
 
 def fetch_live_versions(*, client: httpx.Client) -> list[PublishedVersion]:
@@ -87,16 +98,11 @@ def fetch_live_versions(*, client: httpx.Client) -> list[PublishedVersion]:
     return parse_versions(text=_get_text(client=client, url=url), source=url)
 
 
-def fetch_live_stamp(*, client: httpx.Client) -> DeploymentStamp | None:
+def fetch_live_stamp(*, client: httpx.Client, attempts: int = REQUEST_ATTEMPTS) -> DeploymentStamp | None:
     """The deployment the live site serves, or None when it serves one that carries no stamp."""
     url = f"{SITE_URL}/{STAMP_FILE}"
-    response = _get(client=client, url=url)
-    if response.status_code == HTTP_NOT_FOUND:
-        return None
-    if not response.is_success:
-        msg = f"{url} answers {response.status_code}"
-        raise DocsSiteError(msg)
-    return parse_stamp(text=response.text, source=url)
+    text = _find_text(client=client, url=url, attempts=attempts)
+    return None if text is None else parse_stamp(text=text, source=url)
 
 
 def fetch_released_package(*, client: httpx.Client) -> ReleasedPackage:
@@ -119,7 +125,7 @@ def wait_until_published(*, client: httpx.Client, expected: DeploymentStamp, tim
     deadline = time.monotonic() + timeout_seconds
     while True:
         try:
-            live = fetch_live_stamp(client=client)
+            live = fetch_live_stamp(client=client, attempts=1)
             fault = f"the site serves {_describe(stamp=live)}"
             if live == expected:
                 home_url = f"{SITE_URL}/{expected.alias}/"

@@ -20,7 +20,7 @@ from pipelex.cli.dev_cli.commands.docs_site.live_site import (
     format_size,
     wait_until_published,
 )
-from pipelex.cli.dev_cli.commands.docs_site.retention import SITE_BUDGET_BYTES, plan_retention
+from pipelex.cli.dev_cli.commands.docs_site.retention import SITE_BUDGET_BYTES, find_newer_version, plan_retention
 from pipelex.cli.dev_cli.commands.docs_site.site_branch import (
     SITE_BRANCH,
     STAMP_FILE,
@@ -43,6 +43,20 @@ def _fail(*, heading: str, faults: list[str]) -> typer.Exit:
     for fault in faults:
         _print_line(line=f"  - {fault}")
     return typer.Exit(1)
+
+
+def docs_site_check_version_cmd(*, version: str, alias: str, ref: str) -> None:
+    """Refuse to deploy a version older than what its alias serves, before anything is built."""
+    try:
+        newer = find_newer_version(versions=read_versions(repo_root=Path.cwd(), ref=ref), version=version, alias=alias)
+    except DocsSiteError as exc:
+        raise _fail(heading="The published versions of the documentation could not be read:", faults=[str(exc)]) from exc
+    if newer is not None:
+        raise _fail(
+            heading=f"The documentation of {version} must not be deployed as '{alias}':",
+            faults=[f"the site already serves {newer}. To deploy the current release again, dispatch deploy-docs.yml from main."],
+        )
+    _print_line(line=f"{version} can be deployed as '{alias}'")
 
 
 def docs_site_prune_cmd() -> None:

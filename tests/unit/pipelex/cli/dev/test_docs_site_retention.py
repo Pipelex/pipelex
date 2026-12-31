@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from pipelex.cli.dev_cli.commands.docs_site.exceptions import DocsSiteError
-from pipelex.cli.dev_cli.commands.docs_site.retention import PublishedVersion, RetentionPlan, plan_retention
+from pipelex.cli.dev_cli.commands.docs_site.retention import PublishedVersion, RetentionPlan, find_newer_version, plan_retention
 
 _ROOT_FILES_SIZE = 5
 
@@ -66,3 +66,23 @@ class TestDocsSiteRetention:
     def test_nothing_is_planned_over_a_site_it_cannot_read(self, versions: list[str], latest: str | None, message: str):
         with pytest.raises(DocsSiteError, match=message):
             _plan(versions=versions, latest=latest)
+
+    @pytest.mark.parametrize(
+        ("topic", "version", "alias", "newer"),
+        [
+            ("a new release", "0.12.0", "latest", None),
+            ("the current release again", "0.11.0", "latest", None),
+            ("an older release again", "0.10.1", "latest", "0.11.0"),
+            ("a new pre-release", "0.12.0rc3", "pre-release", None),
+            ("the current pre-release again", "0.12.0rc2", "pre-release", None),
+            ("an older pre-release again", "0.12.0rc1", "pre-release", "0.12.0rc2"),
+        ],
+    )
+    def test_an_alias_never_moves_back(self, topic: str, version: str, alias: str, newer: str | None):
+        published = [PublishedVersion(version="0.12.0rc2", aliases=["pre-release"]), PublishedVersion(version="0.11.0", aliases=["latest"])]
+        assert find_newer_version(versions=published, version=version, alias=alias) == newer, topic
+
+    @pytest.mark.parametrize(("version", "newer"), [("0.11.0rc1", "0.11.0"), ("0.11.0", "0.11.0"), ("0.12.0rc1", None)])
+    def test_a_pre_release_must_be_newer_than_latest(self, version: str, newer: str | None):
+        published = [PublishedVersion(version="0.11.0", aliases=["latest"])]
+        assert find_newer_version(versions=published, version=version, alias="pre-release") == newer

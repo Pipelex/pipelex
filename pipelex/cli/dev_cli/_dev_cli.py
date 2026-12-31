@@ -22,6 +22,7 @@ from pipelex.cli.dev_cli.commands.check_urls_cmd import DEFAULT_TIMEOUT, check_u
 from pipelex.cli.dev_cli.commands.docs_site.docs_site_cmd import (
     docs_site_check_cmd,
     docs_site_check_size_cmd,
+    docs_site_check_version_cmd,
     docs_site_prune_cmd,
     docs_site_stamp_cmd,
     docs_site_verify_cmd,
@@ -75,6 +76,7 @@ class PipelexDevCLI(PipelexRootGroup):
             "check-urls",
             "docs-site-check",
             "docs-site-check-size",
+            "docs-site-check-version",
             "docs-site-prune",
             "docs-site-stamp",
             "docs-site-verify",
@@ -382,6 +384,31 @@ def docs_site_check_size_command() -> None:
     """Measure the site as GitHub Pages packs it."""
     try:
         docs_site_check_size_cmd()
+    except (typer.Exit, typer.Abort):
+        # Typer control-flow exits carry an intended exit code — not a failure. Let them through.
+        raise
+    except Exception:  # ruff: ignore[blind-except]
+        # Dev CLI command root: print a traceback for any unexpected failure and exit non-zero.
+        console = get_console()
+        console.print()
+        console.print("[bold red]Unexpected error occurred[/bold red]")
+        console.print()
+        console.print(Traceback())
+        sys.exit(1)
+
+
+@app.command(
+    name="docs-site-check-version",
+    help="Fail when the published documentation already serves a newer version under the alias",
+)
+def docs_site_check_version_command(
+    version: Annotated[str, typer.Option("--version", help="The version to deploy")],
+    alias: Annotated[str, typer.Option("--alias", help="The alias to deploy it under")],
+    ref: Annotated[str, typer.Option("--ref", help="The published site's branch, as fetched")] = "origin/gh-pages",
+) -> None:
+    """Compare a version with what the published site serves."""
+    try:
+        docs_site_check_version_cmd(version=version, alias=alias, ref=ref)
     except (typer.Exit, typer.Abort):
         # Typer control-flow exits carry an intended exit code — not a failure. Let them through.
         raise

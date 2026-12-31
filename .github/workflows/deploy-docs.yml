@@ -13,10 +13,12 @@ on:
         type: boolean
         default: false
 
-# Two deployments never push gh-pages at once, and one under way is never cancelled.
+# Two deployments never push gh-pages at once. None is cancelled, neither under way nor waiting:
+# without `queue: max`, a run that arrives cancels the one already waiting, which then tells nobody.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: write
@@ -79,7 +81,7 @@ jobs:
   # Posts one message to #alerting-github when a deployment from `main` does not end
   # with the site online, and the outcome of a dispatched run that ticked `notify`.
   # The webhook comes from the `slack-notify` Environment, which admits `dev` and
-  # `main` only, so a pre-release's failure is reported by `docs-site-check.yml`.
+  # `main` only, so a pre-release's failure shows in its run alone (docs/CLAUDE.md).
   # Without a webhook the job FAILS rather than skipping.
   notify:
     name: notify

@@ -42,7 +42,7 @@ There must be **NO** `docs/404.md` — a Markdown 404 would be treated as conten
 
 ## Deployment
 
-`.github/workflows/deploy-docs.yml` runs `make docs-deploy-stable` on a push to `main` and `make docs-deploy-specific-version-pre-release` on a push to a `pre-release/v*` branch. Both commit everything to the local `gh-pages` branch, then run `make docs-publish`, which removes old versions, commits the root assets, refuses a site over its size budget, pushes `gh-pages` once and waits for the live site. One push means one GitHub Pages publication, and nothing is pushed when a step before it fails.
+`.github/workflows/deploy-docs.yml` runs `make docs-deploy-stable` on a push to `main` and `make docs-deploy-specific-version-pre-release` on a push to a `pre-release/v*` branch. Both first refuse a version older than the one its alias serves, and a pre-release that is not newer than `latest`, so running an old deployment again never moves readers back. They then commit everything to the local `gh-pages` branch and run `make docs-publish`, which commits the root assets, removes old versions, refuses a site over its size budget, pushes `gh-pages` once and waits for the live site. One push means one GitHub Pages publication, and nothing is pushed when a step before it fails.
 
 ### Which versions stay online
 
@@ -58,13 +58,13 @@ When these exceed the size budget, the oldest go until the site fits. `KEPT_MINO
 
 GitHub publishes `gh-pages` after the push, in a run of its own, `pages-build-deployment`, whose failure reaches nobody. So each deployment writes `published.json` at the root of the site, naming the version, its alias, the commit and the workflow run's attempt, and `pipelex-dev docs-site-verify` reads `https://docs.pipelex.com/published.json` until it carries that same content. The job fails when it does not in time.
 
-A deployment from `main` that fails posts to Slack, in `#alerting-github`. `.github/workflows/docs-site-check.yml` covers what a deployment cannot say of itself, such as that it never ran: every day it runs `pipelex-dev docs-site-check`, which compares the live `latest` with PyPI and the live `published.json` with the branch's, checks the size, and posts to the same channel when it fails. A pre-release that is not published is reported there only. To test either message, dispatch the workflow from `dev` with `notify` ticked; `deploy-docs.yml` deploys nothing from there.
+A deployment from `main` that fails posts to Slack, in `#alerting-github`. `.github/workflows/docs-site-check.yml` covers what a deployment cannot say of itself, such as that it never ran: every day it runs `pipelex-dev docs-site-check`, which compares the live `latest` with PyPI and the live `published.json` with the branch's, checks the size, and posts to the same channel when it fails. **A failed pre-release deployment is not posted to Slack**: its branch cannot use the `slack-notify` environment, and the daily check notices only one that was pushed and that GitHub did not publish. Look at its run after pushing a `pre-release/v*` branch. To test either message, dispatch the workflow from `dev` with `notify` ticked; `deploy-docs.yml` deploys nothing from there.
 
 ### When the site is not published
 
 1. Open the run the message links: the failing step says what is wrong, and the step after it says what GitHub Pages answered.
-2. When GitHub failed for a passing reason, re-run the failed job. Its new attempt gives `published.json` a new content, so GitHub publishes again.
-3. When the daily check says the site is behind PyPI, look for the release's `deploy-docs.yml` run: re-run it, or dispatch the workflow from `main`.
+2. When GitHub failed for a passing reason, re-run the failed job. Its new attempt gives `published.json` a new content, so GitHub publishes again. When a newer release has been published since, there is nothing to repair, and the re-run refuses to deploy.
+3. When the daily check says the site is behind PyPI, look for the release's `deploy-docs.yml` run: re-run it when it is the newest release's, and otherwise dispatch the workflow from `main`.
 4. When the site is over its budget with the old versions already removed, the pages themselves have grown: make them smaller, or raise the budget while it stays under GitHub's limit.
 
 A removed version is still in the history of `gh-pages`, and its source is at the release's tag.

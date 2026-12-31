@@ -11,6 +11,7 @@ from pipelex.cli.dev_cli.commands.docs_site.exceptions import DocsSiteError
 from pipelex.cli.dev_cli.commands.docs_site.live_site import (
     ReleasedPackage,
     SiteReading,
+    fetch_live_stamp,
     fetch_live_versions,
     fetch_released_package,
     find_faults,
@@ -85,6 +86,7 @@ class TestDocsSiteLive:
             ("released too recently to judge", _reading(live="0.10.0", released_at=JUST_NOW)),
             ("pushed too recently to judge", _reading(live_stamp=OLD_STAMP, pushed_at=JUST_NOW)),
             ("no deployment has stamped the branch yet", _reading(live_stamp=None, branch_stamp=None)),
+            ("the live site is stamped and the branch is not", _reading(branch_stamp=None)),
             ("the site is ahead of PyPI", _reading(live="0.12.0")),
         ],
     )
@@ -156,6 +158,15 @@ class TestDocsSiteLive:
             fetch_live_versions(client=_client(refuse))
         with pytest.raises(DocsSiteError, match="answers 500"):
             fetch_live_versions(client=_client(lambda _: httpx.Response(500)))
+
+    def test_a_passing_failure_is_tried_again(self, clock: FakeClock):
+        answers = [httpx.Response(503), httpx.Response(503), httpx.Response(200, text=NEW_STAMP.model_dump_json())]
+        assert fetch_live_stamp(client=_client(lambda _: answers.pop(0))) == NEW_STAMP
+        assert clock.now == 2 * live_site.RETRY_DELAY_SECONDS
+
+    def test_a_site_without_a_stamp_is_not_a_failure(self, clock: FakeClock):
+        assert fetch_live_stamp(client=_client(lambda _: httpx.Response(404))) is None
+        assert clock.now == 0
 
     @pytest.mark.usefixtures("clock")
     def test_the_newest_release_is_read_from_pypi(self):

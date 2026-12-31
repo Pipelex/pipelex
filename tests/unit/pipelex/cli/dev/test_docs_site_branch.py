@@ -8,7 +8,12 @@ import pytest
 import typer
 
 from pipelex.cli.dev_cli.commands.docs_site import docs_site_cmd
-from pipelex.cli.dev_cli.commands.docs_site.docs_site_cmd import docs_site_check_size_cmd, docs_site_prune_cmd, docs_site_stamp_cmd
+from pipelex.cli.dev_cli.commands.docs_site.docs_site_cmd import (
+    docs_site_check_size_cmd,
+    docs_site_check_version_cmd,
+    docs_site_prune_cmd,
+    docs_site_stamp_cmd,
+)
 from pipelex.cli.dev_cli.commands.docs_site.site_branch import DeploymentStamp, measure_site, read_stamp, read_versions
 
 if TYPE_CHECKING:
@@ -68,6 +73,13 @@ class TestDocsSiteBranch:
         mocker.patch.object(docs_site_cmd, "SITE_BUDGET_BYTES", 2 * PAGE_SIZE)
         with pytest.raises(typer.Exit) as exit_info:
             docs_site_check_size_cmd()
+        assert exit_info.value.exit_code == 1
+
+    @pytest.mark.usefixtures("site_repo")
+    def test_an_older_version_is_refused(self):
+        docs_site_check_version_cmd(version="0.11.1", alias="latest", ref="gh-pages")
+        with pytest.raises(typer.Exit) as exit_info:
+            docs_site_check_version_cmd(version="0.11.0", alias="latest", ref="gh-pages")
         assert exit_info.value.exit_code == 1
 
     def test_the_stamp_written_is_the_one_read(self, site_repo: Path):

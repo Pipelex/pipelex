@@ -1279,6 +1279,7 @@ docs-deploy-stable: export PATH := $(VIRTUAL_ENV)/bin:$(PATH)
 docs-deploy-stable: env generate-error-registry-quiet
 	$(call PRINT_TITLE,"Deploying stable documentation $(DOCS_VERSION) with latest alias")
 	git fetch origin gh-pages
+	$(VENV_PIPELEX_DEV) docs-site-check-version --version "$(DOCS_VERSION)" --alias latest
 	$(VENV_MIKE) deploy --update-aliases $(DOCS_VERSION) latest
 	$(VENV_MIKE) set-default latest
 	$(MAKE) docs-publish DOCS_ALIAS=latest
@@ -1287,12 +1288,14 @@ docs-deploy-specific-version-pre-release: export PATH := $(VIRTUAL_ENV)/bin:$(PA
 docs-deploy-specific-version-pre-release: env generate-error-registry-quiet
 	$(call PRINT_TITLE,"Deploying documentation $(DOCS_VERSION) with pre-release alias")
 	git fetch origin gh-pages
+	$(VENV_PIPELEX_DEV) docs-site-check-version --version "$(DOCS_VERSION)" --alias pre-release
 	$(VENV_MIKE) deploy --update-aliases $(DOCS_VERSION) pre-release
 	$(MAKE) docs-publish DOCS_ALIAS=pre-release
 
+# The root assets come before the pruning, which fits the site to its budget with them counted.
 docs-publish: env
-	$(VENV_PIPELEX_DEV) docs-site-prune
 	$(MAKE) docs-deploy-root
+	$(VENV_PIPELEX_DEV) docs-site-prune
 	$(VENV_PIPELEX_DEV) docs-site-check-size
 	git push origin gh-pages
 	$(VENV_PIPELEX_DEV) docs-site-verify
