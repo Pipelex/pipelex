@@ -2,6 +2,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from mthds.method_tree.digest import digest_of_contents, tree_files_from_contents
@@ -130,7 +131,9 @@ class TestTreePython:
         assert expected_message in exc_info.value.message
         assert module_file in exc_info.value.message
 
-    def test_the_structures_module_is_the_one_a_tree_may_ship(self, tmp_path: Path) -> None:
+    def test_the_structures_module_is_the_one_a_tree_may_ship(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A tree's own `structures.py` is accepted even when a module of that name is already imported in this process."""
+        monkeypatch.setitem(sys.modules, "structures", ModuleType("structures"))
         tree = _write_tree(root=tmp_path / "structured", files={"structured.mthds": 'domain = "structured"\n', "structures.py": "X = 1\n"})
 
         identity = TREE_PYTHON_HOLD.acquire(tree=tree, holder="run-structured", label=_LABEL)

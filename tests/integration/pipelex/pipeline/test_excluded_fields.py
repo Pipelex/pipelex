@@ -197,17 +197,6 @@ class TestExcludedFields:
             assert "title" in rendering
             assert _MARKER not in rendering.lower()
 
-    async def test_a_value_the_form_describes_runs_and_the_defaults_still_apply(self, result: ValidateBundleResult) -> None:
-        working_memory = InputShaper.shape(
-            {"order": _ORDER_VALUE},
-            input_specs=self._pipe(result, code="split").inputs,
-            concept_provider=get_concept_library(),
-            read_scope=None,
-        )
-
-        order = cast("ExcludedFieldsOrder", working_memory.root["order"].content)
-        assert (order.unlisted_code, order.unlisted_base, order.address.unlisted_zone) == ("unlisted-code", "unlisted-base", 7)
-
     async def test_a_caller_may_still_send_an_excluded_field(self, result: ValidateBundleResult) -> None:
         working_memory = InputShaper.shape(
             {"order": {**_ORDER_VALUE, "unlisted_code": "unlisted-sent"}},
@@ -219,11 +208,14 @@ class TestExcludedFields:
         assert cast("ExcludedFieldsOrder", working_memory.root["order"].content).unlisted_code == "unlisted-sent"
 
     async def test_a_required_excluded_field_is_read_when_sent_and_named_when_missing(self, result: ValidateBundleResult) -> None:
+        """The caller sends the required one; those it leaves out take their defaults."""
         input_specs = self._pipe(result, code="review").inputs
         inputs = cast("PipelineInputs", {"order": _ORDER_VALUE, "batch": [_ORDER_VALUE], "ticket": {"unlisted_key": "k-1"}})
 
         working_memory = InputShaper.shape(inputs, input_specs=input_specs, concept_provider=get_concept_library(), read_scope=None)
         assert cast("ExcludedFieldsTicket", working_memory.root["ticket"].content).unlisted_key == "k-1"
+        order = cast("ExcludedFieldsOrder", working_memory.root["order"].content)
+        assert (order.unlisted_code, order.unlisted_base, order.address.unlisted_zone) == ("unlisted-code", "unlisted-base", 7)
 
         with pytest.raises(StructureValidationError, match="unlisted_key"):
             InputShaper.shape(

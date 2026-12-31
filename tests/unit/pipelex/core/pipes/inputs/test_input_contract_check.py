@@ -58,25 +58,6 @@ class TestInputContractCheck:
         assert found_break is not None
         assert found_break.field == "number"
 
-    def test_the_check_crosses_a_payload_as_it_was(self) -> None:
-        """A reference stays a reference across the wire, so the leaf reads it, and an inline value stays inline."""
-        check = InputContractCheck(
-            uri_references=[UriReference(uri=_STORED_URL, position="code", input_name="code")],
-            slots={
-                "code": InputContractSlot(contract_facts={"min_length": 3}, values=[_reference(), TextContent(text="ABC"), NumberContent(number=2)])
-            },
-        )
-
-        read_back = InputContractCheck.model_validate_json(check.model_dump_json())
-
-        values = read_back.slots["code"].values
-        assert isinstance(values[0], TextContent)
-        assert values[0].url == _STORED_URL
-        assert not values[0].is_loaded
-        assert isinstance(values[1], TextContent)
-        assert values[1].text == "ABC"
-        assert isinstance(values[2], NumberContent)
-
     def test_the_check_carries_plain_values_a_process_without_the_bundle_reads(self, mocker: MockerFixture) -> None:
         """A value of a class the bundle generated travels as a plain content, and a stored text loaded here travels as its text."""
         generated_text_class = create_model("probe__Tone", __base__=TextContent)
@@ -91,10 +72,12 @@ class TestInputContractCheck:
         }
         stuff_spec = cast("StuffSpec", mocker.Mock(spec=StuffSpec, contract_facts={"min_length": 3}, choice_values=None))
         constrained_specs = dict.fromkeys(roots, stuff_spec)
-        check = make_input_contract_check(roots=roots, constrained_specs=constrained_specs, uri_references=[])
+        uri_references = [UriReference(uri=_STORED_URL, position="notes", input_name="notes")]
+        check = make_input_contract_check(roots=roots, constrained_specs=constrained_specs, uri_references=uri_references)
 
         read_back = InputContractCheck.model_validate_json(check.model_dump_json())
 
+        assert read_back.uri_references == uri_references
         values = {input_name: slot.values[0] for input_name, slot in read_back.slots.items()}
         assert [type(value) for value in values.values()] == [TextContent, NumberContent, TextContent, TextContent]
         assert values["tone"] == TextContent(text="calm")
