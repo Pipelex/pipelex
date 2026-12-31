@@ -7,6 +7,7 @@ import zlib
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 import pytest
+from markdown_it import MarkdownIt
 from PIL import Image as PilImage
 from PIL import ImageChops, PngImagePlugin
 from PIL.PngImagePlugin import PngImageFile
@@ -305,9 +306,12 @@ class TestReportlabPdfLimits:
         _use_limits(mocker, max_markdown_characters=500)
         header = "|" + "|".join(f" c{index} " for index in range(20)) + "|"
         delimiter = "|" + "|".join(" --- " for _ in range(20)) + "|"
-        wide_table = "\n".join([header, delimiter, *(["| x |"] * 50)])
+        wide_table = "\n".join([header, delimiter, *(["| x |"] * 20)])
+        assert len(wide_table) < 500
+        parse_spy = mocker.spy(MarkdownIt, "parse")
         with pytest.raises(MarkdownFormattingBudgetError, match="Markdown text"):
             render_layout(blocks=[MarkdownBlock(markdown=wide_table)])
+        assert parse_spy.call_count == 0
 
     def test_the_markdown_texts_of_a_document_share_one_budget(self, mocker: MockerFixture) -> None:
         """Each text fits on its own, and together they pass the characters a document's Markdown may have."""

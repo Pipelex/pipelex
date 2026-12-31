@@ -453,9 +453,10 @@ class TestSchemaToModel:
 
         result_class = SchemaToModelFactory.make_from_json_schema(schema, class_name="SharedTitles")
 
-        first_class = result_class.model_fields["first"].annotation
-        assert isinstance(first_class, type)
-        assert first_class.__name__ in schema["$defs"]
+        for field_name in ("first", "second"):
+            field_class = result_class.model_fields[field_name].annotation
+            assert isinstance(field_class, type)
+            assert schema["properties"][field_name]["$ref"] == f"#/$defs/{field_class.__name__}"
 
     def test_a_value_is_read_through_a_long_chain_of_definitions(self) -> None:
         """A chain of distinct classes, each requiring the next, reads a value down to its last link."""

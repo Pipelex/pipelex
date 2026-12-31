@@ -294,11 +294,14 @@ class TestOpenAIResponsesWorkerObjectErrorHandling:
 
         openai_client = openai.AsyncOpenAI(api_key="fake")
         sdk_exc = _make_openai_rate_limit_error("Rate limit exceeded — please retry")
-        openai_client.responses.create = mocker.AsyncMock(side_effect=sdk_exc)  # type: ignore[method-assign]
+        create_response = mocker.AsyncMock(side_effect=sdk_exc)
+        openai_client.responses.create = create_response  # type: ignore[method-assign]
         worker.instructor_for_objects = make_responses_instructor(sdk_client=openai_client, mode=instructor.Mode.RESPONSES_TOOLS)
+        llm_job = make_llm_job(mocker)
+        llm_job.job_config.schema_reask_max_attempts = 3
 
         with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+            await worker._gen_object(llm_job=llm_job, schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
         assert exc_info.value.user_action is not None
@@ -311,3 +314,4 @@ class TestOpenAIResponsesWorkerObjectErrorHandling:
         wrapper_exc = exc_info.value.__cause__
         assert wrapper_exc is not None
         assert wrapper_exc.__cause__ is sdk_exc
+        assert create_response.await_count == 1
