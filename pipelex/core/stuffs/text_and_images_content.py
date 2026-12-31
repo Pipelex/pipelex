@@ -10,6 +10,7 @@ from pipelex.tools.jinja2.image_registry import ImageRegistry
 from pipelex.tools.markdown.pretty_markdown import pretty_markdown
 from pipelex.tools.misc.pretty import require_rich_for_rendering
 from pipelex.tools.templating.text_format import TextFormat
+from pipelex.tools.typing.pydantic_utils import is_showing_same_fields
 
 if TYPE_CHECKING:
     from pipelex.tools.misc.pretty import PrettyPrintable
@@ -43,14 +44,19 @@ class TextAndImagesContent(StuffContent):
             return self.text.rendered_markdown(level=level, is_pretty=is_pretty)
         return ""
 
+    @property
+    def is_written_as_text(self) -> bool:
+        """Whether its text stands for it inside what holds it: its class adds no field and hides none."""
+        return is_showing_same_fields(model_class=type(self), base_class=TextAndImagesContent)
+
     def rendered_held_form(self) -> dict[str, Any] | str:
         """Its text, as it renders by itself: what a structure holding it writes (`HeldFormRenderable`).
 
-        A class adding fields of its own answers all of its fields, so that none of them is lost.
+        A class adding fields of its own answers all of its fields, so that none of them is lost, and so does one hiding a
+        field, which the reader leaves out.
         """
-        field_names = type(self).model_fields
-        if field_names.keys() != TextAndImagesContent.model_fields.keys():
-            return {field_name: getattr(self, field_name) for field_name in field_names}
+        if not self.is_written_as_text:
+            return {field_name: getattr(self, field_name) for field_name in type(self).model_fields}
         return self.rendered_plain()
 
     # TODO: include the images into the HTML rendering

@@ -80,10 +80,16 @@ def _with_stored_values(*, value: Any, dumped: Any) -> Any:
             held_form = value.rendered_held_form()
             if isinstance(held_form, str):
                 return held_form
-            return {
-                name: _with_stored_values(value=item, dumped=dumped_dict[name]) if name in dumped_dict and item is getattr(value, name) else item
-                for name, item in held_form.items()
-            }
+            field_names = type(value).model_fields
+            written: dict[Any, Any] = {}
+            for name, dumped_item in dumped_dict.items():
+                if name in held_form:
+                    item = held_form[name]
+                    # An item the held form replaced, such as a data URL's description, is written as it is.
+                    written[name] = _with_stored_values(value=item, dumped=dumped_item) if item is getattr(value, name) else item
+                elif name not in field_names:
+                    written[name] = dumped_item
+            return written
         parts: dict[Any, Any]
         if isinstance(value, CompositeContent):
             parts = value.components

@@ -1,6 +1,7 @@
 """A page reads as its text, and a file held in a structure or a composite is written without its public link."""
 
 from collections.abc import Callable
+from enum import StrEnum
 
 import pytest
 from pydantic import Field, field_serializer
@@ -59,6 +60,41 @@ class _PhotoOfPlace(ImageContent):
 
 class _SignedTextAndImages(TextAndImagesContent):
     author: str
+
+
+class _Material(StrEnum):
+    RAW = "raw"
+
+    def display_name(self) -> str:
+        return "Raw metal"
+
+
+class _PageOfMaterial(PageContent):
+    material: _Material
+
+
+class _PhotoOfMaterial(ImageContent):
+    material: _Material
+
+
+class _PageKeepingItsText(PageContent):
+    text_and_images: TextAndImagesContent = Field(json_schema_extra={ExtraFieldAttribute.IS_HIDDEN: True})
+
+
+class _TextAndImagesKeepingItsText(TextAndImagesContent):
+    text: TextContent | None = Field(default=None, json_schema_extra={ExtraFieldAttribute.IS_HIDDEN: True})
+
+
+class _PageLeavingItsTextOut(PageContent):
+    text_and_images: TextAndImagesContent = Field(exclude=True)
+
+
+class _PageWithSecret(PageContent):
+    secret: str = Field(exclude=True)
+
+
+class _PhotoWithSecret(ImageContent):
+    secret: str = Field(exclude=True)
 
 
 class _Product(StructuredContent):
@@ -182,6 +218,36 @@ class TestHeldFormRendering:
         assert "author: Ana" in rendered
         assert "Words" in rendered
         assert _TOKEN not in rendered
+
+    def test_a_hidden_text_is_not_written(self) -> None:
+        kept_page = _PageKeepingItsText.model_validate(dict(_make_page()))
+        kept_text = _TextAndImagesKeepingItsText(text=TextContent(text=_PAGE_TEXT), images=[_make_image()])
+        page_of_kept_text = PageContent(text_and_images=kept_text, page_view=_make_image())
+        for page in (kept_page, page_of_kept_text):
+            for rendered in (page.rendered_markdown(), _PageHolder(page=page).rendered_markdown()):
+                assert "Leather strap" not in rendered
+                assert _IMAGE_URL in rendered
+                assert _TOKEN not in rendered
+
+    def test_a_composite_leaves_out_what_a_model_leaves_out_of_its_dump(self) -> None:
+        composite = CompositeContent.model_validate(
+            {
+                "photo": _PhotoWithSecret(url=_IMAGE_URL, public_url=_SIGNED_LINK, caption="front", secret="unseen"),
+                "page": _PageWithSecret(secret="unseen", **dict(_make_page())),
+                "other": _PageLeavingItsTextOut(text_and_images=TextAndImagesContent(text=TextContent(text="unseen")), page_view=_make_image()),
+            }
+        )
+        rendered = composite.rendered_markdown()
+        assert "unseen" not in rendered
+        assert "caption: front" in rendered
+        assert "Leather strap" in rendered
+        assert _TOKEN not in rendered
+
+    def test_a_choice_is_written_by_its_display_name(self) -> None:
+        page = _PageOfMaterial(material=_Material.RAW, **dict(_make_page()))
+        photo = _PhotoOfMaterial(url=_IMAGE_URL, material=_Material.RAW)
+        for content in (page, _PageHolder(page=page), _ImageHolder(photo=photo)):
+            assert "material: Raw metal" in content.rendered_markdown()
 
     def test_a_composite_keeps_what_a_model_writes_in_its_own_way(self) -> None:
         composite = CompositeContent.model_validate({"holder": _SerializingHolder(photo=_make_image(caption="front"))})
