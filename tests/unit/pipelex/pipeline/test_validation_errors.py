@@ -191,25 +191,6 @@ class TestBuildValidationErrorItems:
             (CoreCode.METHOD_WIRING_INVALID, "analyze")
         ]
 
-    def test_fallback_message_residual_becomes_single_blueprint_item(self) -> None:
-        """A parse-level failure (only a message, no categorized data) yields one ``blueprint_validation`` item.
-
-        This is the most common failure — a malformed ``.mthds`` file (TOML syntax, an empty
-        blueprint, a bundle elaborator). The bundle could not be turned into a blueprint at all, so
-        ``blueprint_validation`` is the right bucket. It is parse-level, so it has no ``source``, and
-        ``error_type`` stays ``None`` (the message is authoritative).
-        """
-        items = build_validation_error_items(
-            blueprint_errors=[],
-            factory_errors=[],
-            pipe_validation_errors=[],
-            fallback_message="TOML syntax error at line 3, column 1: unclosed table header",
-        )
-        assert [item.category for item in items] == [ValidationErrorCategory.BLUEPRINT_VALIDATION]
-        assert items[0].message == "TOML syntax error at line 3, column 1: unclosed table header"
-        assert items[0].error_type is None
-        assert items[0].source is None
-
     def test_fallback_message_suppressed_when_categorized_data_present(self) -> None:
         """A categorized error wins over the fallback residual — the residual is a last resort only."""
         items = build_validation_error_items(

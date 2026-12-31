@@ -73,18 +73,22 @@ class TestValidateBundleErrorProblem:
     @pytest.mark.builds_problems_without_required_params(
         reason="a message-only verdict's residual item names no declaration, so it carries no field path"
     )
-    def test_message_only_error_surfaces_a_residual_item(self) -> None:
+    @pytest.mark.parametrize("message", ["generic failure", "TOML syntax error at line 3, column 1: unclosed table header"])
+    def test_message_only_error_surfaces_a_residual_item(self, message: str) -> None:
         """No categorized errors → a ``blueprint_validation`` residual still rides the verdict (the invariant is total).
 
         ``validation_error_items`` passes ``fallback_message=self.message``, so a parse-level failure that carries
         only a message (TOML syntax, an empty blueprint, a bundle elaborator) projects one residual item, and its
-        problem one ``method.schema_violation`` item, rather than a bare ``detail`` with no items.
+        problem one ``method.schema_violation`` item, rather than a bare ``detail`` with no items. The item names no
+        source and no error type, even when its message tells a line.
         """
-        error = ValidateBundleError(message="generic failure")
+        error = ValidateBundleError(message=message)
 
         items = error.validation_error_items()
         assert [item.category for item in items] == [ValidationErrorCategory.BLUEPRINT_VALIDATION]
-        assert items[0].message == "generic failure"
+        assert items[0].message == message
+        assert items[0].source is None
+        assert items[0].error_type is None
         problem = error.to_problem(view=ProblemView.CALLER)
         assert problem.errors is not None
         assert [item.code for item in problem.errors] == [CoreCode.METHOD_SCHEMA_VIOLATION]

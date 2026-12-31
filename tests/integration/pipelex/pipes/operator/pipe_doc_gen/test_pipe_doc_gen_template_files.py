@@ -63,8 +63,19 @@ class TestPipeDocGenTemplateFiles:
         bundle_path = write_bundle(directory=tmp_path, step_fields=_DOCX_TEMPLATE_STEP)
         with recording_work_policy() as policy:
             await validate_bundle(mthds_file_path=bundle_path)
-        assert min(policy.amounts_at(place=WorkPlace.INPUT_SHAPES, measure=WorkMeasure.ITEMS)) > 1
-        assert min(policy.amounts_at(place=WorkPlace.INPUT_SHAPES, measure=WorkMeasure.CHARACTERS)) > 1
+        two_inputs = 'inputs      = { invoice = "Invoice", other_invoice = "Invoice" }'
+        two_inputs_path = tmp_path / "two_invoices.mthds"
+        two_inputs_path.write_text(
+            bundle_path.read_text(encoding="utf-8").replace('inputs      = { invoice = "Invoice" }', two_inputs), encoding="utf-8"
+        )
+        with recording_work_policy() as policy_of_two_inputs:
+            await validate_bundle(mthds_file_path=two_inputs_path)
+        for measure in (WorkMeasure.ITEMS, WorkMeasure.CHARACTERS):
+            (size_of_one,) = policy.amounts_at(place=WorkPlace.INPUT_SHAPES, measure=measure)
+            assert size_of_one > 1
+            first_size, size_of_both = policy_of_two_inputs.amounts_at(place=WorkPlace.INPUT_SHAPES, measure=measure)
+            assert first_size == size_of_one
+            assert size_of_both >= 2 * size_of_one
 
         with recording_work_policy(limits={WorkPlace.INPUT_SHAPES: 1}), pytest.raises(ValidateBundleError) as exc_info:
             await validate_bundle(mthds_file_path=bundle_path)

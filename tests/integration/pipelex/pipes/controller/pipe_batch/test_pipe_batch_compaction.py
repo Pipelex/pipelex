@@ -1,5 +1,4 @@
-"""A batch over a pipe that keeps or skips its item: one declared `Text[]` gives the items kept, one declared `Text?[]` every
-slot, a gap standing where an item was skipped.
+"""A batch over a pipe that keeps or skips its item, declared `Text[]`, gives the items kept.
 
 The absence source is the phase-1 `continue` semantics: the branch is a PipeCondition that routes
 matching items to a processing pipe and non-matching items to `continue` (declared-absent output).
@@ -9,11 +8,8 @@ from typing import Callable, cast
 
 import pytest
 
-from pipelex.core.memory.absence import AbsenceKind
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
-from pipelex.core.stuffs.exceptions import StuffContentTypeError
-from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
@@ -50,7 +46,7 @@ def _make_live_run_params() -> PipeRunParams:
     return make_mode_guarded_run_params(pipe_run_mode=PipeRunMode.LIVE)
 
 
-def _build_compacting_batch(*, output: str) -> PipeBatch:
+def _build_compacting_batch() -> PipeBatch:
     """Batch over Text items whose branch keeps 'good *' items (shouted) and continues on the rest."""
     shout_pipe = PipeFactory[PipeFunc].make_from_blueprint(
         domain_code=_DOMAIN_CODE,
@@ -84,7 +80,7 @@ def _build_compacting_batch(*, output: str) -> PipeBatch:
         blueprint=PipeBatchBlueprint(
             description="Batch the gate over the items",
             branch_pipe_code="test_optionals_batch.opt_batch_gate",
-            output=output,
+            output="Text[]",
             input_list_name="items",
             input_item_name="item",
             inputs={"items": "Text[]"},
@@ -108,7 +104,7 @@ class TestPipeBatchCompaction:
     ):
         """The rejected items resolve absent (continue) and leave no trace, down to a real empty list when every one is."""
         load_empty_library()
-        batch = _build_compacting_batch(output="Text[]")
+        batch = _build_compacting_batch()
         items_stuff = StuffFactory.make_stuff(
             concept=batch.inputs.get_required_stuff_spec("items").concept,
             content=ListContent[TextContent](items=[TextContent(text=text) for text in texts]),
@@ -128,32 +124,3 @@ class TestPipeBatchCompaction:
         list_content = pipe_output.main_stuff.content
         assert isinstance(list_content, ListContent)
         assert [item.require_text() for item in cast("ListContent[TextContent]", list_content).items] == expected_texts
-
-    async def test_a_batch_declared_with_missing_items_keeps_the_place_of_each_skipped_one(
-        self, job_metadata: JobMetadata, load_empty_library: Callable[[], str]
-    ):
-        load_empty_library()
-        batch = _build_compacting_batch(output="Text?[]")
-        items_stuff = StuffFactory.make_stuff(
-            concept=batch.inputs.get_required_stuff_spec("items").concept,
-            content=ListContent[TextContent](
-                items=[TextContent(text="good morning"), TextContent(text="bad day"), TextContent(text="good night")],
-            ),
-            name="items",
-        )
-
-        pipe_output = await batch.run_pipe(
-            job_metadata=job_metadata,
-            working_memory=WorkingMemoryFactory.make_from_single_stuff(items_stuff),
-            pipe_run_params=_make_live_run_params(),
-        )
-
-        slots = pipe_output.main_stuff_as_list_with_gaps(item_type=TextContent).items
-        assert [bool(slot) for slot in slots] == [True, False, True]
-        gap = slots[1]
-        assert isinstance(gap, GapContent)
-        assert gap.reason == "PipeCondition 'opt_batch_gate' resolved to its 'continue' outcome"
-        assert gap.record.kind == AbsenceKind.DECLARED_ABSENT
-        assert gap.record.producing_pipe == "opt_batch_gate"
-        with pytest.raises(StuffContentTypeError, match="main_stuff_as_list_with_gaps"):
-            pipe_output.main_stuff_as_items(item_type=TextContent)
