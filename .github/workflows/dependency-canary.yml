@@ -160,11 +160,12 @@ jobs:
   #    how the webhook is tested. A job that ran out of time counts as failed:
   #    GitHub calls it cancelled, though nobody cancelled the run.
   #
-  #    The webhook is a secret of the `slack-notify` Environment, which admits
-  #    `dev` and `main` only. When the Environment holds no value the job FAILS
-  #    rather than skipping, so a missing webhook is a red job instead of a
-  #    silence. The message is built from the jobs' names, the branch, the actor
-  #    and links, never from a log.
+  #    The webhook is a secret of the organization. The job runs in the
+  #    `slack-notify` Environment, which holds no secret and admits `dev` and
+  #    `main` only. When the secret is empty or missing the job FAILS rather than
+  #    skipping, so a missing webhook is a red job instead of a silence. The
+  #    message is built from the jobs' names, the branch, the actor and links,
+  #    never from a log.
   notify:
     name: notify
     needs: [latest-within-ranges, beyond-typer-cap, api-latest-within-ranges]
@@ -183,7 +184,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$WEBHOOK" ]; then
-            echo "::error::the slack-notify Environment holds no SLACK_ALERTING_GITHUB_WEBHOOK_URL, so nothing was posted"
+            echo "::error::the organization secret SLACK_ALERTING_GITHUB_WEBHOOK_URL is empty or missing, so nothing was posted"
             exit 1
           fi
           jq -n --argjson needs "$NEEDS" --arg event "$GITHUB_EVENT_NAME" --arg actor "$GITHUB_ACTOR" \
