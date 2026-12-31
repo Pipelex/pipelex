@@ -130,6 +130,20 @@ class TestPipeLLMDocumentFields:
         assert llm_prompt.user_text.strip() == "[Document 2]\nReport: [Document 3]"
 
     @pytest.mark.parametrize(
+        ("prompt", "expected_text"),
+        [
+            pytest.param("{% if claim.form %}The claim has a form{% endif %}", "The claim has a form", id="presence_check"),
+            pytest.param("$claim.form.url", _FORM, id="field_of_the_document"),
+        ],
+    )
+    async def test_a_read_that_does_not_print_the_document_attaches_nothing(self, mocker: MockerFixture, prompt: str, expected_text: str) -> None:
+        llm_prompt, document_urls = await self._rendered_prompt(mocker, prompt=prompt, claim=_whole_claim())
+
+        assert document_urls == [_COVER]
+        assert llm_prompt.user_text is not None
+        assert llm_prompt.user_text.strip() == f"[Document 1]\n{expected_text}"
+
+    @pytest.mark.parametrize(
         "prompt",
         [
             pytest.param("Done.{% if claim.form %} $claim.form{% endif %}", id="direct_field"),
