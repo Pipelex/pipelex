@@ -1,3 +1,4 @@
+import random
 from collections.abc import Callable
 
 import pytest
@@ -15,6 +16,7 @@ from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipeline.controller_taint import collect_controller_taint_analyses
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.validate_in_process import validate_bundles_in_process
+from tests.integration.pipelex.pipes.controller.drawn_methods import draw_method
 from tests.integration.pipelex.pipes.controller.outline_methods import (
     HEADER,
     MakeOutline,
@@ -92,12 +94,17 @@ def _step_count() -> int:
     return walks_in(library_state=current_library_state()).step_count
 
 
-def _ask_everything(*, pipes: list[PipeAbstract]) -> None:
-    """Ask each pipe for all that a run reads by walking the pipes it reaches."""
+def _ask_for_all_walks(*, pipes: list[PipeAbstract]) -> None:
+    """Ask each pipe for what its walks derive, one pipe after the other."""
     for pipe in pipes:
         pipe.needed_inputs()
         pipe.memory_writes()
         pipe.required_variables()
+
+
+def _ask_everything(*, pipes: list[PipeAbstract]) -> None:
+    """Ask each pipe for all that a run reads by walking the pipes it reaches."""
+    _ask_for_all_walks(pipes=pipes)
     collect_controller_taint_analyses(pipes)
 
 
@@ -166,8 +173,19 @@ class TestNeededInputsWalkBudget:
             step_counts.append(_step_count())
         assert step_counts[1] - step_counts[0] >= 20 * nb_names / 10
 
-    def test_the_steps_of_a_method_do_not_depend_on_the_order_its_pipes_are_walked_in(self, load_empty_library: Callable[[], str]) -> None:
-        """Naming its pipes otherwise, which reorders the outcomes of each condition, or its bundle, changes no count."""
+    # Drawn methods holding loops of sequences, parallels and conditions, in which a controller handing the pipes it calls every
+    # pipe its walk is inside of, and not only those the walk stops at, takes a number of steps that depends on the order.
+    @pytest.mark.parametrize("seed", [25, 74, 178, 194, 226, 254])
+    def test_the_steps_of_a_method_do_not_depend_on_the_order_its_pipes_are_walked_in(self, load_empty_library: Callable[[], str], seed: int) -> None:
+        mthds_content = draw_method(rng=random.Random(seed), nb_controllers=5).mthds_content
+        step_counts: list[int] = []
+        for step in (1, -1):
+            _ask_for_all_walks(pipes=_load_unvalidated(library_id=load_empty_library(), mthds_content=mthds_content)[::step])
+            step_counts.append(_step_count())
+        assert step_counts[0] == step_counts[1] > 0
+
+    def test_naming_the_pipes_of_a_method_otherwise_changes_no_step_count(self, load_empty_library: Callable[[], str]) -> None:
+        """The outcomes of each condition here need the note under one spec: where they disagree, the order they are read in may change the count."""
         step_counts: set[int] = set()
         for prefix in ("side", "branch", "way", "road", "door", "path"):
             _load(library_id=load_empty_library(), mthds_content=condition_outline(depth=6, has_loop=True, prefix=prefix))

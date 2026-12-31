@@ -9,6 +9,7 @@
 ### Removed
 
 - **`NameResolver.threads_held()` (Breaking)**: the resolver of outbound host names no longer reports how many threads a run holds. Nothing in Pipelex read it, and the share of the threads each run may hold is unchanged.
+- **`SequenceTypedFlow.final_slots` (Breaking)**: the typed flow of a `PipeSequence` no longer carries every name it holds after its last step. Read `written_slots` for the names its steps stored; the declared inputs that no step stored are the sequence's own `inputs`.
 
 ## [v0.154.0] - 2026-12-31
 

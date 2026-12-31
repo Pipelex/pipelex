@@ -11,6 +11,7 @@ from pytest_mock import MockerFixture
 from pipelex.config import get_config
 from pipelex.core.memory.absence import AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.exceptions import StuffContentTypeError
 from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.text_content import TextContent
@@ -197,6 +198,29 @@ class TestPipeBatchSlots:
         assert gap.record.problem is not None
         assert gap.record.problem.code == CoreCode.PIPE_FUNCTION_RAISED
         assert gap.record.problem.status is None
+
+    async def test_an_item_a_condition_skipped_leaves_a_gap_in_its_place(self):
+        main = """
+[pipe.main]
+type = "PipeBatch"
+description = "Keeps every word but 'skip'"
+inputs = { words = "Text[]" }
+output = "Text?[]"
+branch_pipe_code = "keep_word"
+input_list_name = "words"
+input_item_name = "word"
+"""
+        response = await _execute(main, words=["one", "skip", "three"])
+
+        slots = _slots(response)
+        assert _describe(slots) == ["ONE", "declared_absent<declared_absent", "THREE"]
+        gap = slots[1]
+        assert isinstance(gap, GapContent)
+        assert not gap
+        assert gap.reason == "PipeCondition 'keep_word' resolved to its 'continue' outcome"
+        assert gap.record.producing_pipe == "keep_word"
+        with pytest.raises(StuffContentTypeError, match="main_stuff_as_list_with_gaps"):
+            response.pipe_output.main_stuff_as_items(item_type=TextContent)
 
     async def test_the_list_is_written_and_read_back_with_its_gaps(self):
         response = await _execute(_READ, words=["one", "bad"])

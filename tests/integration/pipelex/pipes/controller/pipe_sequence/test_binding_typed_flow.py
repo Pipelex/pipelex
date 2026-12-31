@@ -416,10 +416,10 @@ class TestBindingTypedFlow:
         }
         assert binding_slot_names_by_pipe_step == {1: ["amount"], 4: ["amount", "weight"]}
         assert sorted(flow.slots_by_pipe_step[4]) == ["amount", "weight"], "a step's slots are those its pipe reads"
-        assert sorted(flow.final_slots) == ["amount", "labels", "line", "record", "weight"]
-        assert flow.final_slots["record"].producer_step_index == 1
-        assert flow.final_slots["record"].stuff_spec is not None
-        assert flow.final_slots["record"].stuff_spec.concept.concept_ref == "depot_records.Parcel"
+        assert sorted(flow.written_slots) == ["amount", "labels", "line", "record", "weight"]
+        assert flow.written_slots["record"].producer_step_index == 1
+        assert flow.written_slots["record"].stuff_spec is not None
+        assert flow.written_slots["record"].stuff_spec.concept.concept_ref == "depot_records.Parcel"
 
     def test_a_binding_walking_the_replaced_concept_is_refused(self, load_empty_library: Callable[[], str]) -> None:
         """The library refuses the sequence when it loads: the root was replaced by a Parcel, which has no `total`."""
@@ -485,8 +485,8 @@ class TestBindingTypedFlow:
         assert flow.binding_derivations[1].multiplicity is True
         assert flow.binding_specs[1].concept.concept_ref == "native.Number"
         assert flow.binding_specs[1].multiplicity is True
-        assert flow.final_slots["parcels"].stuff_spec is not None
-        assert flow.final_slots["parcels"].stuff_spec.multiplicity is True
+        assert flow.written_slots["parcels"].stuff_spec is not None
+        assert flow.written_slots["parcels"].stuff_spec.multiplicity is True
 
         inputs: PipelineInputs = {"amounts": {"concept": "native.Number", "content": [{"number": 2.5}, {"number": 4}]}}
         response = await PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE).execute(mthds_contents=[mthds_content], inputs=inputs)
