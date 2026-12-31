@@ -136,7 +136,8 @@ class TestReportlabPdfLimits:
 
         assert _embedded_image_sizes(pdf_data=full_size_pdf) == [(400, 200)]
         assert _embedded_image_sizes(pdf_data=scaled_pdf) == [(100, 50)]
-        assert _printed_image_boxes(pdf_data=scaled_pdf) == [pytest.approx(box) for box in _printed_image_boxes(pdf_data=full_size_pdf)]
+        ((full_size_box,), (scaled_box,)) = (_printed_image_boxes(pdf_data=pdf_data) for pdf_data in (full_size_pdf, scaled_pdf))
+        assert scaled_box == pytest.approx(full_size_box)  # pyright: ignore[reportUnknownMemberType]
         assert document_text(pdf_data=scaled_pdf) == document_text(pdf_data=full_size_pdf)
 
     def test_a_bilevel_image_is_scaled_down_as_grey(self, mocker: MockerFixture) -> None:
