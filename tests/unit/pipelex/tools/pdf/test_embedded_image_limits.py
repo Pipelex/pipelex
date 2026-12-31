@@ -160,20 +160,22 @@ class TestEmbeddedImageLimits:
         assert reader_calls.count("image_encoded") == 1
 
     @pytest.mark.parametrize(
-        ("nb_components", "counted_pixels"),
+        ("mode", "nb_components", "counted_pixels"),
         [
-            pytest.param(5, 200, id="four-inks-and-transparency"),
-            pytest.param(8, 1_600, id="eight-components"),
+            pytest.param("RGB", None, 200, id="colours"),
+            pytest.param("RGBA", None, 200, id="colours-and-transparency"),
+            pytest.param("L", 5, 200, id="four-inks-and-transparency"),
+            pytest.param("L", 8, 1_600, id="eight-components"),
         ],
     )
     async def test_the_components_of_a_jpeg_2000_image_are_counted_past_those_of_an_ordinary_one(
-        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, nb_components: int, counted_pixels: int
+        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, mode: str, nb_components: int | None, counted_pixels: int
     ):
         # Read here, where the decoding can be replaced: the image holds more components than it has data for.
         read_pdfs_here(monkeypatch=monkeypatch)
         decode = mocker.patch.object(pdf_reader_program.PdfImage, "get_bitmap")
         decode.return_value.to_pil.return_value = Image.new("L", (20, 10))
-        image = jpeg_2000_image_xobject(width=20, height=10, declared_width=20, declared_height=10, nb_components=nb_components)
+        image = jpeg_2000_image_xobject(width=20, height=10, declared_width=20, declared_height=10, mode=mode, nb_components=nb_components)
         pdf = pages_with_images_pdf(page_images=[[image]])
 
         for max_pixels in (counted_pixels - 1, counted_pixels):
