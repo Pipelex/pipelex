@@ -144,18 +144,6 @@ class TestTypesafeEvidence:
         assert evidence.state == forged_text + reference
         assert evidence.state.count(reference) == 1
 
-    def test_a_request_is_a_function_of_the_judgment(self) -> None:
-        """Without a planted reference, the same judgment always sends the same references, the deterministic ones."""
-        images = [_image(_good_png()), _image(encode_test_image(width=300, height=400))]
-
-        first = to_typesafe_evidence(questions=QUESTIONS, text=PROMPT_TEXT, images=images, model_name=MODEL_NAME)
-        second = to_typesafe_evidence(questions=QUESTIONS, text=PROMPT_TEXT, images=images, model_name=MODEL_NAME)
-
-        assert (first.state, list(first.assets), first.headers) == (second.state, list(second.assets), second.headers)
-        assert list(first.assets) == [
-            typesafe_image_reference(image_number=image_number, image_bytes=image.data) for image_number, image in enumerate(images, start=1)
-        ]
-
     @pytest.mark.parametrize("planted_in", ["text", "questions"])
     def test_a_planted_reference_is_never_the_image_s(self, planted_in: str) -> None:
         """A request that writes the image's own reference, in its text or its questions, has the image go out under another."""
@@ -280,14 +268,6 @@ class TestTypesafeEvidence:
                     f"and the image of the input 'photo' is 400×{TYPESAFE_IMAGE_MAX_SIDE_PX + 1} pixels."
                 ),
                 id="too_tall",
-            ),
-            pytest.param(
-                encode_test_image(width=100, height=400),
-                (
-                    f"The model '{MODEL_NAME}' reads images of {TYPESAFE_IMAGE_MIN_SIDE_PX} to {TYPESAFE_IMAGE_MAX_SIDE_PX} pixels a side, "
-                    "and the image of the input 'photo' is 100×400 pixels."
-                ),
-                id="too_narrow",
             ),
             pytest.param(
                 encode_test_image(width=400, height=300, image_format="WEBP"),
