@@ -79,7 +79,7 @@ class TestInputContractCheck:
         assert found_break.field == "number"
 
     @pytest.mark.asyncio
-    async def test_the_verdict_carries_the_texts_read_and_the_slots_share_the_run_budget(self) -> None:
+    async def test_the_verdict_carries_the_texts_read_and_a_spent_run_budget_refuses_a_pattern(self) -> None:
         """The texts come back for the gate to keep, and a run budget already spent refuses a pattern as not checked."""
         check = _check(values=[_reference()], facts={"pattern": "^[A-Z]+$"}, stored=True)
 

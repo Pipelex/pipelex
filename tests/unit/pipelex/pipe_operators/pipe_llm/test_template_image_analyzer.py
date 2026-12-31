@@ -18,7 +18,10 @@ class TestTemplateImageAnalyzer:
     # --------------------------------------------------------------------------
 
     def test_single_image_variable_creates_direct_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that a single Image variable creates a DIRECT reference."""
+        """Test that a single Image variable creates a DIRECT reference.
+
+        The `at` row of `test_every_syntax_creates_a_direct_reference` asserts the same, but is recorded as slow, so the everyday run skips it.
+        """
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
 
         result = TemplateImageAnalyzer.analyze_template_for_images(
@@ -29,20 +32,6 @@ class TestTemplateImageAnalyzer:
 
         assert len(result) == 1
         assert result[0].variable_path == "image"
-        assert result[0].kind == ImageReferenceKind.DIRECT
-
-    def test_nested_path_to_image_creates_direct_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that a nested path to an Image field creates a DIRECT reference."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateImageAnalyzer.analyze_template_for_images(
-            template_source="Look at this:\n@page.page_view",
-            input_specs={"page": "Page"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 1
-        assert result[0].variable_path == "page.page_view"
         assert result[0].kind == ImageReferenceKind.DIRECT
 
     def test_image_list_input_creates_direct_list_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
