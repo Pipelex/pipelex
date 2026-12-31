@@ -4,6 +4,8 @@ An engine prints in a thread, which waits while the event loop reads a file its 
 no work, so when the file is slow to come it gives its turn up until the file is read, then takes one back before any print
 that has not started. It keeps its thread meanwhile, so others start while the pool the threads come from has one left, and the
 prints of one caller hold part of the pool at most, the others waiting without a thread (`PrintThreads`).
+A caller alone has every turn. While the print of another caller waits, a caller who is known leaves it one: its own prints
+that wait are passed over, and one at work gives its turn up at the end of its next read.
 Nothing is refused here: how many prints a caller has working or waiting is stated on each turn, and what the files read for
 them hold is counted, for the work policy to be asked about.
 """
@@ -44,15 +46,15 @@ class PrintTurn:
 
 
 class PrintTurns:
-    """The turns of the process, at most `max_working` held at once."""
+    """The turns of the process, at most `max_working` held at once, one of them left to another caller whose print waits."""
 
     def __init__(self, *, max_working: int) -> None:
         self.max_working = max_working
         self._condition = threading.Condition()
-        self._nb_working = 0
-        # The threads waiting for a turn, those of the prints whose file came served before those of the prints to start.
-        self._resuming: deque[object] = deque()
-        self._starting: deque[object] = deque()
+        self._working: set[PrintTurn] = set()
+        # The print of each thread waiting for a turn, those whose file came served before those to start.
+        self._resuming: deque[PrintTurn] = deque()
+        self._starting: deque[PrintTurn] = deque()
         self._caller_print_counts: Counter[str | None] = Counter()
         # What the files read for the prints of each caller hold, until each print ends.
         self._caller_file_bytes: Counter[str | None] = Counter()
@@ -142,33 +144,50 @@ class PrintTurns:
                 if not turn.nb_reads:
                     self._take(turn=turn, goes_first=True)
 
+    def is_owed_to_another(self, *, turn: PrintTurn) -> bool:
+        """Whether the print holds the turn its caller leaves to the print of another, which waits for it."""
+        with self._condition:
+            return turn.is_working and self._leaves_one(turn=turn)
+
+    def _leaves_one(self, *, turn: PrintTurn) -> bool:
+        """Whether the other prints of the turn's caller hold all it may while the print of another caller waits: all the turns but one."""
+        if turn.caller_id is None:
+            return False
+        nb_others_working = sum(working.caller_id == turn.caller_id for working in self._working if working is not turn)
+        return nb_others_working >= max(self.max_working - 1, 1) and any(
+            waiting.caller_id != turn.caller_id for waiting in (*self._resuming, *self._starting)
+        )
+
+    def _next_turn(self) -> PrintTurn | None:
+        """The first print in line, but for those of a caller who leaves a turn to another."""
+        return next((waiting for waiting in (*self._resuming, *self._starting) if not self._leaves_one(turn=waiting)), None)
+
     def _give_up(self, *, turn: PrintTurn) -> None:
         if turn.is_working:
             turn.is_working = False
-            self._nb_working -= 1
+            self._working.remove(turn)
         self._condition.notify_all()
 
     def _take(self, *, turn: PrintTurn, goes_first: bool) -> None:
         """Wait for a turn and take it, unless the print is over, has taken one meanwhile, or waits for another read, which takes it."""
-        place = object()
         line = self._resuming if goes_first else self._starting
-        line.append(place)
+        line.append(turn)
 
         def is_settled() -> bool:
             return turn.is_over or turn.is_working or turn.nb_reads > 0
 
         def can_go_on() -> bool:
-            return is_settled() or ((self._resuming or self._starting)[0] is place and self._nb_working < self.max_working)
+            return is_settled() or (len(self._working) < self.max_working and self._next_turn() is turn)
 
         try:
             self._condition.wait_for(can_go_on)
         finally:
-            line.remove(place)
+            line.remove(turn)
             # The next print waiting may be the first in line now.
             self._condition.notify_all()
         if not is_settled():
             turn.is_working = True
-            self._nb_working += 1
+            self._working.add(turn)
 
 
 class _AskedPrint(NamedTuple):

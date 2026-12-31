@@ -6,6 +6,8 @@
 
 - **Markdown with many links converts faster**: links, images, references and bare addresses are each read once as a line is parsed. The HTML, the printed documents and the views made from Markdown are the same.
 - **A spreadsheet's filled-down formulas load faster**: a formula that a workbook states once for many cells is measured once for all of them. The cells read, the limits applied and what the work policy is asked are the same.
+- **A method whose prompts read structures with `| with_images` loads faster and takes less memory**: the image fields a structure holds are counted, and their paths are no longer listed. The same templates are accepted and refused, with the same messages, and the same images reach the model in the same order. An `ImageReference` therefore loses its `nested_image_paths`, and so do the image references in the graph's `pipe_registry`: each keeps its `variable_path`, its `kind` and `is_optional`.
+- **Documents printed for different callers take turns more evenly**: when a `PipeDocGen` print waits while the prints of one other caller are the only ones at work, it takes the turn of one of them as soon as that print ends or has read a file, in place of waiting behind them all. A caller whose prints are alone still has as many at work at once as before.
 
 ## [v0.153.2] - 2026-12-30
 

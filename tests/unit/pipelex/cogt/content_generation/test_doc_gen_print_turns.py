@@ -80,6 +80,15 @@ async def _wait_until(condition: Callable[[], bool]) -> None:
     raise AssertionError(msg)
 
 
+def _wait_for_line(*, turns: PrintTurns, length: int) -> None:
+    for _poll in range(WAIT_SECONDS * 100):
+        if turns.nb_waiting == length:
+            return
+        threading.Event().wait(0.01)
+    msg = "the line never had that length"
+    raise AssertionError(msg)
+
+
 @pytest.mark.asyncio(loop_scope="class")
 class TestDocGenPrintTurns:
     @pytest.fixture
@@ -223,6 +232,42 @@ class TestDocGenPrintTurns:
 
         assert engine.ended == ["Quick", *[PHOTO_URL] * max_prints]
 
+    @pytest.mark.parametrize("image_url", [pytest.param(None, id="read by the engine"), pytest.param(PHOTO_URL, id="read before the print")])
+    async def test_a_print_starts_between_the_quick_reads_of_another_callers_prints(
+        self, mocker: MockerFixture, engine: _ReadingEngine, image_url: str | None
+    ) -> None:
+        turns = PrintTurns(max_working=4)
+        mocker.patch.object(doc_gen_generate, "_PRINT_TURNS", turns)
+        mocker.patch.object(doc_gen_generate, "_QUICK_READ_SECONDS", WAIT_SECONDS)
+        mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", mocker.AsyncMock(return_value=UriBytes(data=b"\x89PNG photo")))
+        are_at_work, may_read, other_is_printed = threading.Event(), threading.Event(), threading.Event()
+        all_at_work = threading.Barrier(4, action=are_at_work.set)
+
+        def render(*, job: RenderJob, resources: RenderResources) -> RenderedDocument:
+            assert job.layout is not None
+            if job.layout.title == "Of another caller":
+                engine.ended.append(job.layout.title)
+                other_is_printed.set()
+            else:
+                all_at_work.wait(WAIT_SECONDS)
+                assert may_read.wait(WAIT_SECONDS)
+                for number in range(200):
+                    resources.load(uri=PHOTO_URL, position=f"image {number} of the document")
+                    if other_is_printed.wait(0.005):
+                        break
+                engine.ended.append(job.layout.title)
+            return RenderedDocument(data=b"done")
+
+        mocker.patch.object(engine, "render", side_effect=render)
+        reading = [asyncio.create_task(self._print(mocker=mocker, title="With images", image_url=image_url)) for _ in range(4)]
+        await _wait_until(are_at_work.is_set)
+        other = asyncio.create_task(self._print(mocker=mocker, title="Of another caller", user_id="bob"))
+        await _wait_until(lambda: turns.nb_waiting == 1)
+        may_read.set()
+        await asyncio.wait_for(asyncio.gather(other, *reading), timeout=WAIT_SECONDS)
+
+        assert engine.ended == ["Of another caller", *["With images"] * 4]
+
     async def test_the_wait_to_start_is_no_part_of_the_time_the_reads_may_take(self, mocker: MockerFixture, engine: _ReadingEngine) -> None:
         turns = PrintTurns(max_working=1)
         mocker.patch.object(doc_gen_generate, "_PRINT_TURNS", turns)
@@ -347,28 +392,63 @@ class TestPrintTurns:
             with turns.asked_for(caller_id=None) as turn, turns.working(turn=turn):
                 order.append("started")
 
-        def wait_for_line(length: int) -> None:
-            for _poll in range(WAIT_SECONDS * 100):
-                if turns.nb_waiting == length:
-                    return
-                threading.Event().wait(0.01)
-            msg = "the line never had that length"
-            raise AssertionError(msg)
-
         with ThreadPoolExecutor(max_workers=3) as executor:
             reading = executor.submit(print_reading)
             assert reads_begun.wait(WAIT_SECONDS)
             holding = executor.submit(print_holding)
             assert holder_works.wait(WAIT_SECONDS)
             starting = executor.submit(print_starting)
-            wait_for_line(1)
+            _wait_for_line(turns=turns, length=1)
             file_came.set()
-            wait_for_line(2)
+            _wait_for_line(turns=turns, length=2)
             holder_may_end.set()
             for future in (reading, holding, starting):
                 future.result(timeout=WAIT_SECONDS)
 
         assert order == ["resumed", "started"]
+
+    @pytest.mark.parametrize(
+        ("caller_id", "expected_order"),
+        [
+            pytest.param("alice", ["of another caller", "fifth"], id="known caller"),
+            pytest.param(None, ["fifth", "of another caller"], id="unknown caller"),
+        ],
+    )
+    def test_a_caller_has_every_turn_until_the_print_of_another_waits(self, caller_id: str | None, expected_order: list[str]) -> None:
+        turns = PrintTurns(max_working=4)
+        order: list[str] = []
+        all_at_work = threading.Barrier(5)
+        may_end = [threading.Event() for _ in range(4)]
+        owed: list[bool] = []
+
+        def print_holding(number: int) -> None:
+            with turns.asked_for(caller_id=caller_id) as turn, turns.working(turn=turn):
+                owed.append(turns.is_owed_to_another(turn=turn))
+                all_at_work.wait(WAIT_SECONDS)
+                assert may_end[number].wait(WAIT_SECONDS)
+                owed.append(turns.is_owed_to_another(turn=turn))
+
+        def print_starting(name: str, *, starting_caller_id: str | None) -> None:
+            with turns.asked_for(caller_id=starting_caller_id) as turn, turns.working(turn=turn):
+                order.append(name)
+
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            holding = [executor.submit(print_holding, number) for number in range(4)]
+            all_at_work.wait(WAIT_SECONDS)
+            starting = [executor.submit(print_starting, "fifth", starting_caller_id=caller_id)]
+            _wait_for_line(turns=turns, length=1)
+            starting.append(executor.submit(print_starting, "of another caller", starting_caller_id="bob"))
+            _wait_for_line(turns=turns, length=2)
+            may_end[0].set()
+            for future in (holding[0], *starting):
+                future.result(timeout=WAIT_SECONDS)
+            for event in may_end[1:]:
+                event.set()
+            for future in holding:
+                future.result(timeout=WAIT_SECONDS)
+
+        assert order == expected_order
+        assert owed == [False] * 4 + [caller_id is not None] + [False] * 3
 
 
 class TestPrintThreads:
