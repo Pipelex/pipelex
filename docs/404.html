@@ -85,8 +85,8 @@
         const segments = path.split('/').filter(seg => seg);
         const firstSegment = segments[0];
 
-        // Check if it's a version: "latest", "pre-release", or starts with "0." (e.g., "0.17")
-        const hasVersion = firstSegment === 'latest' || firstSegment === 'pre-release' || (firstSegment && firstSegment.startsWith('0.'));
+        // Check if it's a version: "latest", "pre-release", or a version number (e.g., "0.17.4")
+        const hasVersion = firstSegment === 'latest' || firstSegment === 'pre-release' || /^\d+\.\d/.test(firstSegment || '');
 
         // Check if we're on a version's root 404 page (exactly /{version}/404.html)
         const isVersionRoot404 = segments.length === 2 && segments[1] === '404.html';
@@ -154,24 +154,46 @@
             return p;
         }
 
-        if (!hasVersion) {
-            // No version in URL, rewrite old paths then redirect to /latest/...
-            const rewritten = rewritePath(path);
-            const newUrl = '/latest' + rewritten + window.location.search + window.location.hash;
-            window.location.replace(newUrl);
-        } else if (isVersionRoot404 && firstSegment !== 'latest') {
-            // We tried a version's 404.html but it doesn't exist (invalid version)
-            // Fall back to /latest/404.html
-            window.location.replace('/latest/404.html');
-        } else if (!isVersionRoot404) {
-            // Has version but not on 404 page, rewrite old paths then redirect to that version's styled 404 page
-            const remainingPath = '/' + segments.slice(1).join('/');
-            const rewrittenPath = rewritePath(remainingPath);
-            const version404Url = rewrittenPath !== remainingPath
-                ? '/' + firstSegment + rewrittenPath + window.location.search + window.location.hash
-                : '/' + firstSegment + '/404.html';
-            window.location.replace(version404Url);
+        // Only the recent versions stay online: whether the site still lists the version in the URL.
+        // When the list cannot be read, the version is taken as listed.
+        async function isListed(version) {
+            if (version === 'latest') {
+                return true;
+            }
+            try {
+                const response = await fetch('/versions.json');
+                const versions = await response.json();
+                return versions.some(entry => entry.version === version || entry.aliases.includes(version));
+            } catch {
+                return true;
+            }
         }
+
+        async function redirect() {
+            const suffix = window.location.search + window.location.hash;
+            if (!hasVersion) {
+                // No version in URL, rewrite old paths then redirect to /latest/...
+                window.location.replace('/latest' + rewritePath(path) + suffix);
+                return;
+            }
+            // Keep the trailing slash: the pages are directories
+            const remainingPath = path.slice(path.indexOf(firstSegment) + firstSegment.length) || '/';
+            if (!await isListed(firstSegment)) {
+                // The version is no longer online: open the same page of the latest one
+                window.location.replace('/latest' + rewritePath(remainingPath) + suffix);
+            } else if (isVersionRoot404 && firstSegment !== 'latest') {
+                // The version's own 404.html doesn't exist: fall back to /latest/404.html
+                window.location.replace('/latest/404.html');
+            } else if (!isVersionRoot404) {
+                // Has version but not on 404 page, rewrite old paths then redirect to that version's styled 404 page
+                const rewrittenPath = rewritePath(remainingPath);
+                window.location.replace(rewrittenPath !== remainingPath
+                    ? '/' + firstSegment + rewrittenPath + suffix
+                    : '/' + firstSegment + '/404.html');
+            }
+        }
+
+        redirect();
     </script>
 </head>
 <body>

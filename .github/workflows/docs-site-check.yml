@@ -1,0 +1,78 @@
+name: Documentation site check
+
+# Looks at docs.pipelex.com from outside, every day: does it serve the newest
+# release on PyPI, does it serve what its gh-pages branch holds, and is it within
+# its size budget. `deploy-docs.yml` checks its own deployment, but it cannot say
+# that it never ran. A failed scheduled run says so in Slack (the `notify` job).
+# What to do then is in docs/CLAUDE.md, "When the site is not published".
+
+on:
+  schedule:
+    - cron: "30 6 * * *" # every day, 06:30 UTC
+  workflow_dispatch:
+    inputs:
+      notify:
+        description: Post this run's outcome to Slack, whatever it is, to test the notification
+        type: boolean
+        default: false
+
+# One run at a time per branch and per trigger, never a running one cancelled, as in `dependency-canary.yml`.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  DO_NOT_TRACK: "1"
+
+jobs:
+  check:
+    name: Check the live site
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VIRTUAL_ENV: ${{ github.workspace }}/.venv
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install
+        run: make install
+
+      - name: Fetch the published branch
+        run: git fetch --depth=1 origin +refs/heads/gh-pages:refs/remotes/origin/gh-pages
+
+      - name: Compare the live site with PyPI and with its branch
+        run: .venv/bin/pipelex-dev docs-site-check --ref origin/gh-pages
+
+  # The same webhook and Environment as `dependency-canary.yml`: without a webhook the job FAILS rather than skipping.
+  notify:
+    name: notify
+    needs: [check]
+    if: ${{ always() && ((github.event_name == 'schedule' && needs.check.result != 'success') || (github.event_name == 'workflow_dispatch' && inputs.notify)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: slack-notify
+    permissions: {}
+    steps:
+      - name: Post to Slack
+        env:
+          WEBHOOK: ${{ secrets.SLACK_ALERTING_GITHUB_WEBHOOK_URL }}
+          RESULT: ${{ needs.check.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GUIDE_URL: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/docs/CLAUDE.md#when-the-site-is-not-published
+        run: |
+          set -euo pipefail
+          if [ -z "$WEBHOOK" ]; then
+            echo "::error::the slack-notify Environment holds no SLACK_ALERTING_GITHUB_WEBHOOK_URL, so nothing was posted"
+            exit 1
+          fi
+          jq -n --arg result "$RESULT" --arg repository "$GITHUB_REPOSITORY" --arg run "$RUN_URL" --arg guide "$GUIDE_URL" '
+            {text: (if $result == "success"
+              then ":large_green_circle: docs.pipelex.com is up to date with `\($repository)`. This message tests the Slack notification. <\($run)|Open the run>."
+              else ":red_circle: The daily check of docs.pipelex.com failed: the site may be out of date or too large to publish. <\($run)|Open the run>. <\($guide)|What to do>."
+              end)}' \
+            | curl --fail-with-body -sS --retry 3 --max-time 30 -H 'Content-Type: application/json' --data @- "$WEBHOOK"
