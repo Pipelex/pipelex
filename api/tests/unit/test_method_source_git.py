@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from mthds.method_tree.digest import digest_of_contents
-from pipelex.methods.exceptions import MethodPackageSymlinkError
+from pipelex.libraries.exceptions import MethodTreeLoadError
 
 from pipelex_api.method_source import fetched_method
 from tests.unit._constants import STUB_CALLER_IDENTITY, STUB_METHOD_ADDRESS, STUB_METHOD_MANIFEST, VALID_MTHDS
@@ -51,10 +51,13 @@ class TestMethodSourceGit:
         package_dir = install_method_package(files={"documents.mthds": VALID_MTHDS})
         (package_dir / "linked.mthds").symlink_to("documents.mthds")
         _commit_all(package_dir=package_dir)
+        # Only the commit holds the link, so the check of the clone's working tree has nothing to refuse.
+        (package_dir / "linked.mthds").unlink()
 
-        with pytest.raises(MethodPackageSymlinkError) as exc_info:
+        with pytest.raises(MethodTreeLoadError) as exc_info:
             fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY)
 
+        assert exc_info.value.problem_params() == {"reason": "symbolic_link"}
         message = str(exc_info.value)
         assert "linked.mthds" in message
         assert STUB_METHOD_ADDRESS in message
