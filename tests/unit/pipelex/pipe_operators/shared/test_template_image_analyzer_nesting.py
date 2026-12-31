@@ -118,16 +118,19 @@ class TestTemplateImageAnalyzerNesting:
         assert {image_reference.kind for image_reference in references.image_references} == {ImageReferenceKind.NESTED}
         assert listed_paths.call_count == 0
 
+    @pytest.mark.parametrize("template_source", ["{{ album.left|with_images }}", "{{ album.right.left|with_images }}"])
     def test_a_structure_holding_more_image_fields_than_the_limit_is_refused(
-        self, load_empty_library: Callable[[], str], mocker: MockerFixture
+        self, load_empty_library: Callable[[], str], mocker: MockerFixture, template_source: str
     ) -> None:
-        """A template reading, through several fields, a structure that holds more image fields than this runtime analyzes is refused."""
+        """A template reading, through one field or several, a structure that holds more image fields than this runtime analyzes is
+        refused, naming the limit.
+        """
         mocker.patch.object(image_field_search, "get_max_nested_image_paths", return_value=8)
         _load_album(library_id=load_empty_library(), depth=6)
 
         with pytest.raises(NestedImagePathLimitError) as exc_info:
             TemplateImageAnalyzer.analyze_template_for_images(
-                template_source="{{ album.right.left|with_images }}", input_specs={"album": "Level0"}, domain_code="invented_album"
+                template_source=template_source, input_specs={"album": "Level0"}, domain_code="invented_album"
             )
 
         assert exc_info.value.problem_params()["limit"] == 8
