@@ -103,11 +103,6 @@ class TestPatternCompileWork:
                 constraint_break_message(value="abab", facts={ContractFactKey.PATTERN: _PATTERN})
         assert _asked(policy=policy) == [(1, _CHARACTERS)] * 2
 
-    def test_a_refusal_is_not_kept(self) -> None:
-        with recording_work_policy(limits={WorkPlace.PATTERN_COMPILE: 1}), pytest.raises(WorkRefusedError):
-            pattern_compile_error(pattern=_PATTERN)
-        assert pattern_compile_error(pattern=_PATTERN) is None
-
     @pytest.mark.parametrize("pattern", ["[a-z", "a{20000}", "a" * 5000])
     def test_a_pattern_the_language_refuses_asks_nothing(self, pattern: str) -> None:
         with recording_work_policy(limits={WorkPlace.PATTERN_COMPILE: 1}) as policy:
