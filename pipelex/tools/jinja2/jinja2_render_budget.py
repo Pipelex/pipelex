@@ -652,7 +652,7 @@ def _container_names_size(*, value: object) -> int:
     kind = type(value)
     if kind in _UNNAMED_CONTAINER_TYPES:
         return 0
-    field_names: tuple[str, ...] = getattr(kind, "_fields", ()) if issubclass(kind, tuple) else ()
+    field_names: tuple[str, ...] = getattr(kind, "_fields", ()) if isinstance(value, tuple) else ()
     # A subclass of a list or of a dict may print its name around its brackets, and what it was made with.
     return len(kind.__name__) + ELEMENT_UNITS + sum(map(len, field_names)) + 3 * len(field_names)
 
