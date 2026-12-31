@@ -719,6 +719,19 @@ class ValueFormRenderable(Protocol):
 
 
 @runtime_checkable
+class HeldFormRenderable(Protocol):
+    """A model written, inside the text of the value that holds it, as something else than all of its fields.
+
+    A file, such as an `Image`, answers the dict of the fields it has, without its public link; a `Page` answers its text.
+    Only a structure's or a composite's text asks it: what the model is dumped, validated or written as JSON from stays its
+    fields. It is no `ValueFormRenderable`, whose dict the render budget sizes every rendering from, JSON included: a dict
+    leaving a field out would make that estimate fall below what a JSON rendering writes.
+    """
+
+    def rendered_held_form(self) -> dict[str, Any] | str: ...
+
+
+@runtime_checkable
 class ValueFieldReadable(Protocol):
     """A model one of whose fields may hold nothing while its value lives elsewhere: a reader of that field reads `require_value`.
 
@@ -754,6 +767,7 @@ def serialize_model(
     into a dictionary, omitting any fields marked with
     'json_schema_extra={ExtraFieldAttribute.IS_HIDDEN: True}'.
 
+    A model that is a `HeldFormRenderable` gives its held form, any hidden field left out of it, in place of its fields.
     The models held in a list, a tuple or a dict are serialized too, at any depth, a tuple as a list.
     Any other value that is not a BaseModel is returned as-is.
     """
@@ -793,6 +807,14 @@ def serialize_model(
             case FieldVisibility.ONLY_HIDDEN_FIELDS:
                 if not is_hidden:
                     fields_to_exclude.add(field_name)
+
+    # A model written in another way inside the text of what holds it, such as a file or a page, answers that way.
+    if isinstance(obj, HeldFormRenderable):
+        held_form = obj.rendered_held_form()
+        if isinstance(held_form, str):
+            return held_form
+        shown_form = {field_name: value for field_name, value in held_form.items() if field_name not in fields_to_exclude}
+        return serialize_model(obj=shown_form, field_visibility=field_visibility, is_stringify_enums=is_stringify_enums)
 
     # Build a dict, omitting hidden fields. Recursively handle nested models.
     data: dict[str, Any] = {}

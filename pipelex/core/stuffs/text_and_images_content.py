@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import Field
 from typing_extensions import override
@@ -42,6 +42,16 @@ class TextAndImagesContent(StuffContent):
         if self.text:
             return self.text.rendered_markdown(level=level, is_pretty=is_pretty)
         return ""
+
+    def rendered_held_form(self) -> dict[str, Any] | str:
+        """Its text, as it renders by itself: what a structure holding it writes (`HeldFormRenderable`).
+
+        A class adding fields of its own answers all of its fields, so that none of them is lost.
+        """
+        field_names = type(self).model_fields
+        if field_names.keys() != TextAndImagesContent.model_fields.keys():
+            return {field_name: getattr(self, field_name) for field_name in field_names}
+        return self.rendered_plain()
 
     # TODO: include the images into the HTML rendering
     @override

@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import Field
 from typing_extensions import override
@@ -18,6 +18,27 @@ class PageContent(StructuredContent):
 
     text_and_images: TextAndImagesContent = Field(..., description="The text and images content extracted from the page")
     page_view: ImageContent | None = Field(default=None, description="The screenshot of the page")
+
+    @property
+    def _has_fields_of_its_own(self) -> bool:
+        """Whether the class adds fields to a page's. A concept refining `Page` adds none."""
+        return type(self).model_fields.keys() != PageContent.model_fields.keys()
+
+    @override
+    def rendered_markdown(self, *, level: int = 1, is_pretty: bool = False) -> str:
+        """The page's text, its images and its view left out: `| with_images` is what sends them to a model.
+
+        A class adding fields of its own renders as a structure, so that none of them is lost.
+        """
+        if self._has_fields_of_its_own:
+            return super().rendered_markdown(level=level, is_pretty=is_pretty)
+        return self.text_and_images.rendered_markdown(level=level, is_pretty=is_pretty)
+
+    def rendered_held_form(self) -> dict[str, Any] | str:
+        """The page's text: what a structure holding the page writes (`HeldFormRenderable`)."""
+        if self._has_fields_of_its_own:
+            return {field_name: getattr(self, field_name) for field_name in type(self).model_fields}
+        return self.text_and_images.rendered_plain()
 
     @override
     def rendered_pretty(self, *, title: str | None = None, depth: int = 0) -> "PrettyPrintable":

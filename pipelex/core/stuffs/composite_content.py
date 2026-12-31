@@ -8,6 +8,7 @@ from pipelex.core.stuffs.html_rendering import render_value_html
 from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIELDS, StoredValueContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.tools.misc.markdown_utils import convert_to_markdown
+from pipelex.tools.typing.pydantic_utils import HeldFormRenderable
 
 
 class CompositeContent(StuffContent):
@@ -62,7 +63,8 @@ class CompositeContent(StuffContent):
 
 
 def _with_stored_values(*, value: Any, dumped: Any) -> Any:
-    """What `value` serialized into, the reference of each content held in storage replaced by its value.
+    """What `value` serialized into, the reference of each content held in storage replaced by its value, and each file or
+    page by what it is written as inside another value (`HeldFormRenderable`).
 
     Anything else stays as it was serialized: a field its model leaves out or writes in its own way, a stored content's included.
 
@@ -74,6 +76,14 @@ def _with_stored_values(*, value: Any, dumped: Any) -> Any:
         if isinstance(value, StoredValueContent) and value.is_stored and dumped_dict == value.smart_dump():
             other_fields = {name: item for name, item in dumped_dict.items() if name not in STORED_VALUE_REFERENCE_FIELDS}
             return {value.value_field_name: value.require_value(), **other_fields}
+        if isinstance(value, StuffContent) and isinstance(value, HeldFormRenderable) and dumped_dict == value.smart_dump():
+            held_form = value.rendered_held_form()
+            if isinstance(held_form, str):
+                return held_form
+            return {
+                name: _with_stored_values(value=item, dumped=dumped_dict[name]) if name in dumped_dict and item is getattr(value, name) else item
+                for name, item in held_form.items()
+            }
         parts: dict[Any, Any]
         if isinstance(value, CompositeContent):
             parts = value.components
