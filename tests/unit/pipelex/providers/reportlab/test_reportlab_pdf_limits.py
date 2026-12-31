@@ -7,6 +7,7 @@ import zlib
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 import pytest
+from markdown_it import MarkdownIt
 from PIL import Image as PilImage
 from PIL import ImageChops, PngImagePlugin
 from PIL.PngImagePlugin import PngImageFile
@@ -299,6 +300,18 @@ class TestReportlabPdfLimits:
         pdf_data = render_layout(blocks=[MarkdownBlock(markdown=notes), SectionBlock(title="Copy", level=1, blocks=[MarkdownBlock(markdown=notes)])])
         assert parse_spy.call_count == 1
         assert document_text(pdf_data=pdf_data).count("Pens") == 2
+
+    def test_a_markdown_table_padded_past_the_conversion_budget_is_refused(self, mocker: MockerFixture) -> None:
+        """A short table whose header is wide parses into many padded cells, which the conversion is charged for before it parses."""
+        _use_limits(mocker, max_markdown_characters=500)
+        header = "|" + "|".join(f" c{index} " for index in range(20)) + "|"
+        delimiter = "|" + "|".join(" --- " for _ in range(20)) + "|"
+        wide_table = "\n".join([header, delimiter, *(["| x |"] * 20)])
+        assert len(wide_table) < 500
+        parse_spy = mocker.spy(MarkdownIt, "parse")
+        with pytest.raises(MarkdownFormattingBudgetError, match="Markdown text"):
+            render_layout(blocks=[MarkdownBlock(markdown=wide_table)])
+        assert parse_spy.call_count == 0
 
     def test_the_markdown_texts_of_a_document_share_one_budget(self, mocker: MockerFixture) -> None:
         """Each text fits on its own, and together they pass the characters a document's Markdown may have."""

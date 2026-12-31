@@ -31,6 +31,8 @@ from tests.unit.pipelex.cogt.content_generation.cases import (
     RingEnd,
     SchemaRebuildCases,
     SetDefaults,
+    SharedTitles,
+    TitledTypes,
     Tuples,
     UnvalidatedDefaults,
 )
@@ -430,6 +432,28 @@ class TestSchemaToModel:
         tree = result_class.model_validate({"label": "root", "children": [{"label": "leaf"}]})
         assert tree.children[0].label == "leaf"  # type: ignore[attr-defined]
         assert type(tree.children[0]) is result_class  # type: ignore[attr-defined]
+
+    def test_the_class_of_a_reference_with_a_title_is_named_by_its_key(self) -> None:
+        """A title written beside a reference titles the field's items, and leaves the name of the class they are built from."""
+        schema, title = _unique_schema(TitledTypes)
+        assert schema["properties"]["counters"]["items"] == {"$ref": "#/$defs/Counter", "title": "Entry"}
+
+        result_class = SchemaToModelFactory.make_from_json_schema(schema, class_name=title)
+
+        instance = result_class.model_validate({"names": ["a"], "counters": [{"count": 2}], "maybe_numbers": [None, 1]})
+        assert type(instance.counters[0]).__name__ == "Counter"  # type: ignore[attr-defined]
+
+    def test_definitions_sharing_a_title_keep_their_keys(self) -> None:
+        """Each definition's class is named after its `$defs` key and carries its title apart, so shared titles keep both keys."""
+        schema = SharedTitles.model_json_schema()
+        assert {definition["title"] for definition in schema["$defs"].values()} == {"Item"}
+
+        result_class = SchemaToModelFactory.make_from_json_schema(schema, class_name="SharedTitles")
+
+        for field_name in ("first", "second"):
+            field_class = result_class.model_fields[field_name].annotation
+            assert isinstance(field_class, type)
+            assert schema["properties"][field_name]["$ref"] == f"#/$defs/{field_class.__name__}"
 
     def test_enumeration_definition_rebuilds_as_an_enum_equal_to_its_values(self) -> None:
         """An enumeration in `$defs` rebuilds as an Enum class of that name whose members equal their values."""
