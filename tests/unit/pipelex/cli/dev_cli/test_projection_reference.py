@@ -226,6 +226,7 @@ class TestOutOfMatrixNatives:
                 ],
                 {"choice": "choice_value", "confidence": 0.0},
             ),
+            ("native.TextAndImages", [_text(name="inner")], {"inner": "inner_value"}),
             (
                 "native.Rating",
                 [
@@ -238,7 +239,7 @@ class TestOutOfMatrixNatives:
         ],
     )
     def test_an_object_shaped_native_keeps_its_envelope(self, native_ref: str, fields: list[dict[str, Any]], expected_content: dict[str, Any]):
-        """These natives are objects in the descriptor, so they keep their envelope with no entry in the out-of-matrix set.
+        """These natives are objects in the descriptor, so they keep their envelope whether or not the out-of-matrix set names them.
 
         `native.Date` renders as an object once its optional `time` is included, and the shaper dispatches a native's bare
         value on its scalar kind, so the object form only survives a round trip inside its envelope. Unwrapping it would
