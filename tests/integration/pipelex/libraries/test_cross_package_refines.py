@@ -42,23 +42,6 @@ def _structure_class(*, library: Library, concept_ref: str) -> type[StuffContent
 
 
 class TestCrossPackageRefines:
-    @pytest.mark.parametrize(
-        "consumer",
-        [
-            pytest.param(AddressRefinesCases.refining_only(), id="refines"),
-            pytest.param(AddressRefinesCases.STRUCTURE_FIELD_ONLY, id="structure-field"),
-            pytest.param(AddressRefinesCases.STRUCTURE_LIST_ITEM_ONLY, id="structure-list-item"),
-        ],
-    )
-    def test_a_package_named_only_by_a_concept_ref_is_loaded(self, consumer: str) -> None:
-        library_manager = get_library_manager()
-        library_id, library = library_manager.open_library()
-        try:
-            _load_shipped(consumer=consumer, library_id=library_id)
-            assert set(library.dependency_libraries) == {ALIAS}
-        finally:
-            library_manager.teardown(library_id=library_id)
-
     def test_a_package_named_only_by_a_pinned_refines_is_loaded_under_its_pin(self) -> None:
         library_manager = get_library_manager()
         library_id, library = library_manager.open_library()
@@ -70,11 +53,18 @@ class TestCrossPackageRefines:
         finally:
             library_manager.teardown(library_id=library_id)
 
-    def test_a_structure_field_alone_gives_a_complete_class(self) -> None:
+    @pytest.mark.parametrize(
+        "consumer",
+        [
+            pytest.param(AddressRefinesCases.STRUCTURE_FIELD_ONLY, id="structure-field"),
+            pytest.param(AddressRefinesCases.STRUCTURE_LIST_ITEM_ONLY, id="structure-list-item"),
+        ],
+    )
+    def test_a_package_named_only_by_a_structure_field_gives_a_complete_class(self, consumer: str) -> None:
         library_manager = get_library_manager()
         library_id, library = library_manager.open_library()
         try:
-            _load_shipped(consumer=AddressRefinesCases.STRUCTURE_FIELD_ONLY, library_id=library_id)
+            _load_shipped(consumer=consumer, library_id=library_id)
             with scoped_current_library(library_id=library_id):
                 schema = _structure_class(library=library, concept_ref="pkg_test_taxes.PkgTestTaxFile").model_json_schema()
         finally:

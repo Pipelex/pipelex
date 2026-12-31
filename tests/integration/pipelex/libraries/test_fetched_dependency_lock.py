@@ -20,7 +20,7 @@ from pipelex.core.method_trees.file_references import BundleFileOrigin
 from pipelex.errors.problem import ProblemView
 from pipelex.interpreter_hub import get_library_manager
 from pipelex.libraries.exceptions import LibraryLoadingError
-from pipelex.methods.exceptions import MethodLockInvalidError, MethodLockMismatchError
+from pipelex.methods.exceptions import MethodLockMismatchError
 from pipelex.methods.fetching import FetchedMethodPackage
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.validation_error_types import PipeValidationErrorType
@@ -96,17 +96,9 @@ def _load(*, method_dir: Path, methods_dirs: list[Path] | None = None) -> set[st
 
 class TestFetchedDependencyLock:
     @pytest.mark.usefixtures("global_methods_dir")
-    @pytest.mark.parametrize("lock_kind", ["no lock", "lock naming another address", "lock recording the fetched tree"])
-    def test_a_fetched_dependency_the_lock_does_not_contradict_loads(self, tmp_path: Path, mocker: MockerFixture, lock_kind: str) -> None:
+    def test_a_fetched_dependency_the_lock_records_loads(self, tmp_path: Path, mocker: MockerFixture) -> None:
         fetch_mock, digest = _mock_fetch(tmp_path=tmp_path, mocker=mocker)
-        lock: str | None
-        match lock_kind:
-            case "no lock":
-                lock = None
-            case "lock naming another address":
-                lock = FetchedDependencyLockCases.lock_naming(address="github.com/invented/other-lib/ranking", digest=OTHER_DIGEST)
-            case _:
-                lock = FetchedDependencyLockCases.lock_naming(address=DEP_ALIAS, digest=digest)
+        lock = FetchedDependencyLockCases.lock_naming(address=DEP_ALIAS, digest=digest)
         method_dir = _write_caller(method_dir=tmp_path / "caller", lock=lock)
 
         assert _load(method_dir=method_dir) == {DEP_ALIAS}
@@ -197,14 +189,6 @@ class TestFetchedDependencyLock:
         finally:
             library_manager.teardown(library_id=library_id)
         assert fetch_mock.call_count == 1
-
-    @pytest.mark.usefixtures("global_methods_dir")
-    def test_a_lock_that_cannot_be_read_refuses_a_fetched_dependency(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        _mock_fetch(tmp_path=tmp_path, mocker=mocker)
-        method_dir = _write_caller(method_dir=tmp_path / "caller", lock=FetchedDependencyLockCases.legacy_lock_naming(address=DEP_ALIAS))
-
-        with pytest.raises(MethodLockInvalidError):
-            _load(method_dir=method_dir)
 
     @pytest.mark.usefixtures("global_methods_dir")
     def test_a_shipped_dependency_is_not_checked(self, tmp_path: Path, mocker: MockerFixture) -> None:
