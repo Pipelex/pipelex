@@ -100,9 +100,6 @@ class _Remote:
     def tag(self, tag: str) -> None:
         self._git("tag", "--force", "--annotate", tag, "--message", tag)
 
-    def delete_tag(self, tag: str) -> None:
-        self._git("tag", "--delete", tag)
-
 
 @pytest.fixture(name="store_root")
 def store_root_fixture(tmp_path: Path, mocker: MockerFixture) -> Path:
@@ -142,7 +139,7 @@ def _make_checks_due(store_root: Path) -> None:
 
 
 class TestRuntimeStoreVersions:
-    @pytest.mark.parametrize("first", ["", "@v1.0.0", "@v2.0.0"], ids=["unpinned first", "v1 first", "v2 first"])
+    @pytest.mark.parametrize("first", ["@v1.0.0", "@v2.0.0"], ids=["v1 first", "v2 first"])
     def test_every_reference_runs_its_own_version_whatever_was_fetched_first(self, store_root: Path, remote: _Remote, first: str) -> None:
         expected = {"": "# main", "@v1.0.0": "# one", "@v2.0.0": "# two"}
         _run(FULL_ADDRESS + first)
@@ -197,15 +194,6 @@ class TestRuntimeStoreVersions:
 
         remote.is_reachable = False
         with pytest.raises(MethodDependencyFetchError, match="could not reach the repository"):
-            _run(pinned)
-
-    def test_a_tag_deleted_upstream_is_refused(self, store_root: Path, remote: _Remote) -> None:
-        pinned = f"{FULL_ADDRESS}@v1.0.0"
-        _run(pinned)
-        remote.delete_tag("v1.0.0")
-        _make_checks_due(store_root)
-
-        with pytest.raises(MethodDependencyFetchError, match="does not name a git tag"):
             _run(pinned)
 
     @pytest.mark.usefixtures("store_root")

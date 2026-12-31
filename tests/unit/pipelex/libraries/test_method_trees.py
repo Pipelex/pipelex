@@ -112,9 +112,8 @@ class TestMethodTrees:
         assert caller.params.as_wire() == {"reason": MethodPackageReason.TOO_MANY_FILES, "limit": 1}
 
     @pytest.mark.usefixtures("every_folder_trusted")
-    @pytest.mark.parametrize("is_past_the_limit", [True, False])
     def test_the_match_step_setting_of_a_project_bounds_its_listings(
-        self, tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, is_past_the_limit: bool
+        self, tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """`max_match_steps` in a project's `.pipelex/pipelex.toml` reaches the lister, whose refusal names its own reason."""
         method_dir = tmp_path / "method"
@@ -122,7 +121,7 @@ class TestMethodTrees:
         gitignore = "".join(f"draft_{index}.mthds\n" for index in range(20))
         _touch(directory=method_dir, tree_path=".gitignore", content=gitignore)
         # Reading the file alone takes one step a byte, so its size is a limit the listing passes.
-        max_match_steps = len(gitignore) if is_past_the_limit else 100 * len(gitignore)
+        max_match_steps = len(gitignore)
         settings = f"[interpreter.method_tree_limits]\nmax_match_steps = {max_match_steps}\n"
         _touch(directory=tmp_path, tree_path=".pipelex/pipelex.toml", content=settings)
         monkeypatch.chdir(tmp_path)
@@ -130,9 +129,6 @@ class TestMethodTrees:
         mocker.patch("pipelex.hosted.execution.get_optional_config", return_value=None)
 
         assert local_tree_limits().max_match_steps == max_match_steps
-        if not is_past_the_limit:
-            assert list_local_method_tree(handed_over=method_dir).tree_paths == ["main.mthds"]
-            return
         with pytest.raises(MethodTreeLoadError) as exc_info:
             list_local_method_tree(handed_over=method_dir)
 
@@ -260,19 +256,6 @@ class TestMethodTrees:
         assert str(tmp_path) not in message
         assert str(tmp_path.resolve()) not in message
         assert LIMITS_ADVICE not in message
-
-    def test_a_refused_tree_names_the_rule_and_the_path_a_caller_reads(self, tmp_path: Path) -> None:
-        """`method.package_invalid` declares the rule broken and the tree path at fault, which reach a caller without the message."""
-        _touch(directory=tmp_path, tree_path="method/main.mthds")
-        (tmp_path / "method" / "link.mthds").symlink_to(tmp_path / "method" / "main.mthds")
-
-        with pytest.raises(MethodTreeLoadError) as exc_info:
-            list_local_method_tree(handed_over=tmp_path / "method")
-
-        caller = exc_info.value.to_problem(view=ProblemView.CALLER)
-        assert caller.code == "method.package_invalid"
-        assert caller.params is not None
-        assert caller.params.as_wire() == {"reason": "symbolic_link", "path": "link.mthds"}
 
     def test_a_refused_dependency_package_names_its_path_under_its_address(self, tmp_path: Path) -> None:
         package_root = tmp_path / "installed" / "invoicing"

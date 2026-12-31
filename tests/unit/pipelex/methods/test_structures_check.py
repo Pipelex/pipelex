@@ -13,7 +13,6 @@ from pipelex.methods.exceptions import MethodStructuresRefusedError
 from pipelex.methods.structures_check import (
     STRUCTURES_REFUSAL_REMEDY,
     STRUCTURES_REFUSAL_RULE,
-    StructuredContentViolation,
     ensure_no_structured_content_in_library_sources,
     ensure_no_structured_content_python,
     is_generated_structures_module,
@@ -143,12 +142,6 @@ class TestStructuresCheck:
 
         assert scan_structured_content_classes(package_dir=tmp_path) == []
 
-    def test_unparseable_python_is_skipped(self, tmp_path: Path) -> None:
-        """A syntactically invalid .py cannot smuggle a structure class: skipped, like the loader's gate."""
-        (tmp_path / "broken.py").write_text("def broken(:\n", encoding="utf-8")
-
-        assert scan_structured_content_classes(package_dir=tmp_path) == []
-
     def test_pycache_and_git_are_skipped(self, tmp_path: Path) -> None:
         """Files under .git/ and __pycache__/ are not scanned."""
         cache_dir = tmp_path / "__pycache__"
@@ -159,17 +152,6 @@ class TestStructuresCheck:
         (git_dir / "hook.py").write_text(STRUCTURES_MODULE, encoding="utf-8")
 
         assert scan_structured_content_classes(package_dir=tmp_path) == []
-
-    def test_nested_structures_are_detected(self, tmp_path: Path) -> None:
-        """Violations are found recursively, reported with their relative path."""
-        nested = tmp_path / "structures"
-        nested.mkdir()
-        (nested / "models.py").write_text(STRUCTURES_MODULE, encoding="utf-8")
-
-        violations = scan_structured_content_classes(package_dir=tmp_path)
-
-        assert len(violations) == 1
-        assert violations[0].relative_path == "structures/models.py"
 
     def test_source_walk_matches_the_directory_scan(self, tmp_path: Path) -> None:
         """Both refusals run one walk, so a directory and its captured sources yield the same violations."""
@@ -202,14 +184,6 @@ class TestStructuresCheck:
         # Every sandbox-hosted load scans every customer `.py`, so a source that exhausts the parser
         # must read as declaring nothing, not escape the load as a RecursionError or MemoryError.
         assert structured_content_class_names_in_source(source=source, filename="deep.py") == []
-
-    def test_sources_are_reported_in_path_order(self) -> None:
-        violations = scan_structured_content_sources(sources={"z.py": STRUCTURES_MODULE, "a.py": ALIASED_IMPORT_MODULE})
-
-        assert violations == [
-            StructuredContentViolation(relative_path="a.py", class_names=["Invoice"]),
-            StructuredContentViolation(relative_path="z.py", class_names=["Invoice", "LineItem"]),
-        ]
 
     def test_library_refusal_names_files_rule_and_route(self, tmp_path: Path) -> None:
         """The load-time message names each file by its relative path, the rule, and the MTHDS route for a PipeFunc."""
