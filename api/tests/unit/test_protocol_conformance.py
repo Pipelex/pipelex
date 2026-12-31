@@ -107,7 +107,7 @@ class TestProtocolConformance:
         assert statuses == {path: 200 if path == "/v1/version" else 401 for path in PROTOCOL_PATHS}
 
     def test_the_models_route_refuses_a_caller_without_a_credential(self):
-        """Under `AUTH_MODE=api_key` the real check stands in front of `/models`, whose own handler needs no caller."""
+        """`verify_api_key`, mounted on the API router, stands in front of `/models`, whose own handler needs no caller."""
         app = FastAPI(redirect_slashes=False)
         app.include_router(api_router, prefix="/v1", dependencies=[Depends(verify_api_key)])
         register_exception_handlers(app)
