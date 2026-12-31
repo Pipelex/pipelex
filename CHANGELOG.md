@@ -8,6 +8,10 @@
 - **A `Page` written into a prompt is its text (Breaking)**: `@page` and `$page`, for a `Page` or a `Page[]`, write the text of the page, where they wrote every field it holds, the address and the public link of each of its images among them. On a web page with many images those links could cost far more tokens than the text, and the images themselves were not sent. `{{ page|with_images }}` still sends them. A prompt that read the addresses from `@page` can loop over `page.text_and_images.images`. The `main_stuff.md` of an output that is a page changes in the same way.
 - **An image, a document or a recording held in a structure is written without its `public_url` (Breaking)**: a structure or a `Composite` written whole into a prompt, or into `main_stuff.md`, writes the fields each file has, its `url` included, and leaves out its public link, which may be signed, and its empty fields. A page held there is written as its text. The JSON and HTML renderings are unchanged, and a template can still read `public_url` by name.
 
+### Fixed
+
+- **A prompt reads a list of images, or an absent image, held in a field**: `$page.text_and_images.images` failed the step, and so did an optional image field holding nothing, even inside its own `{% if %}`. The list now sends each image and prints their numbers, and an empty field sends nothing. A field holding a list of structures that hold images failed too: it is now written as text, and `| with_images` sends its images.
+
 ## [v0.155.0] - 2026-12-31
 
 ### Changed
@@ -18,7 +22,6 @@
 
 ### Fixed
 
-- **A prompt reads a list of images, or an absent image, held in a field**: `$page.text_and_images.images` failed the step, and so did an optional image field holding nothing, even inside its own `{% if %}`. The list now sends each image and prints their numbers, and an empty field sends nothing. A field holding a list of structures that hold images failed too: it is now written as text, and `| with_images` sends its images.
 - **A step reading a Word, Excel or PowerPoint file as its PDF works on the hosted platform again**: the PDF made of the file was kept at `<source key>.pdf`, such as `report.docx.pdf`, a name with two dots that the inference gateway refuses, so the step failed with `input.file_unreadable`. It is now kept at `<source stem>--<source extension>--printed-pages.pdf`, or `<storage scope>/<sha256>--<format>--printed-pages.pdf` for a source outside storage. A PDF kept under the old name is no longer found, so its file is converted once more the next time a step needs it.
 - **docs.pipelex.com serves the current release again**: it had stayed at 0.140.0 since that release, because the site had grown past what GitHub Pages publishes.
 - **`| with_images` accepts an input holding its images in a list or at any depth**: `{{ gallery|with_images }}` is accepted and sends the images when the structure of `gallery` holds a list of images, a list of structures holding some, or a structure holding some further down, where the method was refused with "the type has no nested images". An input whose structure holds no image is still refused, and so is a `Dynamic` or `Anything` one. A structure read this way is held to `max_nested_image_paths` like any other.
