@@ -244,22 +244,18 @@ class TestContractFacts:
         assert len(pattern) == MAX_PATTERN_SOURCE_CHARACTERS
         assert malformed_fact_message(key=ContractFactKey.PATTERN, value=pattern) is None
 
-    def test_a_pattern_past_the_source_bound_is_malformed_and_never_compiled(self) -> None:
-        """A pattern one character longer than the bound is refused, naming the bound, before either engine reads it, and
-        neither the kept verdicts nor the kept compiled patterns hold it afterwards.
-        """
-        _COMPILE_VERDICTS.clear()  # pyright: ignore[reportPrivateUsage]
-        _COMPILED_PATTERNS.clear()  # pyright: ignore[reportPrivateUsage]
-        regex_module_cache: dict[Any, Any] = getattr(regex, "_cache", None) or getattr(getattr(regex, "_main", None), "_cache", {})
-        regex_cache_size = len(regex_module_cache)
+    def test_a_pattern_past_the_source_bound_is_malformed_and_never_compiled(self, mocker: MockerFixture) -> None:
+        """A pattern one character longer than the bound is refused, naming the bound, before either engine reads it, and is not kept."""
+        before_compile = mocker.spy(contract_facts, "_error_before_compile")
+        engine_compile = mocker.spy(contract_facts.regex, "compile")
         pattern = "[" + "a" * (MAX_PATTERN_SOURCE_CHARACTERS - 1) + "]"
         assert len(pattern) == MAX_PATTERN_SOURCE_CHARACTERS + 1
         message = malformed_fact_message(key=ContractFactKey.PATTERN, value=pattern)
         assert message is not None
         assert str(MAX_PATTERN_SOURCE_CHARACTERS) in message
-        assert len(_COMPILE_VERDICTS) == 0  # pyright: ignore[reportPrivateUsage]
-        assert len(_COMPILED_PATTERNS) == 0  # pyright: ignore[reportPrivateUsage]
-        assert len(regex_module_cache) == regex_cache_size
+        before_compile.assert_not_called()
+        engine_compile.assert_not_called()
+        assert _COMPILE_VERDICTS.get(key=pattern) is _CACHE_MISS
 
     @pytest.mark.parametrize("pattern", ["^[a-z]{2001}$", "^" + "a" * 4097 + "$"], ids=["counted_positions", "source_length"])
     def test_a_class_built_with_a_malformed_pattern_is_refused(self, pattern: str) -> None:

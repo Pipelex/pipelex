@@ -69,7 +69,11 @@ class Invoice(sc_module.StructuredContent):
     total: float
 """
 
+# A source is parsed only when it spells the base's name, so one whose parse is to fail starts with this class.
+NOTE_CLASS = "class Note(StructuredContent):\n    pass\n"
+
 UNRELATED_ALIAS_MODULE = """\
+from pipelex.core.stuffs.structured_content import StructuredContent
 from some.other.module import OtherBase as SC
 
 
@@ -170,14 +174,14 @@ class TestStructuresCheck:
         assert scan_structured_content_sources(sources=modules) == scan_structured_content_classes(package_dir=tmp_path)
 
     def test_unparseable_source_declares_nothing(self) -> None:
-        assert structured_content_class_names_in_source(source="def broken(:\n", filename="broken.py") == []
-        assert structured_content_class_names_in_source(source="x = 1\0\n", filename="nul.py") == []
+        assert structured_content_class_names_in_source(source=NOTE_CLASS + "def broken(:\n", filename="broken.py") == []
+        assert structured_content_class_names_in_source(source=NOTE_CLASS + "x = 1\0\n", filename="nul.py") == []
 
     @pytest.mark.parametrize(
         "source",
         [
-            pytest.param("x = a" + ".a" * 200_000 + "\n", id="attribute_chain_exhausts_recursion"),
-            pytest.param("x = " + "-" * 200_000 + "1\n", id="unary_run_overflows_parser_stack"),
+            pytest.param(NOTE_CLASS + "x = a" + ".a" * 200_000 + "\n", id="attribute_chain_exhausts_recursion"),
+            pytest.param(NOTE_CLASS + "x = " + "-" * 200_000 + "1\n", id="unary_run_overflows_parser_stack"),
         ],
     )
     def test_source_too_deep_to_parse_declares_nothing(self, source: str) -> None:
@@ -257,27 +261,14 @@ class TestStructuresCheck:
         assert len(policy.requests) == len(class_names)
 
     def test_the_sources_of_one_scan_are_stated_together(self, tmp_path: Path) -> None:
-        source = "class Note(StructuredContent):\n    pass\n"
-        sources_by_dir = {tmp_path / "one": {"a.py": source, "b.py": source}, tmp_path / "two": {"c.py": source}}
+        source_a, source_b, source_c = NOTE_CLASS, NOTE_CLASS + "# a comment\n", NOTE_CLASS + "# a comment\n" * 10
+        size_a, size_b, size_c = len(source_a), len(source_b), len(source_c)
+        sources_by_dir = {tmp_path / "one": {"a.py": source_a, "b.py": source_b}, tmp_path / "two": {"c.py": source_c}}
         with recording_work_policy() as policy, pytest.raises(MethodStructuresRefusedError):
             ensure_no_structured_content_in_library_sources(sources_by_dir=sources_by_dir)
         assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.ITEMS) == [1, 2, 3]
-        assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.BYTES) == [len(source), 2 * len(source), 3 * len(source)]
-        assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.ITEM_BYTES) == [len(source)] * 3
+        assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.BYTES) == [size_a, size_a + size_b, size_a + size_b + size_c]
+        assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.ITEM_BYTES) == [size_a, size_b, size_c]
 
-        with recording_work_policy(limits={WorkPlace.PYTHON_PARSE: 2 * len(source)}), pytest.raises(WorkRefusedError):
+        with recording_work_policy(limits={WorkPlace.PYTHON_PARSE: size_a + size_b}), pytest.raises(WorkRefusedError):
             ensure_no_structured_content_in_library_sources(sources_by_dir=sources_by_dir)
-
-    def test_the_size_of_each_source_is_stated_apart_from_the_total(self) -> None:
-        short_source = "class Note(StructuredContent):\n    pass\n"
-        long_source = short_source + "# a comment\n" * 10
-        limited_to_one_item = recording_work_policy(limits={WorkPlace.PYTHON_PARSE: len(short_source)}, limited_measure=WorkMeasure.ITEM_BYTES)
-
-        with limited_to_one_item as policy, pytest.raises(WorkRefusedError):
-            scan_structured_content_sources(sources={"a.py": short_source, "b.py": short_source, "c.py": long_source})
-
-        assert policy.amounts_at(place=WorkPlace.PYTHON_PARSE, measure=WorkMeasure.ITEM_BYTES) == [
-            len(short_source),
-            len(short_source),
-            len(long_source),
-        ]
