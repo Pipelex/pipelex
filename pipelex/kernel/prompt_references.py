@@ -34,17 +34,14 @@ class ImageReference(BaseModel):
     This model captures:
     - The variable path referenced in the template
     - The kind of reference (direct, list, or nested with filter)
-    - For nested references, the paths to nested images within the structure
+
+    A nested reference does not say where its structure holds images: the `with_images` filter finds them in the value
+    when the prompt is rendered.
     """
 
     variable_path: str = Field(description="The variable path referenced in the template, e.g., 'portrait', 'doc.cover', 'pages'")
 
     kind: ImageReferenceKind = Field(description="The kind of image reference")
-
-    nested_image_paths: list[str] | None = Field(
-        default=None,
-        description="For NESTED kind: relative paths to images within the structure, e.g., ['text_and_images.images', 'page_view']",
-    )
 
     is_optional: bool = Field(
         default=False,
@@ -62,8 +59,7 @@ class ImageReference(BaseModel):
             case ImageReferenceKind.DIRECT_LIST:
                 return f"ImageReference(DIRECT_LIST: {self.variable_path})"
             case ImageReferenceKind.NESTED:
-                nested_str = ", ".join(self.nested_image_paths or [])
-                return f"ImageReference(NESTED: {self.variable_path} -> [{nested_str}])"
+                return f"ImageReference(NESTED: {self.variable_path})"
 
 
 class DocumentReferenceKind(StrEnum):
