@@ -48,6 +48,7 @@ class TestPatternCompileWork:
             pytest.param("a{3}", 5, id="a_copy_for_each_repeat_and_one_for_the_further_ones"),
             pytest.param("a{3,9}", 6, id="its_length_when_it_holds_less"),
             pytest.param("(?:abcdefgh){1}", 15, id="a_count_of_one_repeats_nothing"),
+            pytest.param("abcd{1}", 7, id="a_count_of_one_after_a_single_character"),
             pytest.param("(?:abcdefghijklmnop){01}", 24, id="a_count_of_one_written_with_a_zero"),
             pytest.param("(?:abcdefghijklmnop){1,01}", 26, id="a_range_of_one"),
             pytest.param("(?x)(?:abcdefghijklmnop){ 1 }", 29, id="a_verbose_count_of_one"),

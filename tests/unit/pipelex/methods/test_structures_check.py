@@ -13,6 +13,7 @@ from pipelex.methods.exceptions import MethodStructuresRefusedError
 from pipelex.methods.structures_check import (
     STRUCTURES_REFUSAL_REMEDY,
     STRUCTURES_REFUSAL_RULE,
+    StructuredContentViolation,
     ensure_no_structured_content_in_library_sources,
     ensure_no_structured_content_python,
     is_generated_structures_module,
@@ -146,6 +147,12 @@ class TestStructuresCheck:
 
         assert scan_structured_content_classes(package_dir=tmp_path) == []
 
+    def test_unparseable_python_is_skipped(self, tmp_path: Path) -> None:
+        """A syntactically invalid .py cannot smuggle a structure class: skipped, like the loader's gate."""
+        (tmp_path / "broken.py").write_text("def broken(:\n", encoding="utf-8")
+
+        assert scan_structured_content_classes(package_dir=tmp_path) == []
+
     def test_pycache_and_git_are_skipped(self, tmp_path: Path) -> None:
         """Files under .git/ and __pycache__/ are not scanned."""
         cache_dir = tmp_path / "__pycache__"
@@ -173,21 +180,31 @@ class TestStructuresCheck:
 
         assert scan_structured_content_sources(sources=modules) == scan_structured_content_classes(package_dir=tmp_path)
 
-    def test_unparseable_source_declares_nothing(self) -> None:
-        assert structured_content_class_names_in_source(source=NOTE_CLASS + "def broken(:\n", filename="broken.py") == []
-        assert structured_content_class_names_in_source(source=NOTE_CLASS + "x = 1\0\n", filename="nul.py") == []
+    @pytest.mark.parametrize("start", ["", NOTE_CLASS], ids=["base_not_named", "base_named"])
+    def test_unparseable_source_declares_nothing(self, start: str) -> None:
+        assert structured_content_class_names_in_source(source=start + "def broken(:\n", filename="broken.py") == []
+        assert structured_content_class_names_in_source(source=start + "x = 1\0\n", filename="nul.py") == []
 
+    @pytest.mark.parametrize("start", ["", NOTE_CLASS], ids=["base_not_named", "base_named"])
     @pytest.mark.parametrize(
         "source",
         [
-            pytest.param(NOTE_CLASS + "x = a" + ".a" * 200_000 + "\n", id="attribute_chain_exhausts_recursion"),
-            pytest.param(NOTE_CLASS + "x = " + "-" * 200_000 + "1\n", id="unary_run_overflows_parser_stack"),
+            pytest.param("x = a" + ".a" * 200_000 + "\n", id="attribute_chain_exhausts_recursion"),
+            pytest.param("x = " + "-" * 200_000 + "1\n", id="unary_run_overflows_parser_stack"),
         ],
     )
-    def test_source_too_deep_to_parse_declares_nothing(self, source: str) -> None:
+    def test_source_too_deep_to_parse_declares_nothing(self, source: str, start: str) -> None:
         # Every sandbox-hosted load scans every customer `.py`, so a source that exhausts the parser
         # must read as declaring nothing, not escape the load as a RecursionError or MemoryError.
-        assert structured_content_class_names_in_source(source=source, filename="deep.py") == []
+        assert structured_content_class_names_in_source(source=start + source, filename="deep.py") == []
+
+    def test_sources_are_reported_in_path_order(self) -> None:
+        violations = scan_structured_content_sources(sources={"z.py": STRUCTURES_MODULE, "a.py": ALIASED_IMPORT_MODULE})
+
+        assert violations == [
+            StructuredContentViolation(relative_path="a.py", class_names=["Invoice"]),
+            StructuredContentViolation(relative_path="z.py", class_names=["Invoice", "LineItem"]),
+        ]
 
     def test_library_refusal_names_files_rule_and_route(self, tmp_path: Path) -> None:
         """The load-time message names each file by its relative path, the rule, and the MTHDS route for a PipeFunc."""
@@ -272,3 +289,11 @@ class TestStructuresCheck:
 
         with recording_work_policy(limits={WorkPlace.PYTHON_PARSE: size_a + size_b}), pytest.raises(WorkRefusedError):
             ensure_no_structured_content_in_library_sources(sources_by_dir=sources_by_dir)
+
+    def test_a_source_past_the_size_of_one_file_is_refused(self) -> None:
+        """The policy bounds each file by itself, whatever the scan read before it."""
+        long_source = NOTE_CLASS + "# a comment\n" * 10
+        limited_to_one_item = recording_work_policy(limits={WorkPlace.PYTHON_PARSE: len(NOTE_CLASS)}, limited_measure=WorkMeasure.ITEM_BYTES)
+
+        with limited_to_one_item, pytest.raises(WorkRefusedError):
+            scan_structured_content_sources(sources={"a.py": NOTE_CLASS, "b.py": NOTE_CLASS, "c.py": long_source})

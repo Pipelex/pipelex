@@ -102,6 +102,19 @@ class TestFetchBounds:
         assert fetch_mock.call_count == 1
         assert "fetches it again 60 seconds after the failed fetch" in str(second_info.value)
 
+    @pytest.mark.usefixtures("isolated_methods_dirs")
+    def test_a_failed_fetch_is_tried_again_once_its_time_has_passed(self, mocker: MockerFixture) -> None:
+        """Past the retry time, the reference is fetched again."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        mocker.patch("pipelex.methods.fetch_on_miss.FAILED_FETCH_RETRY_SECONDS", 0)
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=MethodFetchError("repository not found"))
+
+        for _attempt in range(2):
+            with pytest.raises(MethodDependencyFetchError):
+                resolve_address_based_method(full_address=FULL_ADDRESS)
+
+        assert fetch_mock.call_count == 2
+
     def test_a_load_fetches_no_more_than_its_count(self, mocker: MockerFixture) -> None:
         """Past the count one load fetches, the next fetch of the load is refused."""
         mocker.patch("pipelex.methods.fetch_on_miss.MAX_FETCHES_PER_LOAD", 1)
@@ -356,6 +369,32 @@ class TestFetchesOffTheLoad:
             await loading
 
         assert fetch_ended.is_set()
+
+    @pytest.mark.asyncio
+    async def test_a_package_at_the_root_of_its_repository_is_fetched_once(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """A package referenced by its repository's address alone is answered, when the load runs again, by the copy its fetch installed."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        package_dir = _make_package_dir(tmp_path)
+        root_fetched = FetchedMethodPackage(
+            ref=parse_method_ref(REPOSITORY_ADDRESS),
+            full_address=REPOSITORY_ADDRESS,
+            commit_sha="c" * 40,
+            clone_dir=package_dir.parent,
+            package_dir=package_dir,
+            manifest=parse_methods_toml(MANIFEST),
+        )
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=root_fetched)
+        load_threads: list[str] = []
+
+        def load() -> Path:
+            load_threads.append(threading.current_thread().name)
+            return resolve_address_based_method(full_address=REPOSITORY_ADDRESS).path
+
+        resolved_path = await fetching_off_the_load(load=lambda: run_method_load(load))
+
+        assert (resolved_path / "scoring.mthds").is_file()
+        assert fetch_mock.call_count == 1
+        assert len(load_threads) == 2
 
     @pytest.mark.asyncio
     async def test_a_fetched_copy_removed_before_the_load_runs_again_is_fetched_again(

@@ -140,6 +140,11 @@ class TestPatternTestComparisons:
         assert stated == [3 * comparisons.per_character + comparisons.preparation]
         assert comparisons.preparation > 0
 
+    def test_the_policy_is_asked_about_the_text_and_the_pattern_together(self) -> None:
+        with recording_work_policy() as policy:
+            assert constraint_break_message(value="abcd", facts=_FACTS) is None
+        assert policy.amounts_at(place=WorkPlace.PATTERN_SEARCH, measure=WorkMeasure.COMPARISONS) == [4 * (len(_LETTERS) + 1)]
+
     def test_a_search_the_policy_refuses_is_not_made(self, mocker: MockerFixture) -> None:
         search_spy = mocker.spy(contract_facts, "search_pattern")
         limits = {WorkPlace.PATTERN_SEARCH: 4 * (len(_LETTERS) + 1)}
