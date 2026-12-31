@@ -67,6 +67,7 @@ class TestCrossPackageRefines:
             _load_shipped(consumer=consumer, library_id=library_id)
             with scoped_current_library(library_id=library_id):
                 schema = _structure_class(library=library, concept_ref="pkg_test_taxes.PkgTestTaxFile").model_json_schema()
+            assert set(library.dependency_libraries) == {ALIAS}
         finally:
             library_manager.teardown(library_id=library_id)
 

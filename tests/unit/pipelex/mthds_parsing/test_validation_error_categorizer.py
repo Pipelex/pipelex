@@ -131,6 +131,9 @@ class TestBlueprintValidationErrorCategorizer:
         [
             pytest.param('{ notes = "Text" }', 'str = "Summarize these notes"', "pipe.summarize_notes.str", id="the misspelled key itself"),
             pytest.param(
+                '{ notes = "Text" }', 'prompt-template = "Summarize these notes"', "pipe.summarize_notes.prompt-template", id="a key holding a hyphen"
+            ),
+            pytest.param(
                 '{ notes = "Text", my-notes = { concept = "Text", typo = 1 } }',
                 "",
                 "pipe.summarize_notes.inputs.my-notes.typo",

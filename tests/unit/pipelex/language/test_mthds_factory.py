@@ -283,6 +283,33 @@ class TestMthdsFactoryUnit:
         """Every inline table gets a space inside each brace, once, and Jinja2 templates are left alone."""
         assert MthdsFactory.add_spaces_to_inline_tables(input_toml) == expected
 
+    def test_a_concept_with_a_structure_is_a_table_holding_another(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
+        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
+
+        concept_data = {"ComplexConcept": {"description": "A complex concept", "structure": {"field1": "string", "field2": "int"}}}
+
+        result = MthdsFactory.make_table_obj_for_concept(concept_data)
+
+        assert (
+            result.as_string()
+            == """\
+[ComplexConcept]
+description = 'A complex concept'
+
+[ComplexConcept.structure]
+field1 = "string"
+field2 = "int"
+"""
+        )
+
+    def test_make_table_obj_for_concept_simple_string(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
+        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
+
+        result = MthdsFactory.make_table_obj_for_concept({"SimpleConcept": "A simple concept definition"})
+
+        assert isinstance(result, tomlkit.items.Table)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+        assert result.as_string() == 'SimpleConcept = "A simple concept definition"\n'
+
     def test_a_pipe_is_written_in_the_configured_field_order(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
         """The fields of each pipe follow the configured order, the others come last, and a nested mapping is written inline."""
         _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
@@ -323,6 +350,15 @@ class TestMthdsFactoryUnit:
         concept_table = result["ConceptWithStringStructure"]
         assert isinstance(concept_table, tomlkit.items.Table)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
         assert concept_table["structure"] == "SomeClass"
+
+    def test_dict_to_mthds_styled_toml_with_pipe_section(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
+        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
+
+        data = {"domain": "test", "pipe": {"test_pipe": {"type": "PipeLLM", "description": "Test pipe"}}}
+
+        result = MthdsFactory.dict_to_mthds_styled_toml(data)
+
+        assert result == "domain = 'test'\n\n[pipe.test_pipe]\ntype = 'PipeLLM'\ndescription = 'Test pipe'\n"
 
     @pytest.mark.parametrize(
         ("concept_data", "message"),
@@ -370,6 +406,31 @@ class TestMthdsFactoryUnit:
         assert "domain" in result
         assert "[concept]" in result
         assert "TestConcept" in result
+
+    def test_a_construct_reading_the_memory_alone_is_a_table_of_its_own(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
+        """A construct whose fields all read the memory is still a table of its own, holding every field."""
+        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
+
+        blueprint = PipelexBundleBlueprint(
+            domain="test_domain",
+            pipe={
+                "compose_test": PipeComposeBlueprint.model_validate(
+                    {
+                        "description": "Test compose",
+                        "inputs": {"data": "Text", "info": "Text"},
+                        "output": "JSON",
+                        "construct": {
+                            "value": {"from": "data.field"},
+                            "name": {"from": "info.name"},
+                        },
+                    }
+                )
+            },
+        )
+
+        mthds_content = MthdsFactory.make_mthds_content(blueprint=blueprint)
+
+        assert mthds_content.endswith("[pipe.compose_test.construct]\nvalue = { from = 'data.field' }\nname = { from = 'info.name' }\n")
 
     def test_a_construct_is_written_as_the_author_writes_it(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
         """A construct is a table of its own, holding each field the way it is authored and none of the blueprint's field names."""

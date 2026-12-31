@@ -110,8 +110,9 @@ class TestMethodTrees:
         assert caller.params.as_wire() == {"reason": MethodPackageReason.TOO_MANY_FILES, "limit": 1}
 
     @pytest.mark.usefixtures("every_folder_trusted")
+    @pytest.mark.parametrize("is_past_the_limit", [True, False])
     def test_the_match_step_setting_of_a_project_bounds_its_listings(
-        self, tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, is_past_the_limit: bool
     ) -> None:
         """`max_match_steps` in a project's `.pipelex/pipelex.toml` reaches the lister, whose refusal names its own reason."""
         method_dir = tmp_path / "method"
@@ -119,7 +120,7 @@ class TestMethodTrees:
         gitignore = "".join(f"draft_{index}.mthds\n" for index in range(20))
         _touch(directory=method_dir, tree_path=".gitignore", content=gitignore)
         # Reading the file alone takes one step a byte, so its size is a limit the listing passes.
-        max_match_steps = len(gitignore)
+        max_match_steps = len(gitignore) if is_past_the_limit else 100 * len(gitignore)
         settings = f"[interpreter.method_tree_limits]\nmax_match_steps = {max_match_steps}\n"
         _touch(directory=tmp_path, tree_path=".pipelex/pipelex.toml", content=settings)
         monkeypatch.chdir(tmp_path)
@@ -127,6 +128,9 @@ class TestMethodTrees:
         mocker.patch("pipelex.hosted.execution.get_optional_config", return_value=None)
 
         assert local_tree_limits().max_match_steps == max_match_steps
+        if not is_past_the_limit:
+            assert list_local_method_tree(handed_over=method_dir).tree_paths == ["main.mthds"]
+            return
         with pytest.raises(MethodTreeLoadError) as exc_info:
             list_local_method_tree(handed_over=method_dir)
 
