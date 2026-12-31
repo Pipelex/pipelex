@@ -15,53 +15,29 @@ class TestImageReference:
         ],
     )
     def test_create_reference(self, variable_path: str, kind: ImageReferenceKind) -> None:
-        """Any kind of image reference can be created without nested paths, NESTED included (edge case)."""
+        """Any kind of image reference can be created from its path and kind."""
         ref = ImageReference(variable_path=variable_path, kind=kind)
 
         assert ref.variable_path == variable_path
         assert ref.kind == kind
-        assert ref.nested_image_paths is None
 
-    def test_create_nested_reference_with_paths(self) -> None:
-        """Test creating a NESTED image reference with nested paths."""
-        ref = ImageReference(
-            variable_path="page",
-            kind=ImageReferenceKind.NESTED,
-            nested_image_paths=["text_and_images.images", "page_view"],
-        )
+    def test_a_nested_reference_keeps_its_path_and_kind_only(self) -> None:
+        """What a reference writes, in a run's graph included, does not grow with the structure it reads."""
+        ref = ImageReference(variable_path="page", kind=ImageReferenceKind.NESTED)
 
-        assert ref.variable_path == "page"
-        assert ref.kind == ImageReferenceKind.NESTED
-        assert ref.nested_image_paths == ["text_and_images.images", "page_view"]
+        assert ref.model_dump(mode="json") == {"variable_path": "page", "kind": "nested", "is_optional": False}
 
     @pytest.mark.parametrize(
         ("variable_path", "kind", "expected_kind"),
         [
             pytest.param("avatar", ImageReferenceKind.DIRECT, "DIRECT", id="direct"),
             pytest.param("gallery", ImageReferenceKind.DIRECT_LIST, "DIRECT_LIST", id="direct_list"),
+            pytest.param("document", ImageReferenceKind.NESTED, "NESTED", id="nested"),
         ],
     )
     def test_str_representation(self, variable_path: str, kind: ImageReferenceKind, expected_kind: str) -> None:
-        """Test string representation for a reference without nested paths."""
-        result = str(ImageReference(variable_path=variable_path, kind=kind))
-
-        assert expected_kind in result
-        assert variable_path in result
-
-    def test_str_representation_nested(self) -> None:
-        """Test string representation for NESTED reference."""
-        ref = ImageReference(
-            variable_path="document",
-            kind=ImageReferenceKind.NESTED,
-            nested_image_paths=["cover", "pages.images"],
-        )
-
-        result = str(ref)
-
-        assert "NESTED" in result
-        assert "document" in result
-        assert "cover" in result
-        assert "pages.images" in result
+        """A reference reads as its kind and its path."""
+        assert str(ImageReference(variable_path=variable_path, kind=kind)) == f"ImageReference({expected_kind}: {variable_path})"
 
     def test_nested_path_variable(self) -> None:
         """Test creating a reference with dotted variable path (e.g., doc.cover)."""
