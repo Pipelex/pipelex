@@ -106,6 +106,7 @@ class TestTableCellsBound:
             pytest.param("- step\n\n  ```\n  | a | b |\n  |---|---|\n\n  | 1 |\n  ```\n", id="fence_in_a_list_item"),
             pytest.param("- ```\n  | a | b |\n  |---|---|\n  ```\n", id="fence_on_the_line_of_a_list_marker"),
             pytest.param("> ```\n> | a | b |\n> |---|---|\n> ```\n", id="fence_in_a_quote"),
+            pytest.param(fenced_manifests(count=400), id="long_fence_of_documents"),
         ],
     )
     def test_the_lines_of_a_code_block_count_no_cells(self, document: str, parser: MarkdownIt) -> None:
@@ -157,6 +158,3 @@ class TestTableCellsBound:
         token_spy = mocker.spy(markdown_parser_module, "Token")
         assert table_cells_bound(markdown_text=wide_tables(count=1), max_cells=1_000, parser=parser) > 1_000
         assert push_spy.call_count + token_spy.call_count < 5_000
-
-    def test_a_long_code_block_of_documents_counts_no_cells(self, parser: MarkdownIt) -> None:
-        assert table_cells_bound(markdown_text=fenced_manifests(count=400), parser=parser) == 0

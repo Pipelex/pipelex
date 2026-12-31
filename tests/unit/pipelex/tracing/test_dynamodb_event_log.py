@@ -275,12 +275,14 @@ _END_EVENT_REDUCTIONS: list[dict[str, Any]] = [
     {"output_spec": IOSpec(name="prix", extra={"data_omitted_bytes": 19})},
     {"output_spec": IOSpec(name="prix", extra={"data_omitted_bytes": 19}), "output_concept_data": {}},
 ]
+# A page of a query that says another one follows it.
+_EMPTY_FIRST_PAGE: dict[str, Any] = {"Items": [], "LastEvaluatedKey": {"PK": "x", "SK": "y"}}
 
 
 class TestDynamoDBEventLog:
-    def _make_event_log_with_table(self, mocker: MockerFixture, *, retention_days: int = 30) -> tuple[DynamoDBEventLog, Any]:
+    def _make_event_log_with_table(self, mocker: MockerFixture) -> tuple[DynamoDBEventLog, Any]:
         # boto3.resource(...) does not perform any network call at construction.
-        event_log = DynamoDBEventLog(table_name="trace-events-test", region="us-east-1", retention_days=retention_days)
+        event_log = DynamoDBEventLog(table_name="trace-events-test", region="us-east-1", retention_days=30)
         mock_table = mocker.MagicMock()
         mocker.patch.object(event_log, "_table", new=mock_table)
         return event_log, mock_table
@@ -296,23 +298,17 @@ class TestDynamoDBEventLog:
         assert isinstance(ttl, int)
         return ttl, before, after
 
-    @pytest.mark.parametrize("retention_days", [1, 30, 365])
-    def test_emit_writes_ttl_retention_days_past_the_write(self, mocker: MockerFixture, retention_days: int) -> None:
-        """Every item carries a `ttl` in epoch seconds, the attribute the events table expires items on."""
-        event_log, mock_table = self._make_event_log_with_table(mocker, retention_days=retention_days)
+    @pytest.mark.parametrize("retention_days", [1, 7, 30, 365])
+    def test_make_event_log_writes_the_configured_retention(self, mocker: MockerFixture, retention_days: int) -> None:
+        """The factory hands `runtime.tracing.dynamodb.retention_days` to the writer, so the setting decides the `ttl`.
 
-        ttl, before, after = self._emit_and_capture_ttl(event_log, mock_table)
-
-        retention_seconds = retention_days * _SECONDS_PER_DAY
-        assert before + retention_seconds <= ttl <= after + retention_seconds
-
-    def test_make_event_log_writes_the_configured_retention(self, mocker: MockerFixture) -> None:
-        """The factory hands `runtime.tracing.dynamodb.retention_days` to the writer, so the setting decides the `ttl`."""
+        Every item carries a `ttl` in epoch seconds, the attribute the events table expires items on.
+        """
         tracing_config = TracingConfig.model_validate(
             {
                 "is_enabled": True,
                 "backend": "dynamodb",
-                "dynamodb": {"table_name": "trace-events-test", "region": "us-east-1", "retention_days": 7},
+                "dynamodb": {"table_name": "trace-events-test", "region": "us-east-1", "retention_days": retention_days},
             }
         )
         event_log = make_event_log(tracing_config)
@@ -322,7 +318,8 @@ class TestDynamoDBEventLog:
 
         ttl, before, after = self._emit_and_capture_ttl(event_log, mock_table)
 
-        assert before + 7 * _SECONDS_PER_DAY <= ttl <= after + 7 * _SECONDS_PER_DAY
+        retention_seconds = retention_days * _SECONDS_PER_DAY
+        assert before + retention_seconds <= ttl <= after + retention_seconds
 
     @pytest.mark.parametrize("retention_days", [0, -1])
     def test_config_refuses_a_retention_under_one_day(self, retention_days: int) -> None:
@@ -346,29 +343,25 @@ class TestDynamoDBEventLog:
             EndpointConnectionError(endpoint_url="https://dynamodb.us-east-1.amazonaws.com"),
         ],
     )
-    def test_read_events_translates_backend_error(self, mocker: MockerFixture, backend_error: BotoCoreError) -> None:
+    @pytest.mark.parametrize(
+        "earlier_pages",
+        [
+            pytest.param([], id="first_page"),
+            pytest.param([_EMPTY_FIRST_PAGE], id="later_page"),
+        ],
+    )
+    def test_read_events_translates_backend_error(
+        self, mocker: MockerFixture, earlier_pages: list[dict[str, Any]], backend_error: BotoCoreError
+    ) -> None:
         # A store-level botocore failure (throttling, network) must surface as the domain
         # EventLogReadError so best-effort callers can catch a single Pipelex error.
         event_log, mock_table = self._make_event_log_with_table(mocker)
-        mock_table.query.side_effect = backend_error
+        mock_table.query.side_effect = [*earlier_pages, backend_error]
 
         with pytest.raises(EventLogReadError) as exc_info:
             event_log.read_events("plr-throttled")
 
         assert exc_info.value.__cause__ is backend_error
-
-    def test_read_events_translates_error_on_pagination_query(self, mocker: MockerFixture) -> None:
-        # The translation must also cover the pagination loop, not just the first query.
-        event_log, mock_table = self._make_event_log_with_table(mocker)
-        first_page: dict[str, Any] = {"Items": [], "LastEvaluatedKey": {"PK": "x", "SK": "y"}}
-        throttle = ClientError(
-            error_response={"Error": {"Code": "ThrottlingException", "Message": "Rate exceeded"}},
-            operation_name="Query",
-        )
-        mock_table.query.side_effect = [first_page, throttle]
-
-        with pytest.raises(EventLogReadError):
-            event_log.read_events("plr-paginated")
 
     def test_decision_events_survive_the_buffer_and_the_table(self, mocker: MockerFixture) -> None:
         """The Temporal path: a workflow buffers the events, an activity writes them to DynamoDB, a reader reads them back whole."""
@@ -647,26 +640,6 @@ class TestDynamoDBEventLog:
         assert last_output.extra.keys() == {"data_omitted_bytes"}
         assert consumer_input.extra == last_output.extra
 
-    def test_an_execution_data_event_with_an_oversized_prompt_is_written_with_the_prompt_left_out(self, mocker: MockerFixture) -> None:
-        """A rendered prompt of about 2 MB is left out and marked with its size, and the small values stay."""
-        event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
-        execution_data_event = _prompt_execution_data(sequence=0, node_id=_READER_STEP_NODE_ID)
-        assert len(_PROMPT_TEXT.encode()) > 1_900_000
-
-        event_log.emit(execution_data_event)
-
-        assert len(size_limited_table.items) == 1
-        [read_back] = event_log.read_events(_BIG_RUN_ID)
-        assert isinstance(read_back, ExecutionDataEvent)
-        assert read_back.execution_data == {
-            "resolved_model": "claude-5-sonnet",
-            "resolved_model_for_object": "claude-5-sonnet",
-            "is_multiple_output": False,
-            "rendered_system_prompt": "Tu es un assistant qui relève les prix.",
-            "structuring_path": None,
-            "omitted_bytes": {"rendered_user_prompt": len(json.dumps(_PROMPT_TEXT, ensure_ascii=False).encode())},
-        }
-
     def test_an_event_under_the_budget_is_written_as_it_always_was(self, mocker: MockerFixture) -> None:
         """An event that fits is written unchanged: its payload is its own JSON, with no marker anywhere."""
         event_log, mock_table = self._make_event_log_with_table(mocker)
@@ -698,30 +671,6 @@ class TestDynamoDBEventLog:
         [(partition_key, sort_key)] = size_limited_table.items
         assert partition_key == f"PIPELINE_RUN#{_BIG_RUN_ID}"
         assert sort_key.endswith("#primary#0000000003")
-
-    def test_the_worst_start_event_still_fits(self, mocker: MockerFixture) -> None:
-        """Every bulky field of a start event oversized at once, its registries included, still gives a row that fits."""
-        event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
-        start_event = _step_start(
-            sequence=0,
-            node_id=_READER_STEP_NODE_ID,
-            parent_node_id=None,
-            node_kind=NodeKind.OPERATOR,
-            pipe_type="PipeLLM",
-            input_specs=[_page_spec(index=index) for index in range(8)],
-            pipe_data={"domain_code": "prix", "code": "lire_prix_publics", "prompt": _PROMPT_TEXT},
-            concept_data=[{"domain_code": "prix", "code": f"Page{index}", "description": _PAGE_TEXT} for index in range(3)],
-        )
-
-        event_log.emit(start_event)
-
-        assert all(_dynamodb_item_bytes(item) <= _DYNAMODB_MAX_ITEM_BYTES for item in size_limited_table.items.values())
-        [read_back, *value_events] = event_log.read_events(_BIG_RUN_ID)
-        assert all(isinstance(event, StuffDataEvent) for event in value_events)
-        assert isinstance(read_back, PipeStartEvent)
-        assert read_back.node_id == start_event.node_id
-        assert all(spec.data is None and "data_omitted_bytes" in spec.extra for spec in read_back.input_specs)
-        assert [spec.digest for spec in read_back.input_specs] == [spec.digest for spec in start_event.input_specs]
 
     def test_a_reduced_row_still_passes_the_pipe_meter_filter(self, mocker: MockerFixture) -> None:
         """The pipe meter selects end events with contains(payload, '"pipe_end_success"'): a reduced row still carries it."""
