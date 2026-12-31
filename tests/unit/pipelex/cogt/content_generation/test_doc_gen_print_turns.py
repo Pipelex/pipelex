@@ -432,6 +432,36 @@ class TestPrintTurns:
         assert order == expected_order
         assert owed == [False] * 4 + [caller_id is not None] + [False] * 3
 
+    def test_a_caller_leaves_one_turn_to_another_and_no_more(self) -> None:
+        turns = PrintTurns(max_working=4)
+        all_at_work = threading.Barrier(5)
+        all_asked = threading.Barrier(4)
+        may_end = threading.Event()
+
+        def print_holding(caller_id: str) -> bool:
+            with turns.asked_for(caller_id=caller_id) as turn, turns.working(turn=turn):
+                all_at_work.wait(WAIT_SECONDS)
+                assert may_end.wait(WAIT_SECONDS)
+                is_owed = turns.is_owed_to_another(turn=turn)
+                # A turn given up before the others have asked would let bob's print start, and nothing would wait any more.
+                all_asked.wait(WAIT_SECONDS)
+                return is_owed
+
+        def print_starting() -> None:
+            with turns.asked_for(caller_id="bob") as turn, turns.working(turn=turn):
+                pass
+
+        with ThreadPoolExecutor(max_workers=5) as executor:
+            holding = [executor.submit(print_holding, caller_id) for caller_id in ("alice", "alice", "alice", "bob")]
+            all_at_work.wait(WAIT_SECONDS)
+            starting = executor.submit(print_starting)
+            _wait_for_line(turns=turns, length=1)
+            may_end.set()
+            owed = [future.result(timeout=WAIT_SECONDS) for future in holding]
+            starting.result(timeout=WAIT_SECONDS)
+
+        assert owed == [False] * 4
+
 
 class TestPrintThreads:
     def test_the_works_of_one_caller_take_their_threads_in_order_and_one_given_up_takes_none(self) -> None:
@@ -451,6 +481,7 @@ class TestPrintThreads:
             first = threads.submit(caller_id="alice", work=work_of("first"))
             given_up = threads.submit(caller_id="alice", work=work_of("given up"))
             second = threads.submit(caller_id="alice", work=work_of("second"))
+            third = threads.submit(caller_id="alice", work=work_of("third"))
             other = threads.submit(caller_id="bob", work=work_of("other"))
             for _poll in range(WAIT_SECONDS * 100):
                 if len(begun) == 2:
@@ -460,9 +491,9 @@ class TestPrintThreads:
             assert given_up.cancel()
             may_end.set()
 
-            assert [future.result(timeout=WAIT_SECONDS) for future in (first, other, second)] == ["first", "other", "second"]
+            assert [future.result(timeout=WAIT_SECONDS) for future in (first, other, second, third)] == ["first", "other", "second", "third"]
 
-        assert begun[2:] == ["second"]
+        assert begun[2:] == ["second", "third"]
 
     def test_a_work_that_waited_is_let_go_once_given_up_or_done(self) -> None:
         class Work:
@@ -481,6 +512,7 @@ class TestPrintThreads:
                 following = threads.submit(caller_id="alice", work=following_work)
                 del given_up_work, following_work
                 assert given_up.cancel()
+                assert held_works[0]() is None
                 may_end.set()
                 assert following.result(timeout=WAIT_SECONDS) == "printed"
             assert [work() for work in held_works] == [None, None]

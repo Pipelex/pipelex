@@ -140,12 +140,13 @@ class TestGoogleFieldDescriptions:
         assert parent["properties"] == person["properties"]
 
     def test_a_copy_never_takes_the_name_of_a_definition(self) -> None:
+        """The first copy is numbered from the count of the definitions, two, so it meets a definition of its name."""
         original: dict[str, Any] = {
-            "$defs": {"described_0": {"type": "string"}, "described_1": {"type": "integer"}},
+            "$defs": {"described_1": {"type": "string"}, "described_2": {"type": "integer"}},
             "type": "object",
             "properties": {
-                "text": {"$ref": "#/$defs/described_0", "description": "A text"},
-                "number": {"$ref": "#/$defs/described_1", "description": "A number"},
+                "text": {"$ref": "#/$defs/described_1", "description": "A text"},
+                "number": {"$ref": "#/$defs/described_2", "description": "A number"},
             },
         }
 
@@ -158,11 +159,13 @@ class TestGoogleFieldDescriptions:
 
     def test_a_description_repeating_the_definitions_own_is_written_once(self) -> None:
         class Repeats(BaseModel):
-            book: _Documented = Field(description="A book of the library.")
+            # Optional, since pydantic drops the description of a required field when it repeats the definition's own
+            book: _Documented | None = Field(default=None, description="A book of the library.")
 
         json_schema = merge_reference_descriptions(json_schema=Repeats.model_json_schema())
 
-        assert _definition(json_schema=json_schema, node=json_schema["properties"]["book"])["description"] == "A book of the library."
+        reference = json_schema["properties"]["book"]["anyOf"][0]
+        assert _definition(json_schema=json_schema, node=reference)["description"] == "A book of the library."
 
     def test_the_schema_given_is_not_modified(self) -> None:
         json_schema = _Loans.model_json_schema()
@@ -187,9 +190,10 @@ class TestGoogleFieldDescriptions:
 
         assert merge_reference_descriptions(json_schema=json_schema) == json_schema
 
-    def test_the_class_handed_over_is_the_callers_but_for_its_schema(self) -> None:
-        handed_over = described_fields_class(schema=_Loans)
+    @pytest.mark.parametrize("schema", [pytest.param(_Loan, id="documented"), pytest.param(_Loans, id="undocumented")])
+    def test_the_class_handed_over_is_the_callers_but_for_its_schema(self, schema: type[BaseModel]) -> None:
+        handed_over = described_fields_class(schema=schema)
 
-        assert issubclass(handed_over, _Loans)
-        assert (handed_over.__name__, handed_over.__doc__) == (_Loans.__name__, _Loans.__doc__)
-        assert handed_over.model_json_schema() == merge_reference_descriptions(json_schema=_Loans.model_json_schema())
+        assert issubclass(handed_over, schema)
+        assert (handed_over.__name__, handed_over.__doc__) == (schema.__name__, schema.__doc__)
+        assert handed_over.model_json_schema() == merge_reference_descriptions(json_schema=schema.model_json_schema())
