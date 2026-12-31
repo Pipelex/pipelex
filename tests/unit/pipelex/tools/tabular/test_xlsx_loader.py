@@ -159,7 +159,7 @@ class TestXlsxLoader:
         assert moved.value == cast("Any", Translator(formula, origin="G20")).translate_formula("G22")
 
     @pytest.mark.parametrize("reference", MOVED_REFERENCES)
-    @pytest.mark.parametrize(("row_offset", "column_offset"), [(0, 0), (4, 0), (0, 27), (3, 2), (-1, 0), (0, -1), (0, 16_383)])
+    @pytest.mark.parametrize(("row_offset", "column_offset"), [(0, 0), (4, 0), (0, 27), (3, 2), (-1, 0), (-2, 0), (0, -1), (0, 16_383)])
     def test_a_reference_is_moved_as_openpyxl_moves_it(self, reference: str, row_offset: int, column_offset: int) -> None:
         def moved_or_refused(move: Callable[[], str]) -> str:
             try:

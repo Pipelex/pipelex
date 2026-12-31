@@ -114,8 +114,16 @@ class TestBatchItemEdges:
         assert _batch_item_edges(assembled_graph) == expected_edges
 
     def test_a_batch_naming_no_controller_is_linked_from_the_first_reader_of_its_list(self) -> None:
+        event_log = InMemoryEventLog()
         tracer = GraphTracer()
-        context = tracer.setup(graph_id=GRAPH_ID, data_inclusion=make_defaulted_data_inclusion_config(), run_mode=PipeRunMode.LIVE)
+        context = tracer.setup(
+            graph_id=GRAPH_ID,
+            data_inclusion=make_defaulted_data_inclusion_config(),
+            event_log=event_log,
+            workflow_id="wf_batch",
+            pipeline_run_id=RUN_ID,
+            run_mode=PipeRunMode.LIVE,
+        )
         first_reader_id, _ = _start(
             tracer, context=context, segment=None, pipe_code="read_all", node_kind=NodeKind.OPERATOR, input_digests=["question", "pages"]
         )
@@ -127,7 +135,10 @@ class TestBatchItemEdges:
         # A list no node reads has no edge source, so its item is linked to nothing.
         tracer.register_batch_item_extraction(list_stuff_code="unread", item_stuff_code="pages-branch-0", item_index=0)
 
-        graph_spec = tracer.teardown()
+        traced_graph = tracer.teardown()
+        assembled_graph = GraphSpecAssembler.assemble(events=event_log.read_events(RUN_ID), graph_id=GRAPH_ID)
 
-        assert graph_spec is not None
-        assert _batch_item_edges(graph_spec) == [(first_reader_id, item_reader_id, "[0]", "pages", "pages-branch-0")]
+        expected_edges = [(first_reader_id, item_reader_id, "[0]", "pages", "pages-branch-0")]
+        assert traced_graph is not None
+        assert _batch_item_edges(traced_graph) == expected_edges
+        assert _batch_item_edges(assembled_graph) == expected_edges
