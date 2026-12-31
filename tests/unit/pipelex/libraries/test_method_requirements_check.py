@@ -76,9 +76,10 @@ class TestMethodRequirementsCheck:
             ("no Python to import a package", "-r base.txt\n", False, None),
             ("no requirements.txt", None, True, None),
             ("only the root's file declares anything", None, True, "-r base.txt\n"),
+            ("comments and blank lines alone", "# nothing yet\n\n", True, None),
         ],
     )
-    def test_a_tree_without_requirements_to_check_is_never_read(
+    def test_a_tree_without_requirements_to_check_resolves_no_environment(
         self, mocker: MockerFixture, tmp_path: Path, topic: str, requirements: str | None, with_python: bool, nested_requirements: str | None
     ) -> None:
         resolve = mocker.patch(f"{_MODULE}.resolve_pipe_func_package_environment")
@@ -129,14 +130,6 @@ class TestMethodRequirementsCheck:
         assert f"of {MAX_REQUIREMENTS_FILE_BYTES + 1} bytes, past the {MAX_REQUIREMENTS_FILE_BYTES} bytes the file may hold" in exc_info.value.message
         assert [item.source for item in exc_info.value.blueprint_validation_errors] == ["requirements.txt"]
         assert exc_info.value.to_problem(view=ProblemView.CALLER).code == CoreCode.METHOD_PACKAGE_INVALID
-
-    def test_comments_alone_need_no_environment(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        resolve = mocker.patch(f"{_MODULE}.resolve_pipe_func_package_environment")
-        _method(directory=tmp_path, requirements="# nothing yet\n\n")
-
-        ensure_method_requirements_met(trees=[list_method_tree(tmp_path)], names_host_paths=True)
-
-        resolve.assert_not_called()
 
     def test_locally_each_unmet_requirement_is_named_with_the_command_that_installs_it(self, tmp_path: Path) -> None:
         """This interpreter, read for real: the refusal names the method's root, each line and the uv command."""
