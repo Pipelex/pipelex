@@ -382,7 +382,8 @@ class TestStructuredStop:
 
     @pytest.mark.parametrize("mode", [pytest.param(mode, id=mode_id) for mode_id, mode in (_CHAT_MODES | _MISTRAL_MODES).items()])
     async def test_a_cut_of_a_re_ask_names_its_own_output_tokens(self, mocker: MockerFixture, mode: _Mode) -> None:
-        invalid = mode.make_answer(output=_INVALID, calls_tool=mode.calls_tool, stop=mode.normal_stop)
+        first_usage = {"prompt_tokens": 1, "completion_tokens": 4 * _OUTPUT_TOKENS, "total_tokens": 1 + 4 * _OUTPUT_TOKENS}
+        invalid = mode.make_answer(output=_INVALID, calls_tool=mode.calls_tool, stop=mode.normal_stop) | {"usage": first_usage}
         cut = mode.make_answer(output=_UNFINISHED, calls_tool=mode.calls_tool, stop="length")
         transport = _scripted_transport([invalid, cut])
 
@@ -391,7 +392,7 @@ class TestStructuredStop:
 
         assert len(transport.bodies) == 2
         assert exc_info.value.resolve_error_code() == CoreCode.MODEL_OUTPUT_TRUNCATED
-        # Not the sum of the two attempts
+        # Not those of the first attempt, nor the sum of the two
         assert exc_info.value.output_tokens == _OUTPUT_TOKENS
 
     @pytest.mark.parametrize("mode", _MODES)
