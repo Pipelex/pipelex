@@ -21,7 +21,7 @@ from pipelex.errors.problem import ProblemView
 from pipelex.interpreter_hub import get_library_manager
 from pipelex.libraries.exceptions import LibraryLoadingError
 from pipelex.methods.exceptions import MethodLockMismatchError
-from pipelex.methods.fetching import FetchedMethodPackage
+from pipelex.methods.fetching import FetchedMethodPackage, MethodProvenance
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.validation_error_types import PipeValidationErrorType
 from tests.integration.pipelex.libraries.cases import FetchedDependencyLockCases
@@ -196,6 +196,9 @@ class TestFetchedDependencyLock:
         fetch_mock, _digest = _mock_fetch(tmp_path=tmp_path, mocker=mocker)
         methods_dir = tmp_path / "shipped-methods"
         _write_dependency(package_dir=methods_dir / "scoring")
+        # Copied out of a store, the package keeps the record of its fetch.
+        provenance = MethodProvenance(address=DEP_ALIAS, tag=None, commit_sha="c" * 40)
+        (methods_dir / "scoring" / PROVENANCE_FILENAME).write_text(provenance.model_dump_json(), encoding="utf-8")
         lock = FetchedDependencyLockCases.lock_naming(address=DEP_ALIAS, digest=OTHER_DIGEST)
         method_dir = _write_caller(method_dir=tmp_path / "caller", lock=lock)
 
