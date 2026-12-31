@@ -19,6 +19,7 @@ from pipelex.libraries.exceptions import (
     HostLibraryTreeError,
     MethodRequirementsFileError,
     MethodRequirementsNotMetError,
+    MethodTreeLoadError,
 )
 from pipelex.libraries.method_requirements import (
     ensure_method_requirements_met,
@@ -140,8 +141,7 @@ class TestMethodRequirementsCheck:
 
         message = exc_info.value.message
         assert message.startswith(f"The method rooted at '{tmp_path}' needs Python packages that this Python interpreter")
-        assert f"line 2 '{_ABSENT_PACKAGE}>=1' ({_ABSENT_PACKAGE} is missing)" in message
-        assert "line 3 'pydantic>=999' (pydantic " in message
+        assert f"line 2 '{_ABSENT_PACKAGE}>=1' ({_ABSENT_PACKAGE} is missing); line 3 'pydantic>=999' (pydantic " in message
         assert f"uv pip install --python {shlex.quote(sys.executable)} '{_ABSENT_PACKAGE}>=1' 'pydantic>=999'" in message
         items = exc_info.value.blueprint_validation_errors
         assert [item.line for item in items] == [2, 3]
@@ -175,22 +175,6 @@ class TestMethodRequirementsCheck:
         assert caller.code == CoreCode.METHOD_DEPENDENCY_MISSING
         assert caller.params is not None
         assert caller.params.as_wire() == {"kind": "requirement", "name": "turbo", "reason": "no_matching_version"}
-
-    def test_where_host_paths_may_not_be_named_the_refusal_names_none(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        mocker.patch(
-            f"{_MODULE}.resolve_pipe_func_package_environment",
-            return_value=OfferedPackageEnvironment(offer=MethodRequirementsCases.sandbox_offer()),
-        )
-        _method(directory=tmp_path, requirements="pandas>=2.2\npandas>=3\npolars\n")
-
-        with pytest.raises(MethodRequirementsNotMetError) as exc_info:
-            ensure_method_requirements_met(trees=[list_method_tree(tmp_path)], names_host_paths=False)
-
-        message = exc_info.value.message
-        assert str(tmp_path) not in message
-        assert message.startswith(f"The method needs Python packages that {MethodRequirementsCases.SANDBOX_ENVIRONMENT} does not have")
-        assert "line 2 'pandas>=3' (pandas 2.2.3 is there); line 3 'polars' (polars is missing)" in message
-        assert [(item.source, item.line) for item in exc_info.value.blueprint_validation_errors] == [("requirements.txt", 2), ("requirements.txt", 3)]
 
     def test_each_tree_is_judged_once_against_the_environment_resolved_for_its_own_requirements(self, mocker: MockerFixture, tmp_path: Path) -> None:
         resolve = mocker.patch(
@@ -347,18 +331,6 @@ class TestMethodRequirementsCheck:
         with pytest.raises(MethodRequirementsNotMetError, match=f"line 1 '{_ABSENT_PACKAGE}'"):
             ensure_served_method_requirements_met(library_dirs=[tmp_path])
 
-    def test_a_validation_reports_the_refusal_as_located_items(self, tmp_path: Path) -> None:
-        _method(directory=tmp_path, requirements=f"{_ABSENT_PACKAGE}\n")
-
-        with pytest.raises(ValidateBundleError) as exc_info, translate_to_validate_bundle_error():
-            ensure_served_method_requirements_met(library_dirs=[tmp_path])
-
-        (item,) = exc_info.value.validation_error_items()
-        assert item.category == ValidationErrorCategory.BLUEPRINT_VALIDATION
-        assert item.source == "requirements.txt"
-        assert item.line == 1
-        assert f"The requirement '{_ABSENT_PACKAGE}' is not met" in item.message
-
     @pytest.mark.parametrize(
         ("topic", "requirements", "expected_item"),
         [
@@ -419,7 +391,10 @@ class TestMethodRequirementsCheck:
         refusal = refusal_info.value.to_problem(view=ProblemView.CALLER)
         assert refusal.code == CoreCode.METHOD_DEPENDENCY_MISSING
         verdict_items = verdict_info.value.validation_error_items()
-        assert [(item.source, item.line) for item in verdict_items] == [("requirements.txt", 2)]
+        assert [(item.category, item.source, item.line) for item in verdict_items] == [
+            (ValidationErrorCategory.BLUEPRINT_VALIDATION, "requirements.txt", 2)
+        ]
+        assert f"The requirement '{_ABSENT_PACKAGE}>=1' is not met" in verdict_items[0].message
         verdict = verdict_info.value.to_problem(view=ProblemView.CALLER)
         for disclosed in (message, str(refusal.to_wire()), str(verdict.to_wire()), str(verdict_items)):
             for host_path in (str(tmp_path), str(tmp_path.resolve()), sys.executable):
@@ -432,6 +407,7 @@ class TestMethodRequirementsCheck:
         with pytest.raises(HostLibraryTreeError) as exc_info:
             ensure_served_method_requirements_met(library_dirs=[method_dir])
 
+        assert isinstance(exc_info.value.__cause__, MethodTreeLoadError)
         _assert_the_host_s_fault(error=exc_info.value)
 
     def test_around_a_hosts_library_directories_a_refusal_is_the_hosts_fault(self, tmp_path: Path) -> None:

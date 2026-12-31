@@ -73,47 +73,37 @@ class TestJSONContentRendering:
         assert "dark" in output
 
     async def test_rendered_markdown_pretty_mode(self):
-        """Test markdown rendering with pretty mode."""
-        json_obj = {"name": "test", "value": 42}
-        content = JSONContent(json_obj=json_obj)
+        """Pretty mode writes the keys as headings a person reads; without it they stay as they are."""
+        content = JSONContent(json_obj={"first_name": "test", "value": 42})
 
-        output_normal = await content.rendered_markdown_async(is_pretty=False)
-        output_pretty = await content.rendered_markdown_async(is_pretty=True)
-
-        # Both should contain the data (pretty mode may capitalize)
-        assert "name" in output_normal.lower()
-        assert "name" in output_pretty.lower()
-        assert "test" in output_normal.lower()
-        assert "test" in output_pretty.lower()
+        assert await content.rendered_markdown_async(is_pretty=False) == "# first_name: test\n\n# value: 42"
+        assert await content.rendered_markdown_async(is_pretty=True) == "# First name: test\n\n# Value: 42"
 
     # rendered_html() tests
 
-    async def test_rendered_html_simple(self):
-        """Test HTML rendering of simple JSON."""
-        json_obj = {"name": "test", "value": 42}
-        content = JSONContent(json_obj=json_obj)
-        output = await content.rendered_html_async()
-
-        # Should contain HTML table structure
-        assert "<" in output  # HTML tags
-        assert ">" in output
-        # Should contain the data
-        assert "name" in output or "test" in output
-
-    async def test_rendered_html_nested(self):
-        """Test HTML rendering of nested JSON."""
-        json_obj = {
-            "user": {"name": "John", "age": 30},
-            "items": ["apple", "banana"],
-        }
-        content = JSONContent(json_obj=json_obj)
-        output = await content.rendered_html_async()
-
-        # Should contain HTML markup
-        assert "<" in output
-        assert ">" in output
-        # Should contain the data
-        assert "John" in output or "apple" in output
+    @pytest.mark.parametrize(
+        ("json_obj", "expected_html"),
+        [
+            pytest.param(
+                {"name": "test", "value": 42},
+                "<table ><tr><th>name</th><td>test</td></tr><tr><th>value</th><td>42</td></tr></table>",
+                id="simple",
+            ),
+            pytest.param(
+                {"user": {"name": "John", "age": 30}, "items": ["apple", "banana"]},
+                (
+                    "<table ><tr><th>user</th><td>"
+                    "<table ><tr><th>name</th><td>John</td></tr><tr><th>age</th><td>30</td></tr></table>"
+                    "</td></tr><tr><th>items</th><td><ul><li>apple</li><li>banana</li></ul></td></tr></table>"
+                ),
+                id="nested",
+            ),
+            pytest.param({}, "", id="empty"),
+        ],
+    )
+    async def test_rendered_html(self, json_obj: dict[str, Any], expected_html: str):
+        """Objects render as tables of their fields and plain lists as bullets, at any depth."""
+        assert await JSONContent(json_obj=json_obj).rendered_html_async() == expected_html
 
     async def test_rendered_html_writes_a_key_the_same_way_as_a_field_and_as_a_column(self):
         """A key holding `&`, `<` or `>` renders as written, whether it names an object's field or a column of a table of objects."""
@@ -125,16 +115,6 @@ class TestJSONContentRendering:
             "<tbody><tr><td>1</td><td>a</td></tr><tr><td>2</td><td>b</td></tr></tbody></table>"
             "</td></tr></table>"
         )
-
-    async def test_rendered_html_empty(self):
-        """Test HTML rendering of empty JSON."""
-        json_obj: dict[str, Any] = {}
-        content = JSONContent(json_obj=json_obj)
-        output = await content.rendered_html_async()
-
-        # Should still produce some HTML output
-        # (exact format depends on json2html implementation)
-        assert isinstance(output, str)
 
     # rendered_pretty() tests
 

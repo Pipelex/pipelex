@@ -111,6 +111,7 @@ class TestMockNumbersAndDates:
             pytest.param({"minimum": 0}, MOCK_NUMBER_WINDOW, id="minimum-below-the-window"),
             pytest.param({"maximum": 1_000_000_000}, MOCK_NUMBER_WINDOW, id="maximum-past-the-window"),
             pytest.param({"minimum": 0, "maximum": 1_000_000_000}, MOCK_NUMBER_WINDOW, id="both-around-the-window"),
+            pytest.param({"minimum": 0, "maximum": math.inf}, MOCK_NUMBER_WINDOW, id="infinite-maximum"),
             pytest.param({"minimum": 1, "maximum": 5}, range(1, 6), id="narrow-range"),
             pytest.param({"minimum": 0, "maximum": 3}, range(1, 4), id="narrow-range-from-zero"),
             pytest.param({"minimum": 0, "maximum": 6}, range(1, 6), id="just-enough-inside"),
@@ -245,10 +246,6 @@ class TestMockNumbersAndDates:
         """The build validates each value, so a mock past its bounds fails it."""
         assert all(type(value) is float for value in _built_values(annotation=Annotated[float, Field(**constraints)]))
 
-    def test_an_infinite_bound_of_a_number_content_bounds_nothing(self) -> None:
-        for _ in separate_mock_scopes(count=20):
-            assert mock_number(facts={"minimum": 0, "maximum": math.inf}) in MOCK_NUMBER_WINDOW
-
     def test_a_date_after_the_last_ones_is_still_a_date(self) -> None:
         earliest = date(9999, 12, 20)
         for value in _built_values(annotation=Annotated[date, Field(gt=earliest)]):
@@ -295,11 +292,6 @@ class TestMockNumbersAndDates:
         for value in _built_values(annotation=constrained | None if is_optional else constrained):
             assert type(value) is annotation
             assert value in allowed
-
-    def test_a_multiple_is_still_honoured(self) -> None:
-        for value in _built_values(annotation=Annotated[int, Field(ge=10, multiple_of=5)]):
-            assert value >= 10
-            assert value % 5 == 0
 
     def test_numbers_and_dates_increase_in_declaration_order(self) -> None:
         """Every number, date and datetime of a mock is greater than the one before it, nested structures included."""

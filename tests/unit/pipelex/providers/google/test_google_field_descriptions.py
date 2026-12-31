@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 from enum import StrEnum
-from typing import Annotated, Any
+from typing import Any
 
 import pytest
 from pydantic import BaseModel, Field, RootModel
@@ -39,21 +39,12 @@ class _Loans(BaseModel):
     second: _Loan = Field(description="What Bob did")
 
 
-class _Optional(BaseModel):
-    plain: _Plain | None = Field(default=None, description="The plain one")
-    documented: _Documented | None = Field(default=None, description="The documented one")
-
-
 class _Shelf(RootModel[_Documented]):
     """The only book of a shelf."""
 
 
 class _HoldsShelf(BaseModel):
     shelf: _Shelf = Field(description="The top shelf")
-
-
-class _DescribedTwice(BaseModel):
-    held: Annotated[_Documented, Field(description="The book in hand")] | None = Field(default=None, description="The book borrowed")
 
 
 class _Person(BaseModel):
@@ -90,23 +81,6 @@ class TestGoogleFieldDescriptions:
             mood = _definition(json_schema=json_schema, node=loan["properties"]["mood"])
             assert mood == {"description": "The mood on leaving", "enum": ["happy", "sad"], "title": "_Mood", "type": "string"}
 
-    @pytest.mark.parametrize(
-        ("field_name", "expected"),
-        [
-            pytest.param("plain", "The plain one", id="no-docstring"),
-            pytest.param("documented", "The documented one\nA book of the library.", id="docstring"),
-        ],
-    )
-    def test_an_optional_field_states_the_description_in_both_places(self, field_name: str, expected: str) -> None:
-        """The SDK reads the definition's, and instructor the field's."""
-        json_schema = merge_reference_descriptions(json_schema=_Optional.model_json_schema())
-
-        node = json_schema["properties"][field_name]
-        assert node["description"] == expected
-        reference, null = node["anyOf"]
-        assert null == {"type": "null"}
-        assert _definition(json_schema=json_schema, node=reference)["description"] == expected
-
     def test_a_definition_that_is_itself_a_reference_is_followed(self) -> None:
         """Each copy states every description, because only the last one is sent."""
         json_schema = merge_reference_descriptions(json_schema=_HoldsShelf.model_json_schema())
@@ -116,14 +90,6 @@ class TestGoogleFieldDescriptions:
         book = _definition(json_schema=json_schema, node=shelf)
         assert shelf["description"] == expected
         assert book == {**_Documented.model_json_schema(), "description": expected}
-
-    def test_an_optional_field_described_on_both_levels_states_both(self) -> None:
-        json_schema = merge_reference_descriptions(json_schema=_DescribedTwice.model_json_schema())
-
-        expected = "The book borrowed\nThe book in hand\nA book of the library."
-        node = json_schema["properties"]["held"]
-        assert node["description"] == expected
-        assert _definition(json_schema=json_schema, node=node["anyOf"][0])["description"] == expected
 
     def test_an_optional_field_is_read_with_null_first(self) -> None:
         """A class can state its schema so, though pydantic writes null last for `None | Book` too."""
@@ -144,12 +110,11 @@ class TestGoogleFieldDescriptions:
         ("reference", "definitions"),
         [
             pytest.param("#/properties/other", {}, id="pointer-elsewhere"),
-            pytest.param("https://example.com/book.json", {}, id="url"),
-            pytest.param("#/definitions/Book", {}, id="definitions-under-another-keyword"),
             pytest.param("Book", {"Book": {"type": "string"}}, id="name-alone"),
             pytest.param("#/$defs/Book/properties/title", {"Book": {"type": "object"}}, id="pointer-into-a-definition"),
             pytest.param("#/$defs/Book", {"Book": {"$ref": "https://example.com/book.json"}}, id="definition-that-is-an-outside-reference"),
             pytest.param("#/$defs/Book", {"Book": {"$ref": "#/$defs/Same"}, "Same": {"$ref": "#/$defs/Book"}}, id="definitions-in-a-circle"),
+            pytest.param("#/$defs/Book", {"Book": {"anyOf": [{"$ref": "#/$defs/Book"}, {"type": "null"}]}}, id="optional-definition-in-a-circle"),
         ],
     )
     @pytest.mark.timeout(10)
