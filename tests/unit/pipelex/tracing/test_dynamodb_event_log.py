@@ -393,6 +393,18 @@ class TestDynamoDBEventLog:
         assert f"{payload['event_kind']}.sequence: Input should be a valid integer" in str(refusal.value)
         assert "traced-value-from-the-run" not in str(refusal.value)
 
+    def test_an_event_stored_without_a_mode_is_refused(self, mocker: MockerFixture) -> None:
+        """A payload written before every event stated its mode is in a shape this version refuses, never read as live."""
+        event_log, mock_table = self._make_event_log_with_table(mocker)
+        payload = json.loads(_decision_events(mode=PipeRunMode.LIVE)[0].model_dump_json())
+        del payload["mode"]
+        mock_table.query.return_value = {
+            "Items": [{"PK": f"PIPELINE_RUN#{_RUN_ID}", "SK": "EVENT#wf_flow#primary#0000000000", "payload": json.dumps(payload)}]
+        }
+
+        with pytest.raises(EventLogSchemaMismatchError):
+            event_log.read_events(_RUN_ID)
+
     def _make_event_log_with_fake_table(self, mocker: MockerFixture) -> tuple[DynamoDBEventLog, _FakeEventsTable]:
         event_log = DynamoDBEventLog(table_name="trace-events-test", region="us-east-1", retention_days=30)
         fake_table = _FakeEventsTable()
