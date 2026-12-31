@@ -92,8 +92,8 @@ class _Pair(StructuredContent):
     right: Any
 
 
-def _shared_parts(*, levels: int) -> Any:
-    value: Any = TextContent(text="a short leaf")
+def _shared_parts(*, levels: int, leaf_text: str = "a short leaf") -> Any:
+    value: Any = TextContent(text=leaf_text)
     for _ in range(levels):
         value = _Pair(left=value, right=value)
     return value
@@ -226,13 +226,17 @@ class TestTemplateReadsAndSizes:
 
     @pytest.mark.parametrize("template_source", _CONVERTING_TEMPLATES)
     def test_shared_parts_are_refused_before_they_are_converted(self, template_source: str, mocker: MockerFixture) -> None:
-        value = _shared_parts(levels=12)
+        # A few parts that all print one long text: the budget affords the time of their conversion, never their text.
+        value = _shared_parts(levels=6, leaf_text="x" * 100_000)
+        budget = RenderBudget(total=1024 * 1024)
+        assert data_conversion_units(value, limit=10**12) < budget.total // 2
         conversions = [
             mocker.patch.object(StructuredContent, "rendered_plain", side_effect=AssertionError("converted")),
             mocker.patch.object(StructuredContent, "rendered_markdown", side_effect=AssertionError("converted")),
+            mocker.patch.object(StructuredContent, "render_with_images", side_effect=AssertionError("converted")),
         ]
         with pytest.raises(RenderBudgetExceededError):
-            _render_async(template_source=template_source, value=value, budget=RenderBudget(total=64 * 1024))
+            _render_async(template_source=template_source, value=value, budget=budget)
         for conversion in conversions:
             conversion.assert_not_called()
 
@@ -363,6 +367,7 @@ class TestTemplateReadsAndSizes:
         conversions = [
             mocker.patch.object(StructuredContent, "rendered_plain", side_effect=AssertionError("converted")),
             mocker.patch.object(StructuredContent, "rendered_markdown", side_effect=AssertionError("converted")),
+            mocker.patch.object(StructuredContent, "render_with_images", side_effect=AssertionError("converted")),
             mocker.patch.object(StructuredContent, "__repr__", side_effect=AssertionError("converted")),
         ]
         with pytest.raises(RenderBudgetExceededError):
