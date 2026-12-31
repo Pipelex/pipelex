@@ -19,49 +19,6 @@ from pipelex.pipe_operators.llm.pipe_llm_blueprint import PipeLLMBlueprint
 class TestPipeConditionNeededInputs:
     """Tests for PipeCondition.needed_inputs method."""
 
-    def test_needed_inputs_collects_expression_variables(self, load_empty_library: Callable[[], None]):
-        """Test that variables from the expression are collected as needed inputs."""
-        load_empty_library()
-        domain_code = "test_domain"
-        concept_library = get_concept_library()
-
-        # Create concepts
-        text_concept = ConceptFactory.make_from_blueprint(
-            domain_code=domain_code,
-            concept_code="TextOutput",
-            blueprint_or_string_description=ConceptBlueprint(description="Text output"),
-        )
-        concept_library.add_concepts(concepts=[text_concept])
-
-        # Create PipeCondition with expression that uses variables
-        pipe_condition_blueprint = PipeConditionBlueprint(
-            description="Condition with expression variables",
-            inputs={"status": "native.Text", "priority": "native.Text"},
-            output="native.Text?",
-            expression="status",  # Uses 'status' variable (gets wrapped in {{ }} internally)
-            outcomes={"active": SpecialOutcome.CONTINUE, "inactive": SpecialOutcome.CONTINUE},
-            default_outcome=SpecialOutcome.CONTINUE,
-        )
-
-        pipe_condition = PipeFactory[PipeCondition].make_from_blueprint(
-            domain_code=domain_code,
-            pipe_code="test_condition",
-            blueprint=pipe_condition_blueprint,
-        )
-
-        # Get needed inputs
-        needed_inputs = pipe_condition.needed_inputs()
-
-        # Verify it returns InputStuffSpecs
-        assert isinstance(needed_inputs, InputStuffSpecs)
-
-        # The expression uses 'status', so it should be in needed inputs
-        assert "status" in needed_inputs.root
-        # The concept for expression variables comes from the declared inputs
-        assert needed_inputs.root["status"].concept.code == NativeConceptCode.TEXT
-
-        concept_library.teardown()
-
     def test_needed_inputs_collects_from_mapped_pipes(self, load_empty_library: Callable[[], None]):
         """Test that needed_inputs collects inputs from all mapped pipes."""
         load_empty_library()
@@ -549,15 +506,16 @@ class TestPipeConditionSpecialOutcomes:
     """Tests for PipeCondition with special outcomes (CONTINUE, FAIL)."""
 
     @pytest.mark.parametrize(
-        ("outcome", "output", "variable_name"),
+        ("outcome", "output", "variable_name", "unread_inputs"),
         [
-            (SpecialOutcome.CONTINUE, "native.Text?", "status"),
-            (SpecialOutcome.FAIL, "native.Text", "error_type"),
+            (SpecialOutcome.CONTINUE, "native.Text?", "status", {}),
+            (SpecialOutcome.CONTINUE, "native.Text?", "status", {"priority": "native.Text"}),
+            (SpecialOutcome.FAIL, "native.Text", "error_type", {}),
         ],
-        ids=["all_continue", "all_fail"],
+        ids=["all_continue", "beside_an_input_nothing_reads", "all_fail"],
     )
     def test_needed_inputs_with_only_special_outcomes(
-        self, outcome: SpecialOutcome, output: str, variable_name: str, load_empty_library: Callable[[], None]
+        self, outcome: SpecialOutcome, output: str, variable_name: str, unread_inputs: dict[str, str], load_empty_library: Callable[[], None]
     ):
         """Test needed_inputs when every outcome is the same special outcome (no actual pipes)."""
         load_empty_library()
@@ -567,7 +525,7 @@ class TestPipeConditionSpecialOutcomes:
             pipe_code="test_condition",
             blueprint=PipeConditionBlueprint(
                 description="Condition with only special outcomes",
-                inputs={variable_name: "native.Text"},
+                inputs={variable_name: "native.Text", **unread_inputs},
                 output=output,
                 expression=variable_name,
                 outcomes={"first": outcome, "second": outcome},
@@ -581,6 +539,8 @@ class TestPipeConditionSpecialOutcomes:
         assert isinstance(needed_inputs, InputStuffSpecs)
         assert variable_name in needed_inputs.root
         assert len(needed_inputs.root) == 1
+        # The expression's variable has the concept the condition declares for it
+        assert needed_inputs.root[variable_name].concept.code == NativeConceptCode.TEXT
 
     def test_needed_inputs_with_mixed_pipe_and_fail(self, load_empty_library: Callable[[], None]):
         """Test needed_inputs when some outcomes are pipes and some are FAIL."""

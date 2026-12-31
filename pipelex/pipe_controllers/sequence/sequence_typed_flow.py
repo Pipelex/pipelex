@@ -110,8 +110,6 @@ class SequenceTypedFlow(BaseModel):
     # By pipe-step index, the slots its pipe reads as the step runs, among the declared inputs and what earlier steps stored:
     # each input the pipe declares, and the list the step batches over. None for a step whose pipe does not resolve.
     slots_by_pipe_step: dict[int, dict[str, FlowSlot]]
-    # The flow after the last step.
-    final_slots: dict[str, FlowSlot]
     # The slots the steps stored, as they stand after the last step: what the sequence leaves in the memory it runs on.
     written_slots: dict[str, FlowSlot]
     # The names some step stores on every run, among the written slots.
@@ -413,7 +411,6 @@ def build_sequence_typed_flow(
         binding_derivations=binding_derivations,
         binding_specs=binding_specs,
         slots_by_pipe_step=slots_by_pipe_step,
-        final_slots=slots,
         written_slots={name: slot for name, slot in slots.items() if name in written_names},
         always_written_names=frozenset(always_written_names),
         memory_writes_by_pipe_step=memory_writes_by_pipe_step,
