@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from pydantic import BaseModel, ValidationError, create_model
 from pytest_mock import MockerFixture
@@ -185,6 +187,22 @@ class TestDeclaredItemCountMaximum:
         assert refusal.problem_params() == {"slot": "the mock input 'items'", "budget": 10}
         assert "after 8 already built, past the 10 this runtime builds for one dry run" in str(refusal)
 
+    @pytest.mark.asyncio
+    async def test_the_concurrent_branches_of_one_dry_run_share_its_budget(self, mocker: MockerFixture) -> None:
+        """Each task runs in a copy of the context, and still adds to the one tally the scope opened, which counts no refused add."""
+        mocker.patch.object(get_config().interpreter.method_limits, "max_dry_run_mock_items", 100)
+
+        async def _branch() -> None:
+            await asyncio.sleep(0)
+            spend_dry_run_mock_items(count=10, slot="a branch's mock list")
+
+        with scoped_dry_run_mock_budget() as tally:
+            results = await asyncio.gather(*[_branch() for _ in range(15)], return_exceptions=True)
+
+        refusals = [result for result in results if isinstance(result, DryRunMockBudgetError)]
+        assert tally.built == 100
+        assert len(refusals) == 5
+
     def test_the_kernel_validates_and_carries_the_runs_maximum(self) -> None:
         kernel = PipelexKernel.make(user_id="test-user", storage_scope="test/scope", read_scope=None, max_declared_item_count=4)
         assert kernel.job_metadata.run_metadata.max_declared_item_count == 4
@@ -207,3 +225,8 @@ class TestDeclaredItemCountMaximum:
                 tally.add_text_characters_within(count=-2, budget=100)
         assert tally.built == 3
         assert tally.text_characters == 0
+
+    def test_a_run_asking_for_a_negative_count_is_refused(self) -> None:
+        """-1 is no way to ask for as many items as the maximum allows."""
+        with pytest.raises(RunParameterError, match="at least 1"):
+            ensure_run_item_count_allowed(count=-1, slot="the run's output")

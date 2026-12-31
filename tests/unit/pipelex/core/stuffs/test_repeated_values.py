@@ -98,6 +98,16 @@ class TestRepeatedValues:
 
         assert 2 * digits <= repeats.characters <= 2 * (digits + 1)
 
+    def test_a_part_held_twice_is_written_once_more(self) -> None:
+        shared = TextContent(text="hello")
+        alone = measure_repeats(value=ListContent[StuffContent](items=[shared, TextContent(text="world")]))
+
+        twice = measure_repeats(value=ListContent[StuffContent](items=[shared, shared]))
+
+        assert alone == Repeats(values=0, characters=0)
+        assert twice.characters == _TEXT_NAMES + len("hello")
+        assert twice.values > 0
+
     def test_a_text_held_in_several_fields_repeats_its_characters(self) -> None:
         """One input copied with `from` into several text fields is one string held in each: written once per field."""
         shared_text = "x" * 1000
