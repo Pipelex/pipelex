@@ -310,7 +310,7 @@ class TestGoogleJsonSchema:
         "tools",
         [
             pytest.param([genai_types.Tool(function_declarations=[])], id="no-function"),
-            pytest.param([genai_types.Tool(), genai_types.Tool()], id="two-tools"),
+            pytest.param([genai_types.Tool(function_declarations=[genai_types.FunctionDeclaration(name="f")]) for _ in range(2)], id="two-tools"),
         ],
     )
     def test_a_request_of_another_shape_is_not_reported_as_changed(self, tools: list[genai_types.Tool | Any]) -> None:

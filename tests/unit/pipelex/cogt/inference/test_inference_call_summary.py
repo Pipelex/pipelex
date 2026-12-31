@@ -534,18 +534,33 @@ class TestInferenceCallSummary:
         assert math.isclose(_fields(record)["cost_usd"], 0.0018)
 
     @pytest.mark.asyncio
-    async def test_a_call_failing_before_the_provider_answers_says_so_and_carries_no_usage(self, caplog: pytest.LogCaptureFixture) -> None:
-        worker = _StandInLLMWorker(error=LLMCompletionError(message="provider refused"))
-
-        with caplog.at_level(logging.INFO, logger=SUMMARY_LOGGER), pytest.raises(LLMCompletionError, match="provider refused"):
-            await worker.gen_text(llm_job=_llm_job())
+    @pytest.mark.parametrize(
+        ("error", "outcome", "error_type", "console_line"),
+        [
+            pytest.param(
+                LLMCompletionError(message="provider refused"),
+                "error",
+                "LLMCompletionError",
+                "gpt-test chat · failed after 1.25 s error.type=LLMCompletionError",
+                id="the provider refuses",
+            ),
+            pytest.param(asyncio.CancelledError(), "cancelled", None, "gpt-test chat · cancelled after 1.25 s", id="cancelled from outside"),
+        ],
+    )
+    async def test_a_call_ending_before_the_provider_answers_says_how_and_carries_no_usage(
+        self, caplog: pytest.LogCaptureFixture, error: BaseException, outcome: str, error_type: str | None, console_line: str
+    ) -> None:
+        """A call cancelled from outside, as a batch cancels its siblings when one fails, is not a failure of the call."""
+        with caplog.at_level(logging.INFO, logger=SUMMARY_LOGGER), pytest.raises(type(error)) as raised:
+            await _StandInLLMWorker(error=error).gen_text(llm_job=_llm_job())
+        assert raised.value is error
 
         (record,) = _summaries(caplog)
         fields = _fields(record)
-        assert (fields["outcome"], fields["error.type"], fields["duration_ms"]) == ("error", "LLMCompletionError", DURATION_MS)
-        assert GenAISpanAttr.USAGE_INPUT_TOKENS not in fields
-        assert GenAISpanAttr.USAGE_OUTPUT_TOKENS not in fields
-        assert "cost_usd" not in fields
+        assert (fields["outcome"], fields["duration_ms"]) == (outcome, DURATION_MS)
+        assert ("error.type" in fields, fields.get("error.type")) == (error_type is not None, error_type)
+        assert not fields.keys() & {GenAISpanAttr.USAGE_INPUT_TOKENS, GenAISpanAttr.USAGE_OUTPUT_TOKENS, "cost_usd"}
+        assert rendered_text(record=record).plain == console_line
 
     @pytest.mark.asyncio
     async def test_a_failure_the_provider_billed_carries_its_usage_and_cost(self, caplog: pytest.LogCaptureFixture) -> None:
@@ -769,18 +784,6 @@ class TestInferenceCallSummary:
         assert refused["outcome"] == "error"
         assert PIPELEX_SPAN_ID_KEY not in refused
 
-    @pytest.mark.asyncio
-    async def test_a_cancelled_call_ends_with_a_cancelled_outcome_and_no_error_type(self, caplog: pytest.LogCaptureFixture) -> None:
-        """A call cancelled from outside, as a batch cancels its siblings when one fails, is not a failure of the call."""
-        with caplog.at_level(logging.INFO, logger=SUMMARY_LOGGER), pytest.raises(asyncio.CancelledError):
-            await _StandInLLMWorker(error=asyncio.CancelledError()).gen_text(llm_job=_llm_job())
-
-        (record,) = _summaries(caplog)
-        fields = _fields(record)
-        assert (fields["outcome"], fields["duration_ms"]) == ("cancelled", DURATION_MS)
-        assert "error.type" not in fields
-        assert rendered_text(record=record).plain == "gpt-test chat · cancelled after 1.25 s"
-
     @pytest.mark.parametrize("provider_error", [None, LLMCompletionError(message="provider refused")], ids=["the call succeeds", "the call fails"])
     @pytest.mark.asyncio
     async def test_an_event_that_cannot_be_priced_never_changes_the_calls_outcome(
@@ -923,7 +926,7 @@ class TestInferenceCallSummary:
         (span,) = span_exporter.get_finished_spans()
         assert span.status.status_code == StatusCode.ERROR
         assert span.attributes is not None
-        assert span.attributes[GenAISpanAttr.ERROR_TYPE] in set(InferenceErrorCategory)
+        assert span.attributes[GenAISpanAttr.ERROR_TYPE] == InferenceErrorCategory.UNKNOWN
 
     @pytest.mark.asyncio
     async def test_a_cancelled_call_ends_its_span_with_no_error(self, span_exporter: InMemorySpanExporter) -> None:

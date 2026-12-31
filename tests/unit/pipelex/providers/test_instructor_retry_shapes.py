@@ -248,24 +248,6 @@ def _make_object_job(mocker: MockerFixture) -> Any:
 @pytest.mark.asyncio(loop_scope="class")
 class TestInstructorRetryShapes:
     @pytest.mark.parametrize(("raised_by", "responses", "sdk_exception_class", "nb_parse_failures"), _API_ERROR_SHAPES)
-    async def test_an_api_error_ends_the_loop_on_the_cause_and_is_what_the_recovery_returns(
-        self,
-        raised_by: Callable[[_ScriptedTransport], Awaitable[InstructorRetryException]],
-        responses: list[_ScriptedResponse],
-        sdk_exception_class: type[Exception],
-        nb_parse_failures: int,
-    ) -> None:
-        """The SDK exception sits on ``__cause__`` alone; ``failed_attempts`` lists only the parse failures before it."""
-        transport = _ScriptedTransport(responses)
-
-        raised = await raised_by(transport)
-
-        assert transport.nb_requests == len(responses)
-        assert isinstance(raised.__cause__, sdk_exception_class)
-        assert [type(failed_attempt.exception) for failed_attempt in _failed_attempts_of(raised)] == [ValidationError] * nb_parse_failures
-        assert extract_underlying_sdk_exception(raised) is raised.__cause__
-
-    @pytest.mark.parametrize(("raised_by", "responses", "sdk_exception_class", "nb_parse_failures"), _API_ERROR_SHAPES)
     async def test_the_helper_builds_the_shape_the_real_loop_raises(
         self,
         raised_by: Callable[[_ScriptedTransport], Awaitable[InstructorRetryException]],
@@ -275,14 +257,20 @@ class TestInstructorRetryShapes:
     ) -> None:
         """``wrap_in_instructor_retry``, fed what the real loop saw, must build what the real loop raised.
 
+        The real loop asks nothing after an API error, which sits on ``__cause__`` alone and is what the recovery
+        returns; ``failed_attempts`` lists only the parse failures before it.
+
         Every worker test builds its wrapper with that helper, so this is what keeps
         those tests honest across an ``instructor`` release that changes the shape.
         """
-        raised = await raised_by(_ScriptedTransport(responses))
+        transport = _ScriptedTransport(responses)
+        raised = await raised_by(transport)
+        assert transport.nb_requests == len(responses)
         sdk_exc = raised.__cause__
         assert isinstance(sdk_exc, sdk_exception_class)
         parse_failures = [failed_attempt.exception for failed_attempt in _failed_attempts_of(raised)]
-        assert len(parse_failures) == nb_parse_failures
+        assert [type(parse_failure) for parse_failure in parse_failures] == [ValidationError] * nb_parse_failures
+        assert extract_underlying_sdk_exception(raised) is sdk_exc
 
         built = wrap_in_instructor_retry(sdk_exc, earlier_parse_failures=parse_failures)
 

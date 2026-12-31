@@ -133,20 +133,10 @@ class _HoldsMaybes(BaseModel):
 
 
 _Choice = TypeAliasType("_Choice", _Plain | _Pen)
-_MaybeChoice = TypeAliasType("_MaybeChoice", _Choice | None)
-_MaybeWord = TypeAliasType("_MaybeWord", Annotated[str, Field(description="A word")] | None)
 
 
 class _ExampleBook(RootModel[_Documented]):
     model_config = ConfigDict(json_schema_extra={"example": "Dune"})
-
-
-class _HoldsMaybeChoice(BaseModel):
-    held: _MaybeChoice = Field(description="The book or the pen")
-
-
-class _HoldsMaybeWord(BaseModel):
-    held: _MaybeWord = Field(description="The password")
 
 
 class _HoldsExampleBook(BaseModel):
@@ -162,17 +152,19 @@ _MAYBES: dict[str, Any] = {"held": _BOOK, "optional": _BOOK, "named": _BOOK, "mo
 
 
 def _composed_types() -> list[Any]:
-    """Every content below under every wrapper, with an answer each accepts."""
+    """Every content below under every wrapper, with an answer each accepts and the description a field holding it is sent with."""
     # Read as values, since a type checker takes none of these with a type held by a variable
     annotated: Any = Annotated
     root_model: Any = RootModel
     named: Any = TypeAliasType
-    contents: dict[str, tuple[Any, Any]] = {
-        "structure": (_Documented, _BOOK),
-        "enum": (_Mood, "sad"),
-        "union": (_Choice, {"ink": "blue"}),
-        "described-text": (annotated[str, Field(description="A word")], "tea"),
+    contents: dict[str, tuple[Any, Any, str]] = {
+        "structure": (_Documented, _BOOK, "The thing held\nA book of the library."),
+        "enum": (_Mood, "sad", "The thing held"),
+        "union": (_Choice, {"ink": "blue"}, "The thing held"),
+        "described-text": (annotated[str, Field(description="A word")], "tea", "The thing held\nA word"),
     }
+    # These hold no definition, so nothing merges their descriptions and only the rest of the request is checked
+    unmerged = {"itself-described-text", "optional-described-text"}
     wrappers: dict[str, Callable[[Any], Any]] = {
         "itself": lambda content: content,
         "optional": lambda content: content | None,
@@ -182,9 +174,9 @@ def _composed_types() -> list[Any]:
         "root-model-of-an-optional-named-type": lambda content: root_model[named("Named", content | None)],
     }
     return [
-        pytest.param(wrap(content), answer, id=f"{wrapper_id}-{content_id}")
+        pytest.param(wrap(content), answer, None if (case_id := f"{wrapper_id}-{content_id}") in unmerged else expected, id=case_id)
         for wrapper_id, wrap in wrappers.items()
-        for content_id, (content, answer) in contents.items()
+        for content_id, (content, answer, expected) in contents.items()
     ]
 
 
@@ -256,8 +248,6 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
             pytest.param(_HoldsMaybes, _MAYBES, ["named"], "The book lost\nA named book\nA book of the library.", id="optional-named-type"),
             pytest.param(_HoldsMaybes, _MAYBES, ["mood"], "The mood on leaving", id="optional-root-model-of-an-enum"),
             pytest.param(_HoldsMaybes, _MAYBES, ["undescribed"], "A book, or none.\nA book of the library.", id="undescribed-optional-root-model"),
-            pytest.param(_HoldsMaybeChoice, {"held": {"ink": "blue"}}, ["held"], "The book or the pen", id="optional-named-union"),
-            pytest.param(_HoldsMaybeWord, {"held": "tea"}, ["held"], "The password\nA word", id="optional-named-text"),
             pytest.param(_HoldsExampleBook, {"held": _BOOK}, ["held"], "The book borrowed\nA book of the library.", id="example-beside-a-reference"),
             pytest.param(_HoldsOptionalPlain, {"held": {"title": "Dune"}}, ["held"], "The book borrowed", id="optional-without-docstring"),
         ],
@@ -280,13 +270,17 @@ class TestGoogleLLMWorkerDescribedFieldsRequest:
         assert node["description"] == expected
         assert _without_descriptions(body) == _without_descriptions(plain_body)
 
-    @pytest.mark.parametrize(("held_type", "answer"), _composed_types())
+    @pytest.mark.parametrize(("held_type", "answer", "expected"), _composed_types())
     async def test_only_descriptions_change_whatever_the_field_holds(
-        self, mocker: MockerFixture, structure_method: StructureMethod, held_type: Any, answer: Any
+        self, mocker: MockerFixture, structure_method: StructureMethod, held_type: Any, answer: Any, expected: str | None
     ) -> None:
         schema = create_model("Holder", held=(held_type, Field(title="Held here", description="The thing held")))
         body, plain_body = await _sent_with_and_without_the_change(mocker, structure_method=structure_method, schema=schema, payload={"held": answer})
 
+        schema_sent, newer_field = google_schema_in_body(body=body, structure_method=structure_method)
+        assert newer_field is None
+        if expected is not None:
+            assert schema_sent["properties"]["held"]["description"] == expected
         assert _without_descriptions(body) == _without_descriptions(plain_body)
 
     async def test_the_answer_is_the_callers_and_a_re_ask_sends_the_same_schema(

@@ -73,6 +73,20 @@ def _embedded_image_sizes(*, pdf_data: bytes) -> list[tuple[int, int]]:
     return [image.size for image in _embedded_images(pdf_data=pdf_data)]
 
 
+def _printed_image_boxes(*, pdf_data: bytes) -> list[tuple[float, float, float, float]]:
+    """Where every image the pages draw is printed: its left, bottom, right and top, in points."""
+    pdf = pdfium.PdfDocument(pdf_data)
+    try:
+        boxes: list[tuple[float, float, float, float]] = []
+        for page_index in range(len(pdf)):
+            for image in pdf[page_index].get_objects(filter=(pdfium_c.FPDF_PAGEOBJ_IMAGE,)):  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+                assert isinstance(image, pdfium.PdfImage)
+                boxes.append(image.get_bounds())
+        return boxes
+    finally:
+        pdf.close()
+
+
 class TestReportlabPdfLimits:
     def test_an_image_printed_twice_is_read_once(self) -> None:
         chart_url = png_data_url(width=64, height=32)
@@ -122,6 +136,7 @@ class TestReportlabPdfLimits:
 
         assert _embedded_image_sizes(pdf_data=full_size_pdf) == [(400, 200)]
         assert _embedded_image_sizes(pdf_data=scaled_pdf) == [(100, 50)]
+        assert _printed_image_boxes(pdf_data=scaled_pdf) == [pytest.approx(box) for box in _printed_image_boxes(pdf_data=full_size_pdf)]
         assert document_text(pdf_data=scaled_pdf) == document_text(pdf_data=full_size_pdf)
 
     def test_a_bilevel_image_is_scaled_down_as_grey(self, mocker: MockerFixture) -> None:
