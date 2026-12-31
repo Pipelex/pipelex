@@ -283,6 +283,21 @@ def list_content_item_types(*, list_content_type: type[Any]) -> tuple[Any, ...]:
     return tuple(getattr(list_content_type, "__args__", ()))
 
 
+def is_list_of_contents_type(*, field_type: Any, content_class: type[StuffContent]) -> bool:
+    """Whether a field holding `field_type` holds a list of `content_class`: `list[ImageContent]` or a `ListContent` of them.
+
+    A list whose items are structures holding such contents is not one: it is a list of structures.
+    """
+    if typing.get_origin(field_type) in {list, tuple}:
+        item_types = typing.get_args(field_type)
+    elif isinstance(field_type, type) and issubclass(field_type, ListContent):
+        item_types = list_content_item_types(list_content_type=cast("type[Any]", field_type))
+    else:
+        return False
+    member_types = [member_type for item_type in item_types for member_type in field_member_types(field_type=item_type)]
+    return any(isinstance(member_type, type) and issubclass(member_type, content_class) for member_type in member_types)
+
+
 def search_for_nested_image_fields(content_class: type[StuffContent]) -> list[str]:
     """The paths of the image fields a structure class holds, at any depth, from a search of its own.
 

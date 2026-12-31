@@ -68,6 +68,15 @@ All images in the list are included. The `$photos` (or `@photos`) reference rend
 [Image 3]
 ```
 
+### Images Read Through a Field
+
+A dotted path is followed through the structure of the input to the field it names. `$page.page_view` reaches one image, a DIRECT reference, and `$page.text_and_images.images` reaches a list of them, a DIRECT_LIST reference. Two rules, which a document field follows too, apply to a field and not to an input that is itself an image:
+
+- **The field is sent only where the template prints it.** Asking whether it is there (`{% if page.page_view %}`), counting a list or looping over it for its captions makes no reference (`template_printed_paths.py`).
+- **A field that holds no image in a run takes no number and sends nothing**, so a guard around an optional field decides what the prompt says.
+
+A field holding a list of structures, themselves holding images, is no list of images: it is written as text, and `| with_images` sends its images.
+
 ### NESTED References
 
 When a struct contains images but isn't itself an image type, you must explicitly request image extraction:

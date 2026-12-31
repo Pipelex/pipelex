@@ -18,16 +18,16 @@ load-bearing. Every template's references are registered before any template ren
 the caller lists them, and the templates render in that same order, so the nested images a
 `with_images` filter registers while rendering come after every direct one.
 
-**References come in three shapes.** A direct reference names one file (`photo`), a list reference
-names a list of them (`album`, whose token is every item's token joined), and a dotted reference
-reaches a file through a structure (`page.page_view`). A direct image or document is substituted as a
-template parameter; a dotted image cannot be, since it lives inside an immutable artefact, so the
-registry's `finalize` hook turns it into its token as Jinja2 prints it. A document reached by a dotted
-path (`claim.form`, or the list `claim.annexes`) is printed as its token the same way, through the
-render's `DocumentTokens`. A list that is an input itself stays in the context too, since a template may loop over its files,
-as a `FileListArtefact`, whose text is the list's token. A field that holds no document in this run, being optional in its
-structure or typed by a union whose other member it holds, is no file: it takes no number, and the template
-prints it as it prints any other value.
+**References come in three shapes.** A direct reference names one file (`photo`), a list reference names a list
+of them (`album`, whose token is every item's token joined), and a dotted reference reaches a file through a
+structure (`page.page_view`). A direct image or document is substituted as a template parameter; a dotted image
+cannot be, since it lives inside an immutable artefact, so the registry's `finalize` hook turns it into its
+token as Jinja2 prints it. A document reached by a dotted path (`claim.form`, or the list `claim.annexes`) is
+printed as its token the same way, through the render's `DocumentTokens`, and so is a list of images reached by
+one (`page.text_and_images.images`). A list that is an input itself stays in the context too, since a template
+may loop over its files, as a `FileListArtefact`, whose text is the list's token. A field that holds no image or
+document in this run, being optional in its structure or typed by a union whose other member it holds, is no
+file: it takes no number, and the template prints it as it prints any other value.
 
 **A file no reference names is refused, never printed.** An input declared `Dynamic` may hold an image or a document in a
 run, and nothing declared it, so no reference was made for it. A template printing it would write its URL as text, so the
@@ -304,12 +304,15 @@ class PromptFiles:
         return file_lists
 
     def _tokens_of_held_values(self, *, context_provider: ContextProviderAbstract, file_lists: list[tuple[FileListArtefact, str]]) -> DocumentTokens:
-        """The tokens of the values the context keeps: the referenced lists, the documents in them, and those read through a dotted
-        path, each found by the value itself.
+        """The tokens of the values the context keeps: the referenced lists, the documents in them, and the documents and the lists
+        read through a dotted path, each found by the value itself. An image is found by the registry instead.
         """
         document_tokens = DocumentTokens()
         for file_list, list_token in file_lists:
             document_tokens.add(value=file_list, token=list_token)
+        for list_path, list_token in self._image_list_tokens().items():
+            if "." in list_path:
+                document_tokens.add(value=context_provider.get_typed_object_or_attribute(name=list_path, accept_list=True), token=list_token)
         tokens_by_path = self._document_tokens_by_path()
         for list_path in self._list_document_paths:
             if list_path not in tokens_by_path:
@@ -425,6 +428,10 @@ class PromptFiles:
 
     def _register_direct_image(self, *, image_reference: ImageReference, context_provider: ContextProviderAbstract) -> None:
         try:
+            if _is_field_without_file(
+                variable_path=image_reference.variable_path, content_class=ImageContent, is_list=False, context_provider=context_provider
+            ):
+                return
             image_content = context_provider.get_typed_object_or_attribute(
                 name=image_reference.variable_path,
                 wanted_type=ImageContent,
@@ -440,14 +447,23 @@ class PromptFiles:
         self._image_registry_indices[image_reference.variable_path] = self._image_registry.register_image(image_content)
 
     def _register_direct_list_images(self, *, image_reference: ImageReference, context_provider: ContextProviderAbstract) -> None:
+        is_field = "." in image_reference.variable_path
         try:
+            if _is_field_without_file(
+                variable_path=image_reference.variable_path, content_class=ImageContent, is_list=True, context_provider=context_provider
+            ):
+                return
             image_items = _slots_when_some_are_missing(name=image_reference.variable_path, context_provider=context_provider)
             if image_items is None:
                 image_items = context_provider.get_typed_object_or_attribute(
                     name=image_reference.variable_path,
-                    wanted_type=ImageContent,
+                    # A field is checked against the type given as a whole, so a list held in one is asked for untyped: its items are
+                    # checked below.
+                    wanted_type=None if is_field else ImageContent,
                     accept_list=True,
                 )
+            if is_field:
+                image_items = _items_of_list(list_value=image_items)
         except ContextProviderError as exc:
             msg = f"Could not find image list '{image_reference.variable_path}' in context: {exc}"
             raise PromptContentError(msg).with_error_code(CoreCode.RUNTIME_UNEXPECTED) from exc
@@ -471,7 +487,9 @@ class PromptFiles:
 
     def _register_direct_document(self, *, document_reference: DocumentReference, context_provider: ContextProviderAbstract) -> None:
         try:
-            if _is_field_without_document(document_reference=document_reference, context_provider=context_provider):
+            if _is_field_without_file(
+                variable_path=document_reference.variable_path, content_class=DocumentContent, is_list=False, context_provider=context_provider
+            ):
                 return
             document_content = context_provider.get_typed_object_or_attribute(
                 name=document_reference.variable_path,
@@ -494,7 +512,9 @@ class PromptFiles:
     def _register_direct_list_documents(self, *, document_reference: DocumentReference, context_provider: ContextProviderAbstract) -> None:
         is_field = "." in document_reference.variable_path
         try:
-            if _is_field_without_document(document_reference=document_reference, context_provider=context_provider):
+            if _is_field_without_file(
+                variable_path=document_reference.variable_path, content_class=DocumentContent, is_list=True, context_provider=context_provider
+            ):
                 return
             document_items = _slots_when_some_are_missing(name=document_reference.variable_path, context_provider=context_provider)
             if document_items is None:
@@ -572,14 +592,16 @@ def _items_of_list(*, list_value: Any) -> Any:
     return cast("ListContent[Any]", list_value).values if isinstance(list_value, ListContent) else list_value
 
 
-def _is_field_without_document(*, document_reference: DocumentReference, context_provider: ContextProviderAbstract) -> bool:
-    """Whether a dotted reference reads a field that holds no document of its kind in this run, which the template then prints as any other value.
+def _is_field_without_file(
+    *, variable_path: str, content_class: type[ImageContent | DocumentContent], is_list: bool, context_provider: ContextProviderAbstract
+) -> bool:
+    """Whether a dotted reference reads a field that holds no file of its kind in this run, which the template then prints as any other value.
 
     A structure's fields may be optional, so the field, or a structure on the way to it, may hold nothing; and a field
-    typed by a union (`DocumentContent | TextContent`) may hold the member that is no document, or, on the way to it,
+    typed by a union (`DocumentContent | TextContent`) may hold the member that is no file, or, on the way to it,
     the member that has no such field.
     """
-    segments = document_reference.variable_path.split(".")
+    segments = variable_path.split(".")
     if len(segments) == 1:
         return False
     field_value: Any = None
@@ -589,14 +611,12 @@ def _is_field_without_document(*, document_reference: DocumentReference, context
         field_value = context_provider.get_typed_object_or_attribute(name=".".join(segments[:depth]), accept_list=True)
         if field_value is None:
             return True
-    match document_reference.kind:
-        case DocumentReferenceKind.DIRECT:
-            return not isinstance(field_value, DocumentContent)
-        case DocumentReferenceKind.DIRECT_LIST:
-            document_items = _items_of_list(list_value=field_value)
-            if not isinstance(document_items, (list, tuple)):
-                return True
-            return not all(isinstance(document_item, DocumentContent) for document_item in cast("list[Any] | tuple[Any, ...]", document_items))
+    if not is_list:
+        return not isinstance(field_value, content_class)
+    file_items = _items_of_list(list_value=field_value)
+    if not isinstance(file_items, (list, tuple)):
+        return True
+    return not all(isinstance(file_item, content_class) for file_item in cast("list[Any] | tuple[Any, ...]", file_items))
 
 
 def _is_absent_optional(*, variable_path: str, is_optional: bool, context_provider: ContextProviderAbstract) -> bool:
