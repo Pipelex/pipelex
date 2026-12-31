@@ -74,11 +74,13 @@ When a struct contains images but isn't itself an image type, you must explicitl
 
 ```toml
 [pipe.describe_document]
-inputs = { doc = "Document" }
-prompt = "{{ doc | with_images }}"
+inputs = { page = "Page" }
+prompt = "{{ page | with_images }}"
 ```
 
 Without `| with_images`, only the text representation is sent. With it, nested images are extracted and included.
+
+The structure may hold its images in a field, in a list, in a list of structures or in a structure nested at any depth. The filter is refused when the method loads if the structure holds no image anywhere, if the input is itself an `Image` (write `$image` or `@image`), or if the input is `Dynamic` or `Anything`, since nothing says what those hold.
 
 ---
 
@@ -155,7 +157,7 @@ page_view: [Image 2]
 | Structure | Without Filter | With Filter |
 |-----------|---------------|-------------|
 | `Page` | Text only | Text + images |
-| `Document` | Text only | Text + images |
+| `Document` | Text only | Refused: a `Document` holds no image field |
 | `list[Article]` | Text only | Text + all nested images |
 | Custom struct with images | Text only | Text + images |
 
@@ -199,7 +201,7 @@ When a PipeLLM is created from a blueprint, the `TemplateImageAnalyzer` examines
 1. **Parse prompt template AST** - Extract all variable references with their filters
 2. **Resolve types** - Look up each variable's type from input specifications
 3. **Determine reference kind** - Based on type and filters applied
-4. **Check nested references** - For NESTED references, count the image fields the structure holds, which must be at least one and at most [`max_nested_image_paths`](../configuration/config-technical/library-config.md)
+4. **Check nested references** - For NESTED references, count the image fields the structure holds at any depth, lists included, which must be at least one and at most [`max_nested_image_paths`](../configuration/config-technical/library-config.md)
 
 A reference keeps the path the template reads and its kind. It does not list where a structure holds its images: the `with_images` filter finds them in the value itself when the prompt is rendered.
 
