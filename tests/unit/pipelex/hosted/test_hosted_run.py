@@ -21,6 +21,7 @@ from pipelex_sdk.errors import (
     RunLifecycleUnavailableError,
     RunTimeoutError,
     SecretFileRefusedError,
+    StoredTextLoadError,
 )
 from pipelex_sdk.runs import PipelexRunResultStart, RunResults, RunStatus
 from pipelex_sdk.upload import UploadRecord
@@ -489,6 +490,21 @@ class TestHostedRun:
         assert outcome.stored_text_error is None
 
     @pytest.mark.asyncio
+    async def test_a_stored_text_that_cannot_be_loaded_leaves_its_reference_and_says_why(self, mocker: MockerFixture) -> None:
+        """The run completed, so a text that cannot be loaded costs it nothing: its reference stays, and the outcome names the failure."""
+        client = _mocked_client(mocker)
+        client.wait_for_result.return_value = RunResults.model_validate(HostedStoredTexts.FOREIGN_RESULTS)
+
+        outcome = await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS))
+
+        assert outcome.results.main_stuff == HostedStoredTexts.FOREIGN_REFERENCE
+        error = outcome.stored_text_error
+        assert isinstance(error, StoredTextLoadError)
+        assert error.uri == HostedStoredTexts.FOREIGN_URL
+        assert error.path == "$"
+        assert error.reason == "unsupported_url"
+
+    @pytest.mark.asyncio
     async def test_a_bundle_that_holds_a_key_is_refused_before_it_is_sent(self) -> None:
         """The CLI sends bundles alone, and none of them can be left out, so the refusal names the file and quotes nothing of it."""
         key = "plx_sk_test_not_a_secret"
@@ -580,6 +596,17 @@ class TestHostedRun:
         await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS), on_started=_on_started)
 
         assert announced == [RUN_ID]
+
+    @pytest.mark.asyncio
+    async def test_a_blocking_run_announces_no_start(self, mocker: MockerFixture) -> None:
+        bare_version = '{"protocol_version":"0.1.0","implementation":"pipelex-api","implementation_version":"0.76.0"}'
+        client = _mocked_client(mocker, version=bare_version)
+        mocker.patch(f"{HOSTED_RUN_MODULE}.results_from_execute", return_value=DONE)
+        on_started = mocker.Mock()
+
+        await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS), on_started=on_started)
+
+        on_started.assert_not_called()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

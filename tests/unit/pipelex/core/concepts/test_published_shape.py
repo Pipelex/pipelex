@@ -33,6 +33,16 @@ class _Holder(BaseModel):
     held: _Marked = Field(default=_Marked(shown="here"))
 
 
+class _Cat(BaseModel):
+    species: Literal["cat"] = Field(default="cat", exclude=True)
+    lives: int
+
+
+class _Dog(BaseModel):
+    species: Literal["dog"] = Field(default="dog", exclude=True)
+    tricks: int
+
+
 class _Lynx(BaseModel):
     species: Literal["lynx"] = Field(default="lynx", exclude=True)
     gait: Literal["stalks"] = "stalks"
@@ -45,6 +55,10 @@ class _Wolf(BaseModel):
 
 class _Fish(BaseModel):
     species: Literal["fish"] = "fish"
+
+
+class _MarkedUnion(BaseModel):
+    pet: _Cat | _Dog = Field(discriminator="species")
 
 
 class _MarkedInnerUnion(BaseModel):
@@ -141,6 +155,12 @@ class TestPublishedShape:
         json_schema = _Holder.model_json_schema(schema_generator=PublishedJsonSchema)
 
         assert json_schema["properties"]["held"]["default"] == {"shown": "here", "unmarked": "shown"}
+
+    def test_a_marked_discriminator_is_not_named(self) -> None:
+        json_schema = _MarkedUnion.model_json_schema(schema_generator=PublishedJsonSchema)
+
+        assert "species" not in json.dumps(json_schema)
+        assert len(json_schema["properties"]["pet"]["anyOf"]) == 2
 
     def test_a_discriminator_marked_on_nested_variants_is_not_named(self) -> None:
         pet = _MarkedInnerUnion.model_json_schema(schema_generator=PublishedJsonSchema)["properties"]["pet"]

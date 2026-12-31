@@ -66,9 +66,8 @@ class TestMethodFetchCaller:
         assert response.status_code == 502, response.text
         assert fetched_for == [_CALLER]
 
-    @pytest.mark.parametrize("path", ["/v1/execute", "/v1/validate", "/v1/pipe-io"])
-    def test_a_refused_fetch_is_answered_422_with_the_advice(self, mocker: MockerFixture, path: str) -> None:
-        """One route per place a refusal is handled: the run's fetch, the validation's fetch, and the pipe I/O route's own handling."""
+    @pytest.mark.parametrize(("path", "body"), _FETCHING_ROUTES)
+    def test_a_refused_fetch_is_answered_422_with_the_advice(self, mocker: MockerFixture, path: str, body: dict[str, str]) -> None:
         refusal = WorkRefusedError(
             "The repository is large. Use a smaller one.",
             place="method_repository_clone",
@@ -77,7 +76,7 @@ class TestMethodFetchCaller:
         )
         mocker.patch("pipelex_api.method_source.fetched_method", side_effect=refusal)
 
-        response = _build_client().post(path, json={"method_ref": _METHOD_REF})
+        response = _build_client().post(path, json={**body, "method_ref": _METHOD_REF})
 
         assert response.status_code == 422, response.text
         assert response.json()["code"] == "pipelex.deployment.work_refused"

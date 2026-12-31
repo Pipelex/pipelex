@@ -121,8 +121,9 @@ class TestTrustedBlueprintInputChecks:
         assert not parsed_sources, test_id
         assert accepted.input_names == undeclared.input_names, test_id
 
-        blueprint_class.model_validate(accepted_kwargs)
+        untrusted = blueprint_class.model_validate(accepted_kwargs)
         assert parsed_sources, test_id
+        assert accepted == untrusted, test_id
 
     def test_only_an_untrusted_build_reads_a_template_for_its_sigils(self, mocker: MockerFixture) -> None:
         """An input written `@report` within a line is refused outside trust; under trust the text is not read for its sigils."""
