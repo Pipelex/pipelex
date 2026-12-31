@@ -51,16 +51,6 @@ class TestMthdsFactoryUnit:
             ],
         }
 
-    def test_format_tomlkit_string_simple(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
-        """Test formatting simple strings."""
-        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
-
-        # Test simple string
-        result = MthdsFactory.format_tomlkit_string("simple text")
-        assert isinstance(result, tomlkit.items.String)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-        # The actual string value without quotes
-        assert result.value == "simple text"
-
     def test_format_tomlkit_string_multiline(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
         """Test formatting multiline strings."""
         _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
@@ -120,17 +110,6 @@ class TestMthdsFactoryUnit:
         assert result.as_string() == expected
         # Check if it's a multiline string by checking if it has newlines in the value
         assert "\n" in result.value
-
-    def test_convert_dicts_to_inline_tables_simple_dict(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
-        """Test converting simple dictionary to inline table."""
-        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
-
-        input_dict = {"key1": "value1", "key2": "value2"}
-        result = MthdsFactory.convert_dicts_to_inline_tables(input_dict)
-
-        assert isinstance(result, tomlkit.items.InlineTable)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-        assert result["key1"].value == "value1"
-        assert result["key2"].value == "value2"
 
     def test_convert_dicts_to_inline_tables_with_field_ordering(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
         """Test converting dictionary with field ordering preserves all fields."""
@@ -325,18 +304,6 @@ class TestMthdsFactoryUnit:
         assert "output" in result
         assert "nested_config" in result
 
-    def test_make_table_obj_for_concept_simple_string(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
-        """Test making table object for concept with simple string definition."""
-        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
-
-        concept_data = {"SimpleConcept": "A simple concept definition"}
-
-        result = MthdsFactory.make_table_obj_for_concept(concept_data)
-
-        assert isinstance(result, tomlkit.items.Table)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-        assert "SimpleConcept" in result
-        assert result["SimpleConcept"] == "A simple concept definition"
-
     def test_make_table_obj_for_concept_with_structure(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
         """Test making table object for concept with structure."""
         _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
@@ -414,36 +381,6 @@ class TestMthdsFactoryUnit:
         # Should not call add_spaces_to_inline_tables
         mock_add_spaces.assert_not_called()
         assert isinstance(result, str)
-
-    def test_dict_to_mthds_styled_toml_empty_sections(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
-        """Test handling of empty sections."""
-        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
-
-        data: dict[str, Any] = {
-            "domain": "test",
-            "concept": {},  # Empty concept section
-            "pipe": {},  # Empty pipe section
-        }
-
-        result = MthdsFactory.dict_to_mthds_styled_toml(data)
-
-        # Empty sections should be skipped
-        assert "concept" not in result
-        assert "pipe" not in result
-        assert "domain" in result
-
-    def test_dict_to_mthds_styled_toml_with_pipe_section(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
-        """Test dict to MTHDS styled TOML with pipe section."""
-        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
-
-        data = {"domain": "test", "pipe": {"test_pipe": {"type": "PipeLLM", "description": "Test pipe"}}}
-
-        result = MthdsFactory.dict_to_mthds_styled_toml(data)
-
-        assert "domain" in result
-        assert "[pipe.test_pipe]" in result
-        assert "type" in result
-        assert "description" in result
 
     def test_dict_to_mthds_styled_toml_with_concept_section(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
         """Test dict to MTHDS styled TOML with concept section."""

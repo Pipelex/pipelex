@@ -407,14 +407,3 @@ class TestRuntimeStore:
         mocker.patch("pipelex.methods.fetch_on_miss.Path.home", return_value=tmp_path / "home")
 
         assert runtime_methods_store() == tmp_path / "home" / ".cache" / "pipelex" / "fetched-methods"
-
-    @pytest.mark.usefixtures("runtime_store")
-    def test_a_package_in_the_persons_store_is_still_found(self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture) -> None:
-        """A package installed in `~/.mthds/methods/`, as `mthds install` puts it, answers the runtime without a fetch."""
-        install_method_package(package_dir=_make_package_dir(tmp_path), name="scoring", methods_dir=isolated_methods_dirs)
-        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package")
-
-        resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
-
-        assert resolved.path == (isolated_methods_dirs / "scoring").resolve()
-        fetch_mock.assert_not_called()

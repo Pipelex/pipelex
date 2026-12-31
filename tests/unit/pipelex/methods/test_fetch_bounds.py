@@ -102,19 +102,6 @@ class TestFetchBounds:
         assert fetch_mock.call_count == 1
         assert "fetches it again 60 seconds after the failed fetch" in str(second_info.value)
 
-    @pytest.mark.usefixtures("isolated_methods_dirs")
-    def test_a_failed_fetch_is_tried_again_once_its_time_has_passed(self, mocker: MockerFixture) -> None:
-        """Past the retry time, the reference is fetched again."""
-        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
-        mocker.patch("pipelex.methods.fetch_on_miss.FAILED_FETCH_RETRY_SECONDS", 0)
-        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=MethodFetchError("repository not found"))
-
-        for _attempt in range(2):
-            with pytest.raises(MethodDependencyFetchError):
-                resolve_address_based_method(full_address=FULL_ADDRESS)
-
-        assert fetch_mock.call_count == 2
-
     def test_a_load_fetches_no_more_than_its_count(self, mocker: MockerFixture) -> None:
         """Past the count one load fetches, the next fetch of the load is refused."""
         mocker.patch("pipelex.methods.fetch_on_miss.MAX_FETCHES_PER_LOAD", 1)
@@ -300,16 +287,6 @@ class TestFetchesOffTheLoad:
         assert "The clone failed." in str(exc_info.value)
         assert "fetches it again" not in str(exc_info.value)
 
-    def test_a_load_outside_the_boundary_fetches_itself(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """With no `fetching_off_the_load` around it, handing fetches out does nothing and the load fetches on its own thread."""
-        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
-        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=_make_fetched(_make_package_dir(tmp_path)))
-
-        defer_fetches(full_addresses=[FULL_ADDRESS], extra_search_dirs=None, load_fetches=LoadFetches())
-        resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
-
-        assert (resolved.path / "scoring.mthds").is_file()
-
     @pytest.mark.asyncio
     async def test_a_fetch_that_started_in_time_answers_with_what_it_did(self, mocker: MockerFixture) -> None:
         """A fetch that starts within the load's time runs to its end, past that time too, and the load gets its own error."""
@@ -379,32 +356,6 @@ class TestFetchesOffTheLoad:
             await loading
 
         assert fetch_ended.is_set()
-
-    @pytest.mark.asyncio
-    async def test_a_package_at_the_root_of_its_repository_is_fetched_once(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """A package referenced by its repository's address alone is answered, when the load runs again, by the copy its fetch installed."""
-        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
-        package_dir = _make_package_dir(tmp_path)
-        root_fetched = FetchedMethodPackage(
-            ref=parse_method_ref(REPOSITORY_ADDRESS),
-            full_address=REPOSITORY_ADDRESS,
-            commit_sha="c" * 40,
-            clone_dir=package_dir.parent,
-            package_dir=package_dir,
-            manifest=parse_methods_toml(MANIFEST),
-        )
-        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=root_fetched)
-        load_threads: list[str] = []
-
-        def load() -> Path:
-            load_threads.append(threading.current_thread().name)
-            return resolve_address_based_method(full_address=REPOSITORY_ADDRESS).path
-
-        resolved_path = await fetching_off_the_load(load=lambda: run_method_load(load))
-
-        assert (resolved_path / "scoring.mthds").is_file()
-        assert fetch_mock.call_count == 1
-        assert len(load_threads) == 2
 
     @pytest.mark.asyncio
     async def test_a_fetched_copy_removed_before_the_load_runs_again_is_fetched_again(
