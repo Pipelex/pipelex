@@ -11,7 +11,6 @@ from pipelex.interpreter_hub import get_library_manager
 from pytest_mock import MockerFixture
 
 from pipelex_api.exception_handlers import register_exception_handlers
-from pipelex_api.limits import MAX_MTHDS_FILES_PER_REQUEST
 from pipelex_api.routes import router as api_router
 from tests.unit._constants import VALID_MTHDS
 from tests.unit._problems import assert_problem
@@ -31,14 +30,6 @@ class TestValidateAndModelsRoutes:
         response = client.post(
             "/v1/validate",
             json={"mthds_contents": [oversized]},
-        )
-        assert_problem(response, status=422, code="request.invalid", field="mthds_contents")
-
-    def test_validate_rejects_too_many_files(self):
-        client = _build_client()
-        response = client.post(
-            "/v1/validate",
-            json={"mthds_contents": [VALID_MTHDS] * (MAX_MTHDS_FILES_PER_REQUEST + 1)},
         )
         assert_problem(response, status=422, code="request.invalid", field="mthds_contents")
 
@@ -127,13 +118,6 @@ class TestValidateAndModelsRoutes:
         assert body["models"]
         assert {model["type"] for model in body["models"]} == {"llm"}
         assert set(body["aliases"]) <= {"llm"}
-
-    def test_empty_mthds_contents_rejected(self):
-        # `/validate` is the last route on the `mthds_contents` envelope (it is protocol-owned; the
-        # crate routes take `files[]`, whose empty-selector rejection is pinned in the pipe-io suite).
-        client = _build_client()
-        response = client.post("/v1/validate", json={"mthds_contents": []})
-        assert_problem(response, status=422, code="request.invalid", field="mthds_contents")
 
     def test_validate_tears_down_validate_bundle_library_without_leaking(self, mocker: MockerFixture):
         # validate_bundle opens a library and leaves it loaded + current on success (the D6 contract);

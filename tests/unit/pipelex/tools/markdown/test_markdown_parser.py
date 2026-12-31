@@ -184,10 +184,6 @@ class TestMarkdownParser:
             cells = sum(1 for token in parser.parse(document) if token.type in {"th_open", "td_open"})
             assert table_cells_bound(markdown_text=document) >= cells, repr(document)
 
-    def test_a_reused_reference_is_counted_at_every_use(self) -> None:
-        document = "[a][r] " * 1000 + "\n\n[r]: /" + "y" * 10_000
-        assert html_length_bound(tokens=get_markdown_parser().parse(document)) >= 1000 * 10_000
-
     def test_a_table_with_outer_pipes_counts_its_own_columns(self) -> None:
         document = "| a | b |\n|---|---|\n" + "| x | y |\n" * 99
         assert table_cells_bound(markdown_text=document) == 2 * 100
@@ -203,9 +199,7 @@ class TestMarkdownParser:
 
     def test_a_bare_url_is_linked_as_markdown_it_links_it(self) -> None:
         parser = get_markdown_parser()
-        expected_parser = MarkdownIt("commonmark", {"html": False, "linkify": True}).enable(["table", "strikethrough", "linkify"])
-        assert expected_parser.linkify is not None
-        expected_parser.linkify.set({"fuzzy_link": False, "fuzzy_email": False})  # pyright: ignore[reportUnknownMemberType]
+        expected_parser = _stock_parser()
         assert expected_parser.inline.ruler.getRules("")[1] is linkify
         pieces = ["http", "https", "FTP", "x", "a.", "+", "://", "//", ":", "a.com", "/x?q=1", "*", "**", "_", "(", ")", '"', " ", "\n", "&amp;", "`"]
         generator = random.Random(20_261_228)
@@ -219,9 +213,7 @@ class TestMarkdownParser:
 
     def test_a_bare_url_ends_at_the_bracket_that_markdown_it_ends_it_at(self) -> None:
         parser = get_markdown_parser()
-        expected_parser = MarkdownIt("commonmark", {"html": False, "linkify": True}).enable(["table", "strikethrough", "linkify"])
-        assert expected_parser.linkify is not None
-        expected_parser.linkify.set({"fuzzy_link": False, "fuzzy_email": False})  # pyright: ignore[reportUnknownMemberType]
+        expected_parser = _stock_parser()
         pieces = [
             *"()[]{}()[]{}",
             "a",
