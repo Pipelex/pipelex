@@ -1,11 +1,14 @@
 """The shared range finder: the sheet range's rules, a worksheet's one Table, and named ranges, on workbooks built in code."""
 
+import sys
 import time
+from types import FrameType
 from typing import Any
 
 import pytest
 from openpyxl.styles import Font
 from openpyxl.worksheet.table import Table
+from openpyxl.worksheet.worksheet import Worksheet
 
 from pipelex.cogt.doc_gen import sheet_range as sheet_range_module
 from pipelex.cogt.doc_gen.sheet_range import (
@@ -71,6 +74,30 @@ def _find_in(xlsx_bytes: bytes, *, header_row: int | None = None) -> SheetRegion
         header_row=header_row,
         subject=SUBJECT,
     )
+
+
+def _find_within_steps(*, worksheet: Worksheet, max_steps: int) -> SheetRegion:
+    """The range of a worksheet, failing as soon as the finder has run more than `max_steps` lines of Python.
+
+    The lines run, those of openpyxl and each turn of a loop or a comprehension included, measure the finder's cost the
+    same on every machine, where a wall-clock budget fails on a loaded one.
+    """
+    steps = 0
+
+    def count_step(_frame: FrameType, event: str, _arg: Any) -> Any:
+        nonlocal steps
+        if event == "line":
+            steps += 1
+            if steps > max_steps:
+                pytest.fail(f"The range finder ran more than {max_steps} lines of Python")
+        return count_step
+
+    previous_trace = sys.gettrace()
+    sys.settrace(count_step)
+    try:
+        return find_sheet_range(worksheet=worksheet, value_worksheet=worksheet, header_row=None, subject=SUBJECT)
+    finally:
+        sys.settrace(previous_trace)
 
 
 def _find(cells: dict[str, Any], *, header_row: int | None = None, cached_values: dict[str, Any] | None = None, **sheet_fields: Any) -> SheetRegion:
@@ -484,10 +511,8 @@ class TestFindSheetRange:
         worksheet.cell(row=1_048_576, column=2).font = Font(bold=True)
         assert worksheet.max_row == 1_048_576
 
-        started = time.perf_counter()
-        region = find_sheet_range(worksheet=worksheet, value_worksheet=worksheet, header_row=None, subject=SUBJECT)
+        region = _find_within_steps(worksheet=worksheet, max_steps=10_000)
 
-        assert time.perf_counter() - started < 1
         assert region.last_row == 4
 
     def test_a_value_on_the_last_row_of_the_sheet_is_below_the_data(self) -> None:
@@ -742,10 +767,9 @@ class TestTotalsLineAndFooter:
         for row in range(2, 5_002):
             worksheet.cell(row=row, column=1, value=row)
 
-        started = time.perf_counter()
-        region = find_sheet_range(worksheet=worksheet, value_worksheet=worksheet, header_row=None, subject=SUBJECT)
+        # The sheet stores 21,384 cells, and the grid they span holds over 80 million.
+        region = _find_within_steps(worksheet=worksheet, max_steps=1_000_000)
 
-        assert time.perf_counter() - started < 1
         assert (region.last_column, region.last_row) == (16_384, 5_001)
 
     def test_a_data_row_whose_running_balance_refers_to_a_subtotal_is_refused_not_a_footer_row(self) -> None:

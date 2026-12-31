@@ -189,13 +189,14 @@ class TestStructuresCheck:
     @pytest.mark.parametrize(
         "source",
         [
-            pytest.param("x = a" + ".a" * 200_000 + "\n", id="attribute_chain_exhausts_recursion"),
+            pytest.param("x = a" + ".a" * 5_000_000 + "\n", id="attribute_chain_exhausts_recursion"),
             pytest.param("x = " + "-" * 200_000 + "1\n", id="unary_run_overflows_parser_stack"),
         ],
     )
     def test_source_too_deep_to_parse_declares_nothing(self, source: str, start: str) -> None:
         # Every sandbox-hosted load scans every customer `.py`, so a source that exhausts the parser
         # must read as declaring nothing, not escape the load as a RecursionError or MemoryError.
+        # Python 3.14 parses as deep as the thread's stack allows, so the chain is long enough for a large stack too.
         assert structured_content_class_names_in_source(source=start + source, filename="deep.py") == []
 
     def test_sources_are_reported_in_path_order(self) -> None:
