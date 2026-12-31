@@ -159,7 +159,7 @@ class TestXlsxLoader:
         assert moved.value == cast("Any", Translator(formula, origin="G20")).translate_formula("G22")
 
     @pytest.mark.parametrize("reference", MOVED_REFERENCES)
-    @pytest.mark.parametrize(("row_offset", "column_offset"), [(0, 0), (4, 0), (0, 27), (3, 2), (-1, 0), (0, -1), (0, 16_383)])
+    @pytest.mark.parametrize(("row_offset", "column_offset"), [(0, 0), (4, 0), (0, 27), (3, 2), (-1, 0), (-2, 0), (0, -1), (0, 16_383)])
     def test_a_reference_is_moved_as_openpyxl_moves_it(self, reference: str, row_offset: int, column_offset: int) -> None:
         def moved_or_refused(move: Callable[[], str]) -> str:
             try:
@@ -234,6 +234,17 @@ class TestXlsxLoader:
                 id="merged-and-linked-cells",
             ),
             pytest.param('<hyperlinks><hyperlink ref="A1:Z2" location="A1"/></hyperlinks>', 52, id="linked-rows-of-cells"),
+            pytest.param(
+                '<hyperlinks><hyperlink ref="A40" location="A1"/><hyperlink ref="J:K" location="A1"/></hyperlinks>',
+                80,
+                id="columns-down-to-a-linked-cell",
+            ),
+            pytest.param(
+                '<hyperlinks><hyperlink ref="Z1" location="A1"/><hyperlink ref="5:7" location="A1"/></hyperlinks>',
+                78,
+                id="rows-across-to-a-linked-cell",
+            ),
+            pytest.param('<hyperlinks><hyperlink ref="K1:J60" location="A1"/></hyperlinks>', 60, id="last-column-first"),
         ],
     )
     def test_merged_and_linked_cells_past_the_cell_limit_are_refused_before_they_are_made(
@@ -262,8 +273,8 @@ class TestXlsxLoader:
 
         assert [row.cells for row in raw_table.rows] == [["Paper"]]
 
-    @pytest.mark.parametrize("reference", ["J:K", "J:L", "5:200"])
-    def test_a_link_over_whole_columns_or_rows_loads_as_openpyxl_loads_it(self, reference: str) -> None:
+    @pytest.mark.parametrize("reference", ["J:K", "J:L", "5:200", "K1:J60", "K:J", "60:1", "K60:J1"])
+    def test_a_link_over_a_range_loads_as_openpyxl_loads_it(self, reference: str) -> None:
         raw_bytes = _with_sheet_elements(
             raw_bytes=single_table_workbook(header=["item"], rows=[["Paper"]]),
             elements=f'<hyperlinks><hyperlink ref="{reference}" location="Expenses!A1"/></hyperlinks>',
@@ -291,45 +302,6 @@ class TestXlsxLoader:
 
         assert search.call_count == 1
 
-    @pytest.mark.parametrize(
-        ("links", "expected_size"),
-        [
-            pytest.param('<hyperlink ref="A40" location="A1"/><hyperlink ref="J:K" location="A1"/>', 80, id="columns-down-to-a-linked-cell"),
-            pytest.param('<hyperlink ref="Z1" location="A1"/><hyperlink ref="5:7" location="A1"/>', 78, id="rows-across-to-a-linked-cell"),
-        ],
-    )
-    def test_a_link_over_whole_columns_or_rows_counts_the_cells_the_sheet_has_by_then(self, links: str, expected_size: int) -> None:
-        raw_bytes = _with_sheet_elements(
-            raw_bytes=single_table_workbook(header=["item"], rows=[["Paper"]]), elements=f"<hyperlinks>{links}</hyperlinks>"
-        )
-
-        with pytest.raises(TableTooLargeError) as exc_info:
-            _read(raw_bytes=raw_bytes, limits=TableReadingConfig(max_workbook_uncompressed_bytes=10_000_000, max_table_cells=50))
-
-        assert exc_info.value.size == expected_size
-
-    @pytest.mark.parametrize("reference", ["K1:J60", "K:J", "60:1", "K60:J1"])
-    def test_a_link_whose_last_column_or_row_comes_first_loads_as_openpyxl_loads_it(self, reference: str) -> None:
-        raw_bytes = _with_sheet_elements(
-            raw_bytes=single_table_workbook(header=["item"], rows=[["Paper"]]),
-            elements=f'<hyperlinks><hyperlink ref="{reference}" location="Expenses!A1"/></hyperlinks>',
-        )
-
-        loaded = _load(raw_bytes=raw_bytes, data_only=True)
-
-        assert _content(workbook=loaded) == _content(workbook=openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True))
-
-    def test_the_rows_of_a_link_whose_last_column_comes_first_are_counted(self) -> None:
-        raw_bytes = _with_sheet_elements(
-            raw_bytes=single_table_workbook(header=["item"], rows=[["Paper"]]),
-            elements='<hyperlinks><hyperlink ref="K1:J60" location="A1"/></hyperlinks>',
-        )
-
-        with pytest.raises(TableTooLargeError) as exc_info:
-            _read(raw_bytes=raw_bytes, limits=TableReadingConfig(max_workbook_uncompressed_bytes=10_000_000, max_table_cells=50))
-
-        assert exc_info.value.size == 60
-
     def test_long_formulas_filled_side_by_side_are_each_read_once(self, mocker: MockerFixture) -> None:
         prepare = mocker.patch.object(xlsx_loader, "FilledFormula", side_effect=FilledFormula)
         texts = {"G": "SUM(" + "A1,A1," * 100_000 + "A1)", "H": "SUM(" + "B1,B1," * 100_000 + "B1)"}
@@ -349,6 +321,21 @@ class TestXlsxLoader:
 
         assert [str(worksheet[address].value)[-6:] for address in ("G23", "H23")] == ["A4,A4)", "B4,B4)"]
         assert prepare.call_count == 2
+
+    def test_a_formula_is_measured_once_for_all_the_cells_it_fills(self, mocker: MockerFixture) -> None:
+        measure = mocker.spy(xlsx_loader, "_nb_bytes_of")
+        # openpyxl writes a name without the sheet's title before it, so the text written in each cell is the name alone.
+        formula = f"'{'é' * 1_000}'!rate"
+
+        with recording_work_policy() as policy:
+            worksheet = _load(
+                raw_bytes=_with_filled_formula(raw_bytes=sheet_workbook(cells={"A1": "item"}), formula=formula, nb_cells=50), data_only=False
+            ).worksheets[0]
+
+        assert worksheet["G69"].value == "=rate"
+        assert [call.kwargs["text"] for call in measure.call_args_list] == [f"={formula}", *["=rate"] * 49]
+        nb_formula_bytes = len(f"={formula}".encode())
+        assert policy.amounts_at(place=WorkPlace.FILLED_FORMULAS, measure=WorkMeasure.BYTES) == [nb_formula_bytes, 49 * len("=rate")]
 
     def test_the_text_of_a_filled_formula_is_counted_in_bytes(self) -> None:
         raw_bytes = _with_filled_formula(

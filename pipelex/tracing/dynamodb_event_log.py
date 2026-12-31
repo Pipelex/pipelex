@@ -15,6 +15,10 @@ condition's rendered value, then the pipe and concept registry entries. Each
 data value left out is marked with its size, so a reader says it was too large
 to record rather than showing nothing, and the event keeps its kind, ids, chain,
 sequence and timing, so its row and every raw reader of the row are unchanged.
+The `data` left out of the io items is then written in rows of its own, as many
+values to a row as fit it (`StuffDataEvent`), whose sort key is the event's
+followed by `#stuff_data#{rank}`: no later event carries a value again, since a
+run's graph writes each once. Only a value too large for a row is in none.
 An event is never refused or dropped for its size. The other event logs have no
 such limit and keep every event whole.
 
@@ -37,7 +41,7 @@ Requires: pip install "pipelex[dynamodb]"
 import threading
 import time
 from collections.abc import Iterator, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import TypeAdapter, ValidationError
 from typing_extensions import override
@@ -50,7 +54,10 @@ from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.typing.pydantic_utils import format_validation_error_without_input
 from pipelex.tracing.event_log_protocol import EventLogProtocol, deduplicate_and_order_events
 from pipelex.tracing.exceptions import EventLogReadError, EventLogSchemaMismatchError, EventLogSetupError, TraceEventTooLargeError
-from pipelex.tracing.trace_events import AnyTraceEvent, TraceEvent, json_invalid_message
+from pipelex.tracing.trace_events import AnyTraceEvent, LeftOutValue, StuffDataEvent, TraceEvent, json_invalid_message
+
+if TYPE_CHECKING:
+    from pipelex.graph.graphspec import IOData
 
 try:
     import boto3
@@ -68,6 +75,9 @@ _SECONDS_PER_DAY = 86_400
 # number is counted at its upper bound rather than at DynamoDB's exact encoding, and the margin also absorbs any
 # per-item overhead DynamoDB does not document. It is no setting: the limit is DynamoDB's, not a preference.
 EVENTS_TABLE_ITEM_BUDGET_BYTES = 380_000
+
+# The rank an item of values left out of an event is sized with, longer than any it takes.
+_MAX_STUFF_DATA_RANK = 999_999
 
 # DynamoDB stores a number in at most 21 bytes: up to 38 significant digits, two to a byte, plus one.
 _DYNAMODB_MAX_NUMBER_BYTES = 21
@@ -190,11 +200,11 @@ class DynamoDBEventLog(EventLogProtocol):
         """Build a KeyConditionExpression for querying by pipeline_run_id."""
         return DynamoKey("PK").eq(self._make_pk(pipeline_run_id))  # pyright: ignore[reportOptionalCall]
 
-    def _make_item(self, *, event: TraceEvent, ttl: int) -> dict[str, Any]:
+    def _make_item(self, *, event: TraceEvent, ttl: int, sort_key_suffix: str = "") -> dict[str, Any]:
         """The item one event is written as."""
         return {
             "PK": self._make_pk(event.pipeline_run_id),
-            "SK": self._make_sk(chain_key=event.chain_key, writer_id=event.writer_id, sequence=event.sequence),
+            "SK": self._make_sk(chain_key=event.chain_key, writer_id=event.writer_id, sequence=event.sequence) + sort_key_suffix,
             "pipeline_run_id": event.pipeline_run_id,
             "workflow_id": event.workflow_id,
             "attempt": event.attempt,
@@ -209,8 +219,9 @@ class DynamoDBEventLog(EventLogProtocol):
         """Write a single event to DynamoDB. Synchronous and idempotent.
 
         An event whose item would pass `EVENTS_TABLE_ITEM_BUDGET_BYTES` is written as a copy with its bulky values
-        left out and marked (`TraceEvent.reduced_to_fit`), with one warning saying so. The copy keeps the event's key,
-        so a replay still overwrites its own row.
+        left out and marked (`TraceEvent.reduced_to_fit`), followed by the rows holding the io items' values left out
+        that fit one, with one warning when a value is in neither. The copy keeps the event's key, and the rows
+        of its values are keyed on it, so a replay still overwrites its own rows.
 
         Raises:
             TraceEventTooLargeError: The event does not fit even with every bulky value left out, which the event
@@ -221,12 +232,16 @@ class DynamoDBEventLog(EventLogProtocol):
         ttl = int(time.time()) + self._retention_seconds
         item = self._make_item(event=event, ttl=ttl)
         original_bytes = dynamodb_item_size(item=item)
+        items = [item]
         if original_bytes > EVENTS_TABLE_ITEM_BUDGET_BYTES:
-            item = self._make_fitting_item(event=event, ttl=ttl, original_bytes=original_bytes)
-        self._table.put_item(Item=item)
+            items = self._make_fitting_items(event=event, ttl=ttl, original_bytes=original_bytes)
+        for fitting_item in items:
+            self._table.put_item(Item=fitting_item)
 
-    def _make_fitting_item(self, *, event: TraceEvent, ttl: int, original_bytes: int) -> dict[str, Any]:
-        """The item of an event too large for its row, written with its bulky values left out until it fits."""
+    def _make_fitting_items(self, *, event: TraceEvent, ttl: int, original_bytes: int) -> list[dict[str, Any]]:
+        """The items of an event too large for its row: the event with its bulky values left out until it fits, then those
+        holding the io items' values left out that fit one.
+        """
         # The item's other attributes keep their size, the event's keys never changing, so the payload loses the excess.
         reduction = event.reduced_to_fit(excess_bytes=original_bytes - EVENTS_TABLE_ITEM_BUDGET_BYTES)
         item = self._make_item(event=reduction.event, ttl=ttl)
@@ -240,17 +255,55 @@ class DynamoDBEventLog(EventLogProtocol):
                 f"({', '.join(reduction.left_out) or 'none'}), over the events table's budget of {EVENTS_TABLE_ITEM_BUDGET_BYTES} bytes"
             )
             raise TraceEventTooLargeError(msg)
-        log.warning(
-            "A trace event too large for its row was written with values left out",
-            fields={
-                **event_fields,
-                "pipeline_run_id": event.pipeline_run_id,
-                "original_bytes": original_bytes,
-                "written_bytes": written_bytes,
-                "left_out": reduction.left_out,
-            },
-        )
-        return item
+        stuff_data_items, written_apart = self._make_stuff_data_items(event=event, values=reduction.left_out_values, ttl=ttl)
+        left_out = [field_path for field_path in reduction.left_out if field_path not in written_apart]
+        if left_out:
+            log.warning(
+                "A trace event too large for its row was written with values left out",
+                fields={
+                    **event_fields,
+                    "pipeline_run_id": event.pipeline_run_id,
+                    "original_bytes": original_bytes,
+                    "written_bytes": written_bytes,
+                    "left_out": left_out,
+                },
+            )
+        return [item, *stuff_data_items]
+
+    def _make_stuff_data_items(self, *, event: TraceEvent, values: list[LeftOutValue], ttl: int) -> tuple[list[dict[str, Any]], set[str]]:
+        """The items holding the values left out of `event`, each value once and as many to an item as fit it, and the
+        paths of those values in the event. A value too large for an item of its own is in none.
+        """
+        if not values:
+            return [], set()
+        # Sized with the longest rank, and holding no value: what is left is the room for the entries of the values.
+        empty_item = self._make_stuff_data_item(event=event, rank=_MAX_STUFF_DATA_RANK, stuff_data={}, ttl=ttl)
+        room_bytes = EVENTS_TABLE_ITEM_BUDGET_BYTES - dynamodb_item_size(item=empty_item)
+        written_apart: set[str] = set()
+        written_digests: set[str] = set()
+        stuff_data_by_rank: list[dict[str, IOData]] = []
+        used_bytes = 0
+        for value in values:
+            if value.digest not in written_digests:
+                entry_bytes = value.entry_bytes
+                if entry_bytes > room_bytes:
+                    continue
+                if not stuff_data_by_rank or used_bytes + entry_bytes > room_bytes:
+                    stuff_data_by_rank.append({})
+                    used_bytes = 0
+                stuff_data_by_rank[-1][value.digest] = value.data
+                used_bytes += entry_bytes
+                written_digests.add(value.digest)
+            written_apart.add(value.field_path)
+        items = [
+            self._make_stuff_data_item(event=event, rank=rank, stuff_data=stuff_data, ttl=ttl) for rank, stuff_data in enumerate(stuff_data_by_rank)
+        ]
+        return items, written_apart
+
+    def _make_stuff_data_item(self, *, event: TraceEvent, rank: int, stuff_data: dict[str, "IOData"], ttl: int) -> dict[str, Any]:
+        """The item of one `StuffDataEvent`, keyed after the event its values were left out of."""
+        stuff_data_event = StuffDataEvent.make_beside(event=event, rank=rank, stuff_data=stuff_data)
+        return self._make_item(event=stuff_data_event, ttl=ttl, sort_key_suffix=f"#stuff_data#{rank}")
 
     def _iter_items(self, *, pipeline_run_id: str) -> Iterator[dict[str, Any]]:
         """The rows of a run, read one page at a time as they are consumed, the work policy being asked about each page.

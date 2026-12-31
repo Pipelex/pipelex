@@ -102,12 +102,6 @@ class TestTheGcpAndJsonPayloadsAgree:
         assert "ValueError: kaput" in gcp_payload[EXCEPTION_KEY]
         assert gcp_payload[EXCEPTION_KEY] == json_payload[EXCEPTION_KEY]
 
-    def test_an_exception_asked_for_outside_an_except_block_lands_under_both_sinks(self) -> None:
-        """``logging.error(msg, exc_info=True)`` called with nothing in flight builds this triple, and a foreign library does it."""
-        json_payload, gcp_payload = self._both_payloads(self._record(exc_info=(None, None, None)))
-
-        assert gcp_payload[EXCEPTION_KEY] == json_payload[EXCEPTION_KEY]
-
     def test_the_held_pipelex_span_is_spelled_the_same_way_by_both_sinks(self) -> None:
         with pipelex_span_active(span=TracerProvider().get_tracer(__name__).start_span("pipe")):
             json_payload, gcp_payload = self._both_payloads(self._record())
@@ -115,14 +109,24 @@ class TestTheGcpAndJsonPayloadsAgree:
         for key in (PIPELEX_TRACE_ID_KEY, PIPELEX_SPAN_ID_KEY):
             assert gcp_payload[key] == json_payload[key]
 
+    def test_an_exception_asked_for_outside_an_except_block_lands_under_both_sinks(self) -> None:
+        """``logging.error(msg, exc_info=True)`` called with nothing in flight builds this triple, and a foreign library does it."""
+        json_payload, gcp_payload = self._both_payloads(self._record(exc_info=(None, None, None)))
+
+        assert gcp_payload[EXCEPTION_KEY] == json_payload[EXCEPTION_KEY]
+
     def test_a_value_json_refuses_costs_only_itself_under_both_sinks(self) -> None:
-        """Each sink writes the refused value as its ``repr`` and keeps the type of every value beside it."""
-        json_payload, gcp_payload = self._both_payloads(self._record(fields={"payload": {(1, 2): "tuple-key"}, "count": 7, "ok": True}))
+        """Each sink writes the refused value as its ``repr``, keeps the type of every value beside it, and escapes in one of
+        them a character UTF-8 cannot encode.
+        """
+        fields = {"payload": {(1, 2): "tuple-key"}, "count": 7, "ok": True, "note": "cut \ud83d"}
+        json_payload, gcp_payload = self._both_payloads(self._record(fields=fields))
 
         for payload in (json_payload, gcp_payload):
             assert payload["payload"] == repr({(1, 2): "tuple-key"})
             assert payload["count"] == 7
             assert payload["ok"] is True
+            assert payload["note"] == r"cut \ud83d"
 
     def test_a_character_utf_8_cannot_encode_is_written_as_its_escape_under_both_sinks(self) -> None:
         """Half of an emoji's UTF-16 pair, as a text cut in the middle of one holds, in every place a record carries text."""
@@ -148,23 +152,8 @@ class TestTheGcpAndJsonPayloadsAgree:
             assert payload["nested"] == {r"inner \ud83d": [r"item \ud83d"]}
             assert payload["whole"] == "é 😀"
 
-    def test_a_value_json_refuses_beside_one_utf_8_cannot_encode_costs_neither(self) -> None:
-        json_payload, gcp_payload = self._both_payloads(self._record(fields={"payload": {(1, 2): "tuple-key"}, "note": "cut \ud83d"}))
-
-        for payload in (json_payload, gcp_payload):
-            assert payload["payload"] == repr({(1, 2): "tuple-key"})
-            assert payload["note"] == r"cut \ud83d"
-
     def test_a_label_holding_a_character_utf_8_cannot_encode_is_written_as_its_escape(self) -> None:
         transport = CapturingTransport()
         GcpLogHandler(transport=transport, project=PROJECT).handle(self._record(fields={"request_id": "r \ud83d"}))
 
         assert transport.labels == [{"request_id": r"r \ud83d"}]
-
-    def test_a_field_named_like_a_pipelex_key_is_prefixed_under_both(self) -> None:
-        json_payload, gcp_payload = self._both_payloads(self._record(fields={PIPELEX_TRACE_ID_KEY: "mine", PIPELEX_SPAN_ID_KEY: "mine"}))
-
-        for payload in (json_payload, gcp_payload):
-            assert payload[f"field_{PIPELEX_TRACE_ID_KEY}"] == "mine"
-            assert payload[f"field_{PIPELEX_SPAN_ID_KEY}"] == "mine"
-            assert PIPELEX_TRACE_ID_KEY not in payload

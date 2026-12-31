@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
     from pipelex.cogt.content_generation.content_generator_protocol import ContentGeneratorProtocol
+    from pipelex.language.contract_facts import ConstraintBreak
     from pipelex.system.job_metadata import JobMetadata
 
 _FACTS_MTHDS = """
@@ -522,7 +523,7 @@ class TestContractFactProjection:
         checking_threads: set[str] = set()
         real_contract_break = input_contract_check.contract_break
 
-        def recording_contract_break(**kwargs: Any) -> str | None:
+        def recording_contract_break(**kwargs: Any) -> ConstraintBreak | None:
             checking_threads.add(threading.current_thread().name)
             return real_contract_break(**kwargs)
 
@@ -537,7 +538,7 @@ class TestContractFactProjection:
             working_memory = WorkingMemoryFactory.make_from_pipeline_inputs(
                 cast("PipelineInputs", inputs), concept_provider=get_concept_library(), input_specs=pipe.inputs, read_scope=None
             )
-            with pytest.raises(PipeRunInputsError, match="one run's inputs share were spent") as exc_info:
+            with pytest.raises(PipeRunInputsError, match=r"could not be checked against the pattern .*one run's inputs share were spent") as exc_info:
                 await pipe.ensure_inputs_honour_their_contracts(
                     working_memory=working_memory, pipe_run_params=PipeRunParamsFactory.make_run_params(), job_metadata=job_metadata
                 )

@@ -116,8 +116,9 @@ class TestGoogleLLMWorkerClassShapesRequest:
         )
 
         assert generated.model_dump() == {"value": 1, "following": None}
-        assert len(bodies) == 2
-        _, newer_field = google_schema_in_body(body=bodies[0], structure_method=structure_method)
+        first, second = (google_schema_in_body(body=body, structure_method=structure_method) for body in bodies)
+        assert first == second
+        _, newer_field = first
         assert newer_field["$defs"]["_Node"]["required"] == ["value"]
 
     async def test_a_class_sent_under_a_shortened_name_takes_its_own_back(self, mocker: MockerFixture, structure_method: StructureMethod) -> None:

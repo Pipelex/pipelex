@@ -14,7 +14,7 @@ info:
   license:
     name: Elastic License 2.0
     identifier: Elastic-2.0
-  version: 0.150.0
+  version: 0.154.0
 paths:
   /health:
     get:
@@ -2491,6 +2491,7 @@ components:
       - skipped
       - not_provided
       - failed
+      - not_attempted
       title: AbsenceKind
       description: How a value came to be absent. The kinds can grow, so a reader may meet one that is not listed here.
     AbsenceRecord:
@@ -5027,13 +5028,13 @@ components:
 
         The optional `data` field holds the stuff''s full serialized content when full data capture is
 
-        enabled (`stuff_json_content`, the `--graph-full-data` CLI option), on the io items a trace
+        enabled (`stuff_json_content`, the `--graph-full-data` CLI option), on the first io item of
 
-        event carries. A GraphSpec records each distinct value once, in `GraphSpec.stuff_data` under
+        the trace events to record the stuff; the later ones name it by `digest`. A GraphSpec records
 
-        the item''s `digest`, and its nodes'' items never carry `data`: both graph builders move it there
+        each distinct value once, in `GraphSpec.stuff_data` under the item''s `digest`, and its nodes''
 
-        with `lift_io_data`.
+        items never carry `data`: both graph builders move it there with `lift_io_data`.
 
 
         `concept` is always the bare concept code; whether the stuff is a list is `multiplicity`,
@@ -5759,6 +5760,10 @@ components:
           - type: integer
           - type: 'null'
           title: Item Count
+        optional_items:
+          type: boolean
+          const: true
+          title: Optional Items
         name:
           type: string
           title: Name
@@ -5866,6 +5871,10 @@ components:
           - type: integer
           - type: 'null'
           title: Item Count
+        optional_items:
+          type: boolean
+          const: true
+          title: Optional Items
       additionalProperties: false
       type: object
       required:
@@ -5877,11 +5886,13 @@ components:
 
         An input slot authored `Concept[]` is a `list` with no `item_count`; one authored `Concept[N]`
 
-        carries `item_count: N`. `Concept[1]` is single — no list framing — so a stated count is always
+        carries `item_count: N`, and one authored `Concept?[]` carries `optional_items: true`.
 
-        at least 2. `concept_ref` and `refines` name the element concept, and the `item` carries the
+        `Concept[1]` is single — no list framing — so a stated count is always at least 2. `concept_ref`
 
-        same `concept_ref`; on a plural node the merged `hints` ride both the list and its item.'
+        and `refines` name the element concept, and the `item` carries the same `concept_ref`; on a plural
+
+        node the merged `hints` ride both the list and its item.'
     MethodProvenance:
       properties:
         address:
@@ -8239,6 +8250,10 @@ components:
           - type: integer
           - type: 'null'
           title: Item Count
+        optional_items:
+          type: boolean
+          const: true
+          title: Optional Items
         json_schema:
           additionalProperties: true
           type: object
@@ -8258,7 +8273,9 @@ components:
 
         Keyed in `PipeIOContract.inputs` by the authored input name, a plain name.
 
-        Every member is required: `item_count` is always on the wire, `null` off the fixed arm.
+        Every member is required except `optional_items`: `item_count` is always on the wire, `null` off the
+
+        fixed arm, and `optional_items` is there only when it is `true`.
 
         Closed shape (`extra="forbid"`): an unknown member is version drift, rejected at the parse.'
     PipeInputFormDescriptor:
@@ -8540,6 +8557,10 @@ components:
           - type: integer
           - type: 'null'
           title: Item Count
+        optional_items:
+          type: boolean
+          const: true
+          title: Optional Items
         presence:
           $ref: '#/components/schemas/OutputPresenceMarker'
         optional:

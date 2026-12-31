@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError, create_model
 from pytest_mock import MockerFixture
 
 from pipelex.cogt.content_generation.assignment_models import LLMAssignment, ObjectAssignment
@@ -21,11 +21,11 @@ from pipelex.core.pipes.declared_item_count import (
     ensure_run_item_count_allowed,
     get_max_declared_item_count,
     spend_dry_run_mock_items,
-    validate_requested_max_declared_item_count,
 )
 from pipelex.core.pipes.declared_item_count_scope import scoped_dry_run_mock_budget, scoped_max_declared_item_count, validate_max_declared_item_count
 from pipelex.core.pipes.exceptions import DeclaredItemCountLimitError, DryRunMockBudgetError
 from pipelex.core.pipes.inputs.input_stuff_specs import TypedNamedStuffSpec
+from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.kernel.pipelex_kernel import PipelexKernel
@@ -33,6 +33,10 @@ from pipelex.system.configuration.configs import MethodLimitsConfig
 from pipelex.system.exceptions import RunParameterError
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
+
+# A structure holding two others, so a mock of it counts as three items.
+_Leaf = create_model("Leaf", __base__=StructuredContent, title=(str, ...))
+_Pair = create_model("Pair", __base__=StructuredContent, left=(_Leaf, ...), right=(_Leaf, ...))
 
 
 def _text_list_spec(*, multiplicity: int | bool) -> TypedNamedStuffSpec:
@@ -46,7 +50,9 @@ def _text_list_spec(*, multiplicity: int | bool) -> TypedNamedStuffSpec:
     )
 
 
-def _dry_text_list_assignment(*, nb_items: int | None, run_max_declared_item_count: int | None) -> ObjectAssignment:
+def _dry_list_assignment(
+    *, nb_items: int | None, run_max_declared_item_count: int | None, item_class: type[BaseModel] = TextContent
+) -> ObjectAssignment:
     """A dry object-list assignment as a worker's activity receives it: its job's metadata carries the run's maximum."""
     run_metadata = RunMetadata(
         storage_scope="test/scope",
@@ -61,7 +67,7 @@ def _dry_text_list_assignment(*, nb_items: int | None, run_max_declared_item_cou
         llm_setting=LLMSetting(model="test-model", temperature=0.7),
         llm_prompt=LLMPrompt(user_text="test prompt"),
     )
-    return ObjectAssignment.make_for_class(TextContent, llm_assignment=llm_assignment, nb_items=nb_items)
+    return ObjectAssignment.make_for_class(item_class, llm_assignment=llm_assignment, nb_items=nb_items)
 
 
 class TestDeclaredItemCountMaximum:
@@ -84,53 +90,11 @@ class TestDeclaredItemCountMaximum:
         with pytest.raises(RunParameterError), scoped_max_declared_item_count(maximum=maximum):
             pass
 
-    def test_a_requests_maximum_is_held_to_the_deployments_ceiling(self, mocker: MockerFixture) -> None:
-        """At or below the ceiling, a lower maximum included, a request's maximum is accepted; past it, it is refused naming the ceiling."""
-        assert validate_requested_max_declared_item_count(value=1000) == 1000
-        assert validate_requested_max_declared_item_count(value=3) == 3
-        with pytest.raises(RunParameterError, match=r"at most 1000, this deployment's max_declared_item_count_ceiling, got 1001"):
-            validate_requested_max_declared_item_count(value=1001)
-
-        mocker.patch.object(get_config().interpreter.method_limits, "max_declared_item_count_ceiling", 5000)
-        assert validate_requested_max_declared_item_count(value=5000) == 5000
-
     def test_the_deployments_maximum_may_not_pass_its_ceiling(self) -> None:
-        assert (
-            MethodLimitsConfig(
-                max_declared_item_count=1000,
-                max_declared_item_count_ceiling=1000,
-                max_dry_run_mock_items=10,
-                max_dry_run_mock_text_characters=10,
-                max_expected_shape_fields=10,
-                max_file_input_walk_visits=10,
-                max_needed_inputs_walk_steps=10,
-                max_shape_description_nodes=10,
-                max_method_load_pattern_search_seconds=5.0,
-                max_run_input_pattern_search_seconds=5.0,
-                max_nested_image_paths=10,
-                max_repeated_values=10,
-                max_repeated_characters=10,
-                max_validation_dry_run_seconds=180.0,
-            ).max_declared_item_count
-            == 1000
-        )
+        limits = get_config().interpreter.method_limits.model_dump() | {"max_declared_item_count_ceiling": 1000}
+        assert MethodLimitsConfig.model_validate(limits | {"max_declared_item_count": 1000}).max_declared_item_count == 1000
         with pytest.raises(ValidationError, match="raise the ceiling with it"):
-            MethodLimitsConfig(
-                max_declared_item_count=2000,
-                max_declared_item_count_ceiling=1000,
-                max_dry_run_mock_items=10,
-                max_dry_run_mock_text_characters=10,
-                max_expected_shape_fields=10,
-                max_file_input_walk_visits=10,
-                max_needed_inputs_walk_steps=10,
-                max_shape_description_nodes=10,
-                max_method_load_pattern_search_seconds=5.0,
-                max_run_input_pattern_search_seconds=5.0,
-                max_nested_image_paths=10,
-                max_repeated_values=10,
-                max_repeated_characters=10,
-                max_validation_dry_run_seconds=180.0,
-            )
+            MethodLimitsConfig.model_validate(limits | {"max_declared_item_count": 2000})
 
     @pytest.mark.parametrize(
         ("source", "lead_in"),
@@ -174,25 +138,38 @@ class TestDeclaredItemCountMaximum:
         mocker.patch.object(get_config().interpreter.method_limits, "max_declared_item_count", maximum)
         mock_stuff = WorkingMemoryFactory.make_mock_stuff(_text_list_spec(multiplicity=True))
         assert len(mock_stuff.as_list_of_fixed_content_type(TextContent).items) == min(maximum, 2)
-        assert len(dry_search_gen_sourced_answer().sources) == maximum
+        assert (
+            len(
+                dry_search_gen_sourced_answer(
+                    job_metadata=_dry_list_assignment(nb_items=None, run_max_declared_item_count=None).llm_assignment_for_object.job_metadata
+                ).sources
+            )
+            == maximum
+        )
 
     @pytest.mark.asyncio
     async def test_a_dry_leaf_with_no_scope_open_reads_its_runs_maximum_from_its_job_metadata(self, mocker: MockerFixture) -> None:
         """A worker's activity opens no scope: the leaf holds a fixed count to the maximum its job carries, raising the worker's."""
         mocker.patch.object(get_config().interpreter.method_limits, "max_declared_item_count", 4)
-        assert len(await llm_gen_object_list(_dry_text_list_assignment(nb_items=None, run_max_declared_item_count=2))) == 3
-        assert len(await llm_gen_object_list(_dry_text_list_assignment(nb_items=4, run_max_declared_item_count=None))) == 4
-        assert len(await llm_gen_object_list(_dry_text_list_assignment(nb_items=5, run_max_declared_item_count=5))) == 5
+        assert len(await llm_gen_object_list(_dry_list_assignment(nb_items=None, run_max_declared_item_count=2))) == 3
+        assert len(await llm_gen_object_list(_dry_list_assignment(nb_items=4, run_max_declared_item_count=None))) == 4
+        assert len(await llm_gen_object_list(_dry_list_assignment(nb_items=5, run_max_declared_item_count=5))) == 5
         with pytest.raises(DeclaredItemCountLimitError) as exc_info:
-            await llm_gen_object_list(_dry_text_list_assignment(nb_items=5, run_max_declared_item_count=2))
+            await llm_gen_object_list(_dry_list_assignment(nb_items=5, run_max_declared_item_count=2))
         assert exc_info.value.limit == 4
 
     @pytest.mark.asyncio
     async def test_a_dry_leaf_with_no_scope_open_spends_a_budget_of_its_own(self, mocker: MockerFixture) -> None:
-        mocker.patch.object(get_config().interpreter.method_limits, "max_dry_run_mock_items", 4)
-        assert len(await llm_gen_object_list(_dry_text_list_assignment(nb_items=4, run_max_declared_item_count=None))) == 4
+        """All that one leaf builds counts against one budget, which it may reach exactly, and the next leaf starts afresh."""
+        mocker.patch.object(get_config().interpreter.method_limits, "max_dry_run_mock_items", 6)
+        two_pairs = _dry_list_assignment(nb_items=2, run_max_declared_item_count=None, item_class=_Pair)
+        assert len(await llm_gen_object_list(two_pairs, object_class=_Pair)) == 2
+        assert len(await llm_gen_object_list(two_pairs, object_class=_Pair)) == 2
+
+        # Three pairs are nine items, yet no single step of building them adds more than six.
+        three_pairs = _dry_list_assignment(nb_items=3, run_max_declared_item_count=None, item_class=_Pair)
         with pytest.raises(DryRunMockBudgetError):
-            await llm_gen_object_list(_dry_text_list_assignment(nb_items=5, run_max_declared_item_count=None))
+            await llm_gen_object_list(three_pairs, object_class=_Pair)
 
     def test_every_mock_builder_spends_one_budget_per_dry_run(self, mocker: MockerFixture) -> None:
         """The budget bounds the sum of the slots: each builder fits alone, their sum passes it."""
@@ -212,7 +189,7 @@ class TestDeclaredItemCountMaximum:
 
     @pytest.mark.asyncio
     async def test_the_concurrent_branches_of_one_dry_run_share_its_budget(self, mocker: MockerFixture) -> None:
-        """Each task runs in a copy of the context, and still adds to the one tally the scope opened."""
+        """Each task runs in a copy of the context, and still adds to the one tally the scope opened, which counts no refused add."""
         mocker.patch.object(get_config().interpreter.method_limits, "max_dry_run_mock_items", 100)
 
         async def _branch() -> None:
@@ -233,7 +210,7 @@ class TestDeclaredItemCountMaximum:
             PipelexKernel.make(user_id="test-user", storage_scope="test/scope", read_scope=None).job_metadata.run_metadata.max_declared_item_count
             is None
         )
-        with pytest.raises(RunParameterError, match="max_declared_item_count_ceiling"):
+        with pytest.raises(RunParameterError, match=r"at most 1000, this deployment's max_declared_item_count_ceiling, got 1001"):
             PipelexKernel.make(user_id="test-user", storage_scope="test/scope", read_scope=None, max_declared_item_count=1001)
 
     def test_a_negative_count_is_refused_and_leaves_the_tally_as_it_was(self) -> None:
@@ -249,7 +226,7 @@ class TestDeclaredItemCountMaximum:
         assert tally.built == 3
         assert tally.text_characters == 0
 
-    @pytest.mark.parametrize("count", [0, -1])
-    def test_a_run_asks_for_at_least_one_item(self, count: int) -> None:
+    def test_a_run_asking_for_a_negative_count_is_refused(self) -> None:
+        """-1 is no way to ask for as many items as the maximum allows."""
         with pytest.raises(RunParameterError, match="at least 1"):
-            ensure_run_item_count_allowed(count=count, slot="the run's output")
+            ensure_run_item_count_allowed(count=-1, slot="the run's output")

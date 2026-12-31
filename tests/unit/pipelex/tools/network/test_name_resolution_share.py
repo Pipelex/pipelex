@@ -12,7 +12,7 @@ from pipelex.pipe_run.delivery_assignment import DeliveryAssignment, DeliverySta
 from pipelex.pipe_run.delivery_executor import DeliveryExecutor
 from pipelex.tools.misc.file_fetch_utils import fetch_file_from_url_httpx
 from pipelex.tools.network import name_resolver as name_resolver_module
-from pipelex.tools.network.name_resolver import NameOwner, NameResolver, ProcessResolvers, RunKey, current_run_key, name_resolver_for
+from pipelex.tools.network.name_resolver import NameOwner, NameResolver, ProcessResolvers, RunKey, current_run_key
 from pipelex.tools.network.ssrf_guard import resolve_to_allowed_ips
 
 PUBLIC_IP = "93.184.216.34"
@@ -91,11 +91,7 @@ class TestNameResolutionShare:
     async def test_a_run_holds_its_share_until_its_resolutions_return(self, stubbed_resolver: _StubbedResolver) -> None:
         """A run's slow names hold its share of the threads and no more, and go on holding it after its requests gave up."""
         await _give_up_on(hosts=_slow_hosts(count=20), run="run-a", stub=stubbed_resolver, threads_taken=THREADS_PER_RUN)
-        with log.context(pipeline_run_id="run-a"):
-            run_key = current_run_key()
-
         assert stubbed_resolver.threads_in_use == THREADS_PER_RUN
-        assert name_resolver_for(name_owner=NameOwner.RUN).threads_held(run=run_key) == THREADS_PER_RUN
 
         with pytest.raises(httpcore.ConnectTimeout):
             await _resolve("waiting.example.com", run="run-a", give_up_after=GIVE_UP_SECONDS)
@@ -105,6 +101,13 @@ class TestNameResolutionShare:
         stubbed_resolver.release.set()
         assert await _resolve("files.example.com", run="run-a") == [PUBLIC_IP]
         assert len(stubbed_resolver.hosts_asked) == THREADS_PER_RUN + 1
+
+        # And it got every one of its threads back: its slow names hold its whole share again.
+        async with asyncio.timeout(HANG_GUARD_SECONDS):
+            while stubbed_resolver.threads_in_use > 0:  # ruff: ignore[async-busy-wait] - the stub counts on the resolver's threads
+                await asyncio.sleep(0.001)
+        stubbed_resolver.release.clear()
+        await _give_up_on(hosts=_slow_hosts(count=THREADS_PER_RUN), run="run-a", stub=stubbed_resolver, threads_taken=THREADS_PER_RUN)
 
     async def test_another_run_and_the_completion_callback_resolve_meanwhile(self, stubbed_resolver: _StubbedResolver, mocker: MockerFixture) -> None:
         """With one run's names slow, another run's fetch and the first run's own completion callback both go through."""
@@ -198,14 +201,25 @@ class TestNameResolutionShare:
         """A host many of a run's values name is looked up once while they wait, and holds one of the run's threads."""
         host = f"files{SLOW_SUFFIX}"
         requests = [asyncio.ensure_future(_resolve(host, run="run-a")) for _ in range(50)]
+        # Let every request ask for the host first, so that the run's other name finds what they hold.
+        await asyncio.sleep(0)
         assert await _resolve("other.example.com", run="run-a") == [PUBLIC_IP]
         stubbed_resolver.release.set()
 
         assert await asyncio.gather(*requests) == [[PUBLIC_IP]] * len(requests)
         assert stubbed_resolver.hosts_asked.count(host) == 1
 
-    async def test_a_shared_lookup_outlives_a_request_that_gives_up(self, stubbed_resolver: _StubbedResolver) -> None:
-        """One request giving up on a lookup it shares leaves the others their answer."""
+    @pytest.mark.parametrize(
+        "nb_names_before",
+        [
+            pytest.param(0, id="given_a_thread"),
+            pytest.param(THREADS_PER_RUN, id="waiting_for_a_thread"),
+        ],
+    )
+    async def test_a_shared_lookup_outlives_a_request_that_gives_up(self, stubbed_resolver: _StubbedResolver, nb_names_before: int) -> None:
+        """One request giving up on a lookup it shares leaves the others their answer, whether or not the lookup has its thread yet."""
+        requests_before = [asyncio.ensure_future(_resolve(name, run="run-a")) for name in _slow_hosts(count=nb_names_before)]
+        await asyncio.sleep(0)
         host = f"files{SLOW_SUFFIX}"
         patient_request = asyncio.ensure_future(_resolve(host, run="run-a"))
         with pytest.raises(httpcore.ConnectTimeout):
@@ -213,7 +227,8 @@ class TestNameResolutionShare:
         stubbed_resolver.release.set()
 
         assert await patient_request == [PUBLIC_IP]
-        assert stubbed_resolver.hosts_asked == [host]
+        assert await asyncio.gather(*requests_before) == [[PUBLIC_IP]] * nb_names_before
+        assert sorted(stubbed_resolver.hosts_asked) == sorted([*_slow_hosts(count=nb_names_before), host])
 
     async def test_a_lookup_every_request_gave_up_on_is_not_joined(self, stubbed_resolver: _StubbedResolver) -> None:
         """A retry of a name given up on starts a lookup of its own rather than wait on the one still held."""
@@ -244,7 +259,12 @@ class TestNameResolutionShare:
 
     async def test_a_name_that_does_not_resolve_fails_every_request_waiting_on_it(self, stubbed_resolver: _StubbedResolver) -> None:
         """Each request sharing a lookup that fails gets its own connection error, and the run gets its thread back."""
-        requests = [asyncio.ensure_future(_resolve(f"unknown{SLOW_SUFFIX}", run="run-a")) for _ in range(3)]
+        # As many names as the run has threads, so that a thread kept by a failed lookup leaves the run none.
+        requests = [
+            asyncio.ensure_future(_resolve(f"unknown-{index_host}{SLOW_SUFFIX}", run="run-a"))
+            for index_host in range(THREADS_PER_RUN)
+            for _ in range(3)
+        ]
         await asyncio.sleep(0)
         stubbed_resolver.release.set()
 
@@ -281,7 +301,8 @@ class TestNameResolutionShare:
         with pytest.raises(RuntimeError, match="can't start new thread"):
             next_answer.result(timeout=HANG_GUARD_SECONDS)
         mocker.stop(refused_start)
-        assert resolver.threads_held(run=run) == 0
+        # The run holds no thread for the lookup refused one, and it may hold only one: its next name still resolves.
+        assert resolver.look_up(run=run, host="after.example.com", port=80).result(timeout=HANG_GUARD_SECONDS) == [PUBLIC_IP]
 
     async def test_work_outside_a_run_is_counted_by_its_request_else_together(self) -> None:
         """The run a name counts against is the log context's, else its request, else one count for all unbound work."""

@@ -51,6 +51,7 @@ from pipelex.pipe_operators.doc_gen.pipe_doc_gen_blueprint import PipeDocGenBlue
 from pipelex.pipe_operators.img_gen.pipe_img_gen_blueprint import PipeImgGenBlueprint
 from pipelex.pipe_operators.speech_gen.pipe_speech_gen_blueprint import PipeSpeechGenBlueprint
 from pipelex.tools.jinja2.exceptions import Jinja2DetectVariablesError
+from pipelex.tools.jinja2.jinja2_item_guards import detect_unguarded_item_reads
 from pipelex.tools.jinja2.jinja2_optional_guards import detect_unguarded_optional_references
 from pipelex.tools.jinja2.jinja2_parsing import are_authored_templates_trusted
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -280,38 +281,55 @@ def _unguarded_output_filename_item(
     pipe_code: str,
     source: str | None,
 ) -> PipesAndConceptValidationErrorData | None:
-    """The fault of an `output_filename` reading an optional input with no guard, as a template does (spec: mthds-format.md,
-    "Naming Produced Files"): `method.optional_unhandled` at the `template` site.
+    """The fault of an `output_filename` reading an optional input, or a field of an item that may be missing, with no guard, as a
+    template does (spec: mthds-format.md, "Naming Produced Files"): `method.optional_unhandled` at the `template` site.
     """
     if are_authored_templates_trusted():
         return None
-    optional_names = {name for name, spec in concept_specs.items() if parse_concept_with_multiplicity(spec).presence.is_optional}
-    if not optional_names:
+    parsed_specs = {name: parse_concept_with_multiplicity(spec) for name, spec in concept_specs.items()}
+    optional_names = {name for name, parsed_spec in parsed_specs.items() if parsed_spec.presence.is_optional}
+    list_names = {name for name, parsed_spec in parsed_specs.items() if parsed_spec.optional_items}
+    if not optional_names and not list_names:
         return None
     try:
         findings = detect_unguarded_optional_references(
             template_category=TemplateCategory.BASIC, template_source=output_filename, optional_variable_names=optional_names
         )
+        item_reads = detect_unguarded_item_reads(
+            template_category=TemplateCategory.BASIC, template_source=output_filename, list_variable_names=list_names
+        )
     except Jinja2DetectVariablesError:
         # A template that does not parse is reported by the blueprint, never twice.
         return None
-    if not findings:
+    variable_name: str
+    message: str
+    if findings:
+        finding = findings[0]
+        variable_name = finding.variable_name
+        message = (
+            f"In the output_filename of pipe '{pipe_code}', the reference '{{{{ {finding.path} }}}}' uses the optional input "
+            f"'{variable_name}' unguarded: wrap it in `{{% if {variable_name} %}}...{{% endif %}}` or use an "
+            f"inline conditional"
+        )
+    elif item_reads:
+        item_read = item_reads[0]
+        variable_name = item_read.variable_name
+        message = (
+            f"In the output_filename of pipe '{pipe_code}', '{item_read.path}' reads a field of an item of '{variable_name}', and the "
+            f"items of a list declared '{concept_specs[variable_name]}' may be missing. {item_read.remedy}"
+        )
+    else:
         return None
-    finding = findings[0]
     return PipesAndConceptValidationErrorData(
         error_type=PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED,
         domain_code=domain_code,
         source=source,
         pipe_code=pipe_code,
         field_name="output_filename",
-        variable_names=[finding.variable_name],
+        variable_names=[variable_name],
         field_path=f"pipe.{pipe_code}.output_filename",
-        message=(
-            f"In the output_filename of pipe '{pipe_code}', the reference '{{{{ {finding.path} }}}}' uses the optional input "
-            f"'{finding.variable_name}' unguarded: wrap it in `{{% if {finding.variable_name} %}}...{{% endif %}}` or use an "
-            f"inline conditional"
-        ),
-        params={"input": finding.variable_name, "site": MethodOptionalUnhandledSite.TEMPLATE},
+        message=message,
+        params={"input": variable_name, "site": MethodOptionalUnhandledSite.TEMPLATE},
     )
 
 

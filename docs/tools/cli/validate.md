@@ -14,6 +14,9 @@ pipelex validate bundle ...    # Validate a bundle file or directory
 pipelex validate method ...    # Validate an installed method package
 ```
 
+!!! warning "Validating a method can run its Python"
+    Validation calls no model and none of the method's functions, but it imports the Python files that declare its [structure classes](../../building-methods/concepts/python-classes.md) and those that hold its [PipeFunc](../../building-methods/pipes/pipe-operators/PipeFunc.md) functions, which runs their top-level code on your machine. A method fetched by its address is no exception. Read the Python of a method you did not write before you validate it: see [Methods You Did Not Write](../../configuration/project-trust.md#methods-you-did-not-write).
+
 !!! tip "Shorthand"
     `pipelex validate --all` and `pipelex validate <pipe_code>` are shortcuts that default to the `pipe` subcommand. You can omit `pipe` for convenience.
 
@@ -121,6 +124,10 @@ pipelex validate method invoice_extractor
 # Validate a specific pipe within a method
 pipelex validate method invoice_extractor --pipe extract_amounts
 ```
+
+## Values That Name a File
+
+When a value of the method names a file rather than holding its text, the step that reads it is judged on a stand-in text, the same mock a declared input gets, with `--graph` and `--view` as well. See [Values That Name a File](../../features/validation-dry-run.md#values-that-name-a-file).
 
 ## An Invalid Bundle Is a Verdict
 

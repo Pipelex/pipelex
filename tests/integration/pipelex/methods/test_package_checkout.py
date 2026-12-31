@@ -87,8 +87,17 @@ def _fetch(
 
 
 class TestPackageCheckout:
-    @pytest.mark.parametrize("tag", ["", "@v0.1.0"])
-    def test_a_fetch_downloads_and_writes_the_package_alone(self, remote: Path, tmp_path: Path, tag: str) -> None:
+    @pytest.mark.parametrize(
+        ("tag", "allows_filter"),
+        [
+            pytest.param("", True, id="default branch"),
+            pytest.param("@v0.1.0", True, id="tag"),
+            pytest.param("", False, id="a repository ignoring the filter"),
+        ],
+    )
+    def test_a_fetch_writes_the_package_alone(self, remote: Path, tmp_path: Path, tag: str, allows_filter: bool) -> None:
+        """A repository that ignores the filter sends its other files too, and the package alone is still written."""
+        run_git("config", "uploadpack.allowFilter", str(allows_filter).lower(), repo_dir=remote)
         clone_dir = tmp_path / "clone"
 
         fetched = _fetch(remote, dest_dir=clone_dir, address=f"{ADDRESS}/scoring{tag}")
@@ -96,17 +105,11 @@ class TestPackageCheckout:
         assert _files(fetched.package_dir) == {"METHODS.toml", "scoring.mthds", "templates/page.html"}
         assert (fetched.package_dir / "templates" / "page.html").read_text(encoding="utf-8") == "<h1>Score</h1>"
         assert _files(clone_dir) == {f"methods/scoring/{path}" for path in _files(fetched.package_dir)}
-        assert _stored_bytes(clone_dir) < OTHER_FILE_BYTES // 10
-
-    def test_a_repository_ignoring_the_filter_still_has_the_package_alone_written(self, remote: Path, tmp_path: Path) -> None:
-        run_git("config", "uploadpack.allowFilter", "false", repo_dir=remote)
-        clone_dir = tmp_path / "clone"
-
-        fetched = _fetch(remote, dest_dir=clone_dir)
-
-        assert _files(fetched.package_dir) == {"METHODS.toml", "scoring.mthds", "templates/page.html"}
         assert not (clone_dir / "assets").exists()
-        assert _stored_bytes(clone_dir) >= OTHER_FILE_BYTES
+        if allows_filter:
+            assert _stored_bytes(clone_dir) < OTHER_FILE_BYTES // 10
+        else:
+            assert _stored_bytes(clone_dir) >= OTHER_FILE_BYTES
 
     def test_a_package_at_the_root_brings_the_whole_repository(self, tmp_path: Path) -> None:
         remote = tmp_path / "remote"

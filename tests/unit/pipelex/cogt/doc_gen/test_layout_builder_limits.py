@@ -130,7 +130,7 @@ class TestLayoutBuilderLimits:
     def test_a_long_list_of_words_is_refused_before_it_is_joined_into_one_field(self) -> None:
         """Each item is counted as it is joined, so the refusal comes at the limit, not after the whole list is joined."""
         limits = DOC_GEN_LIMITS_FALLBACK.model_copy(update={"max_layout_text_bytes": 1000})
-        tagged = _Tagged(tags=["x" * 100] * 1000)
+        tagged = _Tagged(tags=["x" * 100] * 20)
         with pytest.raises(DocGenLayoutTooLargeError, match="1,000 bytes") as exc_info:
             build_layout_document(title="Tags", named_contents=[("tagged", tagged)], limits=limits)
         assert exc_info.value.size <= 1000 + 100

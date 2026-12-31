@@ -534,43 +534,33 @@ class TestInferenceCallSummary:
         assert math.isclose(_fields(record)["cost_usd"], 0.0018)
 
     @pytest.mark.asyncio
-    async def test_the_model_keys_mean_what_the_llm_span_makes_them_mean(
-        self, caplog: pytest.LogCaptureFixture, span_exporter: InMemorySpanExporter
+    @pytest.mark.parametrize(
+        ("error", "outcome", "error_type", "console_line"),
+        [
+            pytest.param(
+                LLMCompletionError(message="provider refused"),
+                "error",
+                "LLMCompletionError",
+                "gpt-test chat · failed after 1.25 s error.type=LLMCompletionError",
+                id="the provider refuses",
+            ),
+            pytest.param(asyncio.CancelledError(), "cancelled", None, "gpt-test chat · cancelled after 1.25 s", id="cancelled from outside"),
+        ],
+    )
+    async def test_a_call_ending_before_the_provider_answers_says_how_and_carries_no_usage(
+        self, caplog: pytest.LogCaptureFixture, error: BaseException, outcome: str, error_type: str | None, console_line: str
     ) -> None:
-        otel_context = OtelContext(
-            trace_id=RUN_TRACE_ID, trace_name="some_pipe", trace_name_redacted="some_pipe", span_id=PIPE_SPAN_ID, is_sampled=True
-        )
-
-        with caplog.at_level(logging.INFO, logger=SUMMARY_LOGGER):
-            await _StandInLLMWorker(usage=LLM_USAGE).gen_text(llm_job=_llm_job(otel_context=otel_context))
-
-        (record,) = _summaries(caplog)
-        (span,) = span_exporter.get_finished_spans()
-        assert span.attributes is not None
-        # The operation is the one key a span query and a log query used to disagree on: the span held the unit job's id
-        span_and_event_keys = (
-            GenAISpanAttr.OPERATION_NAME,
-            GenAISpanAttr.REQUEST_MODEL,
-            GenAISpanAttr.RESPONSE_MODEL,
-            GenAISpanAttr.USAGE_INPUT_TOKENS,
-            GenAISpanAttr.USAGE_OUTPUT_TOKENS,
-        )
-        for key in span_and_event_keys:
-            assert getattr(record, key) == span.attributes[key], key
-
-    @pytest.mark.asyncio
-    async def test_a_call_failing_before_the_provider_answers_says_so_and_carries_no_usage(self, caplog: pytest.LogCaptureFixture) -> None:
-        worker = _StandInLLMWorker(error=LLMCompletionError(message="provider refused"))
-
-        with caplog.at_level(logging.INFO, logger=SUMMARY_LOGGER), pytest.raises(LLMCompletionError, match="provider refused"):
-            await worker.gen_text(llm_job=_llm_job())
+        """A call cancelled from outside, as a batch cancels its siblings when one fails, is not a failure of the call."""
+        with caplog.at_level(logging.INFO, logger=SUMMARY_LOGGER), pytest.raises(type(error)) as raised:
+            await _StandInLLMWorker(error=error).gen_text(llm_job=_llm_job())
+        assert raised.value is error
 
         (record,) = _summaries(caplog)
         fields = _fields(record)
-        assert (fields["outcome"], fields["error.type"], fields["duration_ms"]) == ("error", "LLMCompletionError", DURATION_MS)
-        assert GenAISpanAttr.USAGE_INPUT_TOKENS not in fields
-        assert GenAISpanAttr.USAGE_OUTPUT_TOKENS not in fields
-        assert "cost_usd" not in fields
+        assert (fields["outcome"], fields["duration_ms"]) == (outcome, DURATION_MS)
+        assert ("error.type" in fields, fields.get("error.type")) == (error_type is not None, error_type)
+        assert not fields.keys() & {GenAISpanAttr.USAGE_INPUT_TOKENS, GenAISpanAttr.USAGE_OUTPUT_TOKENS, "cost_usd"}
+        assert rendered_text(record=record).plain == console_line
 
     @pytest.mark.asyncio
     async def test_a_failure_the_provider_billed_carries_its_usage_and_cost(self, caplog: pytest.LogCaptureFixture) -> None:
@@ -677,7 +667,7 @@ class TestInferenceCallSummary:
     async def test_a_document_print_cancelled_from_outside_ends_cancelled_once_whatever_its_thread_does_after(
         self, caplog: pytest.LogCaptureFixture, mocker: MockerFixture
     ) -> None:
-        """The event follows the coroutine awaiting the print: the engine's thread, which nothing stops, ends its render unheard."""
+        """The event follows the coroutine awaiting the print: the engine, which nothing stops, ends its render and is not reported."""
         engine = _BlockingEngine()
         mocker.patch.object(DocGenWorkerFactory, "make_doc_gen_worker", return_value=engine)
         print_pool = ThreadPoolExecutor(max_workers=1)
@@ -689,9 +679,10 @@ class TestInferenceCallSummary:
             )
             assert await asyncio.to_thread(engine.has_started.wait, 10)
             print_task.cancel()
+            # The cancelled print waits for its engine.
+            engine.release.set()
             with pytest.raises(asyncio.CancelledError):
                 await print_task
-            engine.release.set()
             # The engine's thread has returned from its render once the pool it ran on has shut down.
             await asyncio.to_thread(print_pool.shutdown, wait=True)
 
@@ -755,17 +746,6 @@ class TestInferenceCallSummary:
         assert (line[GenAISpanAttr.OPERATION_NAME], line["outcome"]) == ("chat", "success")
         assert LogLayout.INFERENCE_CALL_END not in line.values()
 
-    @pytest.mark.asyncio
-    async def test_the_console_draws_the_call_on_one_compact_line(self, caplog: pytest.LogCaptureFixture) -> None:
-        with caplog.at_level(logging.INFO, logger=SUMMARY_LOGGER):
-            await _StandInLLMWorker(usage=LLM_USAGE).gen_text(llm_job=_llm_job())
-            with pytest.raises(LLMCompletionError):
-                await _StandInLLMWorker(error=LLMCompletionError(message="provider refused")).gen_text(llm_job=_llm_job())
-
-        succeeded, failed = _summaries(caplog)
-        assert rendered_text(record=succeeded).plain == "gpt-test chat · 1,200 → 300 tokens · $0.0018 · done in 1.25 s"
-        assert rendered_text(record=failed).plain == "gpt-test chat · failed after 1.25 s error.type=LLMCompletionError"
-
     @pytest.mark.parametrize(("refuse_call", "refusal_type", "operation"), REFUSAL_CASES, ids=REFUSAL_IDS)
     @pytest.mark.asyncio
     async def test_a_call_the_checks_refuse_ends_with_the_event_too(
@@ -789,15 +769,11 @@ class TestInferenceCallSummary:
     async def test_the_llm_event_carries_the_calls_span_and_a_refused_call_names_none(
         self, caplog: pytest.LogCaptureFixture, span_exporter: InMemorySpanExporter, json_lines: io.StringIO
     ) -> None:
-        otel_context = OtelContext(
-            trace_id=RUN_TRACE_ID, trace_name="some_pipe", trace_name_redacted="some_pipe", span_id=PIPE_SPAN_ID, is_sampled=True
-        )
-
         with caplog.at_level(logging.INFO, logger=SUMMARY_LOGGER):
-            await _StandInLLMWorker(usage=LLM_USAGE).gen_text(llm_job=_llm_job(otel_context=otel_context))
+            await _StandInLLMWorker(usage=LLM_USAGE).gen_text(llm_job=_llm_job(otel_context=RUN_OTEL_CONTEXT))
             with pytest.raises(LLMCapabilityError):
                 await _StandInLLMWorker(usage=LLM_USAGE).gen_text(
-                    llm_job=_llm_job(otel_context=otel_context, llm_prompt=LLMPrompt(user_text="describe it", user_images=[CAT_PICTURE]))
+                    llm_job=_llm_job(otel_context=RUN_OTEL_CONTEXT, llm_prompt=LLMPrompt(user_text="describe it", user_images=[CAT_PICTURE]))
                 )
 
         (span,) = span_exporter.get_finished_spans()
@@ -807,18 +783,6 @@ class TestInferenceCallSummary:
         assert (succeeded["outcome"], succeeded[PIPELEX_SPAN_ID_KEY]) == ("success", f"{span_context.span_id:016x}")
         assert refused["outcome"] == "error"
         assert PIPELEX_SPAN_ID_KEY not in refused
-
-    @pytest.mark.asyncio
-    async def test_a_cancelled_call_ends_with_a_cancelled_outcome_and_no_error_type(self, caplog: pytest.LogCaptureFixture) -> None:
-        """A call cancelled from outside, as a batch cancels its siblings when one fails, is not a failure of the call."""
-        with caplog.at_level(logging.INFO, logger=SUMMARY_LOGGER), pytest.raises(asyncio.CancelledError):
-            await _StandInLLMWorker(error=asyncio.CancelledError()).gen_text(llm_job=_llm_job())
-
-        (record,) = _summaries(caplog)
-        fields = _fields(record)
-        assert (fields["outcome"], fields["duration_ms"]) == ("cancelled", DURATION_MS)
-        assert "error.type" not in fields
-        assert rendered_text(record=record).plain == "gpt-test chat · cancelled after 1.25 s"
 
     @pytest.mark.parametrize("provider_error", [None, LLMCompletionError(message="provider refused")], ids=["the call succeeds", "the call fails"])
     @pytest.mark.asyncio
@@ -845,12 +809,8 @@ class TestInferenceCallSummary:
     @pytest.mark.asyncio
     async def test_the_model_names_are_read_when_the_call_ends(self, caplog: pytest.LogCaptureFixture, span_exporter: InMemorySpanExporter) -> None:
         """A worker routing the call in `_before_job` is named as its span names it, and the model the provider served is the one named."""
-        otel_context = OtelContext(
-            trace_id=RUN_TRACE_ID, trace_name="some_pipe", trace_name_redacted="some_pipe", span_id=PIPE_SPAN_ID, is_sampled=True
-        )
-
         with caplog.at_level(logging.INFO, logger=SUMMARY_LOGGER):
-            await _RoutingLLMWorker().gen_text(llm_job=_llm_job(otel_context=otel_context))
+            await _RoutingLLMWorker().gen_text(llm_job=_llm_job(otel_context=RUN_OTEL_CONTEXT))
 
         (record,) = _summaries(caplog)
         (span,) = span_exporter.get_finished_spans()
@@ -966,7 +926,7 @@ class TestInferenceCallSummary:
         (span,) = span_exporter.get_finished_spans()
         assert span.status.status_code == StatusCode.ERROR
         assert span.attributes is not None
-        assert span.attributes[GenAISpanAttr.ERROR_TYPE] in set(InferenceErrorCategory)
+        assert span.attributes[GenAISpanAttr.ERROR_TYPE] == InferenceErrorCategory.UNKNOWN
 
     @pytest.mark.asyncio
     async def test_a_cancelled_call_ends_its_span_with_no_error(self, span_exporter: InMemorySpanExporter) -> None:

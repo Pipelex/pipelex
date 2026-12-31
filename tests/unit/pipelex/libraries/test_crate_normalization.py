@@ -58,10 +58,9 @@ def _authored_crate() -> LibraryCrate:
             ),
             # Refines a same-package concept that HAS a structure -> flattened (refines dropped).
             "scoring.DetailedScore": ConceptBlueprint(description="a detailed score", refines="WeightedScore"),
-            # Refines a STRUCTURELESS native (Date, whose content class has no mappable structure) ->
-            # refines kept, no structure materialized.
+            # Refines a native (Date) -> refines kept, no structure adopted.
             "scoring.CustomDate": ConceptBlueprint(description="a domain-specific date", refines="Date"),
-            # Refines a STRUCTURED native (Text, whose materialized structure has a `text` field) ->
+            # Refines another native (Text, whose materialized structure has a `text` field) ->
             # refines kept (B1-2): flattening would drop the native base on round-trip.
             "scoring.Summary": ConceptBlueprint(description="a short summary", refines="Text"),
             # Multi-hop: refines a concept that itself bottoms out at a native -> refines kept.
@@ -240,22 +239,21 @@ class TestCrateNormalization:
         assert category.description == "A category label"
         assert category.structure is None
 
-    def test_in_body_concept_refs_fully_qualified(self):
-        """Bare same-domain and bare native concept refs in a structure become fully qualified."""
+    def test_in_body_concept_ref_of_the_domain_is_qualified(self):
+        """A bare same-domain concept ref in a structure becomes fully qualified."""
         result = normalize_crate(_authored_crate(), mthds_version=MTHDS_TEST_VERSION)
         weighted = result.concepts["scoring.WeightedScore"]
         assert _structure_field(weighted, "label").concept_ref == "scoring.Category"
-        assert _structure_field(weighted, "note").concept_ref == "native.Text"
 
-    def test_pipe_io_refs_qualified_with_multiplicity_preserved(self):
-        """Pipe input/output concept refs qualify; multiplicity markers survive the rewrite."""
+    def test_pipe_outputs_are_qualified_with_multiplicity_preserved(self):
+        """Pipe output concept refs qualify; multiplicity markers survive the rewrite."""
         result = normalize_crate(_authored_crate(), mthds_version=MTHDS_TEST_VERSION)
-        compute = result.pipes["scoring.compute_score"]
-        assert compute.inputs == {"data": "native.Text"}
-        assert compute.output == "scoring.WeightedScore"
-        listed = result.pipes["scoring.list_scores"]
-        assert listed.inputs == {"docs": "native.Text[]"}
-        assert listed.output == "scoring.WeightedScore[]"
+        assert result.pipes["scoring.compute_score"].output == "scoring.WeightedScore"
+        assert result.pipes["scoring.list_scores"].output == "scoring.WeightedScore[]"
+
+    def test_a_native_list_input_is_qualified_with_its_multiplicity(self):
+        result = normalize_crate(_authored_crate(), mthds_version=MTHDS_TEST_VERSION)
+        assert result.pipes["scoring.list_scores"].inputs == {"docs": "native.Text[]"}
 
     @pytest.mark.parametrize("crate_factory", [_authored_crate, _closed_all_kinds_crate])
     def test_normalized_crate_is_closed_over_its_pipe_refs(self, crate_factory: Callable[[], LibraryCrate]):
@@ -373,37 +371,27 @@ class TestCrateNormalization:
         assert _structure_field(detailed, "label").concept_ref == "scoring.Category"
         assert _structure_field(detailed, "note").concept_ref == "native.Text"
 
-    def test_refinement_with_structureless_native_base_keeps_refines(self):
-        """Refining a structureless native (Date) keeps a qualified `refines` and stays structureless."""
-        result = normalize_crate(_authored_crate(), mthds_version=MTHDS_TEST_VERSION)
-        custom_date = result.concepts["scoring.CustomDate"]
-        assert isinstance(custom_date, ConceptBlueprint)
-        assert custom_date.refines == "native.Date"
-        assert custom_date.structure is None
+    @pytest.mark.parametrize(
+        ("concept_ref", "expected_refines"),
+        [
+            pytest.param("scoring.CustomDate", "native.Date", id="date"),
+            pytest.param("scoring.Summary", "native.Text", id="text"),
+            # The chain LongSummary -> Summary -> native.Text reaches its native through an intermediate.
+            pytest.param("scoring.LongSummary", "scoring.Summary", id="multi-hop"),
+        ],
+    )
+    def test_refinement_ending_at_a_native_keeps_refines(self, concept_ref: str, expected_refines: str):
+        """A refinement chain ending at a native keeps the qualified `refines` and is NOT flattened (B1-2).
 
-    def test_refinement_with_structured_native_base_keeps_refines(self):
-        """Refining a STRUCTURED native (Text) keeps the qualified `refines` and is NOT flattened (B1-2).
-
-        The old behavior inlined native.Text's `text` field and dropped `refines`, which loses the
-        native content class on round-trip. The native is materialized separately (step 4), so keeping
-        the link is both sufficient and identity-preserving.
+        Inlining the native's fields and dropping `refines` would lose the native content class on
+        round-trip. The native is materialized separately (step 4), so keeping the link is both
+        sufficient and identity-preserving.
         """
         result = normalize_crate(_authored_crate(), mthds_version=MTHDS_TEST_VERSION)
-        summary = result.concepts["scoring.Summary"]
-        assert isinstance(summary, ConceptBlueprint)
-        assert summary.refines == "native.Text"
-        assert summary.structure is None
-        # The native base it points at is materialized in the crate (so the link resolves).
-        assert "native.Text" in result.concepts
-
-    def test_multi_hop_native_backed_chain_keeps_refines(self):
-        """A concept whose refinement chain reaches a native only through an intermediate keeps `refines`."""
-        result = normalize_crate(_authored_crate(), mthds_version=MTHDS_TEST_VERSION)
-        long_summary = result.concepts["scoring.LongSummary"]
-        assert isinstance(long_summary, ConceptBlueprint)
-        # Not flattened: the chain LongSummary -> Summary -> native.Text bottoms at a native.
-        assert long_summary.refines == "scoring.Summary"
-        assert long_summary.structure is None
+        concept = result.concepts[concept_ref]
+        assert isinstance(concept, ConceptBlueprint)
+        assert concept.refines == expected_refines
+        assert concept.structure is None
 
     def test_referenced_natives_are_materialized(self):
         """Every referenced native is materialized as a `native.<Code>` concept entry."""

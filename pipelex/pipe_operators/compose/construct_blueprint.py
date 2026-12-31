@@ -16,12 +16,13 @@ from pydantic import BaseModel, ConfigDict, SerializationInfo, SerializerFunctio
 from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.pipe_operators.compose.exceptions import ConstructFieldBlueprintTypeError, ConstructFieldBlueprintValueError, PipeComposeTemplateError
 from pipelex.tools.jinja2.exceptions import Jinja2DetectVariablesError
-from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_required_variables
+from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_required_variables, parse_jinja2_read_paths
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.misc.string_utils import find_private_path_segment, get_root_from_dotted_path
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
+    from collections.abc import Set as AbstractSet
 
 
 class ConstructFieldMethod(StrEnum):
@@ -268,11 +269,12 @@ class ConstructBlueprint(BaseModel):
         """Extract the root names of every variable this construct reads from working memory.
 
         For example, 'deal' for both `from = "deal.amount"` and a template reading `$deal.customer_name`.
+        A step asks for them each time it runs, so each template is parsed once per source (`parse_jinja2_read_paths`).
 
         Returns:
             Set of root variable names needed from working memory
         """
-        return {get_root_from_dotted_path(variable_path) for variable_path in self.get_required_variable_paths()}
+        return {get_root_from_dotted_path(variable_path) for variable_path in self.variable_paths_read(read_template=parse_jinja2_read_paths)}
 
     def get_required_variable_paths(self) -> set[str]:
         """Extract the full dotted path of every variable this construct reads from working memory.
@@ -288,6 +290,10 @@ class ConstructBlueprint(BaseModel):
         Returns:
             Set of full dotted variable paths read from working memory
         """
+        return self.variable_paths_read(read_template=detect_jinja2_required_variables)
+
+    def variable_paths_read(self, *, read_template: Callable[..., AbstractSet[str]]) -> set[str]:
+        """The paths of `get_required_variable_paths`, those of each template as `read_template` gives them."""
         required: set[str] = set()
 
         for field_blueprint in self.fields.values():
@@ -301,7 +307,7 @@ class ConstructBlueprint(BaseModel):
                         # Use the same approach as template mode: preprocess then detect variables
                         preprocessed = preprocess_template(field_blueprint.template)
                         try:
-                            template_vars = detect_jinja2_required_variables(
+                            template_vars = read_template(
                                 template_category=TemplateCategory.BASIC,
                                 template_source=preprocessed,
                             )
@@ -316,7 +322,7 @@ class ConstructBlueprint(BaseModel):
 
                 case ConstructFieldMethod.NESTED:
                     if field_blueprint.nested:
-                        required.update(field_blueprint.nested.get_required_variable_paths())
+                        required.update(field_blueprint.nested.variable_paths_read(read_template=read_template))
 
                 case ConstructFieldMethod.FIXED:
                     # Fixed values don't require any variables

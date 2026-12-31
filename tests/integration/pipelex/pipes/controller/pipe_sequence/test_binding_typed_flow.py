@@ -99,21 +99,18 @@ steps = [
 """
 
 _DESCRIPTION_ONLY_BUNDLE = """domain = "depot_notices"
-description = "Notices and bulletins posted at the depot"
-
-[concept]
-Notice = "A notice posted at the depot"
+description = "Bulletins posted at the depot"
 
 [concept.Bulletin]
 description = "A bulletin posted at the depot"
 
-[pipe.read_notice]
+[pipe.read_bulletin]
 type = "PipeSequence"
-description = "Binds the text inside a notice"
-inputs = { notice = "Notice" }
+description = "Binds the text inside a bulletin"
+inputs = { bulletin = "Bulletin" }
 output = "Text"
 steps = [
-  { from = "notice.text", result = "notice_text" },
+  { from = "bulletin.text", result = "bulletin_text" },
 ]
 """
 
@@ -419,10 +416,10 @@ class TestBindingTypedFlow:
         }
         assert binding_slot_names_by_pipe_step == {1: ["amount"], 4: ["amount", "weight"]}
         assert sorted(flow.slots_by_pipe_step[4]) == ["amount", "weight"], "a step's slots are those its pipe reads"
-        assert sorted(flow.final_slots) == ["amount", "labels", "line", "record", "weight"]
-        assert flow.final_slots["record"].producer_step_index == 1
-        assert flow.final_slots["record"].stuff_spec is not None
-        assert flow.final_slots["record"].stuff_spec.concept.concept_ref == "depot_records.Parcel"
+        assert sorted(flow.written_slots) == ["amount", "labels", "line", "record", "weight"]
+        assert flow.written_slots["record"].producer_step_index == 1
+        assert flow.written_slots["record"].stuff_spec is not None
+        assert flow.written_slots["record"].stuff_spec.concept.concept_ref == "depot_records.Parcel"
 
     def test_a_binding_walking_the_replaced_concept_is_refused(self, load_empty_library: Callable[[], str]) -> None:
         """The library refuses the sequence when it loads: the root was replaced by a Parcel, which has no `total`."""
@@ -460,24 +457,13 @@ class TestBindingTypedFlow:
         assert exc_info.value.error_type == PipeValidationErrorType.OPTIONAL_NOT_HANDLED
         assert "'slip.carrier_note'" in str(exc_info.value)
 
-    @pytest.mark.parametrize(
-        ("root_name", "concept_code"),
-        [
-            pytest.param("notice", "Notice", id="declared-as-a-string"),
-            pytest.param("bulletin", "Bulletin", id="declared-as-a-table-with-a-description"),
-        ],
-    )
-    def test_a_description_only_concept_is_never_entered(self, load_empty_library: Callable[[], str], root_name: str, concept_code: str) -> None:
-        """Both spellings of a concept declared with a description alone are refused the same way, as having no structure."""
-        mthds_content = _DESCRIPTION_ONLY_BUNDLE.replace('inputs = { notice = "Notice" }', f'inputs = {{ {root_name} = "{concept_code}" }}').replace(
-            '{ from = "notice.text", result = "notice_text" }', f'{{ from = "{root_name}.text", result = "notice_text" }}'
-        )
-
+    def test_a_description_only_concept_is_never_entered(self, load_empty_library: Callable[[], str]) -> None:
+        """A concept declared as a table with a description alone is refused as having no structure."""
         with pytest.raises(PipeValidationError) as exc_info:
-            _load_sequence(mthds_content=mthds_content, library_id=load_empty_library(), pipe_code="read_notice")
+            _load_sequence(mthds_content=_DESCRIPTION_ONLY_BUNDLE, library_id=load_empty_library(), pipe_code="read_bulletin")
 
         assert exc_info.value.error_type == PipeValidationErrorType.BINDING_PATH_UNRESOLVED
-        assert f"'{root_name}' holds a 'depot_notices.{concept_code}', which is declared with neither a structure nor refines" in str(exc_info.value)
+        assert "'bulletin' holds a 'depot_notices.Bulletin', which is declared with neither a structure nor refines" in str(exc_info.value)
 
     @pytest.mark.asyncio(loop_scope="class")
     @pytest.mark.parametrize(
@@ -499,8 +485,8 @@ class TestBindingTypedFlow:
         assert flow.binding_derivations[1].multiplicity is True
         assert flow.binding_specs[1].concept.concept_ref == "native.Number"
         assert flow.binding_specs[1].multiplicity is True
-        assert flow.final_slots["parcels"].stuff_spec is not None
-        assert flow.final_slots["parcels"].stuff_spec.multiplicity is True
+        assert flow.written_slots["parcels"].stuff_spec is not None
+        assert flow.written_slots["parcels"].stuff_spec.multiplicity is True
 
         inputs: PipelineInputs = {"amounts": {"concept": "native.Number", "content": [{"number": 2.5}, {"number": 4}]}}
         response = await PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE).execute(mthds_contents=[mthds_content], inputs=inputs)

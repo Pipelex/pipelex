@@ -57,6 +57,12 @@ def _is_charging_filter(*, node: nodes.Node, name: str) -> bool:
     return isinstance(node, nodes.Filter) and node.name == name
 
 
+def _charged_bound(*, bound: nodes.Expr | None) -> nodes.Expr | None:
+    if bound is None or isinstance(bound, nodes.Const) or _is_charging_filter(node=bound, name=KEY_FILTER):
+        return bound
+    return _charging_filter(node=bound, name=KEY_FILTER)
+
+
 class _RenderBudgetRewriter(NodeTransformer):
     """Route loops, `~`, comparisons, slices, literals, static text and filter blocks through the budget's internal filters."""
 
@@ -131,6 +137,10 @@ class _RenderBudgetRewriter(NodeTransformer):
     def _rewrite_item(self, node: nodes.Getitem) -> nodes.Node:
         self.generic_visit(node)
         if isinstance(node.arg, nodes.Slice):
+            # A dict looks a slice up as a key, which hashes its bounds.
+            node.arg.start = _charged_bound(bound=node.arg.start)
+            node.arg.stop = _charged_bound(bound=node.arg.stop)
+            node.arg.step = _charged_bound(bound=node.arg.step)
             return _charging_filter(node=node, name=SLICED_FILTER)
         return node
 

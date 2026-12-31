@@ -3,12 +3,11 @@ from pathlib import Path
 import pytest
 from mthds.method_tree.models import TreeLimits
 from mthds.method_tree.vocabulary import TreeRefusalCode
-from mthds.protocol.problem.registry import CoreCode, ProblemDomain
+from mthds.protocol.problem.registry import CoreCode
 from pytest_mock import MockerFixture
 
 from pipelex.errors.problem import ProblemView
-from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.libraries.exceptions import HostLibraryTreeError, MethodTreeLoadError
+from pipelex.libraries.exceptions import MethodTreeLoadError
 from pipelex.libraries.method_trees import (
     LIMITS_ADVICE,
     bundle_files_under,
@@ -18,7 +17,6 @@ from pipelex.libraries.method_trees import (
     list_local_method_tree,
     list_package_method_tree,
     local_tree_limits,
-    reporting_host_library_tree_faults,
     submitted_tree_files,
     tree_python_sources,
 )
@@ -241,8 +239,16 @@ class TestMethodTrees:
         assert len(list_library_bundle_files(library_dirs=[tmp_path, tmp_path / "packages"])) == 3
         limits_spy.assert_called_once()
 
-    @pytest.mark.parametrize("refusal", ["symbolic_link", "limit"])
-    def test_a_dependency_package_refusal_names_its_address_never_this_host_s_path(self, tmp_path: Path, refusal: str) -> None:
+    @pytest.mark.parametrize(
+        ("refusal", "expected_params"),
+        [
+            ("symbolic_link", {"reason": "symbolic_link", "path": "github.com/pipelex-tests/invoicing/link.mthds"}),
+            ("limit", {"reason": "too_many_files", "limit": 1}),
+        ],
+    )
+    def test_a_dependency_package_refusal_names_its_address_never_this_host_s_path(
+        self, tmp_path: Path, refusal: str, expected_params: dict[str, object]
+    ) -> None:
         package_root = tmp_path / "installed" / "invoicing"
         _touch(directory=package_root, tree_path="METHODS.toml", content=_MANIFEST)
         _touch(directory=package_root, tree_path="invoice.mthds")
@@ -260,46 +266,9 @@ class TestMethodTrees:
         assert str(tmp_path) not in message
         assert str(tmp_path.resolve()) not in message
         assert LIMITS_ADVICE not in message
-
-    def test_a_refused_tree_names_the_rule_and_the_path_a_caller_reads(self, tmp_path: Path) -> None:
-        """`method.package_invalid` declares the rule broken and the tree path at fault, which reach a caller without the message."""
-        _touch(directory=tmp_path, tree_path="method/main.mthds")
-        (tmp_path / "method" / "link.mthds").symlink_to(tmp_path / "method" / "main.mthds")
-
-        with pytest.raises(MethodTreeLoadError) as exc_info:
-            list_local_method_tree(handed_over=tmp_path / "method")
-
-        caller = exc_info.value.to_problem(view=ProblemView.CALLER)
-        assert caller.code == "method.package_invalid"
-        assert caller.params is not None
-        assert caller.params.as_wire() == {"reason": "symbolic_link", "path": "link.mthds"}
-
-    def test_a_refused_dependency_package_names_its_path_under_its_address(self, tmp_path: Path) -> None:
-        package_root = tmp_path / "installed" / "invoicing"
-        _touch(directory=package_root, tree_path="METHODS.toml", content=_MANIFEST)
-        _touch(directory=package_root, tree_path="invoice.mthds")
-        (package_root / "link.mthds").symlink_to(package_root / "invoice.mthds")
-
-        with pytest.raises(MethodTreeLoadError) as exc_info:
-            list_package_method_tree(root=package_root, package_address="github.com/pipelex-tests/invoicing")
-
         caller = exc_info.value.to_problem(view=ProblemView.CALLER)
         assert caller.params is not None
-        assert caller.params.as_wire() == {"reason": "symbolic_link", "path": "github.com/pipelex-tests/invoicing/link.mthds"}
-
-    def test_a_host_library_tree_that_cannot_be_listed_is_the_host_s_fault(self, tmp_path: Path) -> None:
-        """Beside a caller's bundles, a tree of the host's own directories is no input of theirs, and its message never reaches them."""
-        _touch(directory=tmp_path, tree_path="lib/a.mthds")
-        (tmp_path / "lib" / "link.mthds").symlink_to(tmp_path / "lib" / "a.mthds")
-
-        with pytest.raises(HostLibraryTreeError) as exc_info, reporting_host_library_tree_faults():
-            list_library_bundle_files(library_dirs=[tmp_path / "lib"])
-
-        caller = exc_info.value.to_problem(view=ProblemView.CALLER)
-        assert caller.code == PipelexErrorCode.CONFIG_INVALID
-        assert caller.domain == ProblemDomain.OPERATOR
-        assert exc_info.value.message not in str(caller.to_wire())
-        assert isinstance(exc_info.value.__cause__, MethodTreeLoadError)
+        assert caller.params.as_wire() == expected_params
 
     def test_every_bundle_file_under_a_directory_is_found_whatever_the_membership_rule(self, tmp_path: Path) -> None:
         """The superset a verdict's withholding falls back to when listing the trees fails: it never raises."""

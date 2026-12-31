@@ -4,7 +4,7 @@ import contextvars
 import os
 import threading
 from collections.abc import Awaitable, Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, ParamSpec, TypeVar
 
 _T = TypeVar("_T")
@@ -80,20 +80,32 @@ class WorkerThreads:
         if not loop_takes_callbacks_from_other_threads(loop=asyncio.get_running_loop()):
             return call_in_the_callers_context()
 
-        thread_future = self._executor_of_this_process().submit(call_in_the_callers_context)
-        outcome = asyncio.wrap_future(thread_future)
-        try:
-            return await asyncio.shield(outcome)
-        except asyncio.CancelledError:
-            # A call no thread has taken yet is withdrawn: it never runs, so its future is done at once.
-            thread_future.cancel()
-            outcome.add_done_callback(_drop_outcome)
-            while not thread_future.done():
-                # A cancellation repeated while the call ends changes nothing: the call cannot be stopped either way.
-                # `outcome` mirrors the executor's future and is done only once that future is.
-                with contextlib.suppress(asyncio.CancelledError):
-                    await asyncio.wait({outcome})
-            raise
+        return await wait_for_thread_call(thread_future=self._executor_of_this_process().submit(call_in_the_callers_context))
+
+
+async def wait_for_thread_call(*, thread_future: Future[_T], give_up: Callable[[], None] | None = None) -> _T:
+    """The result of a call given to a pool of threads, waited for as ``WorkerThreads.run`` says: a cancellation withdraws
+    a call no thread has taken yet, and goes through only once one already running has ended.
+
+    Args:
+        thread_future: The pool's own future of the call.
+        give_up: Told of a cancellation before the call is waited for, so that a call which can still end early does.
+    """
+    outcome = asyncio.wrap_future(thread_future)
+    try:
+        return await asyncio.shield(outcome)
+    except asyncio.CancelledError:
+        # A call no thread has taken yet is withdrawn: it never runs, so its future is done at once.
+        thread_future.cancel()
+        outcome.add_done_callback(_drop_outcome)
+        if give_up is not None:
+            give_up()
+        while not thread_future.done():
+            # A cancellation repeated while the call ends changes nothing: the call cannot be stopped either way.
+            # `outcome` mirrors the executor's future and is done only once that future is.
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait({outcome})
+        raise
 
 
 def _drop_outcome(  # kw-only: ignore

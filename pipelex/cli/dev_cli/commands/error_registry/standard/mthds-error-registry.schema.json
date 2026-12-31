@@ -259,6 +259,10 @@
           "description": "Whether the output marker ?? tolerates a failure with this code, turning it into an absence that carries the problem. False when the entry does not state it. Only a code raised as a problem may state it, since no pipe fails with any other.",
           "type": "boolean"
         },
+        "stops_batch": {
+          "description": "Whether a batch starts no other item once one of its items failed with this code, since what the items draw on is spent. False when the entry does not state it. Only a tolerable code may state it as true, since any other failure stops the run.",
+          "type": "boolean"
+        },
         "detail": {
           "description": "The template of the problem's detail: this occurrence, in one or two sentences.",
           "$ref": "#/$defs/template"
@@ -296,7 +300,13 @@
       },
       "if": { "properties": { "raised_as": { "const": "problem" } } },
       "then": { "required": ["status"] },
-      "else": { "properties": { "status": false, "tolerable": false } }
+      "else": { "properties": { "status": false, "tolerable": false } },
+      "allOf": [
+        {
+          "if": { "properties": { "stops_batch": { "const": true } }, "required": ["stops_batch"] },
+          "then": { "properties": { "tolerable": { "const": true } }, "required": ["tolerable"] }
+        }
+      ]
     }
   }
 }

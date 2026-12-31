@@ -19,6 +19,8 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
 from pipelex.graph.graphspec import NodeStatus
+from pipelex.observer.multi_observer import MultiObserver
+from pipelex.observer.observer_protocol import PayloadKey
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_operators.func.exceptions import PipeFuncRaisedError
 from pipelex.pipe_run.failure_tolerance import FAILURE_TOLERATED_MESSAGE
@@ -488,14 +490,14 @@ class TestToleratedFailure:
 
     async def test_a_tolerated_failure_is_observed_as_a_failure(self, mocker: MockerFixture):
         """The host's observer and the pipe's span are told that the pipe failed. Only the trace's outcome is the completed run's."""
-        failing = mocker.spy(PipeRouter, "_after_failing_run")
-        successful = mocker.spy(PipeRouter, "_after_successful_run")
+        failing = mocker.spy(MultiObserver, "observe_after_failing_run")
+        successful = mocker.spy(MultiObserver, "observe_after_successful_run")
         span_error = mocker.spy(PipeAbstract, "_end_pipe_span_error")
 
         await _execute(_GUARDED)
 
-        assert [call.args[1].pipe.code for call in failing.call_args_list] == ["fragile"]
-        assert [call.args[1].pipe.code for call in successful.call_args_list] == ["guard", "main"]
+        assert [call.args[1][PayloadKey.PIPE_JOB].pipe.code for call in failing.call_args_list] == ["fragile"]
+        assert [call.args[1][PayloadKey.PIPE_JOB].pipe.code for call in successful.call_args_list] == ["guard", "main"]
         assert [call.kwargs["is_tolerated"] for call in span_error.call_args_list] == [True]
 
     @pytest.mark.parametrize(("source", "trace_outcome"), [("bad", SpanOutcome.SUCCESS), ("forbidden", SpanOutcome.FAILURE)])

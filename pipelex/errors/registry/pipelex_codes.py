@@ -76,6 +76,7 @@ class PipelexErrorCode(StrEnum):
     DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT = "pipelex.deployment.repeated_values_over_limit"
     DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED = "pipelex.deployment.validation_deadline_exceeded"
     DEPLOYMENT_WORK_REFUSED = "pipelex.deployment.work_refused"
+    DEPLOYMENT_WORK_OUT_OF_MEMORY = "pipelex.deployment.work_out_of_memory"
     DEPLOYMENT_TOKEN_CLAIMS_INVALID = "pipelex.deployment.token_claims_invalid"
     VALIDATION_UNUSED_PIPE = "pipelex.validation.unused_pipe"
     DOCGEN_ENGINE_UNAVAILABLE = "pipelex.docgen.engine_unavailable"
@@ -1010,7 +1011,7 @@ class DeploymentValidationDeadlineExceededParams(PipelexErrorParams):
     The dry runs of a validation of the method took longer than this runtime allows.
 
     Attributes:
-        limit: The most time this runtime gives one validation's dry runs.
+        limit: The most time this runtime gives one validation's dry runs, or their pattern searches.
     """
 
     code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED
@@ -1035,6 +1036,20 @@ class DeploymentWorkRefusedParams(PipelexErrorParams):
     place: str
     reason: str
     advice: str
+
+
+class DeploymentWorkOutOfMemoryParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.work_out_of_memory`.
+
+    The runtime ran out of memory.
+
+    Attributes:
+        place: The work that was stopped, by the name Pipelex gives it, such as 'pdf_reading_process'.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_WORK_OUT_OF_MEMORY
+
+    place: str
 
 
 class DeploymentTokenClaimsInvalidParams(PipelexErrorParams):
@@ -1395,6 +1410,7 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT: DeploymentRepeatedValuesOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED: DeploymentValidationDeadlineExceededParams,
     PipelexErrorCode.DEPLOYMENT_WORK_REFUSED: DeploymentWorkRefusedParams,
+    PipelexErrorCode.DEPLOYMENT_WORK_OUT_OF_MEMORY: DeploymentWorkOutOfMemoryParams,
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: DeploymentTokenClaimsInvalidParams,
     PipelexErrorCode.VALIDATION_UNUSED_PIPE: ValidationUnusedPipeParams,
     PipelexErrorCode.DOCGEN_ENGINE_UNAVAILABLE: DocgenEngineUnavailableParams,
@@ -1427,6 +1443,7 @@ class PipelexErrorEntry(NamedTuple):
         retry: Whether repeating the operation can succeed: ``no``, ``yes`` or ``outcome_unknown``.
         status: The HTTP status of an answer the code is the body of, ``None`` for a code raised otherwise.
         tolerable: Whether the output marker ``??`` turns a failure with the code into an absence.
+        stops_batch: Whether a batch starts no other item once one failed with the code.
         detail: The template of the sentence that states one occurrence, naming parameters as ``{name}``.
         actor_step: The kind of the step aimed at the domain's actor.
         actor_step_detail: The template of the sentence of the step aimed at the domain's actor.
@@ -1439,6 +1456,7 @@ class PipelexErrorEntry(NamedTuple):
     retry: str
     status: int | None
     tolerable: bool
+    stops_batch: bool
     detail: str
     actor_step: str
     actor_step_detail: str
@@ -1453,6 +1471,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=409,
         tolerable=False,
+        stops_batch=False,
         detail="The account's plan allows at most {value} for '{limit}', and the account already holds that many.",
         actor_step="check_account",
         actor_step_detail="Check the account's plan, then free some of '{limit}' or move to a plan that allows more.",
@@ -1465,6 +1484,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=402,
         tolerable=True,
+        stops_batch=True,
         detail="The organization has no credit left, so the operation was refused.",
         actor_step="check_account",
         actor_step_detail="Add credit to the organization, or move it to a plan that includes more, then try again.",
@@ -1477,6 +1497,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=409,
         tolerable=False,
+        stops_batch=False,
         detail="This billing action is not possible while the organization's subscription is '{subscription}'.",
         actor_step="check_account",
         actor_step_detail="Check the organization's subscription, then take the billing action its state allows.",
@@ -1489,6 +1510,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=409,
         tolerable=False,
+        stops_batch=False,
         detail="The rules of the organization's plan refuse this change (reason: {reason}).",
         actor_step="change_input",
         actor_step_detail="Request a change the organization's plan allows, then send the request again.",
@@ -1501,6 +1523,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=403,
         tolerable=False,
+        stops_batch=False,
         detail="This operation acts on an organization, and the request acts for none.",
         actor_step="check_account",
         actor_step_detail="Act for an organization, by joining or creating one, then send the request again.",
@@ -1513,6 +1536,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=403,
         tolerable=False,
+        stops_batch=False,
         detail="The request's {reference} belongs to an organization other than the caller's.",
         actor_step="change_input",
         actor_step_detail="Use a {reference} of the organization the request acts for, then send the request again.",
@@ -1525,6 +1549,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=404,
         tolerable=False,
+        stops_batch=False,
         detail="The {resource} the request names does not exist.",
         actor_step="change_input",
         actor_step_detail="Name a {resource} that exists, then send the request again.",
@@ -1537,6 +1562,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=409,
         tolerable=False,
+        stops_batch=False,
         detail="The resource cannot be changed this way in its current state (reason: {reason}).",
         actor_step="change_input",
         actor_step_detail="Change the resource another way, or bring it into a state that allows this change first.",
@@ -1549,6 +1575,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=409,
         tolerable=False,
+        stops_batch=False,
         detail="The {resource} the request would create already exists.",
         actor_step="change_input",
         actor_step_detail="Use the {resource} that exists, or choose another, then send the request again.",
@@ -1561,6 +1588,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="The promo code cannot be redeemed.",
         actor_step="change_input",
         actor_step_detail="Check the promo code, then redeem one that is valid.",
@@ -1573,6 +1601,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=502,
         tolerable=False,
+        stops_batch=False,
         detail="The promo code was redeemed, and its credit has not been applied yet.",
         actor_step="wait",
         actor_step_detail="Wait for the credit to reach the organization, without redeeming the code again.",
@@ -1585,6 +1614,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=404,
         tolerable=False,
+        stops_batch=False,
         detail="The organization's catalog holds no {resource} matching the request for the method '{method_id}'.",
         actor_step="change_input",
         actor_step_detail="List the organization's catalog to find the {resource}, then send the request again with one that exists.",
@@ -1597,6 +1627,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=409,
         tolerable=False,
+        stops_batch=False,
         detail="The method '{method_id}' has no published version.",
         actor_step="change_input",
         actor_step_detail="Publish a version of the method '{method_id}', or name its draft as '{method_id}@draft', then send the request again.",
@@ -1609,6 +1640,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=409,
         tolerable=False,
+        stops_batch=False,
         detail="The method '{method_id}' is being deleted.",
         actor_step="change_input",
         actor_step_detail="Use another method, since the method '{method_id}' is being deleted.",
@@ -1621,6 +1653,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="yes",
         status=503,
         tolerable=False,
+        stops_batch=False,
         detail="The deletion of the method '{method_id}' did not complete.",
         actor_step="retry",
         actor_step_detail="Delete the method '{method_id}' again.",
@@ -1633,6 +1666,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=409,
         tolerable=False,
+        stops_batch=False,
         detail="The method '{method_id}' changed after it was read, so the update was not applied.",
         actor_step="refresh",
         actor_step_detail="Read the method '{method_id}' again, then apply the change to its current content.",
@@ -1645,6 +1679,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="The catalog selector cannot be parsed (reason: {reason}).",
         actor_step="change_input",
         actor_step_detail=(
@@ -1659,6 +1694,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=None,
         tolerable=False,
+        stops_batch=False,
         detail="The method link of the directory '{path}' stops this save to the method '{method_id}'.",
         actor_step="change_input",
         actor_step_detail="Save the directory to the method its link names, or save these files from a directory of their own.",
@@ -1671,6 +1707,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=409,
         tolerable=False,
+        stops_batch=False,
         detail="A run with the id '{pipeline_run_id}' already exists.",
         actor_step="change_input",
         actor_step_detail="Start the run with another id, or with none so that the runner assigns one.",
@@ -1683,6 +1720,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail=(
             "The run's graph is incomplete: {node_count} of its nodes reported inference usage but never started in its trace, so "
             "{inference_calls} inference calls were left unattributed."
@@ -1701,6 +1739,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="The dependency keyed '{key}' declares the address '{address}', which must be its key.",
         actor_step="change_input",
         actor_step_detail="Key the dependency by '{address}', the address its manifest declares, then send the request again.",
@@ -1713,6 +1752,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=True,
+        stops_batch=False,
         detail=(
             "The model '{model}' reads images of {min_side} to {max_side} pixels a side, and the image of the input '{input}' is "
             "{width}\u00d7{height} pixels."
@@ -1733,6 +1773,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=True,
+        stops_batch=False,
         detail=(
             "The prompt for the model '{model}', its text and its images together, reaches {size} bytes, past the {limit} bytes the model takes in "
             "one request."
@@ -1748,6 +1789,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=502,
         tolerable=True,
+        stops_batch=False,
         detail="The provider refused the request made to the model '{model}', for a reason the runtime does not recognize.",
         actor_step="report",
         actor_step_detail="Report this to whoever runs the runtime, who can read the provider's own reason.",
@@ -1760,6 +1802,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=True,
+        stops_batch=False,
         detail="A storage address in the request cannot be parsed.",
         actor_step="change_input",
         actor_step_detail="Send the storage address exactly as storage returned it, then send the request again.",
@@ -1772,6 +1815,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="A file the runtime stored is no longer in its {scheme} storage.",
         actor_step="report",
         actor_step_detail="Report this to whoever runs the runtime.",
@@ -1784,6 +1828,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=404,
         tolerable=False,
+        stops_batch=False,
         detail="No file is stored at the storage address this link names.",
         actor_step="change_input",
         actor_step_detail="Resolve a storage address that a run or an upload returned, then fetch the link the answer gives.",
@@ -1796,6 +1841,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="A file the runtime stored in its {scheme} storage no longer holds the bytes it was stored with.",
         actor_step="report",
         actor_step_detail="Report this to whoever runs the runtime.",
@@ -1808,6 +1854,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="yes",
         status=503,
         tolerable=True,
+        stops_batch=False,
         detail="The {scheme} storage failed a read or a write.",
         actor_step="retry",
         actor_step_detail="Send the request again after a while.",
@@ -1820,6 +1867,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="This deployment serves no storage for the scheme '{scheme}'.",
         actor_step="fix_configuration",
         actor_step_detail="Configure a storage for the scheme '{scheme}' on this deployment, then restart the runtime.",
@@ -1832,6 +1880,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="yes",
         status=403,
         tolerable=False,
+        stops_batch=False,
         detail="The upload grant has expired, or has already written its file.",
         actor_step="retry",
         actor_step_detail="Ask for a new upload grant, then upload the file with it.",
@@ -1844,6 +1893,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=403,
         tolerable=False,
+        stops_batch=False,
         detail="The upload differs from what its grant signed, so storage refused it.",
         actor_step="report",
         actor_step_detail="Report this to whoever runs the runtime.",
@@ -1856,6 +1906,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=403,
         tolerable=False,
+        stops_batch=False,
         detail="Storage refused the upload with the status {status}.",
         actor_step="report",
         actor_step_detail="Report this to whoever runs the runtime.",
@@ -1868,6 +1919,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="The request carries object keys that Pipelex's decoder reserves for its own markers.",
         actor_step="change_input",
         actor_step_detail="Rename or remove the reserved keys in the request, then send it again.",
@@ -1880,6 +1932,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="A result location lies outside the run's storage scope, so the runtime refused it.",
         actor_step="report",
         actor_step_detail="Report this to whoever runs the runtime.",
@@ -1892,6 +1945,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="The runtime's configuration is invalid, so it cannot serve this request.",
         actor_step="fix_configuration",
         actor_step_detail="Correct the setting '{setting}' in the file '{file}' of the {surface} configuration, then restart the runtime.",
@@ -1904,6 +1958,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="A configuration file of the runtime does not parse.",
         actor_step="fix_configuration",
         actor_step_detail=(
@@ -1918,6 +1973,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="A configuration file the runtime needs is missing.",
         actor_step="fix_configuration",
         actor_step_detail="Create or restore the file '{file}' of the {surface} configuration, then restart the runtime.",
@@ -1930,6 +1986,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="A variable the runtime's configuration refers to is not set.",
         actor_step="fix_configuration",
         actor_step_detail="Set the {source} variable '{variable}', then restart the runtime.",
@@ -1942,6 +1999,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="An inference backend of the runtime has no credential.",
         actor_step="check_credentials",
         actor_step_detail="Set the credential '{variable}' of the backend '{backend}', then restart the runtime.",
@@ -1954,6 +2012,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="A service the runtime depends on refused the credential it is configured with.",
         actor_step="check_credentials",
         actor_step_detail="Check the credential the {surface} configuration holds for the service '{service}'.",
@@ -1966,6 +2025,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="An optional dependency that the runtime's configuration needs is not installed.",
         actor_step="fix_configuration",
         actor_step_detail="Install '{dependency}', which the extra '{extra}' provides, then restart the runtime.",
@@ -1978,6 +2038,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="No installed plugin provides a choice the runtime's configuration makes.",
         actor_step="fix_configuration",
         actor_step_detail="Install a plugin that provides '{value}' for the setting '{setting}', or choose a value an installed plugin provides.",
@@ -1990,6 +2051,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="An installed plugin failed to load.",
         actor_step="fix_configuration",
         actor_step_detail="Fix or uninstall the plugin '{plugin}' ({reason}), then restart the runtime.",
@@ -2002,6 +2064,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="Two installed plugins claim the same slot.",
         actor_step="fix_configuration",
         actor_step_detail="Uninstall '{plugin}' or '{other_plugin}', which both claim '{slot}', then restart the runtime.",
@@ -2014,6 +2077,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="An installed plugin targets a plugin API this runtime does not support.",
         actor_step="upgrade",
         actor_step_detail=(
@@ -2028,6 +2092,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="This deployment does not let a request choose its orchestration mode, and this one asks for '{requested_mode}'.",
         actor_step="change_input",
         actor_step_detail="Send the request without choosing an orchestration mode.",
@@ -2040,6 +2105,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=501,
         tolerable=False,
+        stops_batch=False,
         detail="The method ships Python code in its {origin}, and this deployment runs none outside the Daytona sandbox.",
         actor_step="fix_configuration",
         actor_step_detail="Configure the Daytona sandbox on this deployment, so that it can run the method's own code.",
@@ -2052,6 +2118,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="The method declares structures as Python classes, which this runner does not import.",
         actor_step="change_method",
         actor_step_detail="Declare the structures as concepts in the method in place of Python classes, then run it again.",
@@ -2064,6 +2131,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="{count} items are asked for {slot}, more than the {limit} this runtime allows for one slot.",
         actor_step="change_method",
         actor_step_detail=(
@@ -2081,6 +2149,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail=(
             "A dry run of the method would build more than {budget} mock items in all, the most this runtime builds for one dry run, when it "
             "reached {slot}."
@@ -2099,6 +2168,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail=(
             "A dry run of the method would build more than {budget} characters of mock text in all, the most this runtime builds for one dry run, "
             "when it reached {slot}."
@@ -2119,6 +2189,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail=(
             "Finding which steps of {pipe_ref} read the run's file inputs would visit more than {budget} pipes, the most this runtime visits for "
             "one run."
@@ -2140,6 +2211,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="The structure '{structure}' holds more than {limit} image fields, the most this runtime analyzes for a template reading it.",
         actor_step="change_method",
         actor_step_detail=(
@@ -2155,6 +2227,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="The run went round the loop through the pipe '{pipe}' more than {limit} times, the most this runtime allows for one loop.",
         actor_step="change_method",
         actor_step_detail="Make the condition of the loop through '{pipe}' leave it within {limit} turns, then run it again.",
@@ -2167,6 +2240,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="Finding the inputs the pipes of the method need would take more than {budget} steps, the most this runtime takes for one method.",
         actor_step="change_method",
         actor_step_detail=(
@@ -2185,6 +2259,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail=(
             "A run of the method would start more than {budget} pipe runs in all, the most this runtime starts for one run, when it reached the "
             "pipe '{pipe}'."
@@ -2203,6 +2278,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="Written out, {slot} would repeat more than {limit} {unit} of the parts it shares, the most this runtime writes out.",
         actor_step="change_method",
         actor_step_detail=(
@@ -2218,18 +2294,20 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail=(
-            "The dry runs of the method's validation ran past {limit} seconds, the most this runtime gives one validation's dry runs, and were "
-            "stopped."
+            "The dry runs of the method's validation, or their pattern searches, ran past the {limit} seconds this runtime gives them in one "
+            "validation."
         ),
         actor_step="change_method",
         actor_step_detail=(
             "Make the method's dry runs lighter, such as with fewer steps or branches that each run the level below again, so that its "
-            "validation's dry runs end within {limit} seconds, then validate it again."
+            "validation's dry runs end within {limit} seconds, or rewrite a `pattern` that takes long to search, then validate it again."
         ),
         other_step="contact_owner",
         other_step_detail=(
-            "Ask the method's owner to make the method's dry runs lighter, so that its validation's dry runs end within {limit} seconds."
+            "Ask the method's owner to make the method's dry runs lighter, or to rewrite a `pattern` that takes long to search, so that they end "
+            "within {limit} seconds."
         ),
     ),
     PipelexErrorCode.DEPLOYMENT_WORK_REFUSED: PipelexErrorEntry(
@@ -2238,11 +2316,25 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="This runtime refused work before doing it ('{place}'). {reason} {advice}",
         actor_step="change_method",
         actor_step_detail="{advice}",
         other_step="contact_owner",
         other_step_detail="Pass this to the method's owner: {advice}",
+    ),
+    PipelexErrorCode.DEPLOYMENT_WORK_OUT_OF_MEMORY: PipelexErrorEntry(
+        title="The runtime ran out of memory",
+        domain="runtime",
+        retry="yes",
+        status=503,
+        tolerable=False,
+        stops_batch=False,
+        detail="The runtime ran out of memory while it did a piece of work ('{place}'), which was stopped.",
+        actor_step="retry",
+        actor_step_detail="Run the method again, since the memory may have been taken by other work.",
+        other_step="retry",
+        other_step_detail="Run the method again, since the memory may have been taken by other work.",
     ),
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: PipelexErrorEntry(
         title="The token's claims cannot be used",
@@ -2250,6 +2342,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="The request's verified token carries claims this runner cannot use.",
         actor_step="fix_configuration",
         actor_step_detail="Correct the claim '{claim}' ({reason}) that the token issuer writes, then send the request again.",
@@ -2262,6 +2355,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=None,
         tolerable=False,
+        stops_batch=False,
         detail="The pipe '{pipe}' is never run by the method's main pipe or by any pipe the method exports, so it was not validated.",
         actor_step="change_method",
         actor_step_detail="Call the pipe '{pipe}' from a step the main pipe or an exported pipe runs, export it, or remove it from the method.",
@@ -2274,6 +2368,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=501,
         tolerable=False,
+        stops_batch=False,
         detail="No document engine prints the format '{format}' in this runtime.",
         actor_step="fix_configuration",
         actor_step_detail="Install or enable the engine '{engine}' ({gap}), then restart the runtime.",
@@ -2286,6 +2381,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="The document template '{template}' cannot be used (reason: {reason}): {finding}",
         actor_step="change_method",
         actor_step_detail="Fix the template '{template}', then run the method again.",
@@ -2298,6 +2394,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="The document names a file the print engine may not read (reason: {reason}).",
         actor_step="change_method",
         actor_step_detail="Name the file by an absolute https URL or embed it, then run the method again.",
@@ -2310,6 +2407,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=True,
+        stops_batch=False,
         detail="The run's data holds something the print engine cannot lay out (reason: {reason}, in '{element}').",
         actor_step="change_input",
         actor_step_detail="Change the input that fills '{element}', then run the method again.",
@@ -2322,6 +2420,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="yes",
         status=504,
         tolerable=True,
+        stops_batch=False,
         detail="Printing the document ran past its limit of {limit} seconds and was stopped.",
         actor_step="retry",
         actor_step_detail="Run the method again, since the print may finish within its limit.",
@@ -2334,6 +2433,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=None,
         tolerable=False,
+        stops_batch=False,
         detail="The document template '{template}' may be faulty: {finding}",
         actor_step="change_method",
         actor_step_detail="Check the template '{template}', and fix it if the finding is right.",
@@ -2346,6 +2446,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=True,
+        stops_batch=False,
         detail="The file of the input '{input}' cannot be used as the document's template: {finding}",
         actor_step="change_input",
         actor_step_detail="Give the input '{input}' a file that fits the step's template, then run the method again.",
@@ -2358,6 +2459,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="yes",
         status=503,
         tolerable=True,
+        stops_batch=False,
         detail="The Daytona sandbox that runs the method's code could not be started (backend: {backend}), so the code never ran.",
         actor_step="retry",
         actor_step_detail="Run the method again after a while.",
@@ -2370,6 +2472,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=409,
         tolerable=False,
+        stops_batch=False,
         detail="Codegen will not write to '{path}' (reason: {reason}).",
         actor_step="change_input",
         actor_step_detail="Generate into a directory codegen owns, or move what sits at '{path}' out of the way.",
@@ -2382,6 +2485,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="The codegen lock '{file}' cannot be read.",
         actor_step="change_input",
         actor_step_detail="Restore the lock '{file}' from version control, or generate the code again to rewrite it.",
@@ -2394,6 +2498,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=500,
         tolerable=False,
+        stops_batch=False,
         detail="The codegen lock was written in the format version {lock_version}, which this Pipelex does not read.",
         actor_step="upgrade",
         actor_step_detail="Upgrade Pipelex to a version that reads the codegen lock format {lock_version}.",
@@ -2406,6 +2511,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=404,
         tolerable=False,
+        stops_batch=False,
         detail="The directory '{path}' holds no codegen lock.",
         actor_step="change_input",
         actor_step_detail="Check the directory codegen wrote, or generate the code into '{path}' first.",
@@ -2418,6 +2524,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=409,
         tolerable=False,
+        stops_batch=False,
         detail="The generated code no longer matches its method.",
         actor_step="change_input",
         actor_step_detail="Generate the code again from the method, then check it again.",
@@ -2430,6 +2537,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="A model asked for the tool '{tool}', which the method's toolset does not hold.",
         actor_step="change_method",
         actor_step_detail="Add the tool '{tool}' to the method's toolset, or steer the prompt away from it, then run the method again.",
@@ -2442,6 +2550,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="yes",
         status=503,
         tolerable=False,
+        stops_batch=False,
         detail="The erasure of the {resource} '{id}' did not complete, and some of its data remains.",
         actor_step="retry",
         actor_step_detail="Request the erasure of the {resource} '{id}' again.",
@@ -2454,6 +2563,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="yes",
         status=502,
         tolerable=False,
+        stops_batch=False,
         detail="The webhook was not delivered to its receiver (reason: {reason}).",
         actor_step="change_input",
         actor_step_detail="Check that the webhook's receiver is reachable and answers with a success status.",
@@ -2466,6 +2576,7 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         retry="no",
         status=422,
         tolerable=False,
+        stops_batch=False,
         detail="This runner signs no webhooks, because its setting '{setting}' holds no signing secret.",
         actor_step="change_input",
         actor_step_detail="Send the request without callback URLs, or ask whoever runs this runner to set '{setting}' to a signing secret.",

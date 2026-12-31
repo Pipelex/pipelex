@@ -230,6 +230,10 @@ A field that holds no document sends nothing either, so guard an optional field 
 
 **The sources of a search are printed, never sent.** The `sources` of a `SearchResult` cite the web pages a [`PipeSearch`](PipeSearch.md) found, and no model reads a web page as a file, so `$search.sources` writes them as text. This holds for a `SearchResult` held in a field of a structure (`$report.search.sources`) and for a concept refining it. Loop over the sources to choose how each is written: `{% for source in search.sources %}{{ source.title }}: {{ source.url }}{% endfor %}`.
 
+### Lists with missing items
+
+An input declared `Image?[]` or `Document?[]` is a list [whose items may be missing](../understanding-optionality.md#reading-a-list-whose-items-may-be-missing), such as the output of a batch in which one item failed. `$photos` sends the files that exist and prints, in the place of each missing one, why it is missing: `[Image 1], The model refused to produce this content., [Image 2]`. Declare the input `Image[]` when the prompt has nothing to say of the missing ones. To print the files one by one, loop over them: `{% for photo in photos %}{{ loop.index }}: {{ photo }} {% endfor %}`. The filter `join` reads the items as texts, so it prints the address of each file rather than its number, and so does any filter that works on text, or `~`, applied to one file of the loop: write the words beside `{{ photo }}` instead.
+
 ### Combining Text, Images, and Documents
 
 You can mix text, image, and document inputs in the same pipe:

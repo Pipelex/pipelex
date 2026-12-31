@@ -26,9 +26,9 @@ import re
 from collections.abc import Callable, Coroutine
 from itertools import accumulate, cycle
 from operator import mul
-from typing import Any
+from typing import Any, cast
 
-from fastapi import Request, Response, params
+from fastapi import Request, Response, params, routing
 from fastapi.datastructures import DefaultPlaceholder
 from fastapi.routing import APIRoute
 from mthds.protocol.problem.registry import CoreCode, RequestMalformedReason
@@ -290,13 +290,15 @@ class JsonBodyRoute(APIRoute):
         if self.body_field is None or isinstance(self.body_field.field_info, params.Form):
             # No body, or a form body, which FastAPI never hands to `json.loads`.
             return handler
-        is_strict = holds_content_type_strictly(self)
-        header_gates = self._header_auth_gates()
+        effective_route = _effective_route_of(self)
+        is_strict = holds_content_type_strictly(effective_route)
+        header_gates = _header_auth_gates_of(effective_route)
+        overrides_provider = effective_route.dependency_overrides_provider
         max_body_bytes = self.max_body_bytes
 
         async def parsing_handler(request: Request) -> Response:
             parsed_request = _ParsedJsonRequest(request.scope, request.receive)
-            await self._authenticate_from_headers(request=parsed_request, header_gates=header_gates)
+            await _authenticate_from_headers(request=parsed_request, header_gates=header_gates, overrides_provider=overrides_provider)
             body = await parsed_request.read_body_within(max_bytes=max_body_bytes)
             ensure_json_nesting_within_limit(body)
             if body and _reads_as_json(content_type=parsed_request.headers.get("content-type"), is_strict=is_strict):
@@ -308,22 +310,40 @@ class JsonBodyRoute(APIRoute):
 
         return parsing_handler
 
-    def _header_auth_gates(self) -> list[tuple[Any, HeaderAuthGate]]:
-        """The route's authentication dependencies, each with the form of it that runs from the headers alone."""
-        gates: list[tuple[Any, HeaderAuthGate]] = []
-        for dependency in self.dependencies:
-            gate = header_auth_gate_of(dependency.dependency)
-            if gate is not None:
-                gates.append((dependency.dependency, gate))
-        return gates
 
-    async def _authenticate_from_headers(self, *, request: Request, header_gates: list[tuple[Any, HeaderAuthGate]]) -> None:
-        """Run the route's authentication from the request's headers, before anything reads its body."""
-        overrides: dict[Any, Any] = getattr(self.dependency_overrides_provider, "dependency_overrides", None) or {}
-        for dependency, gate in header_gates:
-            if dependency in overrides:
-                continue
-            await gate(request)
+def _effective_route_of(route: APIRoute) -> APIRoute:
+    """The route with the settings of the routers that include it, its dependencies first among them.
+
+    Up to FastAPI 0.136, `include_router` copies each route with those settings, so the route already holds them. From
+    0.137.0 it keeps the route as its own router declared it, and holds the merged settings in a context it sets while it
+    builds the handler of a request, which is when `get_route_handler` reads this. That context has a route's attributes.
+    """
+    context_var = getattr(routing, "_effective_route_context_var", None)
+    if context_var is None:
+        return route
+    context = context_var.get()
+    if context is None or context.original_route is not route:
+        return route
+    return cast("APIRoute", context)
+
+
+def _header_auth_gates_of(route: APIRoute) -> list[tuple[Any, HeaderAuthGate]]:
+    """The route's authentication dependencies, each with the form of it that runs from the headers alone."""
+    gates: list[tuple[Any, HeaderAuthGate]] = []
+    for dependency in route.dependencies:
+        gate = header_auth_gate_of(dependency.dependency)
+        if gate is not None:
+            gates.append((dependency.dependency, gate))
+    return gates
+
+
+async def _authenticate_from_headers(*, request: Request, header_gates: list[tuple[Any, HeaderAuthGate]], overrides_provider: Any) -> None:
+    """Run the route's authentication from the request's headers, before anything reads its body."""
+    overrides: dict[Any, Any] = getattr(overrides_provider, "dependency_overrides", None) or {}
+    for dependency, gate in header_gates:
+        if dependency in overrides:
+            continue
+        await gate(request)
 
 
 # FastAPI 0.132.0 added a route's `strict_content_type`, which defaults to `True`. The releases before it, which the

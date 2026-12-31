@@ -19,6 +19,7 @@ from pipelex.libraries.exceptions import (
     HostLibraryTreeError,
     MethodRequirementsFileError,
     MethodRequirementsNotMetError,
+    MethodTreeLoadError,
 )
 from pipelex.libraries.method_requirements import (
     ensure_method_requirements_met,
@@ -76,9 +77,10 @@ class TestMethodRequirementsCheck:
             ("no Python to import a package", "-r base.txt\n", False, None),
             ("no requirements.txt", None, True, None),
             ("only the root's file declares anything", None, True, "-r base.txt\n"),
+            ("comments and blank lines alone", "# nothing yet\n\n", True, None),
         ],
     )
-    def test_a_tree_without_requirements_to_check_is_never_read(
+    def test_a_tree_without_requirements_to_check_resolves_no_environment(
         self, mocker: MockerFixture, tmp_path: Path, topic: str, requirements: str | None, with_python: bool, nested_requirements: str | None
     ) -> None:
         resolve = mocker.patch(f"{_MODULE}.resolve_pipe_func_package_environment")
@@ -130,14 +132,6 @@ class TestMethodRequirementsCheck:
         assert [item.source for item in exc_info.value.blueprint_validation_errors] == ["requirements.txt"]
         assert exc_info.value.to_problem(view=ProblemView.CALLER).code == CoreCode.METHOD_PACKAGE_INVALID
 
-    def test_comments_alone_need_no_environment(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        resolve = mocker.patch(f"{_MODULE}.resolve_pipe_func_package_environment")
-        _method(directory=tmp_path, requirements="# nothing yet\n\n")
-
-        ensure_method_requirements_met(trees=[list_method_tree(tmp_path)], names_host_paths=True)
-
-        resolve.assert_not_called()
-
     def test_locally_each_unmet_requirement_is_named_with_the_command_that_installs_it(self, tmp_path: Path) -> None:
         """This interpreter, read for real: the refusal names the method's root, each line and the uv command."""
         _method(directory=tmp_path, requirements=f"pydantic>=2\n{_ABSENT_PACKAGE}>=1\npydantic>=999\nPyYAML\n")
@@ -147,8 +141,7 @@ class TestMethodRequirementsCheck:
 
         message = exc_info.value.message
         assert message.startswith(f"The method rooted at '{tmp_path}' needs Python packages that this Python interpreter")
-        assert f"line 2 '{_ABSENT_PACKAGE}>=1' ({_ABSENT_PACKAGE} is missing)" in message
-        assert "line 3 'pydantic>=999' (pydantic " in message
+        assert f"line 2 '{_ABSENT_PACKAGE}>=1' ({_ABSENT_PACKAGE} is missing); line 3 'pydantic>=999' (pydantic " in message
         assert f"uv pip install --python {shlex.quote(sys.executable)} '{_ABSENT_PACKAGE}>=1' 'pydantic>=999'" in message
         items = exc_info.value.blueprint_validation_errors
         assert [item.line for item in items] == [2, 3]
@@ -426,7 +419,10 @@ class TestMethodRequirementsCheck:
         refusal = refusal_info.value.to_problem(view=ProblemView.CALLER)
         assert refusal.code == CoreCode.METHOD_DEPENDENCY_MISSING
         verdict_items = verdict_info.value.validation_error_items()
-        assert [(item.source, item.line) for item in verdict_items] == [("requirements.txt", 2)]
+        assert [(item.category, item.source, item.line) for item in verdict_items] == [
+            (ValidationErrorCategory.BLUEPRINT_VALIDATION, "requirements.txt", 2)
+        ]
+        assert f"The requirement '{_ABSENT_PACKAGE}>=1' is not met" in verdict_items[0].message
         verdict = verdict_info.value.to_problem(view=ProblemView.CALLER)
         for disclosed in (message, str(refusal.to_wire()), str(verdict.to_wire()), str(verdict_items)):
             for host_path in (str(tmp_path), str(tmp_path.resolve()), sys.executable):
@@ -439,6 +435,7 @@ class TestMethodRequirementsCheck:
         with pytest.raises(HostLibraryTreeError) as exc_info:
             ensure_served_method_requirements_met(library_dirs=[method_dir])
 
+        assert isinstance(exc_info.value.__cause__, MethodTreeLoadError)
         _assert_the_host_s_fault(error=exc_info.value)
 
     def test_around_a_hosts_library_directories_a_refusal_is_the_hosts_fault(self, tmp_path: Path) -> None:

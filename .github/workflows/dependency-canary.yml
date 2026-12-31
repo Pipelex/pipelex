@@ -111,7 +111,51 @@ jobs:
           .venv/bin/pipelex validate bundle tests/data/packages/analytics_dep/analytics.mthds
           .venv/bin/pipelex run bundle tests/data/packages/analytics_dep/analytics.mthds --dry-run --mock-inputs
 
-  # 3. Post one message to #alerting-github when a scheduled run fails, and the
+  # 3. The API server on the same newest versions. It is a workspace member with an
+  #    environment and tests of its own, which the first job's suite leaves out. Its
+  #    tests run, then the two wheels go into a bare environment, as `pip install
+  #    pipelex-api` does once both are published, and the server is imported there.
+  api-latest-within-ranges:
+    name: API server, latest deps within ranges (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+      ENV: dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check UV installation
+        run: make check-uv
+
+      - name: Upgrade dependencies to latest within ranges
+        run: uv lock --upgrade
+
+      - name: Install the server's environment
+        run: make -C api install
+
+      - name: Run the server's tests
+        run: make -C api gha-tests
+
+      - name: Install the two wheels together and import the server
+        if: ${{ !cancelled() }}
+        run: |
+          uv build --all-packages --wheel --out-dir "$RUNNER_TEMP/dist"
+          uv venv "$RUNNER_TEMP/fresh"
+          uv pip install --python "$RUNNER_TEMP/fresh/bin/python" "$RUNNER_TEMP"/dist/pipelex-*.whl "$RUNNER_TEMP"/dist/pipelex_api-*.whl
+          cd "$RUNNER_TEMP"
+          fresh/bin/python -c "import pipelex_api.main"
+
+      - name: The interpreter is the one this job names
+        run: api/.venv/bin/python -c 'import sys; want = "${{ matrix.python-version }}"; got = "%d.%d" % sys.version_info[:2]; assert got == want, f"ran {got}, expected {want}"'
+
+  # 4. Post one message to #alerting-github when a scheduled run fails, and the
   #    outcome of a dispatched run that ticked `notify`, whatever it is, which is
   #    how the webhook is tested. A job that ran out of time counts as failed:
   #    GitHub calls it cancelled, though nobody cancelled the run.
@@ -124,7 +168,7 @@ jobs:
   #    never from a log.
   notify:
     name: notify
-    needs: [latest-within-ranges, beyond-typer-cap]
+    needs: [latest-within-ranges, beyond-typer-cap, api-latest-within-ranges]
     if: ${{ !cancelled() && ((github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))) || (github.event_name == 'workflow_dispatch' && inputs.notify)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

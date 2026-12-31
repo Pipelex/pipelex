@@ -56,12 +56,13 @@ def _canonical_concept_spec(spec: str, *, domain_code: str) -> str:
     match = re.match(MULTIPLICITY_PATTERN, spec)
     if match is None:
         return spec
-    concept_ref_or_code = match.group(1)
-    bracket_content = match.group(2)  # None -> no brackets; "" -> "[]"; digits -> "[N]"
-    marker_symbol = match.group(3) or ""  # None -> no marker; "?" / "??" / "!" kept verbatim
+    concept_ref_or_code = match.group("concept")
+    bracket_content = match.group("brackets")  # None -> no brackets; "" -> "[]"; digits -> "[N]"
+    marker_symbol = match.group("marker") or ""  # None -> no marker; "?" / "??" / "!" kept verbatim
     if bracket_content is not None and multiplicity_from_bracket_content(bracket_content=bracket_content) is None:
         bracket_content = None  # the suffix collapsed: `[1]` IS the bare spelling
-    suffix = ("" if bracket_content is None else f"[{bracket_content}]") + marker_symbol
+    # `?[]` is a suffix of its own: a list whose items may be missing is another contract than `[]`.
+    suffix = match.group("optional_items") or ("" if bracket_content is None else f"[{bracket_content}]") + marker_symbol
 
     if NativeConceptCode.is_native_concept_ref_or_code(concept_ref_or_code):
         return f"{QualifiedRef.parse(concept_ref_or_code).local_code}{suffix}"

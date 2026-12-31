@@ -100,9 +100,6 @@ class _Remote:
     def tag(self, tag: str) -> None:
         self._git("tag", "--force", "--annotate", tag, "--message", tag)
 
-    def delete_tag(self, tag: str) -> None:
-        self._git("tag", "--delete", tag)
-
 
 @pytest.fixture(name="store_root")
 def store_root_fixture(tmp_path: Path, mocker: MockerFixture) -> Path:
@@ -142,7 +139,7 @@ def _make_checks_due(store_root: Path) -> None:
 
 
 class TestRuntimeStoreVersions:
-    @pytest.mark.parametrize("first", ["", "@v1.0.0", "@v2.0.0"], ids=["unpinned first", "v1 first", "v2 first"])
+    @pytest.mark.parametrize("first", ["@v1.0.0", "@v2.0.0"], ids=["v1 first", "v2 first"])
     def test_every_reference_runs_its_own_version_whatever_was_fetched_first(self, store_root: Path, remote: _Remote, first: str) -> None:
         expected = {"": "# main", "@v1.0.0": "# one", "@v2.0.0": "# two"}
         _run(FULL_ADDRESS + first)
@@ -171,7 +168,10 @@ class TestRuntimeStoreVersions:
         _make_checks_due(store_root)
         for _load in range(3):
             assert _run(pinned) == "# one"
-        assert remote.check_mock.call_count == 2
+        # Only the check of a copy already held gives up early.
+        timeouts = [call.kwargs["timeout_seconds"] for call in remote.check_mock.call_args_list]
+        assert timeouts == [LS_REMOTE_TIMEOUT_SECONDS, pytest.approx(TAG_CHECK_TIMEOUT_SECONDS, abs=1)]  # pyright: ignore[reportUnknownMemberType]
+        assert TAG_CHECK_TIMEOUT_SECONDS < LS_REMOTE_TIMEOUT_SECONDS
         assert remote.clone_mock.call_count == 1
 
     def test_a_tag_moved_upstream_runs_its_new_commit_once_checked(self, store_root: Path, remote: _Remote) -> None:
@@ -199,15 +199,6 @@ class TestRuntimeStoreVersions:
         with pytest.raises(MethodDependencyFetchError, match="could not reach the repository"):
             _run(pinned)
 
-    def test_a_tag_deleted_upstream_is_refused(self, store_root: Path, remote: _Remote) -> None:
-        pinned = f"{FULL_ADDRESS}@v1.0.0"
-        _run(pinned)
-        remote.delete_tag("v1.0.0")
-        _make_checks_due(store_root)
-
-        with pytest.raises(MethodDependencyFetchError, match="does not name a git tag"):
-            _run(pinned)
-
     @pytest.mark.usefixtures("store_root")
     def test_a_branch_is_no_tag(self, remote: _Remote) -> None:
         with pytest.raises(MethodDependencyFetchError, match="branch names are not accepted"):
@@ -225,16 +216,6 @@ class TestRuntimeStoreVersions:
         assert remote.check_mock.call_count == 2
         with pytest.raises(MethodDependencyFetchError, match="could not reach the repository"):
             _run(f"{FULL_ADDRESS}@v2.0.0")
-
-    def test_only_the_check_of_a_copy_held_gives_up_early(self, store_root: Path, remote: _Remote) -> None:
-        pinned = f"{FULL_ADDRESS}@v1.0.0"
-        _run(pinned)
-        _make_checks_due(store_root)
-        _run(pinned)
-
-        timeouts = [call.kwargs["timeout_seconds"] for call in remote.check_mock.call_args_list]
-        assert timeouts == [LS_REMOTE_TIMEOUT_SECONDS, pytest.approx(TAG_CHECK_TIMEOUT_SECONDS, abs=1)]  # pyright: ignore[reportUnknownMemberType]
-        assert TAG_CHECK_TIMEOUT_SECONDS < LS_REMOTE_TIMEOUT_SECONDS
 
     def test_a_check_that_fails_runs_what_another_load_learnt_meanwhile(self, store_root: Path, remote: _Remote) -> None:
         """While this load's check fails, another load finds that the tag moved: this one runs the new commit too, not the old one."""

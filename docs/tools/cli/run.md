@@ -38,7 +38,7 @@ Runs a pipe by code from your project's pipe library: the `-L` directories, else
 - `--graph` / `--no-graph` - Enable/disable execution graph visualization
 - `--graph-full-data` / `--graph-no-data` - Include full data in the graph visualization
 - `--dry-run` - Dry-run the pipeline without calling AI providers; no inference credentials are needed
-- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`)
+- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`). On the direct orchestrator, the run reads the files in the inputs you give and uses stand-in texts for those the method names: see [Values That Name a File](../../features/validation-dry-run.md#values-that-name-a-file)
 - `--costs` / `--no-costs` - Emit usage (cost) tracing events and render the end-of-run cost report, on by default (see [Cost Tracking](../../features/cost-tracking.md))
 - `--orchestrator NAME` - Boot this process under the named orchestrator plugin, such as `temporal`; without it, the run executes in-process (see [Durable Execution](../../reliability/durable-execution.md))
 - `--dynamic-output-concept`, `-O` - The concept ref, such as `document_qa.ReferenceCount`, that resolves a pipe whose output is declared `Dynamic`
@@ -102,7 +102,7 @@ The run prints the digest of the tree it read with its recap, listed once, befor
 - `--graph` / `--no-graph` - Enable/disable execution graph visualization
 - `--graph-full-data` / `--graph-no-data` - Include full data in the graph visualization
 - `--dry-run` - Dry-run the pipeline without calling AI providers; no inference credentials are needed
-- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`)
+- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`). On the direct orchestrator, the run reads the files in the inputs you give and uses stand-in texts for those the method names: see [Values That Name a File](../../features/validation-dry-run.md#values-that-name-a-file)
 - `--costs` / `--no-costs` - Emit usage (cost) tracing events and render the end-of-run cost report, on by default (see [Cost Tracking](../../features/cost-tracking.md))
 - `--orchestrator NAME` - Boot this process under the named orchestrator plugin, such as `temporal`; without it, the run executes in-process (see [Durable Execution](../../reliability/durable-execution.md))
 - `--dynamic-output-concept`, `-O` - The concept ref, such as `document_qa.ReferenceCount`, that resolves a pipe whose output is declared `Dynamic`
@@ -158,7 +158,7 @@ Runs a pipeline from a method package: an installed one, one in a local director
 - `--graph` / `--no-graph` - Enable/disable execution graph visualization
 - `--graph-full-data` / `--graph-no-data` - Include full data in the graph visualization
 - `--dry-run` - Dry-run the pipeline without calling AI providers; no inference credentials are needed
-- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`)
+- `--mock-inputs` - Use mock inputs for the pipeline (requires `--dry-run`). On the direct orchestrator, the run reads the files in the inputs you give and uses stand-in texts for those the method names: see [Values That Name a File](../../features/validation-dry-run.md#values-that-name-a-file)
 - `--costs` / `--no-costs` - Emit usage (cost) tracing events and render the end-of-run cost report, on by default (see [Cost Tracking](../../features/cost-tracking.md))
 - `--orchestrator NAME` - Boot this process under the named orchestrator plugin, such as `temporal`; without it, the run executes in-process (see [Durable Execution](../../reliability/durable-execution.md))
 - `--dynamic-output-concept`, `-O` - The concept ref, such as `document_qa.ReferenceCount`, that resolves a pipe whose output is declared `Dynamic`
@@ -303,6 +303,8 @@ country = "France"
 
 The file it finds must be a regular file, and it is read without following a link. A symbolic link of either name, a folder or any other entry fails the run with an `AutoDetectedInputsFileError` naming it, so a method you checked out cannot point its `inputs.json` at data outside its folder, even when its `.gitignore` keeps the link out of its [method tree](../../building-methods/method-trees.md#what-a-tree-holds); a link the tree holds refuses the tree itself, as any symbolic link in a method tree does. Replace the link with the file itself, or name the file with `--inputs`, which reads a link as given.
 
+The paths written inside the file are not limited to the folder: they can name any file you can read. Look at them before you run a method you did not write, since the run reads those files and a hosted run uploads them. See [An inputs file you did not write](../../building-methods/pipes/provide-inputs.md#an-inputs-file-you-did-not-write).
+
 ## Output Format
 
 The output JSON contains the complete working memory after pipeline execution, including all intermediate results and the final output.
@@ -319,6 +321,9 @@ Beside `graphspec.json`, and gated by the same `graphspec_json` flag, the run wr
 
 They are the same artifacts a validation report returns under those names, keyed by namespaced `pipe_ref` for every pipe in the library the run executed against, and they are what a graph viewer needs to show a data node's value rather than only the concept's structure: `reactflow.html` embeds those of the graph's own pipes, and the VS Code extension and `pipelex graph render` read the files from the graphspec's own directory, so keep them beside a graph you move. A run with `--no-graph` writes none of them. See [Execution Graph Tracing](../../under-the-hood/execution-graph-tracing.md#outputs).
 
+!!! warning "HTML results are untrusted"
+    `main_stuff.html` and the HTML tab of `main_stuff_viewer.html` can hold markup and scripts that came from the method, its inputs or a web page it read. Pipelex does not protect whoever opens them: see [HTML results are untrusted](../../building-methods/concepts/native-concepts.md#html-results-are-untrusted).
+
 ### Stored values in the main output
 
 A main output may hold a `Text`, `Markdown`, `Html` or `JSON` value that lives in storage, a large text a step produced or a text input given as a URL and copied into the output unread (see [Large texts](../../features/cloud-storage.md#large-texts)). Before it prints the output or saves it with `--save-main-stuff`, with or without `--no-pretty-print`, a local run loads every such value under the run's read scope, so it prints and saves the values themselves; a structure's `main_stuff.json` keeps each stored value as its reference, `{url, size, mime_type, preview}`, as a delivery's result files do. A value it cannot load, such as a local file that is gone or a URL that no longer answers, never fails a run that succeeded: it prints as its kind, size, location and start, `main_stuff.json` keeps its reference, `main_stuff.md`, `main_stuff.html` and `main_stuff_viewer.html` describe it the same way, and the command warns that the output holds values it could not load. The same goes for an output your runtime's [work policy](../../under-the-hood/work-policy-plugins.md) refuses to render: the files, and the terminal, state its reason and what to change. `pipelex-agent run` loads and renders the output the same way. A hosted run loads the stored texts of its main output too, as [Running on the Hosted API](#running-on-the-hosted-api) says.
@@ -334,6 +339,8 @@ When a [work policy plugin](../../under-the-hood/work-policy-plugins.md) is inst
 ### Absent main output
 
 A run whose main output resolves as a recorded absence (an optional `?` output that produced nothing — e.g. a `PipeCondition` `continue` outcome, a skipped producer, or a failure tolerated by a `??` output) is a **successful** run, with exit code 0. The CLI prints the reason the value is missing, and `--save-main-stuff` writes an explicit absence artifact instead of a value dump: `main_stuff.json` is the [absence document](../../building-methods/pipes/understanding-optionality.md#absence-records-and-provenance), marked `"_absent": true`, and `main_stuff.md` is a human-readable summary including the provenance chain (no HTML render or interactive viewer is produced — there is nothing to view). `--save-csv` fails with an explicit error and a non-zero exit code, the same way it does for any main output that is not a flat list — there is no tabular value to save.
+
+A main output declared `X?[]` is a list whose items may be missing. The run succeeds, `main_stuff.json` holds an absence document in the place of each missing item, and `--save-csv` writes the items that exist, or fails when one is missing because of a failure. See [Lists whose items may be missing](../../building-methods/pipes/understanding-optionality.md#lists-whose-items-may-be-missing).
 
 ## An Invalid Bundle
 

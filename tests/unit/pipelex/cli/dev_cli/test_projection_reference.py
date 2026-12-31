@@ -166,7 +166,7 @@ class TestPlaceholdersByKind:
             ({"kind": "number", "concept_ref": "native.Number", "integer": False}, 1),
             ({"kind": "number", "integer": True}, 0),
             ({"kind": "number", "integer": False}, 0.0),
-            ({"kind": "boolean", "concept_ref": "native.Boolean"}, False),
+            ({"kind": "boolean", "concept_ref": "native.YesNo"}, False),
             ({"kind": "enum", "choices": ["draft", "final"]}, "draft"),
             ({"kind": "image", "concept_ref": "native.Image"}, "https://mock.invalid/url"),
             ({"kind": "document", "concept_ref": "native.Document"}, "https://mock.invalid/url"),
@@ -174,7 +174,10 @@ class TestPlaceholdersByKind:
     )
     def test_a_leaf_slot_takes_its_kind_s_placeholder(self, node: dict[str, Any], expected: Any):
         slot = {**node, "name": "slot", "required": True}
-        assert project_inputs_template(descriptor=_descriptor(slot), explicit=False)["slot"] == expected
+        projected = project_inputs_template(descriptor=_descriptor(slot), explicit=False)["slot"]
+        assert projected == expected
+        # `==` takes 0, 0.0 and False for one another, and the template's bytes do not.
+        assert type(projected) is type(expected)
 
     def test_an_enum_takes_its_first_choice_never_a_random_one(self):
         """The engine picks at random, which no committed template can carry."""
@@ -187,17 +190,12 @@ class TestPlaceholdersByKind:
 class TestOutOfMatrixNatives:
     """The natives the runtime's shaper cannot rebuild from a bare value keep their envelope."""
 
-    @pytest.mark.parametrize("native_ref", ["native.Page", "native.Html", "native.TextAndImages"])
+    @pytest.mark.parametrize("native_ref", ["native.Anything", "native.Composite", "native.Dynamic"])
     def test_an_out_of_matrix_native_keeps_its_envelope_in_the_compact_shape(self, native_ref: str):
-        slot = {
-            "kind": "object",
-            "name": "payload",
-            "concept_ref": native_ref,
-            "required": True,
-            "fields": [_text(name="inner")],
-        }
+        """The descriptor states these natives as `unknown`, so only their name earns them the envelope."""
+        slot = {"kind": "unknown", "name": "payload", "concept_ref": native_ref, "required": True}
         projected = project_inputs_template(descriptor=_descriptor(slot), explicit=False)["payload"]
-        assert projected == {"concept": native_ref, "content": {"inner": "inner_value"}}
+        assert projected == {"concept": native_ref, "content": {}}
 
     def test_a_concept_refining_an_out_of_matrix_native_keeps_it_too(self):
         """The identity is read off the whole chain, not off `concept_ref` alone."""
@@ -212,27 +210,17 @@ class TestOutOfMatrixNatives:
         projected = project_inputs_template(descriptor=_descriptor(slot), explicit=False)["payload"]
         assert projected == {"concept": "shelf.Rendered", "content": {"inner": "inner_value"}}
 
-    def test_an_object_shaped_native_keeps_its_envelope_too(self):
-        """`native.Date` renders as an object once its optional `time` is included, and the shaper
-        dispatches a native's bare value on its scalar kind — so the object form only survives a
-        round trip inside its envelope. Unwrapping it would pin a template that does not run.
-        """
-        date_slot = {
-            "kind": "object",
-            "name": "date_in",
-            "concept_ref": "native.Date",
-            "required": True,
-            "fields": [
-                {"kind": "date", "name": "date", "required": True, "datetime": False},
-                {"kind": "text", "name": "time", "required": False, "format": "time"},
-            ],
-        }
-        projected = project_inputs_template(descriptor=_descriptor(date_slot), explicit=False)["date_in"]
-        assert projected == {"concept": "native.Date", "content": {"date": "2026-01-01", "time": "12:00:00"}}
-
     @pytest.mark.parametrize(
         ("native_ref", "fields", "expected_content"),
         [
+            (
+                "native.Date",
+                [
+                    {"kind": "date", "name": "date", "required": True, "datetime": False},
+                    {"kind": "text", "name": "time", "required": False, "format": "time"},
+                ],
+                {"date": "2026-01-01", "time": "12:00:00"},
+            ),
             (
                 "native.Choice",
                 [
@@ -241,6 +229,9 @@ class TestOutOfMatrixNatives:
                 ],
                 {"choice": "choice_value", "confidence": 0.0},
             ),
+            ("native.Page", [_text(name="inner")], {"inner": "inner_value"}),
+            ("native.Html", [_text(name="inner")], {"inner": "inner_value"}),
+            ("native.TextAndImages", [_text(name="inner")], {"inner": "inner_value"}),
             (
                 "native.Rating",
                 [
@@ -252,16 +243,16 @@ class TestOutOfMatrixNatives:
             ),
         ],
     )
-    def test_a_verdict_object_native_keeps_its_envelope(self, native_ref: str, fields: list[dict[str, Any]], expected_content: dict[str, Any]):
-        """`Choice` and `Rating` are objects in the descriptor, so they keep their envelope with no entry in the out-of-matrix set."""
-        verdict_slot = {"kind": "object", "name": "verdict_in", "concept_ref": native_ref, "required": True, "fields": fields}
-        projected = project_inputs_template(descriptor=_descriptor(verdict_slot), explicit=False)["verdict_in"]
-        assert projected == {"concept": native_ref, "content": expected_content}
+    def test_an_object_shaped_native_keeps_its_envelope(self, native_ref: str, fields: list[dict[str, Any]], expected_content: dict[str, Any]):
+        """These natives are objects in the descriptor, so they keep their envelope whether or not the out-of-matrix set names them.
 
-    def test_a_yes_no_slot_stays_the_bare_boolean(self):
-        """The input side states `YesNo` as a `boolean`, so its compact template is the verdict alone, probability or not."""
-        yes_no_slot = {"kind": "boolean", "name": "approved_in", "concept_ref": "native.YesNo", "required": True}
-        assert project_inputs_template(descriptor=_descriptor(yes_no_slot), explicit=False) == {"approved_in": False}
+        `native.Date` renders as an object once its optional `time` is included, and the shaper dispatches a native's bare
+        value on its scalar kind, so the object form only survives a round trip inside its envelope. Unwrapping it would
+        pin a template that does not run.
+        """
+        native_slot = {"kind": "object", "name": "native_in", "concept_ref": native_ref, "required": True, "fields": fields}
+        projected = project_inputs_template(descriptor=_descriptor(native_slot), explicit=False)["native_in"]
+        assert projected == {"concept": native_ref, "content": expected_content}
 
     def test_a_json_slot_unwraps_to_its_object_in_the_compact_shape(self):
         """`native.JSON` is not out of matrix: the shaper reads a bare object there literally, so the
@@ -298,16 +289,6 @@ class TestOutOfMatrixNatives:
         }
         content = project_inputs_template(descriptor=_descriptor(page), explicit=False)["page"]["content"]
         assert content == {"body": {"text": "text_value"}, "caption": "caption_value"}
-
-    def test_an_ordinary_structured_concept_unwraps_to_its_content_dict(self):
-        slot = {
-            "kind": "object",
-            "name": "review",
-            "concept_ref": "shelf.Review",
-            "required": True,
-            "fields": [_text(name="inner")],
-        }
-        assert project_inputs_template(descriptor=_descriptor(slot), explicit=False)["review"] == {"inner": "inner_value"}
 
 
 class TestConceptComments:

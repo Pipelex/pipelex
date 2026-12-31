@@ -1,12 +1,9 @@
-"""PipeBatch compaction (D4 bonus): a branch that resolves absent is dropped from the aggregated
-list — the batch output contains only found items (compactMap), instead of crashing on the raising
-main-stuff accessor.
+"""A batch over a pipe that keeps or skips its item, declared `Text[]`, gives the items kept.
 
 The absence source is the phase-1 `continue` semantics: the branch is a PipeCondition that routes
 matching items to a processing pipe and non-matching items to `continue` (declared-absent output).
 """
 
-import logging
 from typing import Callable, cast
 
 import pytest
@@ -17,7 +14,6 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.interpreter_hub import get_pipe_library
-from pipelex.pipe_controllers.batch import pipe_batch as pipe_batch_module
 from pipelex.pipe_controllers.batch.pipe_batch import PipeBatch
 from pipelex.pipe_controllers.batch.pipe_batch_blueprint import PipeBatchBlueprint
 from pipelex.pipe_controllers.condition.pipe_condition import PipeCondition
@@ -84,10 +80,10 @@ def _build_compacting_batch() -> PipeBatch:
         blueprint=PipeBatchBlueprint(
             description="Batch the gate over the items",
             branch_pipe_code="test_optionals_batch.opt_batch_gate",
-            output="Text",
+            output="Text[]",
             input_list_name="items",
             input_item_name="item",
-            inputs={"items": "Text"},
+            inputs={"items": "Text[]"},
         ),
     )
     pipe_library.add_new_pipe(pipe=batch)
@@ -96,20 +92,24 @@ def _build_compacting_batch() -> PipeBatch:
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeBatchCompaction:
-    async def test_absent_branch_results_are_dropped(self, job_metadata: JobMetadata, load_empty_library: Callable[[], str]):
-        """Mixed items: rejected items resolve absent (continue) and are dropped from the list."""
+    @pytest.mark.parametrize(
+        ("texts", "expected_texts"),
+        [
+            (["good morning", "bad day", "good night"], ["GOOD MORNING", "GOOD NIGHT"]),
+            (["bad day", "worse day"], []),
+        ],
+    )
+    async def test_a_plain_list_holds_the_items_kept(
+        self, job_metadata: JobMetadata, load_empty_library: Callable[[], str], texts: list[str], expected_texts: list[str]
+    ):
+        """The rejected items resolve absent (continue) and leave no trace, down to a real empty list when every one is."""
         load_empty_library()
         batch = _build_compacting_batch()
-
         items_stuff = StuffFactory.make_stuff(
             concept=batch.inputs.get_required_stuff_spec("items").concept,
-            content=ListContent[TextContent](
-                items=[TextContent(text="good morning"), TextContent(text="bad day"), TextContent(text="good night")],
-            ),
+            content=ListContent[TextContent](items=[TextContent(text=text) for text in texts]),
             name="items",
         )
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(items_stuff)
-
         run_params = _make_live_run_params()
         # Guard the fixture, not the factory: this is the suite where an accidentally-unbounded
         # fan-out would change behavior without failing anything.
@@ -117,74 +117,10 @@ class TestPipeBatchCompaction:
 
         pipe_output = await batch.run_pipe(
             job_metadata=job_metadata,
-            working_memory=working_memory,
+            working_memory=WorkingMemoryFactory.make_from_single_stuff(items_stuff),
             pipe_run_params=run_params,
         )
 
         list_content = pipe_output.main_stuff.content
         assert isinstance(list_content, ListContent)
-        texts = [item.require_text() for item in cast("ListContent[TextContent]", list_content).items]
-        assert texts == ["GOOD MORNING", "GOOD NIGHT"]
-
-    async def test_a_dropped_branch_is_logged_at_debug_with_its_index_and_absence_reason(
-        self,
-        job_metadata: JobMetadata,
-        load_empty_library: Callable[[], str],
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """The only account of why the list is shorter than its input: one DEBUG record per dropped branch, the reason as a field."""
-        load_empty_library()
-        batch = _build_compacting_batch()
-
-        items_stuff = StuffFactory.make_stuff(
-            concept=batch.inputs.get_required_stuff_spec("items").concept,
-            content=ListContent[TextContent](
-                items=[TextContent(text="good morning"), TextContent(text="bad day"), TextContent(text="good night")],
-            ),
-            name="items",
-        )
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(items_stuff)
-
-        with caplog.at_level(logging.DEBUG, logger=pipe_batch_module.__name__):
-            await batch.run_pipe(
-                job_metadata=job_metadata,
-                working_memory=working_memory,
-                pipe_run_params=_make_live_run_params(),
-            )
-
-        dropped_records = [
-            record
-            for record in caplog.records
-            if record.name == pipe_batch_module.__name__ and record.getMessage() == "Dropped an absent batch branch result"
-        ]
-        assert len(dropped_records) == 1
-        dropped_record = dropped_records[0]
-        assert dropped_record.levelno == logging.DEBUG
-        record_fields = vars(dropped_record)
-        assert {name: record_fields.get(name) for name in ("pipe_code", "branch_index", "absence_reason")} == {
-            "pipe_code": "opt_batch_compact",
-            "branch_index": 1,
-            "absence_reason": "PipeCondition 'opt_batch_gate' resolved to its 'continue' outcome",
-        }
-
-    async def test_all_branches_absent_yields_empty_list(self, job_metadata: JobMetadata, load_empty_library: Callable[[], str]):
-        """Every item rejected: the batch still delivers a real (empty) list output."""
-        load_empty_library()
-        batch = _build_compacting_batch()
-
-        items_stuff = StuffFactory.make_stuff(
-            concept=batch.inputs.get_required_stuff_spec("items").concept,
-            content=ListContent[TextContent](items=[TextContent(text="bad day"), TextContent(text="worse day")]),
-            name="items",
-        )
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(items_stuff)
-
-        pipe_output = await batch.run_pipe(
-            job_metadata=job_metadata,
-            working_memory=working_memory,
-            pipe_run_params=_make_live_run_params(),
-        )
-
-        list_content = pipe_output.main_stuff.content
-        assert isinstance(list_content, ListContent)
-        assert cast("ListContent[TextContent]", list_content).items == []
+        assert [item.require_text() for item in cast("ListContent[TextContent]", list_content).items] == expected_texts

@@ -123,7 +123,7 @@ _POINTER_UNITS: Final = 8
 EAGER_TYPES: Final[frozenset[type]] = frozenset({str, Markup, int, float, bool, type(None), list, tuple, dict, set, frozenset, range})
 
 # The values that hold no other, whatever a walk is measuring.
-_LEAF_TYPES: Final[frozenset[type]] = frozenset({str, int, float, bool, type(None)})
+PLAIN_TYPES: Final[frozenset[type]] = frozenset({str, int, float, bool, type(None)})
 
 # The key, value and item views of a dict, which print every element they show.
 _DICT_VIEW_TYPES: Final[tuple[type, ...]] = (type(_EMPTY_DICT.keys()), type(_EMPTY_DICT.values()), type(_EMPTY_DICT.items()))
@@ -490,8 +490,14 @@ def _walk(
 
     Each container is totalled once and its total counted at every reference to it, so a list holding
     the same big string a hundred thousand times costs a hundred thousand times the string, while the
-    walk visits the string once. A container reached again while it is being totalled is a cycle, and
-    counts a step.
+    walk visits the string once. A container reached again while it is being totalled is a cycle, which prints as a
+    short mark such as `[...]`, and counts a step.
+
+    What a container in a cycle prints as depends on where it is reached from: a container of the cycle already open
+    is a mark there, and is printed in full anywhere else. Its total is therefore counted again only at the other
+    references the same container holds to it, and taken again at any other. Taking it again is work the number of
+    objects held does not bound, so the render running now is charged for it (`charge_text_conversion`), and the walk
+    stops once it passes `limit`.
 
     A text that indents each line by the depth it sits at grows with its lines times their depth. `indents` gives what
     a container indents each of its elements by, in the order `children` gives them, and `leaf_lines` the lines a leaf
@@ -501,14 +507,19 @@ def _walk(
     totals: dict[int, int] = {}
     # The lines each value totalled is written on, kept only when `indents` is given.
     line_counts: dict[int, int] = {}
-    in_progress: set[int] = set()
+    # The frame each container in a cycle was last totalled from.
+    cyclic: dict[int, list[Any]] = {}
+    revisit_units = 0
+    # The depth in `frames` of each container being totalled.
+    in_progress: dict[int, int] = {}
     root_children = children(value=root)
     if root_children is None:
         return leaf_units(root)
     # Each frame is the container, the elements left to visit, and the running total; then, when `indents` is given,
-    # the lines so far, the indentations of the elements left, and that of the element being visited.
-    frames: list[list[Any]] = [[root, root_children, container_units(root), 2, None if indents is None else indents(root), 0]]
-    in_progress.add(id(root))
+    # the lines so far, the indentations of the elements left, and that of the element being visited; last, the depth of
+    # the shallowest container reached again under it.
+    frames: list[list[Any]] = [[root, root_children, container_units(root), 2, None if indents is None else indents(root), 0, sys.maxsize]]
+    in_progress[id(root)] = 0
     while frames:
         frame = frames[-1]
         child = next(frame[1], _END)
@@ -516,11 +527,14 @@ def _walk(
             frames.pop()
             finished: object = frame[0]
             finished_total: int = frame[2]
-            in_progress.discard(id(finished))
+            del in_progress[id(finished)]
             totals[id(finished)] = finished_total
             if not frames:
                 return finished_total
             parent = frames[-1]
+            if frame[6] <= len(frames):
+                cyclic[id(finished)] = parent
+                parent[6] = min(parent[6], frame[6])
             if indents is not None:
                 line_counts[id(finished)] = frame[3]
                 parent[3] += frame[3]
@@ -534,12 +548,23 @@ def _walk(
         known = totals.get(child_id)
         if indents is not None:
             frame[5] = next(frame[4])
+        if child_id in cyclic and cyclic[child_id] is not frame:
+            known = None
+            del totals[child_id], cyclic[child_id]
+            line_counts.pop(child_id, None)
+            units = WEIGHED_CONTAINER_UNITS + WEIGHED_ELEMENT_UNITS * _weighed_element_count(value=child)
+            revisit_units += units
+            if revisit_units > limit:
+                return revisit_units
+            charge_text_conversion(units=units)
         if known is not None:
             frame[2] += known
         elif child_id in in_progress:
-            frame[2] += ELEMENT_UNITS
+            # A model that holds itself is marked by the name of its class.
+            frame[2] += ELEMENT_UNITS + len(type(child).__name__)
+            frame[6] = min(frame[6], in_progress[child_id])
         else:
-            grandchildren = None if type(child) in _LEAF_TYPES else children(value=child)
+            grandchildren = None if type(child) in PLAIN_TYPES else children(value=child)
             if grandchildren is None:
                 units = leaf_units(child)
                 totals[child_id] = units
@@ -547,8 +572,8 @@ def _walk(
                 if leaf_lines is not None:
                     line_counts[child_id] = leaf_lines(child)
             else:
-                in_progress.add(child_id)
-                frames.append([child, grandchildren, container_units(child), 2, None if indents is None else indents(child), 0])
+                in_progress[child_id] = len(frames)
+                frames.append([child, grandchildren, container_units(child), 2, None if indents is None else indents(child), 0, sys.maxsize])
                 continue
         if indents is not None:
             lines = line_counts.get(child_id, 1)
@@ -586,11 +611,27 @@ def _escaped_text_length(*, text: str, limit: int, is_ascii: bool) -> int:
     return total
 
 
+def _escaped_bytes_length(*, value: bytes | bytearray, limit: int) -> int:
+    """At most the length of `repr(value)`, a byte that does not print taking up to four characters, stopping once past
+    `limit`: escaped a slice at a time, like a text.
+    """
+    total = len("bytearray(b'')")
+    for start in range(0, len(value), _ESCAPED_SLICE):
+        part = bytes(value[start : start + _ESCAPED_SLICE])
+        # The quotes around the whole may differ from those around a slice, which then escapes no quote.
+        total += len(repr(part)) - len("b''") + part.count(b"'")
+        if total > limit:
+            break
+    return total
+
+
 def _repr_leaf_size(value: Any, *, limit: int, is_ascii: bool) -> int:
     """The length of `repr(value)`, or of `ascii(value)`, for an element inside a printed container."""
     if isinstance(value, str):
         # Markup prints inside its class name.
         return _escaped_text_length(text=value, limit=limit, is_ascii=is_ascii) + (8 if isinstance(value, Markup) else 0)
+    if isinstance(value, (bytes, bytearray)):
+        return _escaped_bytes_length(value=value, limit=limit)
     if isinstance(value, bool) or value is None:
         return 5
     if isinstance(value, int):
@@ -602,9 +643,40 @@ def _repr_leaf_size(value: Any, *, limit: int, is_ascii: bool) -> int:
     return len(repr(value))
 
 
+# The containers that print their elements alone, without the name of their class.
+_UNNAMED_CONTAINER_TYPES: Final[frozenset[type]] = frozenset({list, tuple, dict, set, frozenset, Namespace, *_DICT_VIEW_TYPES})
+
+
+def _names_length(*, names: str) -> int:
+    """At most the length of `names`, written one after the other, where a letter outside ASCII may be written as its
+    escape, as JSON and `ascii` write it.
+    """
+    return len(names) if names.isascii() else json_string_length(names)
+
+
+def _container_names_size(*, value: object) -> int:
+    """The length of the names a container's printed form writes: its class's, and those of a named tuple's fields."""
+    kind = type(value)
+    if kind in _UNNAMED_CONTAINER_TYPES:
+        return 0
+    field_names: tuple[str, ...] = getattr(kind, "_fields", ()) if isinstance(value, tuple) else ()
+    # A subclass of a list or of a dict may print its name around its brackets, and what it was made with.
+    return _names_length(names=kind.__name__ + "".join(field_names)) + ELEMENT_UNITS + 3 * len(field_names)
+
+
+def _model_names_size(*, model: BaseModel) -> int:
+    """The length of the names a model's text writes: its class's and those of its declared fields, whichever of a field's
+    name and its alias is written. The names of its extra fields are counted with their values (`_model_parts`).
+    """
+    kind = type(model)
+    size = _names_length(names=kind.__name__ + "".join(vars(model)))
+    if kind.model_config.get("serialize_by_alias"):
+        size += _names_length(names="".join(field.serialization_alias or "" for field in kind.model_fields.values()))
+    return size
+
+
 def _repr_container_size(value: Any) -> int:
     """What a container's printed form adds to its elements: brackets, separators, a class name."""
-    kind = type(cast("object", value))
     if isinstance(value, Namespace):
         return 13
     if isinstance(value, _DICT_VIEW_TYPES):
@@ -613,13 +685,8 @@ def _repr_container_size(value: Any) -> int:
     if not isinstance(value, (list, tuple, dict, set, frozenset)):
         return 0
     length = len(cast("Sized", value))
-    if isinstance(value, dict):
-        return 2 + 4 * length
-    size = 11 + 2 * length
-    if kind not in {list, tuple, set, frozenset}:
-        # A named tuple prints its class and field names.
-        size += len(kind.__name__) + 16 * length
-    return size
+    brackets = 2 + 4 * length if isinstance(value, dict) else 11 + 2 * length
+    return brackets + _container_names_size(value=cast("object", value))
 
 
 def escaped_length(text: str) -> int:
@@ -697,16 +764,23 @@ def _data_leaf_units(value: Any) -> int:
         return 24
     if isinstance(value, Undefined):
         return 0
-    # A date, an enum member, a decimal: a value whose text is its own, short and taken in one step.
-    return len(str(value))
+    # A date, an enum member, a decimal: a value whose text is its own, short and taken in one step. A JSON or a Markdown
+    # rendering may write it as an object of a few fields, the name of its class and of its module among them.
+    kind = type(cast("object", value))
+    return len(str(cast("object", value))) + len(kind.__name__) + len(kind.__module__) + _DATA_LEAF_OBJECT_UNITS
+
+
+# The names and the separators written around a date or an enum member rendered as an object.
+_DATA_LEAF_OBJECT_UNITS: Final[int] = 128
 
 
 def _data_container_units(value: Any) -> int:
-    # A field's name and its separators, a list's bullet, a table's cell: what a rendering writes around each part.
+    # A field's separators, a list's bullet, a table's cell: what a rendering writes around each part, besides the names
+    # a model and its fields have.
     if isinstance(value, BaseModel) and getattr(type(value), RENDERED_DATA_HOOK, None) is None:
-        return ELEMENT_UNITS * _model_part_count(model=value)
+        return ELEMENT_UNITS * (1 + _model_part_count(model=value)) + _model_names_size(model=value)
     if isinstance(value, (list, tuple, dict, set, frozenset, *_DICT_VIEW_TYPES)):
-        return ELEMENT_UNITS * len(cast("Sized", value))
+        return ELEMENT_UNITS * len(cast("Sized", value)) + _container_names_size(value=cast("object", value))
     return ELEMENT_UNITS
 
 
@@ -715,8 +789,14 @@ def _data_container_units(value: Any) -> int:
 _DATA_INDENT: Final[int] = 4
 
 
+# The lines a date or an enum member rendered as an object is written on.
+_DATA_LEAF_OBJECT_LINES: Final[int] = 8
+
+
 def _data_leaf_lines(value: Any) -> int:
-    return value.count("\n") + 1 if isinstance(value, str) else 1
+    if isinstance(value, str):
+        return value.count("\n") + 1
+    return 1 if type(value) in PLAIN_TYPES else _DATA_LEAF_OBJECT_LINES
 
 
 def _data_indents(container: object) -> Iterator[int]:
@@ -878,7 +958,13 @@ def _held_leaf_size(*, leaf: Any, limit: int, is_ascii: bool, held_models: list[
         held_models.append(leaf)
         # Walked by its fields, as its `repr` reads them, never by the text it renders, which a value kept in storage
         # holds only once loaded.
-        return _walk(root=leaf, leaf_units=_data_leaf_units, container_units=_data_container_units, limit=limit, children=_compare_children)
+        return _walk(
+            root=leaf,
+            leaf_units=lambda part: _repr_leaf_size(part, limit=limit, is_ascii=is_ascii),
+            container_units=_data_container_units,
+            limit=limit,
+            children=_compare_children,
+        )
     return _repr_leaf_size(leaf, limit=limit, is_ascii=is_ascii)
 
 
@@ -1014,7 +1100,7 @@ def compare_weight(value: Any, *, limit: int) -> int:
     Weighing a container takes longer than comparing one that holds little, so the render running now is charged for
     each container the walk enters, before its elements are visited, besides the weight its caller charges.
     """
-    if type(value) in _LEAF_TYPES:
+    if type(value) in PLAIN_TYPES:
         return _compare_leaf_units(value)
     budget = active_render_budget()
     return _walk(

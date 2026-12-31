@@ -116,14 +116,11 @@ class _EvictingRequest:
 
 
 class TestMethodCloneCache:
-    def test_resolve_remote_commit_sha_for_tag_and_head(self, origin: tuple[str, Path]):
+    @pytest.mark.parametrize("ref", [_REF, _BARE_REF], ids=["annotated-tag", "default-branch"])
+    def test_a_reference_resolves_to_its_commit(self, origin: tuple[str, Path], ref: MethodRef):
+        """An annotated tag gives the commit it points at, not the tag object's own SHA, and a bare reference the head of the default branch."""
         clone_url, repo = origin
-        head_sha = _git("rev-parse", "HEAD", cwd=repo)
-        # An annotated tag resolves to its PEELED commit SHA — the same value `rev-parse HEAD`
-        # reports inside a clone at that tag — not the tag object's own SHA.
-        assert resolve_remote_commit_sha(ref=_REF, clone_url=clone_url) == head_sha
-        # A bare reference resolves the default branch HEAD.
-        assert resolve_remote_commit_sha(ref=_BARE_REF, clone_url=clone_url) == head_sha
+        assert resolve_remote_commit_sha(ref=ref, clone_url=clone_url) == _git("rev-parse", "HEAD", cwd=repo)
 
     def test_branch_names_are_refused_as_tags(self, origin: tuple[str, Path]):
         clone_url, _ = origin
@@ -415,26 +412,15 @@ class TestMethodCloneCache:
         assert not oversized.exists()
 
     @pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps a temp dir per user, so the default root is not checked")
-    def test_the_default_root_is_created_private_to_the_servers_user(self, tmp_path: Path, mocker: MockerFixture):
-        mocker.patch("pipelex_api.method_cache.get_optional_env", return_value=None)
-        mocker.patch("pipelex_api.method_cache.tempfile.gettempdir", return_value=str(tmp_path))
-
-        get_method_clone_cache.cache_clear()
-        try:
-            get_method_clone_cache()
-        finally:
-            get_method_clone_cache.cache_clear()
-
-        assert (tmp_path / "pipelex-api-method-cache").stat().st_mode & 0o077 == 0
-
-    @pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps a temp dir per user, so the default root is not checked")
-    def test_a_default_root_others_could_only_read_is_closed_to_them(self, tmp_path: Path, mocker: MockerFixture):
-        """A default root an earlier release left readable by others is kept, its mode closed to them."""
+    @pytest.mark.parametrize("existing_mode", [None, 0o755])
+    def test_the_default_root_is_private_to_the_servers_user(self, tmp_path: Path, mocker: MockerFixture, existing_mode: int | None):
+        """A default root this process creates is private, and one an earlier release left readable by others is closed to them."""
         mocker.patch("pipelex_api.method_cache.get_optional_env", return_value=None)
         mocker.patch("pipelex_api.method_cache.tempfile.gettempdir", return_value=str(tmp_path))
         default_root = tmp_path / "pipelex-api-method-cache"
-        default_root.mkdir()
-        default_root.chmod(0o755)
+        if existing_mode is not None:
+            default_root.mkdir()
+            default_root.chmod(existing_mode)
 
         get_method_clone_cache.cache_clear()
         try:

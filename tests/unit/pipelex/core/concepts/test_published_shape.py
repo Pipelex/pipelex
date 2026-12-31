@@ -166,6 +166,7 @@ class TestPublishedShape:
         pet = _MarkedInnerUnion.model_json_schema(schema_generator=PublishedJsonSchema)["properties"]["pet"]
 
         assert "discriminator" not in pet
+        assert len(pet["anyOf"]) == 2
         inner_union = next(variant for variant in pet["anyOf"] if "oneOf" in variant)
         assert inner_union["discriminator"]["propertyName"] == "gait"
 

@@ -74,11 +74,13 @@ When a struct contains images but isn't itself an image type, you must explicitl
 
 ```toml
 [pipe.describe_document]
-inputs = { doc = "Document" }
-prompt = "{{ doc | with_images }}"
+inputs = { page = "Page" }
+prompt = "{{ page | with_images }}"
 ```
 
 Without `| with_images`, only the text representation is sent. With it, nested images are extracted and included.
+
+The structure may hold its images in a field, in a list, in a list of structures or in a structure nested at any depth. The filter is refused when the method loads if the structure holds no image anywhere, if the input is itself an `Image` (write `$image` or `@image`), or if the input is `Dynamic` or `Anything`, since nothing says what those hold.
 
 ---
 
@@ -155,7 +157,7 @@ page_view: [Image 2]
 | Structure | Without Filter | With Filter |
 |-----------|---------------|-------------|
 | `Page` | Text only | Text + images |
-| `Document` | Text only | Text + images |
+| `Document` | Text only | Refused: a `Document` holds no image field |
 | `list[Article]` | Text only | Text + all nested images |
 | Custom struct with images | Text only | Text + images |
 
@@ -199,14 +201,14 @@ When a PipeLLM is created from a blueprint, the `TemplateImageAnalyzer` examines
 1. **Parse prompt template AST** - Extract all variable references with their filters
 2. **Resolve types** - Look up each variable's type from input specifications
 3. **Determine reference kind** - Based on type and filters applied
-4. **Pre-compute nested paths** - For NESTED references, identify where images live in the structure
+4. **Check nested references** - For NESTED references, count the image fields the structure holds at any depth, lists included, which must be at least one and at most [`max_nested_image_paths`](../configuration/config-technical/library-config.md)
+
+A reference keeps the path the template reads and its kind. It does not list where a structure holds its images: the `with_images` filter finds them in the value itself when the prompt is rendered.
 
 ```python
 # Stored in PipeLLM after analysis
-user_image_references = [
-    ImageReference(variable_path="page", kind=ImageReferenceKind.NESTED, nested_image_paths=["text_and_images.images", "page_view"])
-]
-system_image_references = [ImageReference(variable_path="context_image", kind=ImageReferenceKind.DIRECT, nested_image_paths=None)]
+user_image_references = [ImageReference(variable_path="page", kind=ImageReferenceKind.NESTED)]
+system_image_references = [ImageReference(variable_path="context_image", kind=ImageReferenceKind.DIRECT)]
 ```
 
 ### Runtime: Image Collection
@@ -252,7 +254,7 @@ flowchart TB
     IR -->|"image_references"| RT
 ```
 
-**Factory Time**: The `TemplateImageAnalyzer` parses both `system_prompt` and `prompt` templates, finds variables with image types or the `| with_images` filter, looks up their types, and pre-computes nested image paths.
+**Factory Time**: The `TemplateImageAnalyzer` parses both `system_prompt` and `prompt` templates, finds variables with image types or the `| with_images` filter, looks up their types, and checks that a structure read with the filter holds images.
 
 **Runtime**: System prompt images are extracted first, then user prompt images, ensuring global sequential numbering. Values with nested images are passed through the `with_images` filter, which registers images to the `ImageRegistry` and returns text with `[Image N]` tokens. The final `LLMPrompt` contains both texts and the collected images.
 

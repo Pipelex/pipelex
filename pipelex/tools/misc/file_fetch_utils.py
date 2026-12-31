@@ -7,10 +7,13 @@ from httpx import USE_CLIENT_DEFAULT, Timeout
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.config import fetch_max_bytes, fetch_timeout_seconds, is_fetch_ssrf_guard_enabled
-from pipelex.tools.misc.bounded_body_decoder import ACCEPTED_CONTENT_CODINGS, BoundedBodyDecoder, content_coding_of
-from pipelex.tools.misc.exceptions import RemoteFileFetchError
+from pipelex.system.read_stand_ins import ensure_reads_not_stood_in
+from pipelex.tools.misc.bounded_body_decoder import ACCEPTED_CONTENT_CODINGS, BoundedBodyDecoder, ContentCoding, content_coding_of
+from pipelex.tools.misc.exceptions import RemoteFileFetchError, RemoteFilePastHostBoundError, RemoteFileTooLargeError
+from pipelex.tools.misc.fetched_byte_bounds import fetched_bytes_bound
 from pipelex.tools.misc.fetched_file_checks import judge_fetched_file
 from pipelex.tools.misc.filetype_utils import FILE_HEAD_NB_BYTES, reported_media_type
+from pipelex.tools.misc.handed_files import handed_file
 from pipelex.tools.misc.http_utils import get_user_agent
 from pipelex.tools.network.ssrf_guard import SsrfGuardedTransport
 
@@ -66,13 +69,31 @@ async def _send_following_redirects(*, client: httpx.AsyncClient, request: httpx
 
 
 async def _guarded_get(
-    *, url: str, limit: int, request_timeout: int | None, transport: httpx.AsyncBaseTransport | None, head_nb_bytes: int | None = None
+    *,
+    url: str,
+    limit: int,
+    host_bound: int | None,
+    request_timeout: int | None,
+    transport: httpx.AsyncBaseTransport | None,
+    head_nb_bytes: int | None = None,
 ) -> tuple[bytes, str | None]:
     """GET ``url`` through the SSRF guard, following its redirects by hand, and read its body under ``limit`` decoded bytes.
+
+    ``host_bound`` is the most decoded bytes the host lets this download take, or ``None``. When it is under ``limit``, it
+    is what the body is held to, and a body past it is refused in its name rather than the limit's.
+
+    A file the host handed over for ``url`` is returned in place of a request, held to ``limit`` alone.
 
     The body is read whole, unless ``head_nb_bytes`` asks for its first bytes only, and returned with the response's raw
     `Content-Type`. `fetch_file_and_content_type_from_url_httpx` says what is guarded, bounded and refused.
     """
+    ensure_reads_not_stood_in(what="a remote file")
+    file_in_hand = handed_file(url=url)
+    if file_in_hand is not None:
+        # Without a head to cut, the slice is the file itself, not a copy.
+        asked_bytes = file_in_hand.raw_bytes[:head_nb_bytes]
+        BoundedBodyDecoder(coding=ContentCoding.IDENTITY, limit=limit).refuse_declared_length_past_bound(declared_length=len(asked_bytes))
+        return asked_bytes, file_in_hand.media_type
     if transport is None and is_fetch_ssrf_guard_enabled():
         transport = SsrfGuardedTransport()
     user_agent = get_user_agent()
@@ -87,6 +108,8 @@ async def _guarded_get(
     # catch site chooses instead, which does not declare it, is given nothing it would refuse.
     host = _host_of(url=url)
     whole_fetch_timeout = fetch_timeout_seconds()
+    # Set once the declared length has passed the fetch's own limit: until then, a refusal is that limit's.
+    applied_host_bound: int | None = None
     raw_bytes: bytes
     declared_content_type: str | None
     try:
@@ -104,10 +127,15 @@ async def _guarded_get(
                 response.raise_for_status()
                 decoder = BoundedBodyDecoder(coding=content_coding_of(headers=response.headers), limit=limit)
                 declared_content_type = response.headers.get("content-type")
-                if head_nb_bytes is None:
-                    declared_length = _declared_length_of(response=response)
+                declared_length = _declared_length_of(response=response) if head_nb_bytes is None else None
+                if declared_length is not None:
+                    decoder.refuse_declared_length_past_bound(declared_length=declared_length)
+                if host_bound is not None and host_bound < limit:
+                    applied_host_bound = host_bound
+                    decoder = BoundedBodyDecoder(coding=decoder.coding, limit=host_bound)
                     if declared_length is not None:
                         decoder.refuse_declared_length_past_bound(declared_length=declared_length)
+                if head_nb_bytes is None:
                     async for raw_chunk in response.aiter_raw():
                         decoder.feed(chunk=raw_chunk)
                     raw_bytes = decoder.finish()
@@ -126,6 +154,14 @@ async def _guarded_get(
                     raw_bytes = decoder.finish()[:head_nb_bytes] if is_complete else decoder.head(nb_bytes=head_nb_bytes)
             finally:
                 await response.aclose()
+    except RemoteFileTooLargeError as exc:
+        if applied_host_bound is None:
+            raise
+        msg = (
+            f"Could not fetch a remote file: its server sends more than the {applied_host_bound} bytes the host running the "
+            "method lets this download take, so it was not read in full"
+        )
+        raise RemoteFilePastHostBoundError(msg, host=host, limit=applied_host_bound, size=exc.size) from exc
     except httpx.HTTPStatusError as exc:
         status_code = exc.response.status_code
         reason = f"the server answered HTTP {status_code}"
@@ -198,6 +234,11 @@ async def fetch_file_and_content_type_from_url_httpx(
     ``runtime.network.fetch_timeout_seconds``, however steadily the server keeps sending: past it, the
     request is ended and its connection closed.
 
+    A host may bound the download of this URL further (`pipelex.tools.misc.fetched_byte_bounds`): the bound holds the
+    decoded bytes, whatever the redirects lead to, and its refusal is an error of its own. A host that already has the
+    file may hand it over (`pipelex.tools.misc.handed_files`): it is then returned with no request, under the same cap
+    and constraints.
+
     Args:
         url: The http(s) URL to fetch.
         max_bytes: A tighter limit of the caller's own, in bytes. The cap is the smaller of it and
@@ -209,7 +250,8 @@ async def fetch_file_and_content_type_from_url_httpx(
             passing one replaces the guard.
         checked_as: The URL the value carried, when the caller fetches another address for it, such as the export
             address of a Google Docs link: the constraints in force judge the response as the file at that URL
-            (`pipelex.tools.misc.fetched_file_checks`). ``None`` when ``url`` is the value's own.
+            (`pipelex.tools.misc.fetched_file_checks`), and a host's bound is that URL's. ``None`` when ``url`` is the
+            value's own.
 
     Returns:
         The response body, and the declared media type or ``None``.
@@ -218,6 +260,8 @@ async def fetch_file_and_content_type_from_url_httpx(
         RemoteFileTooLargeError: The body, as declared or as read, is past the cap, or its
             compressed bytes past the compressed bound, which its ``bound`` names. It is a
             ``RemoteFileFetchError``, so every catch site of a failed download catches it.
+        RemoteFilePastHostBoundError: The body is within the cap and past the bound the host set for the URL. It is a
+            ``RemoteFileFetchError`` too, and not a ``RemoteFileTooLargeError``.
         RemoteFileFetchError: The server answered with an error status, refused the
             connection, did not answer in time, had not sent the whole file when the fetch's
             deadline passed, redirected too many times, or answered in a
@@ -230,6 +274,7 @@ async def fetch_file_and_content_type_from_url_httpx(
     raw_bytes, declared_content_type = await _guarded_get(
         url=url,
         limit=fetch_max_bytes() if max_bytes is None else min(max_bytes, fetch_max_bytes()),
+        host_bound=fetched_bytes_bound(url=checked_as or url),
         request_timeout=request_timeout,
         transport=transport,
     )
@@ -263,7 +308,12 @@ async def fetch_file_head_from_url_httpx(
         SsrfBlockedError: The destination, or a redirect hop's, is not a globally routable address.
     """
     head, declared_content_type = await _guarded_get(
-        url=url, limit=fetch_max_bytes(), request_timeout=request_timeout, transport=transport, head_nb_bytes=FILE_HEAD_NB_BYTES
+        url=url,
+        limit=fetch_max_bytes(),
+        host_bound=fetched_bytes_bound(url=url),
+        request_timeout=request_timeout,
+        transport=transport,
+        head_nb_bytes=FILE_HEAD_NB_BYTES,
     )
     return head, reported_media_type(media_type=declared_content_type)
 

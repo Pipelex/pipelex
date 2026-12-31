@@ -3,8 +3,8 @@
 The function takes exactly one parameter, named `working_memory` and typed `WorkingMemory`, and declares a return type
 that is a `StuffContent` subclass, such as `TextContent` or `ListContent[...]`. Reading the annotations takes
 `get_type_hints`, which needs the imported module, so this check runs when the function's module is imported, as the
-step first runs, never at validation: validation proves the form from the syntax tree without running Python
-(`pipe_func_definition_check`).
+step first runs, dry or live, never while the method loads: the load proves the form from the syntax tree without
+running Python (`pipe_func_definition_check`).
 """
 
 import inspect

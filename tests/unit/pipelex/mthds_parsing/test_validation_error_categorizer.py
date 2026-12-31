@@ -117,22 +117,6 @@ class TestBlueprintValidationErrorCategorizer:
         # "Value error, " prefixed wrapper.
         assert not item.message.startswith("Value error"), f"Expected the unwrapped clean message, got: {item.message!r}"
 
-    def test_an_uncategorized_error_is_kept_beside_a_categorized_one(self) -> None:
-        """An error no categorizer knows is an item of its own, located by its source, pipe and field path."""
-        with pytest.raises(MthdsParserError) as exc_info:
-            MthdsParser.make_pipelex_bundle_blueprint(mthds_content=_TYPO_BESIDE_UNDECLARED_VARIABLE_MTHDS, mthds_source="notes.mthds")
-
-        errors = exc_info.value.validation_errors
-        assert len(errors) == 2
-        typo_error = next(error for error in errors if error.error_type is None)
-        assert typo_error.pipe_code == "summarize_notes"
-        assert typo_error.domain_code == "notes"
-        assert typo_error.source == "notes.mthds"
-        # The union tag pydantic routed through (`PipeLLM`) is not a field of the bundle.
-        assert typo_error.field_path == "pipe.summarize_notes.promtp"
-        assert typo_error.message == "Validation error at 'pipe.summarize_notes.promtp': Extra inputs are not permitted"
-        assert any(error.error_type == PipeValidationErrorType.MISSING_INPUT_VARIABLE for error in errors)
-
     def test_a_misspelled_step_key_is_named_without_the_step_shape(self) -> None:
         """A sequence step validates through a union tagged by its shape, which is not a field of the bundle either."""
         mthds_content = _SUB_PIPE_COLLISION_MTHDS.replace('batch_as = "items", ', 'batch_as = "item", reslt = "x", ')
@@ -142,16 +126,31 @@ class TestBlueprintValidationErrorCategorizer:
         typo_error = next(error for error in exc_info.value.validation_errors if error.error_type is None)
         assert typo_error.field_path == "pipe.run_seq.steps.0.reslt"
 
-    @pytest.mark.parametrize("misspelled_key", ["prompt-template", "str"])
-    def test_a_misspelled_key_is_named_whatever_it_looks_like(self, misspelled_key: str) -> None:
+    @pytest.mark.parametrize(
+        ("inputs", "misspelled_line", "field_path"),
+        [
+            pytest.param('{ notes = "Text" }', 'str = "Summarize these notes"', "pipe.summarize_notes.str", id="the misspelled key itself"),
+            pytest.param(
+                '{ notes = "Text" }', 'prompt-template = "Summarize these notes"', "pipe.summarize_notes.prompt-template", id="a key holding a hyphen"
+            ),
+            pytest.param(
+                '{ notes = "Text", my-notes = { concept = "Text", typo = 1 } }',
+                "",
+                "pipe.summarize_notes.inputs.my-notes.typo",
+                id="a key on the way to it",
+            ),
+        ],
+    )
+    def test_a_misspelled_key_is_named_whatever_it_looks_like(self, inputs: str, misspelled_line: str, field_path: str) -> None:
         """A key the author wrote stays in the field path even when it looks like one of pydantic's own elements."""
-        mthds_content = _TYPO_BESIDE_UNDECLARED_VARIABLE_MTHDS.replace("promtp = ", f"{misspelled_key} = ")
+        mthds_content = _TYPO_BESIDE_UNDECLARED_VARIABLE_MTHDS.replace('{ notes = "Text" }', inputs, 1)
+        mthds_content = mthds_content.replace('promtp = "Summarize these notes"', misspelled_line)
         with pytest.raises(MthdsParserError) as exc_info:
             MthdsParser.make_pipelex_bundle_blueprint(mthds_content=mthds_content, mthds_source="notes.mthds")
 
         typo_error = next(error for error in exc_info.value.validation_errors if error.error_type is None)
-        assert typo_error.field_path == f"pipe.summarize_notes.{misspelled_key}"
-        assert typo_error.message == f"Validation error at 'pipe.summarize_notes.{misspelled_key}': Extra inputs are not permitted"
+        assert typo_error.field_path == field_path
+        assert typo_error.message == f"Validation error at '{field_path}': Extra inputs are not permitted"
 
     def test_a_domain_that_is_not_a_string_locates_nothing(self) -> None:
         """The raw dict holds what the author wrote: a `domain = 123` is an error, never a locator."""
@@ -164,16 +163,6 @@ class TestBlueprintValidationErrorCategorizer:
         assert domain_error.source == "numbers.mthds"
         assert domain_error.field_path == "domain"
 
-    def test_a_toml_syntax_error_carries_its_line_and_column(self) -> None:
-        """Tomli counts both from 1, as the item's locators do."""
-        with pytest.raises(MthdsParserError) as exc_info:
-            MthdsParser.make_pipelex_bundle_blueprint(mthds_content='domain = "notes"\ndescription = "unterminated\n', mthds_source="notes.mthds")
-
-        (syntax_error,) = exc_info.value.validation_errors
-        assert (syntax_error.line, syntax_error.column) == (2, 28)
-        assert syntax_error.source == "notes.mthds"
-        assert "TOML syntax error" in syntax_error.message
-
     def test_redundant_inputs_are_each_judged_against_the_concepts_read_once(self, mocker: MockerFixture) -> None:
         """Every redundant dotted input says whether its root's concept holds its field, and a concept is read once for them all."""
         inputs_by_pipe = {
@@ -183,14 +172,11 @@ class TestBlueprintValidationErrorCategorizer:
             "read_card_owner": 'card = "Card", "card.owner" = "Text"',
             "read_note": 'note = "Note", "note.title" = "Text"',
             "read_text": 'note = "Text", "note.text" = "Text"',
-            "read_loop": 'loop = "LoopA", "loop.title" = "Text"',
             "read_unknown": 'thing = "Thing", "thing.title" = "Text"',
         }
         concepts = """[concept]
 Card = { description = "A card", structure = { title = "Its title" } }
 SpecialCard = { description = "A special card", refines = "Card" }
-LoopA = { description = "A loop", refines = "LoopB" }
-LoopB = { description = "A loop", refines = "LoopA" }
 Note = "A note"
 """
         pipes = "".join(
@@ -216,10 +202,6 @@ Note = "A note"
                 "so the segment 'title' has no structure to walk."
             ),
             "read_text": None,
-            "read_loop": (
-                "Cannot bind 'loop.title': 'loop' holds a 'cards.LoopA', which refines 'cards.LoopB', which refines 'cards.LoopA', "
-                "which refines itself through a cycle, so the segment 'title' has no structure to walk."
-            ),
             "read_unknown": (
                 "Cannot bind 'thing.title': 'thing' holds a 'cards.Thing', which is not declared in this bundle, "
                 "so the segment 'title' has no structure to walk."

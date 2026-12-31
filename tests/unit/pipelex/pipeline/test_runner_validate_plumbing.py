@@ -98,6 +98,7 @@ class TestRunnerValidatePlumbing:
             methods_dirs=None,
             tree_listing=mocker.ANY,
             traces_graph=True,
+            read_scope=None,
         )
 
     async def test_no_library_dirs_passes_none_and_strict_default(self, mocker: MockerFixture) -> None:
@@ -119,6 +120,7 @@ class TestRunnerValidatePlumbing:
             methods_dirs=None,
             tree_listing=mocker.ANY,
             traces_graph=True,
+            read_scope=None,
         )
 
     @pytest.mark.parametrize(

@@ -247,6 +247,7 @@ class BindingStep(BaseModel):
                     name=self.root_name,
                     stuff=root_stuff,
                     include_data=trace_context.data_inclusion.stuff_json_content,
+                    is_output=False,
                     graph_values=tracer_manager.graph_values_of(lookup_key=trace_context.lookup_key),
                 )
             ]
@@ -282,6 +283,7 @@ class BindingStep(BaseModel):
                 name=self.output_name,
                 stuff=outcome.stuff,
                 include_data=trace_context.data_inclusion.stuff_json_content,
+                is_output=True,
                 graph_values=tracer_manager.graph_values_of(lookup_key=trace_context.lookup_key),
             )
             if outcome.stuff is not None

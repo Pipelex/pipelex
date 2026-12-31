@@ -5,8 +5,11 @@ referencing other concepts (type = "concept" with concept_ref).
 """
 
 import pytest
+from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
+from pipelex.core.concepts.resolved_fields import resolve_field
+from pipelex.core.concepts.structure_generation.exceptions import ConceptStructureGeneratorError
 from pipelex.core.concepts.structure_generation.generator import StructureGenerator
 from pipelex.core.stuffs.html_content import HtmlContent
 from pipelex.core.stuffs.image_content import ImageContent
@@ -287,3 +290,47 @@ class ComplexEntity(StructuredContent):
         assert generated_class.model_fields["images"].annotation == list[ImageContent]  # pyright: ignore[reportAttributeAccessIssue]
         assert generated_class.model_fields["images"].is_required()  # pyright: ignore[reportAttributeAccessIssue]
         assert issubclass(generated_class, StructuredContent)
+
+    @pytest.mark.parametrize("in_package_ref", ["scoring.WeightedScore", "WeightedScore"])
+    def test_a_ref_into_another_package_is_resolved_as_written(self, in_package_ref: str):
+        """The local domain names nothing in another package, so it is not added to the ref."""
+        concept_ref = f"scoring_lib->{in_package_ref}"
+        blueprint = ConceptStructureBlueprint(description="The score", type=ConceptStructureBlueprintFieldType.CONCEPT, concept_ref=concept_ref)
+
+        assert resolve_field(field_name="score", blueprint=blueprint, local_domain="reports").resolved_type.concept_ref == concept_ref
+
+    @pytest.mark.parametrize("alias", ["scoring_lib", "github.com/acme/scoring-lib/scoring", "https://github.com/acme/scoring-lib/scoring@v1.2.0"])
+    @pytest.mark.parametrize(
+        ("in_package_ref", "expected_name"), [("scoring.WeightedScore", "scoring__WeightedScore"), ("WeightedScore", "WeightedScore")]
+    )
+    def test_a_ref_into_another_package_names_the_class_of_its_concept(self, alias: str, in_package_ref: str, expected_name: str):
+        structure_blueprint = {
+            "score": ConceptStructureBlueprint(
+                description="The score",
+                type=ConceptStructureBlueprintFieldType.CONCEPT,
+                concept_ref=f"{alias}->{in_package_ref}",
+                required=True,
+            ),
+        }
+
+        generated_class = StructureGenerator(local_domain="reports").generate_from_structure_blueprint(
+            class_name="reports__Report", structure_blueprint=structure_blueprint
+        )
+
+        annotation = generated_class.model_fields["score"].annotation
+        assert getattr(annotation, "__forward_arg__", annotation) == expected_name
+
+    @pytest.mark.parametrize("class_name", ["lib->scoring__WeightedScore", "scoring Weighted", "scoring-lib__WeightedScore", ""])
+    def test_a_class_name_is_a_python_identifier(self, class_name: str):
+        with pytest.raises(ConceptStructureGeneratorError, match="is not a Python identifier"):
+            StructureGenerator().generate_from_structure_blueprint(class_name=class_name, structure_blueprint={})
+
+    def test_the_name_of_a_class_a_field_refers_to_is_a_python_identifier(self, mocker: MockerFixture):
+        mocker.patch("pipelex.core.concepts.structure_generation.generator.make_qualified_structure_class_name", return_value="scoring Weighted")
+        structure_blueprint = {
+            "score": ConceptStructureBlueprint(
+                description="The score", type=ConceptStructureBlueprintFieldType.CONCEPT, concept_ref="scoring.WeightedScore"
+            ),
+        }
+        with pytest.raises(ConceptStructureGeneratorError, match="is not a Python identifier"):
+            StructureGenerator().generate_from_structure_blueprint(class_name="reports__Report", structure_blueprint=structure_blueprint)

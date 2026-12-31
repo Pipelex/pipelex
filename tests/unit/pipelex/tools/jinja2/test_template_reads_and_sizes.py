@@ -15,13 +15,18 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import sys
 import threading
-from typing import TYPE_CHECKING, Any
+from collections import OrderedDict
+from datetime import date
+from enum import Enum
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import pytest
+from jinja2.utils import Namespace
 from mthds.protocol.problem.registry import PipeTemplateBudgetExceededOperation
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.list_content import ListContent
@@ -41,6 +46,11 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     RenderBudgetExceededError,
     data_conversion_units,
     data_text_bound,
+    json_indentation_units,
+    key_indentation_units,
+    repr_size,
+    spending_from,
+    text_size,
 )
 from pipelex.tools.jinja2.jinja2_render_charging import RENDER_BUDGET_KEY
 from pipelex.tools.jinja2.jinja2_required_variables import ReadPathsCache, detect_jinja2_read_paths
@@ -82,8 +92,8 @@ class _Pair(StructuredContent):
     right: Any
 
 
-def _shared_parts(*, levels: int) -> Any:
-    value: Any = TextContent(text="a short leaf")
+def _shared_parts(*, levels: int, leaf_text: str = "a short leaf") -> Any:
+    value: Any = TextContent(text=leaf_text)
     for _ in range(levels):
         value = _Pair(left=value, right=value)
     return value
@@ -99,6 +109,52 @@ class _PlainText(StructuredContent):
     """A structure of the run's data holding one text."""
 
     text: str
+
+
+class _Measure(NamedTuple):
+    measured_length_in_millimetres_as_printed: int
+    measured_height_in_millimetres_as_printed: int
+
+
+class _Rows(OrderedDict[str, int]):
+    """A dict with fields of its own, which it does not print."""
+
+    _fields = None
+
+
+class _Shade(Enum):
+    LIGHT_GREY = "light grey"
+
+
+_LONG_NAME = "description_of_" + "the_" * 60 + "item"
+
+
+def _record_with_long_names(*, part: Any) -> Any:
+    """A structure whose class and one field have long names."""
+    fields: dict[str, Any] = {_LONG_NAME: (Any, ...)}
+    record_class: Any = create_model(f"RecordOf{_LONG_NAME}", __base__=StructuredContent, **fields)
+    return record_class(**{_LONG_NAME: part})
+
+
+def _linked_namespaces(*, count: int) -> list[Namespace]:
+    """Namespaces that each hold a list of all the others."""
+    namespaces = [Namespace() for _ in range(count)]
+    for namespace in namespaces:
+        namespace["others"] = [other for other in namespaces if other is not namespace]
+    return namespaces
+
+
+def _random_linked_value(*, generator: random.Random) -> Any:
+    """A few containers holding texts, numbers and one another, some of them several times and some in a circle."""
+    containers: list[Any] = [generator.choice([list, dict, Namespace])() for _ in range(generator.randint(1, 6))]
+    for container in containers:
+        for index in range(generator.randint(1, 4)):
+            element = generator.choice([*containers, *containers, "a text", "l'été\n", 12, 1.5, None, _Shade.LIGHT_GREY])
+            if isinstance(container, list):
+                cast("list[Any]", container).append(element)
+            else:
+                container[f"key_{index}"] = element
+    return containers
 
 
 # The templates that convert a value of the run's data to text: printing it, formatting, tagging or rendering it with its
@@ -170,13 +226,28 @@ class TestTemplateReadsAndSizes:
 
     @pytest.mark.parametrize("template_source", _CONVERTING_TEMPLATES)
     def test_shared_parts_are_refused_before_they_are_converted(self, template_source: str, mocker: MockerFixture) -> None:
-        value = _shared_parts(levels=12)
+        # A few parts that all print one long text: the budget affords the time of their conversion, never their text.
+        value = _shared_parts(levels=6, leaf_text="x" * 100_000)
+        budget = RenderBudget(total=1024 * 1024)
+        assert data_conversion_units(value, limit=10**12) < budget.total // 2
         conversions = [
             mocker.patch.object(StructuredContent, "rendered_plain", side_effect=AssertionError("converted")),
             mocker.patch.object(StructuredContent, "rendered_markdown", side_effect=AssertionError("converted")),
+            mocker.patch.object(StructuredContent, "render_with_images", side_effect=AssertionError("converted")),
         ]
         with pytest.raises(RenderBudgetExceededError):
-            _render_async(template_source=template_source, value=value, budget=RenderBudget(total=64 * 1024))
+            _render_async(template_source=template_source, value=value, budget=budget)
+        for conversion in conversions:
+            conversion.assert_not_called()
+
+    @pytest.mark.parametrize("template_source", _CONVERTING_TEMPLATES)
+    def test_short_parts_shared_at_many_levels_are_refused_before_they_are_converted(self, template_source: str, mocker: MockerFixture) -> None:
+        conversions = [
+            mocker.patch.object(StructuredContent, method_name, side_effect=AssertionError("converted"))
+            for method_name in ("rendered_plain", "rendered_markdown", "render_with_images")
+        ]
+        with pytest.raises(RenderBudgetExceededError):
+            _render_async(template_source=template_source, value=_shared_parts(levels=12), budget=RenderBudget(total=64 * 1024))
         for conversion in conversions:
             conversion.assert_not_called()
 
@@ -197,6 +268,100 @@ class TestTemplateReadsAndSizes:
         value = ListContent[CompositeContent](items=composites)
         assert data_text_bound(value, limit=10**12) >= len(value.rendered_markdown())
 
+    def test_a_value_is_never_estimated_shorter_than_it_prints(self) -> None:
+        generator = random.Random(20)
+        for _ in range(500):
+            value = _random_linked_value(generator=generator)
+            assert repr_size(value, limit=10**12) >= len(repr(value))
+            assert repr_size(value, limit=10**12, is_ascii=True) >= len(ascii(value))
+            assert text_size(value, limit=10**12) >= len(str(value))
+
+    @pytest.mark.parametrize(
+        "content", [b"", b"plain bytes", b"it's\n\x00\xff", bytes(range(256)) * 600], ids=["empty", "plain", "escaped", "every_byte"]
+    )
+    def test_bytes_held_in_a_value_are_estimated_as_they_print(self, content: bytes) -> None:
+        for value in ([content], [bytearray(content)], [_PlainRecord(part=content)]):
+            assert len(repr(value)) <= repr_size(value, limit=10**12) <= 1.1 * len(repr(value)) + 200
+        # Only the first of the bytes are gone through when they already print past the limit.
+        assert repr_size([bytes(1_000_000)], limit=1_000) < 400_000
+
+    @pytest.mark.parametrize("count", [2, 3, 4, 5, 6])
+    def test_namespaces_holding_one_another_are_estimated_as_they_print(self, count: int) -> None:
+        namespaces = _linked_namespaces(count=count)
+        text_length = len(repr(namespaces[0]))
+        assert text_length <= repr_size(namespaces[0], limit=10**12) < 5 * text_length
+        assert key_indentation_units(namespaces[0], limit=10**12) < 50 * text_length
+
+    def test_an_estimate_stops_at_its_limit_and_is_charged_for_what_it_counts_again(self) -> None:
+        namespaces = _linked_namespaces(count=6)
+        assert repr_size(namespaces[0], limit=1_000) > 1_000
+        # An estimate that adds nothing up stops too, at what going through the value again costs.
+        assert json_indentation_units(namespaces[0], indent=0, limit=1_000) > 1_000
+        budget = RenderBudget(total=DEFAULT_RENDER_BUDGET_UNITS)
+        with spending_from(budget=budget):
+            repr_size([1, [2, 3]] * 100, limit=budget.total)
+            repr_size([_linked_namespaces(count=1)[0]] * 100, limit=budget.total)
+            assert budget.remaining == budget.total
+            repr_size(namespaces[0], limit=budget.total)
+        assert budget.total - budget.remaining > len(repr(namespaces[0]))
+
+    def test_a_namespace_holding_itself_prints_as_before(self) -> None:
+        template_source = "{% set ns = namespace(name='a') %}{% set ns.me = ns %}{{ ns }}{{ [ns] * 2 }}"
+        budget = RenderBudget(total=DEFAULT_RENDER_BUDGET_UNITS)
+        namespace = Namespace(name="a")
+        namespace["me"] = namespace
+        printed = PipelexTemplateEnvironment().from_string(template_source).render(**{RENDER_BUDGET_KEY: budget})
+        assert printed == f"{namespace}{[namespace] * 2}"
+
+    @pytest.mark.parametrize("part", ["a text", "l'été\n\t", 3, [], [_Shade.LIGHT_GREY] * 20, [date(2026, 1, 31)] * 20, TextContent(text="a note")])
+    def test_the_names_a_model_prints_are_estimated(self, part: Any) -> None:
+        record = _record_with_long_names(part=part)
+        values: list[Any] = [record, _record_with_long_names(part=[record, record]), CompositeContent.model_validate({"inner": record})]
+        for value in [*values, ListContent[Any](items=values)]:
+            for text in (str(value), value.rendered_markdown(), value.rendered_html(), value.rendered_json()):
+                assert data_text_bound(value, limit=10**12) >= len(text)
+            for held in ([value], [value] * 20, {"key": (value, value)}):
+                text_length = len(repr(held))
+                assert text_length <= repr_size(held, limit=10**12) < 10 * text_length
+                assert repr_size(held, limit=10**12, is_ascii=True) >= len(ascii(held))
+
+    @pytest.mark.parametrize("name", ["libellé_détaillé" * 20, "説明" * 100])
+    def test_the_accented_names_of_a_model_are_estimated_as_they_are_escaped(self, name: str) -> None:
+        fields: dict[str, Any] = {name: (int, 1)}
+        record_class: Any = create_model(f"Record_{name}", __base__=StructuredContent, **fields)
+        record: Any = record_class()
+        assert data_text_bound(record, limit=10**12) >= len(record.rendered_json())
+        assert repr_size([record], limit=10**12, is_ascii=True) >= len(ascii([record]))
+
+    def test_the_escapes_of_a_held_text_are_estimated(self) -> None:
+        held = [_PlainText(text="l'été\n" * 200)]
+        assert repr_size(held, limit=10**12) >= len(repr(held))
+        assert repr_size(held, limit=10**12, is_ascii=True) >= len(ascii(held))
+
+    def test_an_alias_a_model_is_written_with_is_estimated(self) -> None:
+        class _Aliased(StructuredContent):
+            model_config = ConfigDict(serialize_by_alias=True)
+
+            size: int = Field(default=1, serialization_alias=_LONG_NAME)
+
+        value = ListContent[_Aliased](items=[_Aliased()] * 10)
+        assert _LONG_NAME in value.rendered_json()
+        assert data_text_bound(value, limit=10**12) >= len(value.rendered_json())
+
+    def test_the_names_a_named_tuple_prints_are_estimated(self) -> None:
+        rows = _Rows(first=1, second=2)
+        assert repr_size([rows], limit=10**12) >= len(repr([rows]))
+        value = [_Measure(measured_length_in_millimetres_as_printed=1, measured_height_in_millimetres_as_printed=2)] * 5
+        assert repr_size(value, limit=10**12) >= len(repr(value))
+        assert data_text_bound(_PlainRecord(part=value), limit=10**12) >= len(str(_PlainRecord(part=value)))
+
+    def test_a_model_of_long_names_is_refused_before_it_is_converted(self, mocker: MockerFixture) -> None:
+        record = _record_with_long_names(part="a text")
+        # The time its conversions take fits, and its text does not.
+        mocker.patch.object(StructuredContent, "__repr__", side_effect=AssertionError("converted"))
+        with pytest.raises(RenderBudgetExceededError):
+            _render_async(template_source="{{ [v] * 100 }}", value=record, budget=RenderBudget(total=240_000))
+
     def test_the_conversion_is_estimated_at_every_object_it_converts(self) -> None:
         levels = 6
         # Every reference to a part converts it: the pairs and the leaves of a full binary tree.
@@ -213,6 +378,7 @@ class TestTemplateReadsAndSizes:
         conversions = [
             mocker.patch.object(StructuredContent, "rendered_plain", side_effect=AssertionError("converted")),
             mocker.patch.object(StructuredContent, "rendered_markdown", side_effect=AssertionError("converted")),
+            mocker.patch.object(StructuredContent, "render_with_images", side_effect=AssertionError("converted")),
             mocker.patch.object(StructuredContent, "__repr__", side_effect=AssertionError("converted")),
         ]
         with pytest.raises(RenderBudgetExceededError):

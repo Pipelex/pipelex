@@ -100,7 +100,18 @@ class TestRunNotes:
             pipe_output = _execute(mocker, view=ProblemView.OPERATOR, notes=_NOTES)
 
         assert {name: pipe_output[name] for name in _NOTE_FIELDS} == _NOTES
+        # A failed description never invalidates the run: beside its note the part itself is null, never an empty one.
+        assert pipe_output["pipe_io_artifacts"] is None
         assert _notes_records(caplog) == []
+
+    def test_the_artifacts_note_alone_reaches_the_operator(self, mocker: MockerFixture):
+        """A run whose graph and usage are whole still says why its I/O artifacts are missing."""
+        note = _NOTES["pipe_io_artifacts_error"]
+
+        pipe_output = _execute(mocker, view=ProblemView.OPERATOR, notes={"pipe_io_artifacts_error": note})
+
+        assert pipe_output["pipe_io_artifacts_error"] == note
+        assert pipe_output["pipe_io_artifacts"] is None
 
     def test_a_complete_result_carries_no_note(self, mocker: MockerFixture, caplog: pytest.LogCaptureFixture):
         with caplog.at_level(logging.WARNING):

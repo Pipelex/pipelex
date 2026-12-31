@@ -28,8 +28,10 @@ the library that defined them. They still do — what changed is that this build
 reaches them behind the library's back. (Registry teardown hygiene is tracked separately.)
 """
 
-from typing import Any, Sequence, cast
+import copy
+from typing import Any, Final, Sequence, cast
 
+from mthds.protocol.absence import ABSENCE_KEY
 from mthds.protocol.pipe_io_contracts import IOMultiplicity, PipeInputContract, PipeIOContract, PipeIOContracts, PipeOutputContract
 from pydantic import BaseModel, PydanticUndefinedAnnotation, PydanticUserError
 
@@ -113,6 +115,7 @@ def _render_output_schema(*, pipe: PipeAbstract, concept_provider: ConceptProvid
             # `ListContent` — so it is asked of pydantic UNPARAMETRIZED, whose `items` are
             # then bounded by nothing. That states exactly what is true: a list envelope
             # holding values no schema constrains.
+            # A `native.Anything?[]` needs no more: a schema bounding nothing accepts an absence document already.
             return json_schema_of(model_class=ListContent)
         structure_class = concept_provider.get_structure_class(concept=pipe.output.concept)
         # Parametrizing a generic with a class held in a variable is a runtime operation both type
@@ -136,10 +139,35 @@ def _render_output_schema(*, pipe: PipeAbstract, concept_provider: ConceptProvid
             # written onto a key nothing reads.
             elements_key = next(iter(ListContent.model_fields))
             schema["properties"][elements_key] |= {"minItems": item_count, "maxItems": item_count}
+        if pipe.output.optional_items:
+            elements_key = next(iter(ListContent.model_fields))
+            schema["properties"][elements_key] = _with_optional_items(list_schema=schema["properties"][elements_key])
         return schema
     except (ConceptValueError, KeyError, PydanticUserError, PydanticUndefinedAnnotation) as exc:
         msg = f"Failed to render the JSON Schema for the output of pipe '{pipe.pipe_ref}' (concept '{pipe.output.concept.concept_ref}'): {exc}"
         raise PipeIOContractError(message=msg).with_params(concept=pipe.output.concept.concept_ref, finding=SCHEMA_UNRENDERABLE_FINDING) from exc
+
+
+_ABSENCE_DOCUMENT_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "properties": {
+        ABSENCE_KEY: {"const": True},
+        "variable_name": {"type": "string"},
+        "kind": {"type": "string"},
+        "reason": {"type": "string"},
+    },
+    "required": [ABSENCE_KEY, "variable_name", "kind", "reason"],
+}
+"""The schema of an absence document, as the standard's "Items That May Be Absent" of `pipe-io-contracts.md` states it."""
+
+
+def _with_optional_items(*, list_schema: dict[str, Any]) -> dict[str, Any]:
+    """The schema of a list whose items may be absent: each item is what the element schema says, or an absence document.
+
+    It is applied last, so that a slot's own facts are stated on the element schema alone, which an absence document
+    has nothing to do with. The given schema, which other slots may share, is left as it is.
+    """
+    return {**list_schema, "items": {"anyOf": [list_schema.get("items", {}), copy.deepcopy(_ABSENCE_DOCUMENT_SCHEMA)]}}
 
 
 class _SchemaWork:
@@ -201,7 +229,7 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
     schema_memo: dict[tuple[str, bool, int | None], dict[str, Any]] = {}
     # The outputs' own memo: an output's schema is not the one an input typed by its concept has. It is keyed by the concept
     # itself, which the pipes hold, since two packages may each declare a concept of the same ref.
-    output_schema_memo: dict[tuple[int, bool, int | None], dict[str, Any]] = {}
+    output_schema_memo: dict[tuple[int, bool, int | None, bool], dict[str, Any]] = {}
     schema_work = _SchemaWork()
     concept_provider = get_concept_library()
     io_contracts: PipeIOContracts = {}
@@ -238,6 +266,8 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
                 schema_memo[memo_key] = json_schema
             # The memo holds the bare concept's schema; a slot's own facts and options are stated on a copy, counted with them.
             json_schema = slot_schema_with_facts(json_schema=json_schema, facts=stuff_spec.contract_facts, choice_values=stuff_spec.choice_values)
+            if stuff_spec.optional_items:
+                json_schema = _with_optional_items(list_schema=json_schema)
             schema_work.before_writing(json_schema=json_schema)
             input_multiplicity, input_item_count = make_io_multiplicity(multiplicity=stuff_spec.multiplicity)
             pipe_inputs[var_name] = PipeInputContract(
@@ -245,10 +275,11 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
                 presence=stuff_spec.presence.as_input_presence(),
                 multiplicity=input_multiplicity,
                 item_count=input_item_count,
+                optional_items=stuff_spec.optional_items,
                 json_schema=json_schema,
             )
         output_multiplicity, output_item_count = make_io_multiplicity(multiplicity=pipe.output.multiplicity)
-        output_key = (id(pipe.output.concept), pipe.output.is_multiple(), output_item_count)
+        output_key = (id(pipe.output.concept), pipe.output.is_multiple(), output_item_count, pipe.output.optional_items)
         output_schema = output_schema_memo.get(output_key)
         if output_schema is None:
             output_schema = _render_output_schema(pipe=pipe, concept_provider=concept_provider)
@@ -258,6 +289,7 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
             concept_ref=pipe.output.concept.concept_ref,
             multiplicity=output_multiplicity,
             item_count=output_item_count,
+            optional_items=pipe.output.optional_items,
             presence=pipe.output.presence.as_output_presence(),
             optional=pipe.output.presence.is_optional,
             json_schema=output_schema,

@@ -3,10 +3,12 @@ from typing import TYPE_CHECKING, Any
 
 import jinja2
 import pytest
-from kajson import kajson
 from pydantic import ValidationError
 from pytest_mock import MockerFixture
 
+from pipelex.cogt.templating import template_preprocessor
+from pipelex.cogt.templating.exceptions import TemplateSigilSyntaxError
+from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.pipe_controllers.condition.pipe_condition_blueprint import PipeConditionBlueprint
 from pipelex.pipe_machinery.pipe_blueprint import PipeBlueprint
 from pipelex.pipe_operators.compose.pipe_compose_blueprint import PipeComposeBlueprint
@@ -15,7 +17,7 @@ from pipelex.pipe_operators.img_gen.pipe_img_gen_blueprint import PipeImgGenBlue
 from pipelex.pipe_operators.judge.pipe_judge_blueprint import PipeJudgeBlueprint
 from pipelex.pipe_operators.llm.pipe_llm_blueprint import PipeLLMBlueprint
 from pipelex.pipe_operators.search.pipe_search_blueprint import PipeSearchBlueprint
-from pipelex.tools.jinja2.jinja2_parsing import sharing_template_parses, trusting_authored_templates
+from pipelex.tools.jinja2.jinja2_parsing import trusting_authored_templates
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -99,27 +101,6 @@ TEMPLATE_INPUT_CHECK_CASES: list[tuple[str, type[PipeBlueprint], dict[str, Any],
 
 
 class TestTrustedBlueprintInputChecks:
-    def test_a_trusted_decode_parses_no_compose_or_llm_template(self, mocker: MockerFixture) -> None:
-        """Decoding a compose and an LLM blueprint, as a worker decodes a run's crate, parses no template under trust and each once without."""
-        compose_blueprint = PipeComposeBlueprint.model_validate(_compose_kwargs(template=LARGE_TEMPLATE))
-        llm_blueprint = PipeLLMBlueprint.model_validate(_llm_kwargs(prompt=LARGE_PROMPT))
-        encoded = kajson.dumps([compose_blueprint, llm_blueprint])  # pyright: ignore[reportUnknownMemberType]
-
-        parsed_sources = _counting_parses(mocker=mocker)
-        with sharing_template_parses():
-            decoded_untrusted = kajson.loads(encoded)  # pyright: ignore[reportUnknownMemberType]
-        # Each template is parsed once for its input check, the parse shared with the parse check; the prompts' sigils
-        # are rewritten first, so their parsed sources are not the authored ones.
-        assert sum(parsed_sources.values()) == 3
-        assert parsed_sources[LARGE_TEMPLATE] == 1
-
-        parsed_sources.clear()
-        with sharing_template_parses(), trusting_authored_templates():
-            decoded_trusted = kajson.loads(encoded)  # pyright: ignore[reportUnknownMemberType]
-        assert not parsed_sources, f"templates parsed in a trusted decode: {[source[:40] for source in parsed_sources]}"
-
-        assert decoded_trusted == decoded_untrusted == [compose_blueprint, llm_blueprint]
-
     @pytest.mark.parametrize(("test_id", "blueprint_class", "accepted_kwargs", "undeclared_kwargs"), TEMPLATE_INPUT_CHECK_CASES)
     def test_only_an_untrusted_build_checks_the_template_inputs(
         self,
@@ -140,8 +121,22 @@ class TestTrustedBlueprintInputChecks:
         assert not parsed_sources, test_id
         assert accepted.input_names == undeclared.input_names, test_id
 
-        blueprint_class.model_validate(accepted_kwargs)
+        untrusted = blueprint_class.model_validate(accepted_kwargs)
         assert parsed_sources, test_id
+        assert accepted == untrusted, test_id
+
+    def test_only_an_untrusted_build_reads_a_template_for_its_sigils(self, mocker: MockerFixture) -> None:
+        """An input written `@report` within a line is refused outside trust; under trust the text is not read for its sigils."""
+        template = "Summarize @report briefly."
+        with pytest.raises(TemplateSigilSyntaxError, match="@report"):
+            preprocess_template(template, declared_inputs={"report"})
+
+        with trusting_authored_templates():
+            read_spy = mocker.spy(template_preprocessor, "_validate_at_sigil_alone_on_line")
+            assert preprocess_template(template, declared_inputs={"report"}) == template
+            assert read_spy.call_count == 0
+        with pytest.raises(TemplateSigilSyntaxError, match="@report"):
+            preprocess_template(template, declared_inputs={"report"})
 
     def test_only_an_untrusted_build_checks_a_condition_expression(self, mocker: MockerFixture) -> None:
         """A condition's expression is parsed and compiled outside trust, which refuses one that does not parse; under trust neither runs."""

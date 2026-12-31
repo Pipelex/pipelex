@@ -133,6 +133,28 @@ class TestMethodLoadWorkPolicy:
 
         _assert_refused_by_the_policy(verdict=verdict)
 
+    async def test_the_patterns_of_a_method_are_added_up_and_a_refusal_is_the_invalid_verdict(self) -> None:
+        """A field's pattern and an input's are one total, and the same pattern stated twice is counted once."""
+        bundle = _REFINING_BUNDLE.replace(
+            'sender = "Who wrote it"', 'sender = { type = "text", description = "Who wrote it", pattern = \'^[a-z]+$\' }'
+        )
+        bundle = bundle.replace(
+            'inputs = { complaint = "UrgentComplaint" }',
+            'inputs = { complaint = "UrgentComplaint", code = { concept = "Text", pattern = \'^(?:[A-Z]{2})+$\' } }',
+        ).replace("$complaint", "$complaint under $code")
+        with recording_work_policy() as policy:
+            assert not isinstance(await _validate(bundle=bundle), BundleValidationFailure)
+        nb_patterns = policy.amounts_at(place=WorkPlace.PATTERN_COMPILE, measure=WorkMeasure.ITEMS)
+        characters = policy.amounts_at(place=WorkPlace.PATTERN_COMPILE, measure=WorkMeasure.CHARACTERS)
+        assert nb_patterns[:2] == [1, 2]
+        assert max(nb_patterns) == 2
+
+        with recording_work_policy(limits={WorkPlace.PATTERN_COMPILE: max(characters)}):
+            assert not isinstance(await _validate(bundle=bundle), BundleValidationFailure)
+        with recording_work_policy(limits={WorkPlace.PATTERN_COMPILE: max(characters) - 1}):
+            verdict = await _validate(bundle=bundle)
+        _assert_refused_by_the_policy(verdict=verdict)
+
     async def test_missing_concepts_are_counted_with_every_concept_their_domain_declares(self) -> None:
         bundle = _REFINING_BUNDLE.replace('inputs = { complaint = "UrgentComplaint" }', 'inputs = { complaint = "UrgentComplain" }')
         with recording_work_policy() as policy:

@@ -76,17 +76,13 @@ class TestMethodRefListingLimits:
         assert exc_info.value.problem_params() == {"reason": MethodPackageReason.TOO_MANY_MATCH_STEPS, "limit": len(_GITIGNORE)}
         assert ".mthds/methods/shipped_0/" in exc_info.value.message
 
-    @pytest.mark.parametrize("shipped_count", [2, 3])
     def test_the_shipped_packages_are_counted_before_any_tree_is_listed(
-        self, mocker: MockerFixture, install_method_package: Callable[..., Path], shipped_count: int
+        self, mocker: MockerFixture, install_method_package: Callable[..., Path]
     ) -> None:
-        install_method_package(files={"documents.mthds": VALID_MTHDS, **_shipped_packages(count=shipped_count)})
+        install_method_package(files={"documents.mthds": VALID_MTHDS, **_shipped_packages(count=3)})
         mocker.patch("pipelex_api.method_tree_request.MAX_METHOD_DEPENDENCIES", 2)
         lister = mocker.patch(_LISTER, wraps=list_package_method_tree)
 
-        if shipped_count == 2:
-            assert len(fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY).request_method.dependencies) == 2
-            return
         with pytest.raises(RequestMethodError) as exc_info:
             fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY)
 

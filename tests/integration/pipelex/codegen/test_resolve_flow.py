@@ -11,7 +11,7 @@ from pipelex.codegen.emitters.target import CodegenTarget
 from pipelex.codegen.emitters.types_emitter import emit_types
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
-from pipelex.interpreter_hub import get_library_manager
+from pipelex.interpreter_hub import clear_current_library, get_library_manager
 from pipelex.libraries.crate_normalization import normalize_crate
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.pipe_controllers.sequence.pipe_sequence_blueprint import PipeSequenceBlueprint
@@ -83,6 +83,8 @@ class TestResolveFlow:
             assert crate is not None
             normalized = normalize_crate(crate, mthds_version=MTHDS_STANDARD_VERSION)
             library_manager.teardown(library_id=resolve_library_id)
+            # Loading it made it current, and `load_empty_library` restores the library it finds current.
+            clear_current_library()
 
             # Flat, fully-qualified keyspace across both bundles.
             assert {"pipeline.Report", "pipeline.Score", "pipeline.compute_score", "pipeline.run_pipeline"} <= set(

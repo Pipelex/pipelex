@@ -36,6 +36,7 @@ from pipelex_api.limits import MAX_JSON_NESTING_DEPTH, MAX_REQUEST_BODY_BYTES
 from pipelex_api.routes import router as api_router
 from tests.unit._constants import VALID_MTHDS
 from tests.unit._problems import assert_problem, problem_of
+from tests.unit._routes import served_api_routes
 
 # Deep enough to exhaust the parser's recursion budget on Python 3.13 and earlier.
 RECURSION_DEEP = 100_000
@@ -187,13 +188,21 @@ class TestJsonBodyNesting:
         assert not json_nesting_exceeds(flat, max_depth=2)
         assert json_nesting_exceeds(flat, max_depth=1)
 
-    def test_typed_route_refuses_a_body_past_the_limit(self):
-        # The lint route declares its body, so FastAPI parses it: the check runs in front of FastAPI.
-        response = _client().post(
-            "/v1/lint",
-            content=b'{"content": ' + json.dumps(VALID_MTHDS).encode() + b', "padding": ' + _nested_arrays(MAX_JSON_NESTING_DEPTH) + b"}",
-            headers={"content-type": "application/json"},
-        )
+    @pytest.mark.parametrize(
+        "body",
+        [
+            # The lint route declares its body, so FastAPI parses it: the check runs in front of FastAPI.
+            pytest.param(
+                b'{"content": ' + json.dumps(VALID_MTHDS).encode() + b', "padding": ' + _nested_arrays(MAX_JSON_NESTING_DEPTH) + b"}",
+                id="past-the-limit",
+            ),
+            # FastAPI used to turn the parser's `RecursionError` into a bare 400, and on Python 3.14 a large
+            # stack let the body through: either way, it is now the 422 every other route answers.
+            pytest.param(b'{"content": "", "padding": ' + _nested_arrays(RECURSION_DEEP) + b"}", id="deep-enough-to-overflow-the-parser"),
+        ],
+    )
+    def test_typed_route_refuses_a_body_nested_too_deeply(self, body: bytes):
+        response = _client().post("/v1/lint", content=body, headers={"content-type": "application/json"})
 
         problem = assert_problem(response, status=422, code="request.malformed")
         assert problem["domain"] == "input"
@@ -209,35 +218,26 @@ class TestJsonBodyNesting:
         assert response.status_code == 200, response.text
         assert response.json() == {"diagnostics": []}
 
-    def test_typed_route_refuses_a_body_deep_enough_to_overflow_the_parser(self):
-        # FastAPI used to turn the parser's `RecursionError` into a bare 400, and on Python 3.14 a large
-        # stack let the body through: either way, it is now the 422 every other route answers.
-        response = _client().post(
-            "/v1/lint",
-            content=b'{"content": "", "padding": ' + _nested_arrays(RECURSION_DEEP) + b"}",
-            headers={"content-type": "application/json"},
-        )
-
-        problem = assert_problem(response, status=422, code="request.malformed")
-        assert problem["params"] == {"reason": TOO_DEEPLY_NESTED_REASON}
-
     @pytest.mark.parametrize("route", ["/v1/format", "/v1/validate"])
-    def test_typed_route_refuses_a_body_that_is_not_utf8_as_the_caller_s(self, route: str):
-        # FastAPI's own parse turned the decode error into a bare 400 the handlers could only read as a fault of the
-        # server, a 500; the route now parses first and names the reason.
-        response = _client().post(route, content=b"\xff{}", headers={"content-type": "application/json"})
+    @pytest.mark.parametrize(
+        ("body", "reason"),
+        [
+            # FastAPI's own parse turned the decode error into a bare 400 the handlers could only read as a fault of the
+            # server, a 500; the route now parses first and names the reason.
+            pytest.param(b"\xff{}", "not_utf8", id="not-utf8"),
+            # `json.loads` refuses an integer literal longer than `sys.get_int_max_str_digits()` with a plain `ValueError`.
+            pytest.param(
+                b'{"content": "", "padding": ' + b"1" * (sys.get_int_max_str_digits() + 1) + b"}",
+                INTEGER_TOO_LONG_REASON,
+                id="integer-past-the-digit-limit",
+            ),
+        ],
+    )
+    def test_typed_route_refuses_a_body_it_cannot_parse_as_the_caller_s(self, route: str, body: bytes, reason: str):
+        response = _client().post(route, content=body, headers={"content-type": "application/json"})
 
         problem = assert_problem(response, status=422, code="request.malformed")
-        assert problem["params"] == {"reason": "not_utf8"}
-
-    @pytest.mark.parametrize("route", ["/v1/format", "/v1/validate"])
-    def test_typed_route_refuses_an_integer_past_the_digit_limit_as_the_caller_s(self, route: str):
-        # `json.loads` refuses an integer literal longer than `sys.get_int_max_str_digits()` with a plain `ValueError`.
-        too_long = "1" * (sys.get_int_max_str_digits() + 1)
-        response = _client().post(route, content=f'{{"content": "", "padding": {too_long}}}'.encode(), headers={"content-type": "application/json"})
-
-        problem = assert_problem(response, status=422, code="request.malformed")
-        assert problem["params"] == {"reason": INTEGER_TOO_LONG_REASON}
+        assert problem["params"] == {"reason": reason}
 
     def test_typed_route_reads_a_body_that_is_not_json_as_fastapi_does(self):
         # A body whose content type is not JSON is handed to the model as raw bytes, which it refuses field by field:
@@ -256,9 +256,10 @@ class TestJsonBodyNesting:
         # Imported here, as in `test_openapi_contract.py`, so a bad env var fails this test rather than the collection.
         from pipelex_api.main import fastapi_app  # noqa: PLC0415
 
-        body_routes = [route for route in fastapi_app.routes if isinstance(route, APIRoute) and route.body_field is not None]
+        served = served_api_routes(fastapi_app.routes)
+        body_routes = [(path, route) for path, routes in served.items() for route in routes if route.body_field is not None]
         assert body_routes, "the app declares no route with a body: the invariant below would hold vacuously"
-        unbounded = [route.path for route in body_routes if not isinstance(route, JsonBodyRoute)]
+        unbounded = [path for path, route in body_routes if not isinstance(route, JsonBodyRoute)]
         assert not unbounded, f"build these routes' router with route_class=JsonBodyRoute: {unbounded}"
 
     def test_recursion_error_is_still_refused_as_invalid_json(self, mocker: MockerFixture):

@@ -46,7 +46,8 @@ local file read, a DNS lookup, a cloud storage call). Were the engines on the de
 concurrent prints as it has threads would hold every one of them, and each read would wait behind them until
 it timed out. A few prints work at once, and a print whose engine waits for a file slow to come, as an HTML document's
 engine may, leaves its turn to another (`pipelex.cogt.doc_gen.print_turns`). The prints of one caller hold part of the
-threads at most, so that others print however long its own wait for their files.
+threads at most, so that others print however long its own wait for their files, and leave a turn to the print of another
+caller that waits.
 
 The work policy is asked how many prints the caller has working or waiting in the process, as each one starts, and about
 the files one print reads, before each is read and once it is, whether the layout or the engine names it. As each file is
@@ -58,6 +59,7 @@ import asyncio
 import contextvars
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mthds.method_tree.exceptions import MethodTreeRefusedError
@@ -96,6 +98,7 @@ from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identit
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, sharing_markdown_allowance
 from pipelex.tools.misc.archive_entries import ask_for_archive_entries
+from pipelex.tools.misc.async_utils import wait_for_thread_call
 from pipelex.tools.misc.image_utils import without_repeated_exif
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.tabular.exceptions import TableRangeUnclearError
@@ -110,7 +113,8 @@ _RESOURCE_LOAD_TIMEOUT_SECONDS = 120
 # during a slow one. The pool holds the threads of the prints that wait for a file as well.
 _PRINT_TURNS = PrintTurns(max_working=4)
 _MAX_STARTED_PRINTS = 8
-# How long a read may last before the print gives its turn up: one that reads many files quickly keeps its turn throughout.
+# How long a read may last before the print gives its turn up: one that reads many files quickly keeps its turn throughout,
+# unless its caller has every turn while the print of another waits.
 _QUICK_READ_SECONDS = 1.0
 _PRINT_EXECUTOR = ThreadPoolExecutor(max_workers=_MAX_STARTED_PRINTS, thread_name_prefix="pipelex-doc-gen")
 # How many of these threads the prints of one caller hold, its others waiting: more than print at once, so that some may wait
@@ -333,6 +337,7 @@ class RunRenderResources(RenderResources):
     def load(self, *, uri: str, position: str) -> LoadedResource:
         preloaded = self._preloaded.get(uri)
         if preloaded is not None:
+            self._leave_turn_if_owed()
             return preloaded
         if threading.get_ident() == self._loop_thread_id:
             msg = "An engine reads its resources from the worker thread it prints in, never from the event loop's own thread."
@@ -342,6 +347,7 @@ class RunRenderResources(RenderResources):
         started_at = self._loop.time()
         wait([future], timeout=min(timeout, _QUICK_READ_SECONDS))
         if self._print_turn is None or future.done():
+            self._leave_turn_if_owed()
             return self._loaded_by(future=future, position=position, timeout=timeout, started_at=started_at)
         read_ended_at = started_at
         try:
@@ -353,6 +359,15 @@ class RunRenderResources(RenderResources):
         finally:
             # The wait for the print's next turn is no part of its reads.
             self.leave_out_of_reads(seconds=self._loop.time() - read_ended_at)
+
+    def _leave_turn_if_owed(self) -> None:
+        """Between two reads, give the print's turn to that of another caller it is owed to, and wait for the next one."""
+        if self._print_turn is None or not _PRINT_TURNS.is_owed_to_another(turn=self._print_turn):
+            return
+        left_at = self._loop.time()
+        with _PRINT_TURNS.reading(turn=self._print_turn):
+            pass
+        self.leave_out_of_reads(seconds=self._loop.time() - left_at)
 
     def _loaded_by(self, *, future: Future[LoadedResource], position: str, timeout: float, started_at: float) -> LoadedResource:
         """What the loop's read gives, waited for in the engine's thread until `timeout` seconds after `started_at`."""
@@ -627,8 +642,8 @@ async def _print_document(*, render_assignment: RenderDocumentAssignment, storag
     The event is entered before the checks that may refuse the print, the read scope, the engine's model and its
     installation, so a refused print ends with it too, as a refused call of any other family does. It is logged on
     this coroutine rather than on the engine's thread, so its outcome is the awaiting coroutine's: a print cancelled
-    from outside ends `cancelled`, once, while the thread, which nothing can stop, finishes its render and logs
-    nothing more. An engine reports no usage, so the event carries no tokens and no cost, never a zero standing for
+    from outside ends `cancelled`, once, when the thread, which nothing can stop, has finished its render, and at once
+    when its engine has not begun. An engine reports no usage, so the event carries no tokens and no cost, never a zero standing for
     either.
 
     Raises:
@@ -748,7 +763,8 @@ async def _print_document(*, render_assignment: RenderDocumentAssignment, storag
 
             print_turn.thread_future = thread_future = _PRINT_THREADS.submit(caller_id=print_turn.caller_id, work=_render)
             try:
-                return await asyncio.wrap_future(thread_future)
+                # Cancelled, a print whose engine is at work is waited for: its thread cannot be stopped, and holds what the print holds.
+                return await wait_for_thread_call(thread_future=thread_future, give_up=partial(_PRINT_TURNS.give_up, turn=print_turn))
             except PipelexError:
                 # Already classified: a refused read, or a failure the engine reported as a `DocGenRenderError`.
                 raise

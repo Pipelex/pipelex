@@ -18,13 +18,15 @@ singleton: the budgets' sizes are the configuration's, read when an item or a te
 """
 
 import threading
-from collections.abc import Generator, Hashable
+from collections.abc import Callable, Generator, Hashable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import NamedTuple
+from typing import Any, TypeVar, cast
 
 from pipelex.core.pipes.declared_count_bounds import DECLARED_ITEM_COUNT_CEILING
 from pipelex.system.exceptions import RunParameterError
+
+_T = TypeVar("_T")
 
 _scoped_max_declared_item_count: ContextVar[int | None] = ContextVar("scoped_max_declared_item_count", default=None)
 
@@ -67,14 +69,6 @@ def get_scoped_max_declared_item_count() -> int | None:
     return _scoped_max_declared_item_count.get()
 
 
-class KeptMockText(NamedTuple):
-    """The mock text a dry run kept for a site: whether it honours the site, and how many texts missed before any did."""
-
-    text: str
-    is_honouring: bool
-    nb_misses: int
-
-
 class DryRunMockTally:
     """The mock items, and the characters of mock text, one dry run has built so far, against the budgets the configuration sets.
 
@@ -85,17 +79,16 @@ class DryRunMockTally:
 
     A count only ever adds to a tally: a negative one is a caller's bug, refused with a `RunParameterError`.
 
-    It also holds the steps the draws of mock texts from a `pattern` took, in all and for each site, a site being the
-    text facts a mock is drawn for, and a text of each site, which the dry run's later mocks of the site reuse once its
-    draws took many of them (`pipelex.cogt.content_generation.contract_fact_mocks`).
+    It also holds the steps the draws of mock texts from a `pattern` took, and the texts drawn for each site, a site being
+    the text facts a mock is drawn for, so each is drawn once per dry run
+    (`pipelex.cogt.content_generation.contract_fact_mocks`).
     """
 
     def __init__(self) -> None:
         self._built = 0
         self._text_characters = 0
         self._draw_steps = 0
-        self._site_draw_steps: dict[Hashable, int] = {}
-        self._kept_texts: dict[Hashable, KeptMockText] = {}
+        self._site_texts: dict[Hashable, Any] = {}
         self._lock = threading.Lock()
 
     @property
@@ -137,35 +130,21 @@ class DryRunMockTally:
             self._text_characters += count
             return True
 
-    def add_draw_steps_within(self, *, site: Hashable, count: int, budget: int) -> bool:
-        """Add `count` steps of a draw for `site` when the tally's steps stay within `budget`, and say whether it did; past it, add nothing."""
+    def add_draw_steps_within(self, *, count: int, budget: int) -> bool:
+        """Add `count` steps of a draw when the tally's steps stay within `budget`, and say whether it did; past it, add nothing."""
         self._check_count(count=count)
         with self._lock:
             if self._draw_steps + count > budget:
                 return False
             self._draw_steps += count
-            self._site_draw_steps[site] = self._site_draw_steps.get(site, 0) + count
             return True
 
-    def draw_steps_of(self, *, site: Hashable) -> int:
-        """How many steps the draws for `site` have taken so far."""
+    def site_texts(self, *, site: Hashable, make: Callable[[], _T]) -> _T:
+        """What the dry run keeps the texts of `site` in, made by `make` when the first mock of the site asks for it."""
         with self._lock:
-            return self._site_draw_steps.get(site, 0)
-
-    def keep_text(self, *, site: Hashable, text: str, is_honouring: bool) -> None:
-        """Keep `text` as the mock text of `site`, in place of the one kept before, unless only that one honours the site."""
-        with self._lock:
-            kept = self._kept_texts.get(site)
-            nb_misses = kept.nb_misses if kept is not None else 0
-            if is_honouring:
-                self._kept_texts[site] = KeptMockText(text=text, is_honouring=True, nb_misses=nb_misses)
-            elif kept is None or not kept.is_honouring:
-                self._kept_texts[site] = KeptMockText(text=text, is_honouring=False, nb_misses=nb_misses + 1)
-
-    def kept_text(self, *, site: Hashable) -> KeptMockText | None:
-        """The mock text kept for `site`, or `None` when none is."""
-        with self._lock:
-            return self._kept_texts.get(site)
+            if site not in self._site_texts:
+                self._site_texts[site] = make()
+            return cast("_T", self._site_texts[site])
 
 
 _scoped_dry_run_mock_tally: ContextVar[DryRunMockTally | None] = ContextVar("scoped_dry_run_mock_tally", default=None)

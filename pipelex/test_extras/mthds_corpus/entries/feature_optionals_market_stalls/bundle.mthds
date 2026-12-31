@@ -1,0 +1,55 @@
+domain      = "market_day"
+description = "Writing the sign of each stall of a market, keeping the place of a stall that stays closed"
+main_pipe   = "write_signs"
+
+[concept.Stall]
+description = "A stall of the market"
+
+[concept.Stall.structure]
+keeper  = { type = "text", description = "Who keeps the stall", required = true }
+is_open = { type = "boolean", description = "Whether the stall opens today", required = true }
+
+[pipe.write_signs]
+type = "PipeSequence"
+description = "Writes the signs, then has each one framed"
+inputs = { stalls = "Stall?[]" }
+output = "Text?[]"
+steps = [
+  { pipe = "sign_if_open", batch_over = "stalls", batch_as = "stall", result = "signs" },
+  { pipe = "frame_signs", result = "framed_signs" },
+]
+
+[pipe.sign_if_open]
+type            = "PipeCondition"
+description     = "Writes a sign only for a stall that opens"
+inputs          = { stall = "Stall" }
+output          = "Text?"
+expression      = "stall.is_open"
+default_outcome = "fail"
+
+[pipe.sign_if_open.outcomes]
+True  = "write_sign"
+False = "continue"
+
+[pipe.write_sign]
+type        = "PipeCompose"
+description = "Writes the sign of a stall"
+inputs      = { stall = "Stall" }
+output      = "Text"
+template    = "Stall of $stall.keeper"
+
+[pipe.frame_signs]
+type             = "PipeBatch"
+description      = "Frames each sign, leaving the place of a closed stall as it is"
+inputs           = { signs = "Text?[]" }
+output           = "Text?[]"
+branch_pipe_code = "frame_sign"
+input_list_name  = "signs"
+input_item_name  = "sign"
+
+[pipe.frame_sign]
+type        = "PipeCompose"
+description = "Frames a sign"
+inputs      = { sign = "Text" }
+output      = "Text"
+template    = "* $sign *"

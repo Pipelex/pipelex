@@ -4,8 +4,10 @@ from pydantic import Field
 
 from pipelex.cogt.doc_gen.layout_builder import build_layout_document
 from pipelex.cogt.doc_gen.layout_tree import FieldGridBlock, ImageBlock, LayoutField, MarkdownBlock, ParagraphsBlock, SectionBlock, TableBlock
+from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.composite_content import CompositeContent
+from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.html_content import HtmlContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.json_content import JSONContent
@@ -13,6 +15,7 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.markdown_content import MarkdownContent
 from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.structured_content import StructuredContent
+from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
 
 
@@ -101,6 +104,15 @@ class TestLayoutBuilder:
         (table,) = document.blocks
         assert isinstance(table, TableBlock)
         assert table.title == "Line items"
+
+    def test_a_missing_item_keeps_its_row_in_the_table_and_says_why(self) -> None:
+        gap = GapContent(record=AbsenceRecord(variable_name="line_items", kind=AbsenceKind.DECLARED_ABSENT, reason="Not billed."))
+        items = ListContent[StuffContent](items=[gap, _LineItem(description="Tea", quantity=2, unit_price=3.5)])
+        document = build_layout_document(title="Items", named_contents=[("line_items", items)])
+
+        (table,) = document.blocks
+        assert isinstance(table, TableBlock)
+        assert [list(row.values()) for row in table.rows] == [["Not billed.", None, None], ["Tea", 2, 3.5]]
 
     def test_a_list_input_of_images_prints_each_image(self) -> None:
         photos = ListContent[ImageContent](

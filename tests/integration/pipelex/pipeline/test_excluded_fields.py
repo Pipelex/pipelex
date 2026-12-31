@@ -219,11 +219,14 @@ class TestExcludedFields:
         assert cast("ExcludedFieldsOrder", working_memory.root["order"].content).unlisted_code == "unlisted-sent"
 
     async def test_a_required_excluded_field_is_read_when_sent_and_named_when_missing(self, result: ValidateBundleResult) -> None:
+        """The caller sends the required one; those it leaves out take their defaults."""
         input_specs = self._pipe(result, code="review").inputs
         inputs = cast("PipelineInputs", {"order": _ORDER_VALUE, "batch": [_ORDER_VALUE], "ticket": {"unlisted_key": "k-1"}})
 
         working_memory = InputShaper.shape(inputs, input_specs=input_specs, concept_provider=get_concept_library(), read_scope=None)
         assert cast("ExcludedFieldsTicket", working_memory.root["ticket"].content).unlisted_key == "k-1"
+        order = cast("ExcludedFieldsOrder", working_memory.root["order"].content)
+        assert (order.unlisted_code, order.unlisted_base, order.address.unlisted_zone) == ("unlisted-code", "unlisted-base", 7)
 
         with pytest.raises(StructureValidationError, match="unlisted_key"):
             InputShaper.shape(

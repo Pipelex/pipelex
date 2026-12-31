@@ -54,6 +54,7 @@ from pipelex.pipe_machinery.memory_writes import (
     is_same_value_spec,
     possible_values,
     size_of_writes,
+    spec_of_either_value,
     writes_after_tolerated_failure,
 )
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -79,6 +80,13 @@ class FlowSlot(BaseModel):
     producer_step_index: int | None = None
 
     @property
+    def may_hold_failed_items(self) -> bool:
+        """Whether the name may hold a list with failed items: one of the values it may hold is typed `X?[]`."""
+        if self.stuff_spec is not None:
+            return self.stuff_spec.optional_items
+        return self.disagreement is not None and any(stored_spec.stuff_spec.optional_items for stored_spec in self.disagreement.stored_specs)
+
+    @property
     def is_stored_by_pipe_step(self) -> bool:
         """Whether a pipe step stored the value, as its result or as a name its pipe stores besides, rather than the sequence's
         caller under a declared input or a binding step.
@@ -102,8 +110,6 @@ class SequenceTypedFlow(BaseModel):
     # By pipe-step index, the slots its pipe reads as the step runs, among the declared inputs and what earlier steps stored:
     # each input the pipe declares, and the list the step batches over. None for a step whose pipe does not resolve.
     slots_by_pipe_step: dict[int, dict[str, FlowSlot]]
-    # The flow after the last step.
-    final_slots: dict[str, FlowSlot]
     # The slots the steps stored, as they stand after the last step: what the sequence leaves in the memory it runs on.
     written_slots: dict[str, FlowSlot]
     # The names some step stores on every run, among the written slots.
@@ -222,7 +228,13 @@ def derive_binding_spec(
             available_fields=[],
         )
         raise binding_path_unresolved_error(sequence_code=sequence_code, domain_code=domain_code, binding_step=binding_step, exc=missing_exc)
-    return DerivedBinding(derivation=derivation, stuff_spec=StuffSpec(concept=result_concept, multiplicity=derivation.multiplicity))
+    # A bare name binds the list with its gaps, and a path that goes on past a list leaves them out.
+    derived_spec = StuffSpec(
+        concept=result_concept,
+        multiplicity=derivation.multiplicity,
+        optional_items=derivation.is_bare_name and root_spec.optional_items,
+    )
+    return DerivedBinding(derivation=derivation, stuff_spec=derived_spec)
 
 
 def step_memory_writes(*, step: SubPipe, step_pipe: PipeAbstract, visited_pipes: set[str]) -> dict[str, MemoryWrite]:
@@ -236,7 +248,7 @@ def step_memory_writes(*, step: SubPipe, step_pipe: PipeAbstract, visited_pipes:
     if step.batch_params is not None:
         return {}
     writes = step_pipe.memory_writes(visited_pipes=visited_pipes)
-    if step.result_spec(step_pipe=step_pipe).presence.is_tolerant:
+    if step.result_spec(step_pipe=step_pipe, may_batch_over_failed_items=False).presence.is_tolerant:
         return writes_after_tolerated_failure(pipe_code=step_pipe.code, writes=writes)
     return writes
 
@@ -253,6 +265,14 @@ def _slots_read_by_step(*, step: SubPipe, step_pipe: PipeAbstract, slots: dict[s
     return {name: slots[name] for name in read_names if name in slots}
 
 
+def may_batch_over_failed_items(*, step: SubPipe, slots: dict[str, FlowSlot]) -> bool:
+    """Whether a step batches over a list that may hold failed items, as the slots it reads type it."""
+    if step.batch_params is None:
+        return False
+    list_slot = slots.get(step.batch_params.input_list_stuff_name)
+    return list_slot is not None and list_slot.may_hold_failed_items
+
+
 def slot_after_write(*, prior_slot: FlowSlot | None, memory_write: MemoryWrite, step_index: int, step_label: str) -> FlowSlot:
     """What a name holds once a step stored it: the stored spec, or, when the step may leave the name as it was, the spec
     the stored value and the value already there agree on, untyped when they do not.
@@ -267,7 +287,9 @@ def slot_after_write(*, prior_slot: FlowSlot | None, memory_write: MemoryWrite, 
     if memory_write.is_always_written or prior_slot is None:
         return FlowSlot(stuff_spec=memory_write.stuff_spec, disagreement=memory_write.disagreement, producer_step_index=step_index)
     if is_same_value_spec(first_spec=prior_slot.stuff_spec, second_spec=memory_write.stuff_spec):
-        return prior_slot
+        return prior_slot.model_copy(
+            update={"stuff_spec": spec_of_either_value(first_spec=prior_slot.stuff_spec, second_spec=memory_write.stuff_spec)}
+        )
     prior_values = possible_values(
         stored_by=f"the value it held before {step_label}, which the step leaves when it stores nothing,",
         stuff_spec=prior_slot.stuff_spec,
@@ -379,13 +401,16 @@ def build_sequence_typed_flow(
         if step.output_name:
             written_names.add(step.output_name)
             always_written_names.add(step.output_name)
-            slots[step.output_name] = FlowSlot(stuff_spec=step.result_spec(step_pipe=step_pipe), producer_step_index=step_index)
+            result_spec = step.result_spec(
+                step_pipe=step_pipe,
+                may_batch_over_failed_items=may_batch_over_failed_items(step=step, slots=slots_by_pipe_step[step_index]),
+            )
+            slots[step.output_name] = FlowSlot(stuff_spec=result_spec, producer_step_index=step_index)
 
     return SequenceTypedFlow(
         binding_derivations=binding_derivations,
         binding_specs=binding_specs,
         slots_by_pipe_step=slots_by_pipe_step,
-        final_slots=slots,
         written_slots={name: slot for name, slot in slots.items() if name in written_names},
         always_written_names=frozenset(always_written_names),
         memory_writes_by_pipe_step=memory_writes_by_pipe_step,

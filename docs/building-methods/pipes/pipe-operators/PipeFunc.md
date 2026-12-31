@@ -13,11 +13,11 @@ The `PipeFunc` operator provides an essential escape hatch, allowing you to exec
 
 A `PipeFunc` step names a Python function of its method by the function's **import path from the root of the method's tree**: `function_name = "funcs.totals.compute_totals"` names the function `compute_totals` of the file `funcs/totals.py` in the method's folder. The [method tree](../../method-trees.md) is the set of files the method is made of, so the function travels with the method wherever the method goes.
 
-1. **Validation** locates the module in the tree and proves, from its source and without running any Python, that the function is a top-level `def` or `async def` of the module carrying the `@pipe_func()` marker. A function it cannot find or prove is a `pipe_func_function_refused` validation error on the step's `function_name`, saying what is missing.
-2. **The step's first run** imports the module under its real name, with the tree's root first on Python's import path, so the module imports its siblings in the tree as it would anywhere else (`from funcs.rates import VAT_RATE`). The imported function is then checked against the calling convention and the step's output.
-3. **Each run** calls the function with the current `working_memory`, and stores what it returns as the step's output.
+1. **The load** locates the module in the tree and proves, from its source and without importing the module, that the function is a top-level `def` or `async def` of the module carrying the `@pipe_func()` marker. A function it cannot find or prove is a `pipe_func_function_refused` validation error on the step's `function_name`, saying what is missing.
+2. **The step's first run, dry or real,** imports the module under its real name, with the tree's root first on Python's import path, so the module imports its siblings in the tree as it would anywhere else (`from funcs.rates import VAT_RATE`). The imported function is then checked against the calling convention and the step's output. Validating a method dry-runs its steps, so it imports the module too, and never calls the function.
+3. **Each real run** calls the function with the current `working_memory`, and stores what it returns as the step's output.
 
-Nothing is discovered or imported when Pipelex starts: a module's top-level code runs when a step that names one of its functions first runs.
+Nothing is discovered or imported when Pipelex starts: a module's top-level code runs when a step that names one of its functions first runs, dry or real, or when the method loads if the module declares a [structure class](../../concepts/python-classes.md) or is imported by one that does. Read the Python of a method you did not write before you validate it: see [Methods You Did Not Write](../../../configuration/project-trust.md#methods-you-did-not-write).
 
 ## Writing a function
 
@@ -71,6 +71,45 @@ function_name = "funcs.totals.concatenate_texts"
 ```
 
 A folder of modules, such as `funcs/` here, is a package with or without an `__init__.py`.
+
+## Reading a list whose items may be missing
+
+An input declared `Text[]` gives the function the items that exist: read it with `working_memory.get_stuff_as_list("readings", item_type=TextContent)`. An input declared `Text?[]` gives it every slot, a missing item's included, and `get_stuff_as_list_with_gaps` reads it. Each slot is then an item, or a `GapContent`: it is false in a test, its `reason` says why the item is missing, and its `record` is the whole absence record, with its `kind` and the problem of a failure.
+
+```python
+# survey/funcs/readings.py
+
+from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.gap_content import GapContent
+from pipelex.core.stuffs.text_content import TextContent
+from pipelex.system.registries.func_registry import pipe_func
+
+
+@pipe_func()
+def report_readings(working_memory: WorkingMemory) -> TextContent:
+    """One line per reading, saying why each missing one is missing."""
+    readings = working_memory.get_stuff_as_list_with_gaps("readings", item_type=TextContent)
+    lines: list[str] = []
+    for number, reading in enumerate(readings, start=1):
+        if isinstance(reading, GapContent):
+            lines.append(f"{number}. missing: {reading.reason}")
+        else:
+            lines.append(f"{number}. {reading.text}")
+    return TextContent(text="\n".join(lines))
+```
+
+```toml
+# survey/survey.mthds
+
+[pipe.report_readings]
+type          = "PipeFunc"
+description   = "Report every reading, the missing ones included"
+inputs        = { readings = "Text?[]" }
+output        = "Text"
+function_name = "funcs.readings.report_readings"
+```
+
+`get_stuff_as_list` refuses a list that holds a gap, so a function never takes one for an item by mistake. A function gives no gap itself: a `PipeFunc` declared `Text[]` returns the items it has. See [Lists whose items may be missing](../understanding-optionality.md#lists-whose-items-may-be-missing).
 
 ## Opening the file of an input
 

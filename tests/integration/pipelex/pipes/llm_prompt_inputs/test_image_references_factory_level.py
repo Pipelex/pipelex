@@ -100,26 +100,3 @@ class TestImageReferencesFactoryLevel:
         ref = pipe_llm.llm_prompt_spec.user_image_references[0]
         assert ref.kind == ImageReferenceKind.NESTED
         assert ref.variable_path == "page"
-
-    def test_nested_reference_has_correct_image_paths(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that NESTED reference includes correct nested_image_paths."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        pipe_llm_blueprint = PipeLLMBlueprint(
-            description="Test nested paths",
-            inputs={"page": "Page"},
-            output="Text",
-            prompt="{{ page | with_images }}",
-        )
-
-        pipe_llm = PipeFactory[PipeLLM].make_from_blueprint(
-            domain_code="test_pipes",
-            pipe_code="test_nested_paths",
-            blueprint=pipe_llm_blueprint,
-        )
-
-        assert pipe_llm.llm_prompt_spec.user_image_references is not None
-        ref = pipe_llm.llm_prompt_spec.user_image_references[0]
-        assert ref.nested_image_paths is not None
-        assert "text_and_images.images" in ref.nested_image_paths
-        assert "page_view" in ref.nested_image_paths

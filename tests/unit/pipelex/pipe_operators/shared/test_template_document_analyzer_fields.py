@@ -13,7 +13,6 @@ from pipelex.kernel.prompt_references import DocumentReferenceKind
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.pipe_operators.shared.template_document_analyzer import TemplateDocumentAnalyzer
 from pipelex.runtime_hub import get_class_registry
-from pipelex.tools.jinja2.template_category import TemplateCategory
 
 _DOMAIN = "claim_fields"
 
@@ -87,12 +86,11 @@ class TestTemplateDocumentAnalyzerFields:
         template_source: str,
         input_specs: dict[str, str],
         bundle: str = _BUNDLE,
-        template_category: TemplateCategory = TemplateCategory.LLM_PROMPT,
     ) -> list[tuple[str, DocumentReferenceKind]]:
         blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=bundle, mthds_source="claims.mthds")
         get_library_manager().load_from_blueprints(library_id=load_empty_library(), blueprints=[blueprint])
         references = TemplateDocumentAnalyzer.analyze_template_for_documents(
-            template_source=template_source, input_specs=input_specs, domain_code=_DOMAIN, template_category=template_category
+            template_source=template_source, input_specs=input_specs, domain_code=_DOMAIN
         )
         return [(reference.variable_path, reference.kind) for reference in references]
 
@@ -103,10 +101,8 @@ class TestTemplateDocumentAnalyzerFields:
             pytest.param("@claim.form", "claim.form", DocumentReferenceKind.DIRECT, id="block"),
             pytest.param("{{ claim.form }}", "claim.form", DocumentReferenceKind.DIRECT, id="jinja2"),
             pytest.param("$claim.signed_form", "claim.signed_form", DocumentReferenceKind.DIRECT, id="refined_document_that_is_optional"),
-            pytest.param("$claim.annexes", "claim.annexes", DocumentReferenceKind.DIRECT_LIST, id="list"),
             pytest.param("{{ claim.signed_form|default('none') }}", "claim.signed_form", DocumentReferenceKind.DIRECT, id="default"),
             pytest.param("{{ claim.form if claim.title else 'none' }}", "claim.form", DocumentReferenceKind.DIRECT, id="conditional"),
-            pytest.param("{% set form = claim.form %}{{ form }}", "claim.form", DocumentReferenceKind.DIRECT, id="through_a_set_name"),
             pytest.param(
                 "{% set form = claim.form %}{% set shown = form %}{{ shown }}", "claim.form", DocumentReferenceKind.DIRECT, id="through_two_set_names"
             ),

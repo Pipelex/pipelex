@@ -63,8 +63,19 @@ class TestPipeDocGenTemplateFiles:
         bundle_path = write_bundle(directory=tmp_path, step_fields=_DOCX_TEMPLATE_STEP)
         with recording_work_policy() as policy:
             await validate_bundle(mthds_file_path=bundle_path)
-        assert min(policy.amounts_at(place=WorkPlace.INPUT_SHAPES, measure=WorkMeasure.ITEMS)) > 1
-        assert min(policy.amounts_at(place=WorkPlace.INPUT_SHAPES, measure=WorkMeasure.CHARACTERS)) > 1
+        two_inputs = 'inputs      = { invoice = "Invoice", other_invoice = "Invoice" }'
+        two_inputs_path = tmp_path / "two_invoices.mthds"
+        two_inputs_path.write_text(
+            bundle_path.read_text(encoding="utf-8").replace('inputs      = { invoice = "Invoice" }', two_inputs), encoding="utf-8"
+        )
+        with recording_work_policy() as policy_of_two_inputs:
+            await validate_bundle(mthds_file_path=two_inputs_path)
+        for measure in (WorkMeasure.ITEMS, WorkMeasure.CHARACTERS):
+            (size_of_one,) = policy.amounts_at(place=WorkPlace.INPUT_SHAPES, measure=measure)
+            assert size_of_one > 1
+            first_size, size_of_both = policy_of_two_inputs.amounts_at(place=WorkPlace.INPUT_SHAPES, measure=measure)
+            assert first_size == size_of_one
+            assert size_of_both >= 2 * size_of_one
 
         with recording_work_policy(limits={WorkPlace.INPUT_SHAPES: 1}), pytest.raises(ValidateBundleError) as exc_info:
             await validate_bundle(mthds_file_path=bundle_path)
@@ -224,6 +235,24 @@ class TestPipeDocGenTemplateFiles:
         (pipe,) = result.pipes
         assert isinstance(pipe, PipeDocGen)
         assert pipe.template_file_text == template_bytes.decode("utf-8")
+
+    @pytest.mark.usefixtures("stub_engines")
+    async def test_an_html_template_file_reading_an_optional_input_unguarded_is_refused(self, tmp_path: Path) -> None:
+        """The file's text is checked as an inline template is, though the step holds it only once it is built."""
+        (tmp_path / "METHODS.toml").write_text(METHOD_MANIFEST, encoding="utf-8")
+        (tmp_path / "invoice.html").write_text("<h1>{{ invoice.number }}</h1><p>{{ note.text }}</p>", encoding="utf-8")
+        bundle_path = tmp_path / "invoice.mthds"
+        bundle_path.write_text(
+            PipeDocGenCases.bundle(step_fields='format = "pdf"\ntemplate_file = "invoice.html"').replace(
+                'inputs      = { invoice = "Invoice" }', 'inputs      = { invoice = "Invoice", note = "Text?" }'
+            ),
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValidateBundleError) as exc_info:
+            await validate_bundle(mthds_file_path=bundle_path)
+
+        assert "In the template file 'invoice.html' of pipe 'print_invoice', the reference '{{ note.text }}'" in refusal_messages(exc_info.value)
 
     async def test_the_engine_s_checker_findings_fail_the_dry_run(self, tmp_path: Path, stub_engines: StubEngines) -> None:
         """The dry run hands the checker the file's bytes, the inputs' shapes and the mock data, and an error finding fails it."""

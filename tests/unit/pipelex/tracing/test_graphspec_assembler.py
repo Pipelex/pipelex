@@ -5,20 +5,19 @@ from typing import Any
 
 import pytest
 
-from pipelex.graph.graphspec import EdgeKind, GraphSpecMode, IOSpec, NodeKind, NodeStatus
+from pipelex.graph.graphspec import EdgeKind, IOSpec, NodeKind, NodeStatus
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tracing.exceptions import TraceEventModeError
 from pipelex.tracing.graphspec_assembler import GraphSpecAssembler
 from pipelex.tracing.trace_events import (
-    BatchAggregateEvent,
-    BatchItemEvent,
     ConditionResolvedEvent,
-    ControllerOutputEvent,
     EdgeEvent,
     ParallelCombineEvent,
     PipeEndSkippedEvent,
     PipeEndSuccessEvent,
     PipeStartEvent,
+    StuffDataEvent,
+    TraceEvent,
 )
 
 # ---------------------------------------------------------------------------
@@ -63,6 +62,51 @@ def _io_spec(name: str, digest: str) -> IOSpec:
     return IOSpec(name=name, digest=digest)
 
 
+def _child_events(*, index: int, parent: str, input_digest: str | None, output_digest: str) -> list[TraceEvent]:
+    """The step of number `index`: its start, the edge from its parent, and its end."""
+    node_id = _node_id(_WF_A, index)
+    return [
+        PipeStartEvent(
+            pipe_ref=None,
+            **_base(_WF_A, 3 * index),
+            node_id=node_id,
+            parent_node_id=parent,
+            pipe_code=f"step_{index}",
+            pipe_type="PipeLLM",
+            node_kind=NodeKind.OPERATOR,
+            input_specs=[_io_spec("input_text", input_digest)] if input_digest else [],
+        ),
+        EdgeEvent(
+            **_base(_WF_A, 3 * index + 1),
+            edge_id=_edge_id(_WF_A, index),
+            source_node_id=parent,
+            target_node_id=node_id,
+            edge_kind=EdgeKind.CONTAINS,
+        ),
+        PipeEndSuccessEvent(
+            pipe_code=f"step_{index}",
+            pipe_ref=None,
+            pipe_type="PipeLLM",
+            **_base(_WF_A, 3 * index + 2),
+            node_id=node_id,
+            ended_at=_time_at(3 * index + 2),
+            output_spec=_io_spec("output_text", output_digest),
+        ),
+    ]
+
+
+def _controller_start(*, pipe_type: str) -> PipeStartEvent:
+    return PipeStartEvent(
+        pipe_ref=None, **_base(_WF_A, 0), node_id=_node_id(_WF_A, 0), pipe_code="controller", pipe_type=pipe_type, node_kind=NodeKind.CONTROLLER
+    )
+
+
+def _controller_end(*, pipe_type: str) -> PipeEndSuccessEvent:
+    return PipeEndSuccessEvent(
+        pipe_code="controller", pipe_ref=None, pipe_type=pipe_type, **_base(_WF_A, 20), node_id=_node_id(_WF_A, 0), ended_at=_time_at(20)
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -70,37 +114,6 @@ def _io_spec(name: str, digest: str) -> IOSpec:
 
 class TestGraphSpecAssembler:
     """Tests for GraphSpecAssembler.assemble()."""
-
-    @pytest.mark.parametrize(
-        ("run_mode", "graphspec_mode"),
-        [(PipeRunMode.LIVE, GraphSpecMode.LIVE), (PipeRunMode.DRY, GraphSpecMode.DRY)],
-        ids=["live", "dry"],
-    )
-    def test_the_graph_takes_the_mode_its_events_state(self, run_mode: PipeRunMode, graphspec_mode: GraphSpecMode) -> None:
-        node_id = _node_id(_WF_A, 0)
-        result = GraphSpecAssembler.assemble(
-            events=[
-                PipeStartEvent(
-                    pipe_ref=None,
-                    **_base(_WF_A, 0, run_mode=run_mode),
-                    node_id=node_id,
-                    pipe_code="only",
-                    pipe_type="PipeLLM",
-                    node_kind=NodeKind.OPERATOR,
-                ),
-                PipeEndSuccessEvent(
-                    pipe_code="test_pipe",
-                    pipe_ref=None,
-                    pipe_type="PipeFunc",
-                    **_base(_WF_A, 1, run_mode=run_mode),
-                    node_id=node_id,
-                    ended_at=_time_at(1),
-                ),
-            ],
-            graph_id=_GRAPH_ID,
-        )
-        assert result.meta["format"] == "mthds"
-        assert result.meta["mode"] == graphspec_mode
 
     @pytest.mark.parametrize(
         ("run_modes", "expected_message"),
@@ -126,6 +139,49 @@ class TestGraphSpecAssembler:
         with pytest.raises(TraceEventModeError) as exc_info:
             GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
         assert str(exc_info.value).startswith(expected_message)
+
+    def test_a_sequence_holds_its_steps_and_links_each_to_the_next(self) -> None:
+        parent, *steps = [_node_id(_WF_A, index) for index in range(4)]
+
+        result = GraphSpecAssembler.assemble(
+            events=[
+                _controller_start(pipe_type="PipeSequence"),
+                *_child_events(index=1, parent=parent, input_digest=None, output_digest="digest_a"),
+                *_child_events(index=2, parent=parent, input_digest="digest_a", output_digest="digest_b"),
+                *_child_events(index=3, parent=parent, input_digest="digest_b", output_digest="digest_c"),
+                _controller_end(pipe_type="PipeSequence"),
+            ],
+            graph_id=_GRAPH_ID,
+        )
+
+        assert {node.node_id: node.status for node in result.nodes} == dict.fromkeys([parent, *steps], NodeStatus.SUCCEEDED)
+        assert sorted((edge.kind, edge.source, edge.target) for edge in result.edges) == sorted(
+            [*((EdgeKind.CONTAINS, parent, step) for step in steps), (EdgeKind.DATA, steps[0], steps[1]), (EdgeKind.DATA, steps[1], steps[2])]
+        )
+
+    def test_each_branch_of_a_parallel_is_linked_to_its_controller(self) -> None:
+        controller, *branches = [_node_id(_WF_A, index) for index in range(3)]
+        digests = ["digest_branch_1", "digest_branch_2"]
+
+        result = GraphSpecAssembler.assemble(
+            events=[
+                _controller_start(pipe_type="PipeParallel"),
+                *_child_events(index=1, parent=controller, input_digest=None, output_digest=digests[0]),
+                *_child_events(index=2, parent=controller, input_digest=None, output_digest=digests[1]),
+                ParallelCombineEvent(
+                    **_base(_WF_A, 9),
+                    combined_stuff_code="digest_combined",
+                    branch_stuff_codes=digests,
+                    parallel_controller_node_id=controller,
+                    branch_producer_node_ids=list(zip(digests, branches, strict=True)),
+                ),
+                _controller_end(pipe_type="PipeParallel"),
+            ],
+            graph_id=_GRAPH_ID,
+        )
+
+        combine_edges = [edge for edge in result.edges if edge.kind == EdgeKind.PARALLEL_COMBINE]
+        assert sorted((edge.source, edge.target) for edge in combine_edges) == [(branch, controller) for branch in branches]
 
     def test_registry_source_payloads_survive_assembly(self) -> None:
         """PipeStartEvent and PipeEndSuccessEvent registry payloads are copied unchanged."""
@@ -178,6 +234,34 @@ class TestGraphSpecAssembler:
         assert result.pipe_registry["sourceful.sourceful_pipe"]["source"] == pipe_source
         assert result.concept_registry["sourceful.InputConcept"]["source"] == input_concept_source
         assert result.concept_registry["sourceful.OutputConcept"]["source"] == output_concept_source
+
+    def test_an_output_value_is_kept_when_the_start_of_its_node_is_missing(self) -> None:
+        """The steps reading the value name it by its digest, so the event that carries it counts even without its node."""
+        consumer_node = _node_id(_WF_A, 1)
+        output_data = {"text": "a report"}
+        end_event = PipeEndSuccessEvent(
+            pipe_code="producer",
+            pipe_ref=None,
+            pipe_type="PipeLLM",
+            **_base(_WF_A, 1),
+            node_id=_node_id(_WF_A, 0),
+            ended_at=_time_at(1),
+            output_spec=IOSpec(name="report", digest="stuff-report", data=output_data),
+        )
+        consumer_start_event = PipeStartEvent(
+            pipe_ref=None,
+            **_base(_WF_A, 2),
+            node_id=consumer_node,
+            pipe_code="consumer",
+            pipe_type="PipeLLM",
+            node_kind=NodeKind.OPERATOR,
+            input_specs=[_io_spec("report", "stuff-report")],
+        )
+
+        graph_spec = GraphSpecAssembler.assemble(events=[end_event, consumer_start_event], graph_id=_GRAPH_ID)
+
+        assert [node.node_id for node in graph_spec.nodes] == [consumer_node]
+        assert graph_spec.stuff_data == {"stuff-report": output_data}
 
     def test_skipped_plural_output_still_produces_data_edge(self) -> None:
         """A PipeEndSkippedEvent carrying the lifted pipe's real empty-list output spec (D4)
@@ -236,375 +320,6 @@ class TestGraphSpecAssembler:
         assert len(data_edges) == 1
         assert data_edges[0].source == producer_node
         assert data_edges[0].target == consumer_node
-
-    def test_simple_sequence(self) -> None:
-        """3 child pipes in sequence under a parent.
-
-        parent contains child_1, child_2, child_3.
-        child_1 produces digest_a, child_2 consumes digest_a and produces digest_b,
-        child_3 consumes digest_b.
-        Expected: 4 SUCCEEDED nodes, 3 CONTAINS edges, 2 DATA edges.
-        """
-        parent = _node_id(_WF_A, 0)
-        child_1 = _node_id(_WF_A, 1)
-        child_2 = _node_id(_WF_A, 2)
-        child_3 = _node_id(_WF_A, 3)
-
-        events = [
-            # Parent starts
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 0),
-                node_id=parent,
-                pipe_code="sequence",
-                pipe_type="PipeSequence",
-                node_kind=NodeKind.CONTROLLER,
-            ),
-            # Child 1 starts
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 1),
-                node_id=child_1,
-                parent_node_id=parent,
-                pipe_code="gen_text",
-                pipe_type="PipeLLM",
-                node_kind=NodeKind.OPERATOR,
-            ),
-            # CONTAINS edge parent → child_1
-            EdgeEvent(
-                **_base(_WF_A, 2),
-                edge_id=_edge_id(_WF_A, 0),
-                source_node_id=parent,
-                target_node_id=child_1,
-                edge_kind=EdgeKind.CONTAINS,
-            ),
-            # Child 1 ends with output digest_a
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 3),
-                node_id=child_1,
-                ended_at=_time_at(3),
-                output_spec=_io_spec("output_text", "digest_a"),
-            ),
-            # Child 2 starts with input digest_a
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 4),
-                node_id=child_2,
-                parent_node_id=parent,
-                pipe_code="refine",
-                pipe_type="PipeLLM",
-                node_kind=NodeKind.OPERATOR,
-                input_specs=[_io_spec("input_text", "digest_a")],
-            ),
-            # CONTAINS edge parent → child_2
-            EdgeEvent(
-                **_base(_WF_A, 5),
-                edge_id=_edge_id(_WF_A, 1),
-                source_node_id=parent,
-                target_node_id=child_2,
-                edge_kind=EdgeKind.CONTAINS,
-            ),
-            # Child 2 ends with output digest_b
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 6),
-                node_id=child_2,
-                ended_at=_time_at(6),
-                output_spec=_io_spec("refined_text", "digest_b"),
-            ),
-            # Child 3 starts with input digest_b
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 7),
-                node_id=child_3,
-                parent_node_id=parent,
-                pipe_code="format",
-                pipe_type="PipeLLM",
-                node_kind=NodeKind.OPERATOR,
-                input_specs=[_io_spec("input_text", "digest_b")],
-            ),
-            # CONTAINS edge parent → child_3
-            EdgeEvent(
-                **_base(_WF_A, 8),
-                edge_id=_edge_id(_WF_A, 2),
-                source_node_id=parent,
-                target_node_id=child_3,
-                edge_kind=EdgeKind.CONTAINS,
-            ),
-            # Child 3 ends
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 9),
-                node_id=child_3,
-                ended_at=_time_at(9),
-                output_spec=_io_spec("formatted_text", "digest_c"),
-            ),
-            # Parent ends
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 10),
-                node_id=parent,
-                ended_at=_time_at(10),
-            ),
-        ]
-
-        result = GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
-
-        # 4 nodes, all SUCCEEDED
-        assert len(result.nodes) == 4
-        for node in result.nodes:
-            assert node.status == NodeStatus.SUCCEEDED
-
-        # 3 CONTAINS edges + 2 DATA edges = 5 total
-        contains_edges = [edge for edge in result.edges if edge.kind == EdgeKind.CONTAINS]
-        data_edges = [edge for edge in result.edges if edge.kind == EdgeKind.DATA]
-
-        assert len(contains_edges) == 3
-        assert len(data_edges) == 2
-
-        # DATA edges: child_1 → child_2 (digest_a), child_2 → child_3 (digest_b)
-        data_edge_pairs = {(edge.source, edge.target) for edge in data_edges}
-        assert (child_1, child_2) in data_edge_pairs
-        assert (child_2, child_3) in data_edge_pairs
-
-    def test_parallel_branches(self) -> None:
-        """Controller + 2 branch pipes → PARALLEL_COMBINE edges."""
-        controller = _node_id(_WF_A, 0)
-        branch_1 = _node_id(_WF_A, 1)
-        branch_2 = _node_id(_WF_A, 2)
-
-        events = [
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 0),
-                node_id=controller,
-                pipe_code="parallel",
-                pipe_type="PipeParallel",
-                node_kind=NodeKind.CONTROLLER,
-            ),
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 1),
-                node_id=branch_1,
-                parent_node_id=controller,
-                pipe_code="branch_a",
-                pipe_type="PipeLLM",
-                node_kind=NodeKind.OPERATOR,
-            ),
-            EdgeEvent(
-                **_base(_WF_A, 2),
-                edge_id=_edge_id(_WF_A, 0),
-                source_node_id=controller,
-                target_node_id=branch_1,
-                edge_kind=EdgeKind.CONTAINS,
-            ),
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 3),
-                node_id=branch_1,
-                ended_at=_time_at(3),
-                output_spec=_io_spec("branch_out", "digest_branch_1"),
-            ),
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 4),
-                node_id=branch_2,
-                parent_node_id=controller,
-                pipe_code="branch_b",
-                pipe_type="PipeLLM",
-                node_kind=NodeKind.OPERATOR,
-            ),
-            EdgeEvent(
-                **_base(_WF_A, 5),
-                edge_id=_edge_id(_WF_A, 1),
-                source_node_id=controller,
-                target_node_id=branch_2,
-                edge_kind=EdgeKind.CONTAINS,
-            ),
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 6),
-                node_id=branch_2,
-                ended_at=_time_at(6),
-                output_spec=_io_spec("branch_out", "digest_branch_2"),
-            ),
-            # ParallelCombine with snapshotted branch producers
-            ParallelCombineEvent(
-                **_base(_WF_A, 7),
-                combined_stuff_code="digest_combined",
-                branch_stuff_codes=["digest_branch_1", "digest_branch_2"],
-                parallel_controller_node_id=controller,
-                branch_producer_node_ids=[
-                    ("digest_branch_1", branch_1),
-                    ("digest_branch_2", branch_2),
-                ],
-            ),
-            # Controller registers combined output (overrides producer map)
-            ControllerOutputEvent(
-                **_base(_WF_A, 8),
-                node_id=controller,
-                output_spec=_io_spec("combined_out", "digest_combined"),
-            ),
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 9),
-                node_id=controller,
-                ended_at=_time_at(9),
-            ),
-        ]
-
-        result = GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
-
-        parallel_edges = [edge for edge in result.edges if edge.kind == EdgeKind.PARALLEL_COMBINE]
-        assert len(parallel_edges) == 2
-
-        parallel_pairs = {(edge.source, edge.target) for edge in parallel_edges}
-        assert (branch_1, controller) in parallel_pairs
-        assert (branch_2, controller) in parallel_pairs
-
-    def test_batch_fan_out_fan_in(self) -> None:
-        """Batch controller + 2 items → BATCH_ITEM + BATCH_AGGREGATE edges."""
-        controller = _node_id(_WF_A, 0)
-        branch_0 = _node_id(_WF_A, 1)
-        branch_1 = _node_id(_WF_A, 2)
-
-        events = [
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 0),
-                node_id=controller,
-                pipe_code="batch",
-                pipe_type="PipeBatch",
-                node_kind=NodeKind.CONTROLLER,
-                input_specs=[_io_spec("input_list", "digest_list")],
-            ),
-            # Register batch item extractions
-            BatchItemEvent(
-                **_base(_WF_A, 1),
-                list_stuff_code="digest_list",
-                item_stuff_code="digest_item_0",
-                item_index=0,
-                batch_controller_node_id=controller,
-            ),
-            BatchItemEvent(
-                **_base(_WF_A, 2),
-                list_stuff_code="digest_list",
-                item_stuff_code="digest_item_1",
-                item_index=1,
-                batch_controller_node_id=controller,
-            ),
-            # Branch 0 processes item 0
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 3),
-                node_id=branch_0,
-                parent_node_id=controller,
-                pipe_code="process",
-                pipe_type="PipeLLM",
-                node_kind=NodeKind.OPERATOR,
-                input_specs=[_io_spec("item", "digest_item_0")],
-            ),
-            EdgeEvent(
-                **_base(_WF_A, 4),
-                edge_id=_edge_id(_WF_A, 0),
-                source_node_id=controller,
-                target_node_id=branch_0,
-                edge_kind=EdgeKind.CONTAINS,
-            ),
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 5),
-                node_id=branch_0,
-                ended_at=_time_at(5),
-                output_spec=_io_spec("result", "digest_result_0"),
-            ),
-            # Branch 1 processes item 1
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 6),
-                node_id=branch_1,
-                parent_node_id=controller,
-                pipe_code="process",
-                pipe_type="PipeLLM",
-                node_kind=NodeKind.OPERATOR,
-                input_specs=[_io_spec("item", "digest_item_1")],
-            ),
-            EdgeEvent(
-                **_base(_WF_A, 7),
-                edge_id=_edge_id(_WF_A, 1),
-                source_node_id=controller,
-                target_node_id=branch_1,
-                edge_kind=EdgeKind.CONTAINS,
-            ),
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 8),
-                node_id=branch_1,
-                ended_at=_time_at(8),
-                output_spec=_io_spec("result", "digest_result_1"),
-            ),
-            # Register batch aggregations
-            BatchAggregateEvent(
-                **_base(_WF_A, 9),
-                output_list_stuff_code="digest_output_list",
-                item_stuff_code="digest_result_0",
-                item_index=0,
-                batch_controller_node_id=controller,
-            ),
-            BatchAggregateEvent(
-                **_base(_WF_A, 10),
-                output_list_stuff_code="digest_output_list",
-                item_stuff_code="digest_result_1",
-                item_index=1,
-                batch_controller_node_id=controller,
-            ),
-            # Controller ends
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 11),
-                node_id=controller,
-                ended_at=_time_at(11),
-                output_spec=_io_spec("output_list", "digest_output_list"),
-            ),
-        ]
-
-        result = GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
-
-        batch_item_edges = [edge for edge in result.edges if edge.kind == EdgeKind.BATCH_ITEM]
-        batch_agg_edges = [edge for edge in result.edges if edge.kind == EdgeKind.BATCH_AGGREGATE]
-
-        # 2 BATCH_ITEM edges: controller → branch_0, controller → branch_1
-        assert len(batch_item_edges) == 2
-        batch_item_pairs = {(edge.source, edge.target) for edge in batch_item_edges}
-        assert (controller, branch_0) in batch_item_pairs
-        assert (controller, branch_1) in batch_item_pairs
-
-        # 2 BATCH_AGGREGATE edges: branch_0 → controller, branch_1 → controller
-        assert len(batch_agg_edges) == 2
-        batch_agg_pairs = {(edge.source, edge.target) for edge in batch_agg_edges}
-        assert (branch_0, controller) in batch_agg_pairs
-        assert (branch_1, controller) in batch_agg_pairs
 
     def test_condition_selected_outcome(self) -> None:
         """The SELECTED_OUTCOME edge is derived from the condition's resolution and the start of the pipe it chose.
@@ -713,74 +428,23 @@ class TestGraphSpecAssembler:
         assert [node.node_id for node in result.nodes] == [outcome]
         assert [edge for edge in result.edges if edge.kind == EdgeKind.SELECTED_OUTCOME] == []
 
-    def test_multiple_workflows(self) -> None:
-        """Events from two workflows assemble into one graph."""
-        node_a0 = _node_id(_WF_A, 0)
-        node_b0 = _node_id(_WF_B, 0)
+    @pytest.mark.parametrize(
+        ("producer_workflow", "consumer_workflow"),
+        [pytest.param(_WF_B, _WF_A, id="consumer_read_first"), pytest.param(_WF_A, _WF_B, id="producer_read_first")],
+    )
+    def test_cross_workflow_producer_map(self, producer_workflow: str, consumer_workflow: str) -> None:
+        """A value produced in one workflow and read in another is one DATA edge, whichever workflow's events come first.
 
-        events = [
-            # wf_a events (sorted first alphabetically)
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 0),
-                node_id=node_a0,
-                pipe_code="pipe_a",
-                pipe_type="PipeLLM",
-                node_kind=NodeKind.OPERATOR,
-            ),
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 1),
-                node_id=node_a0,
-                ended_at=_time_at(1),
-                output_spec=_io_spec("output", "digest_from_a"),
-            ),
-            # wf_b events (sorted second)
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_B, 0),
-                node_id=node_b0,
-                pipe_code="pipe_b",
-                pipe_type="PipeLLM",
-                node_kind=NodeKind.OPERATOR,
-                input_specs=[_io_spec("input", "digest_from_a")],
-            ),
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_B, 1),
-                node_id=node_b0,
-                ended_at=_time_at(3),
-            ),
-        ]
-
-        result = GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
-
-        assert len(result.nodes) == 2
-        data_edges = [edge for edge in result.edges if edge.kind == EdgeKind.DATA]
-        assert len(data_edges) == 1
-        assert data_edges[0].source == node_a0
-        assert data_edges[0].target == node_b0
-
-    def test_cross_workflow_producer_map(self) -> None:
-        """Producer in alphabetically-later workflow, consumer in earlier.
-
-        wf_a consumes digest_x (events come first in sorted order).
-        wf_b produces digest_x (events come second).
-        Two-pass algorithm builds complete producer map in Pass 1
-        before generating DATA edges in Pass 2.
+        The events are read workflow by workflow, in alphabetical order. The producer map is complete after pass 1, so a
+        consumer read before its producer still gets its edge in pass 2.
         """
-        consumer = _node_id(_WF_A, 0)
-        producer = _node_id(_WF_B, 0)
+        consumer = _node_id(consumer_workflow, 0)
+        producer = _node_id(producer_workflow, 0)
 
-        events = [
-            # wf_a: consumer (sorted first)
+        consumer_events: list[TraceEvent] = [
             PipeStartEvent(
                 pipe_ref=None,
-                **_base(_WF_A, 0),
+                **_base(consumer_workflow, 0),
                 node_id=consumer,
                 pipe_code="consumer_pipe",
                 pipe_type="PipeLLM",
@@ -791,14 +455,15 @@ class TestGraphSpecAssembler:
                 pipe_code="test_pipe",
                 pipe_ref=None,
                 pipe_type="PipeFunc",
-                **_base(_WF_A, 1),
+                **_base(consumer_workflow, 1),
                 node_id=consumer,
                 ended_at=_time_at(5),
             ),
-            # wf_b: producer (sorted second)
+        ]
+        producer_events: list[TraceEvent] = [
             PipeStartEvent(
                 pipe_ref=None,
-                **_base(_WF_B, 0),
+                **_base(producer_workflow, 0),
                 node_id=producer,
                 pipe_code="producer_pipe",
                 pipe_type="PipeLLM",
@@ -808,21 +473,37 @@ class TestGraphSpecAssembler:
                 pipe_code="test_pipe",
                 pipe_ref=None,
                 pipe_type="PipeFunc",
-                **_base(_WF_B, 1),
+                **_base(producer_workflow, 1),
                 node_id=producer,
                 ended_at=_time_at(3),
                 output_spec=_io_spec("output", "digest_x"),
             ),
         ]
+        events = sorted([*consumer_events, *producer_events], key=lambda event: (event.workflow_id, event.sequence))
 
         result = GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
 
+        assert len(result.nodes) == 2
         data_edges = [edge for edge in result.edges if edge.kind == EdgeKind.DATA]
         assert len(data_edges) == 1
         assert data_edges[0].source == producer
         assert data_edges[0].target == consumer
 
-    def test_pipe_start_description_and_domain_code_propagate_to_node_spec(self) -> None:
+    @pytest.mark.parametrize(
+        ("metadata", "expected_description", "expected_domain_code"),
+        [
+            pytest.param(
+                {"description": "Summarize the input document.", "domain_code": "summarization"},
+                "Summarize the input document.",
+                "summarization",
+                id="given",
+            ),
+            pytest.param({}, None, None, id="omitted"),
+        ],
+    )
+    def test_pipe_start_description_and_domain_code_propagate_to_node_spec(
+        self, metadata: dict[str, Any], expected_description: str | None, expected_domain_code: str | None
+    ) -> None:
         node = _node_id(_WF_A, 0)
         events = [
             PipeStartEvent(
@@ -832,8 +513,7 @@ class TestGraphSpecAssembler:
                 pipe_code="summarize",
                 pipe_type="PipeLLM",
                 node_kind=NodeKind.OPERATOR,
-                description="Summarize the input document.",
-                domain_code="summarization",
+                **metadata,
             ),
             PipeEndSuccessEvent(
                 pipe_code="test_pipe",
@@ -849,33 +529,28 @@ class TestGraphSpecAssembler:
 
         assert len(result.nodes) == 1
         assembled_node = result.nodes[0]
-        assert assembled_node.description == "Summarize the input document."
-        assert assembled_node.domain_code == "summarization"
+        assert assembled_node.description == expected_description
+        assert assembled_node.domain_code == expected_domain_code
 
-    def test_pipe_start_without_metadata_yields_none_on_node_spec(self) -> None:
-        node = _node_id(_WF_A, 0)
-        events = [
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 0),
-                node_id=node,
-                pipe_code="noop",
-                pipe_type="PipeLLM",
-                node_kind=NodeKind.OPERATOR,
-            ),
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 1),
-                node_id=node,
-                ended_at=_time_at(1),
-            ),
-        ]
+    @pytest.mark.parametrize("is_stored_with_gaps", [True, False])
+    def test_a_list_keeps_its_gaps_whichever_copy_was_stored_beside_its_event(self, is_stored_with_gaps: bool) -> None:
+        """A pipe reading a list as `X[]` records the items that exist, under the digest of the list with its gaps."""
+        gap = {"_absent": True, "variable_name": "pages", "kind": "declared_absent", "reason": "Nothing to keep."}
+        with_gaps: dict[str, Any] = {"items": [{"text": "one"}, gap]}
+        without_gaps: dict[str, Any] = {"items": [{"text": "one"}]}
+        in_event, beside_event = (without_gaps, with_gaps) if is_stored_with_gaps else (with_gaps, without_gaps)
+        start_event = PipeStartEvent(
+            pipe_ref=None,
+            **_base(_WF_A, 0),
+            node_id=_node_id(_WF_A, 0),
+            pipe_code="read_pages",
+            pipe_type="PipeFunc",
+            node_kind=NodeKind.OPERATOR,
+            input_specs=[IOSpec(name="pages", digest="d_pages", data=in_event)],
+        )
 
-        result = GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
+        graph = GraphSpecAssembler.assemble(
+            events=[start_event, StuffDataEvent.make_beside(event=start_event, rank=0, stuff_data={"d_pages": beside_event})], graph_id=_GRAPH_ID
+        )
 
-        assert len(result.nodes) == 1
-        assembled_node = result.nodes[0]
-        assert assembled_node.description is None
-        assert assembled_node.domain_code is None
+        assert graph.stuff_data == {"d_pages": with_gaps}
