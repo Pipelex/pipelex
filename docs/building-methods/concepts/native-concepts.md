@@ -429,6 +429,8 @@ class PageContent(StructuredContent):
 - `text_and_images`: The extracted text and embedded images from the page
 - `page_view`: A screenshot or rendering of the entire page
 
+Written as text, in a prompt or in the `main_stuff.md` of a run's output, a page is its text alone. A prompt sends its images with [`| with_images`](../pipes/pipe-operators/PipeLLM.md#pages-and-structures-holding-images).
+
 **Use for:** Document pages extracted by `PipeExtract`, individual pages from multi-page documents.
 
 ### DynamicContent

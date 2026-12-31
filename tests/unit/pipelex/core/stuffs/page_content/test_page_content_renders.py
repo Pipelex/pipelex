@@ -10,7 +10,7 @@ class TestPageContentRenders:
     """Tests for PageContent render methods."""
 
     def test_rendered_markdown(self):
-        """Verify rendered_markdown returns structured content."""
+        """Verify rendered_markdown returns the page's text."""
         text_and_images = TextAndImagesContent(
             text=TextContent(text="Page content text"),
             images=None,
@@ -20,7 +20,7 @@ class TestPageContentRenders:
         assert result == PageContentCases.EXPECTED_RENDERED_MARKDOWN
 
     def test_rendered_for_prompt(self):
-        """Verify rendered_for_prompt returns markdown format."""
+        """Verify rendered_for_prompt returns the page's text."""
         text_and_images = TextAndImagesContent(
             text=TextContent(text="Page content text"),
             images=None,

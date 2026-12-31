@@ -83,6 +83,34 @@ In this example:
 
 An input name is always a plain name: a key such as `"page.page_view" = "Image"` is refused as `invalid_input_name`. When a pipe should receive only the field, under a name of its own, the calling sequence binds the field with a binding step, `{ from = "page.page_view", result = "page_view" }`, and the pipe declares `page_view = "Image"`.
 
+### Pages and Structures Holding Images
+
+A `Page` printed whole, with `@page` or `$page`, is written as its text. Its images and its page view are neither sent nor mentioned, and a `Page[]` is written the same way, page after page. To send the images too, use the `with_images` filter:
+
+```toml
+[pipe.describe_page]
+type = "PipeLLM"
+description = "Describe a page and its pictures"
+inputs = { page = "Page" }
+output = "Text"
+prompt = """
+Describe this page and its pictures:
+
+{{ page | with_images }}
+"""
+```
+
+To give the model something about the images without sending them, such as their captions, loop over them:
+
+```jinja2
+$page
+{% for image in page.text_and_images.images %}
+- {{ image.caption }}: {{ image.url }}
+{% endfor %}
+```
+
+Any other structure printed whole is written field by field. An image, a document or a recording it holds is written as its address and what describes it, such as its caption or its title. Its `public_url`, which may be a signed link, is left out.
+
 ### Multiple Images
 
 You can include multiple images in a single prompt by listing them in the inputs:

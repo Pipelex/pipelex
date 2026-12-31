@@ -80,6 +80,15 @@ prompt = "{{ page | with_images }}"
 
 Without `| with_images`, only the text representation is sent. With it, nested images are extracted and included.
 
+The text representation says little of the images:
+
+- **A `Page` or a `TextAndImages` is written as its text.** Its images and its page view leave no trace in the prompt.
+- **An image, a document or a recording held in a field of another structure is written as the fields it has**: its `url`, its caption or title, its MIME type. Its `public_url` is left out, since it may be a signed link, which is a credential that expires and is often longer than the text around it. Its empty fields are left out too. The bytes of a `data:` URL are replaced by a description.
+
+The same text is written in the `main_stuff.md` of a run's output. A template that asks for another format by name, with `format("json")` or `format("html")`, still writes the `public_url`, and so does one that reads the field itself.
+
+In the code, a content says what it is written as inside another one with `rendered_held_form()` (the `HeldFormRenderable` protocol in `pipelex/tools/typing/pydantic_utils.py`).
+
 The structure may hold its images in a field, in a list, in a list of structures or in a structure nested at any depth. The filter is refused when the method loads if the structure holds no image anywhere, if the input is itself an `Image` (write `$image` or `@image`), or if the input is `Dynamic` or `Anything`, since nothing says what those hold.
 
 ---
@@ -156,10 +165,10 @@ page_view: [Image 2]
 
 | Structure | Without Filter | With Filter |
 |-----------|---------------|-------------|
-| `Page` | Text only | Text + images |
+| `Page` | The page's text only | Text + images |
 | `Document` | Text only | Refused: a `Document` holds no image field |
 | `list[Article]` | Text only | Text + all nested images |
-| Custom struct with images | Text only | Text + images |
+| Custom struct with images | Its fields, each image as its address and caption | Text + images |
 
 ---
 
