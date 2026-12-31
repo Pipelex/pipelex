@@ -105,6 +105,7 @@ class TestPackageCheckout:
         assert _files(fetched.package_dir) == {"METHODS.toml", "scoring.mthds", "templates/page.html"}
         assert (fetched.package_dir / "templates" / "page.html").read_text(encoding="utf-8") == "<h1>Score</h1>"
         assert _files(clone_dir) == {f"methods/scoring/{path}" for path in _files(fetched.package_dir)}
+        assert not (clone_dir / "assets").exists()
         if allows_filter:
             assert _stored_bytes(clone_dir) < OTHER_FILE_BYTES // 10
         else:
