@@ -258,6 +258,23 @@ class TestBuildValidationErrorItems:
         assert len(problem_items) == len(builder_dicts)
         assert [item.location.pipe if item.location else None for item in problem_items] == [item.get("pipe_code") for item in builder_dicts]
 
+    def test_non_fixable_blueprint_error_has_no_suggested_fix(self) -> None:
+        """An un-enriched INVALID_PIPE_CODE_SYNTAX (no ``stripped_pipe_code``) keeps ``suggested_fix`` unset."""
+        items = build_validation_error_items(
+            blueprint_errors=[
+                PipelexBundleBlueprintValidationErrorData(
+                    error_type=PipeValidationErrorType.INVALID_PIPE_CODE_SYNTAX,
+                    domain_code="nativefix",
+                    source="main.mthds",
+                    message="Invalid pipe code syntax",
+                ),
+            ],
+            factory_errors=[],
+            pipe_validation_errors=[],
+        )
+        assert len(items) == 1
+        assert items[0].suggested_fix is None
+
     def test_non_fixable_pipe_validation_error_has_no_suggested_fix(self) -> None:
         """A pipe-validation item with no enriched data keeps suggested_fix unset (wire unchanged)."""
         items = _build_items(_all_category_error())

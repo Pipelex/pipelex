@@ -12,6 +12,26 @@ from pipelex.pipe_operators.llm.pipe_llm_blueprint import PipeLLMBlueprint
 class TestImageReferencesFactoryLevel:
     """Tests for ImageReference creation at factory time (PipeFactory.make_from_blueprint)."""
 
+    def test_nested_image_without_filter_no_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
+        """Test that struct with nested images WITHOUT | with_images creates NO reference."""
+        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
+
+        pipe_llm_blueprint = PipeLLMBlueprint(
+            description="Test no reference without filter",
+            inputs={"page": "Page"},
+            output="Text",
+            prompt="Describe the page: $page",
+        )
+
+        pipe_llm = PipeFactory[PipeLLM].make_from_blueprint(
+            domain_code="test_pipes",
+            pipe_code="test_no_reference",
+            blueprint=pipe_llm_blueprint,
+        )
+
+        # Without | with_images filter, no images should be included
+        assert pipe_llm.llm_prompt_spec.user_image_references is None
+
     def test_nested_image_with_filter_creates_nested_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
         """Test that struct with | with_images creates a NESTED reference."""
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
