@@ -349,6 +349,7 @@ class TestStructuredStop:
             await _generate(mocker, mode=mode, llm_job=llm_job, transport=transport)
 
         assert exc_info.value.output_tokens == expected_output_tokens
+        assert llm_job.job_report.attempt_count == 1
         # The usage the job reports, and is priced on, still counts the two apart
         tokens_usage = llm_job.job_report.llm_tokens_usage
         assert tokens_usage is not None
