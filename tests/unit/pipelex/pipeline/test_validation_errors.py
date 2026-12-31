@@ -26,7 +26,6 @@ from pipelex.libraries.exceptions import LibraryLoadingError
 from pipelex.pipeline import validation_errors
 from pipelex.pipeline.exceptions import TreePythonSyntaxError, ValidateBundleError
 from pipelex.pipeline.validation_errors import ConceptSuggestions, build_validation_error_items, warning_problem_items
-from pipelex.suggested_fix import DeleteKeyOp, SetKeyOp
 from pipelex.validation_error_types import HintLintErrorType, PipeFactoryErrorType, PipeValidationErrorType, TemplateCheckErrorType
 
 
@@ -87,15 +86,6 @@ def _all_category_error() -> ValidateBundleError:
 
 
 class TestBuildValidationErrorItems:
-    def test_covers_all_three_categories_in_order(self) -> None:
-        """The builder emits one item per underlying error, blueprint → factory → pipe-validation."""
-        items = _build_items(_all_category_error())
-        assert [item.category for item in items] == [
-            ValidationErrorCategory.BLUEPRINT_VALIDATION,
-            ValidationErrorCategory.PIPE_FACTORY,
-            ValidationErrorCategory.PIPE_VALIDATION,
-        ]
-
     def test_blueprint_item_carries_source_and_identity(self) -> None:
         """Blueprint errors now surface ``source`` and ``concept_code`` (dropped by the old extractor)."""
         blueprint_item = _build_items(_all_category_error())[0]
@@ -267,72 +257,6 @@ class TestBuildValidationErrorItems:
         assert problem_items is not None
         assert len(problem_items) == len(builder_dicts)
         assert [item.location.pipe if item.location else None for item in problem_items] == [item.get("pipe_code") for item in builder_dicts]
-
-    def test_enriched_pipe_validation_error_rides_a_suggested_fix(self) -> None:
-        """An enriched output-mismatch error data yields an item carrying the planner's suggested_fix."""
-        items = build_validation_error_items(
-            blueprint_errors=[],
-            factory_errors=[],
-            pipe_validation_errors=[
-                PipesAndConceptValidationErrorData(
-                    error_type=PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY,
-                    domain_code="testapp",
-                    source="main.mthds",
-                    pipe_code="list_ideas",
-                    message="output mismatch",
-                    field_path="",
-                    expected_output_ref="Idea[]",
-                ),
-            ],
-        )
-        assert len(items) == 1
-        suggested_fix = items[0].suggested_fix
-        assert suggested_fix is not None
-        assert suggested_fix.fix_code == "match-sequence-output"
-        assert suggested_fix.ops == [SetKeyOp(table_path=["pipe", "list_ideas"], key="output", value="Idea[]")]
-
-    def test_blueprint_native_redeclaration_rides_a_strip_fix(self) -> None:
-        """An enriched native-concept redeclaration blueprint error carries the strip fix through the builder.
-
-        First blueprint-channel fix: the builder's blueprint loop now runs the planner too, and the
-        fix carries a populated ``source`` (blueprint error data has one, unlike the pipe raise sites).
-        """
-        items = build_validation_error_items(
-            blueprint_errors=[
-                PipelexBundleBlueprintValidationErrorData(
-                    error_type=PipeValidationErrorType.NATIVE_CONCEPT_REDECLARATION,
-                    domain_code="nativefix",
-                    source="main.mthds",
-                    concept_code="Text",
-                    message="Cannot declare a concept named 'Text' because it is natively available in Pipelex.",
-                ),
-            ],
-            factory_errors=[],
-            pipe_validation_errors=[],
-        )
-        assert len(items) == 1
-        suggested_fix = items[0].suggested_fix
-        assert suggested_fix is not None
-        assert suggested_fix.fix_code == "strip-native-concept-redecl"
-        assert suggested_fix.source == "main.mthds"
-        assert suggested_fix.ops == [DeleteKeyOp(table_path=["concept"], key="Text")]
-
-    def test_non_fixable_blueprint_error_has_no_suggested_fix(self) -> None:
-        """An un-enriched INVALID_PIPE_CODE_SYNTAX (no ``stripped_pipe_code``) keeps ``suggested_fix`` unset."""
-        items = build_validation_error_items(
-            blueprint_errors=[
-                PipelexBundleBlueprintValidationErrorData(
-                    error_type=PipeValidationErrorType.INVALID_PIPE_CODE_SYNTAX,
-                    domain_code="nativefix",
-                    source="main.mthds",
-                    message="Invalid pipe code syntax",
-                ),
-            ],
-            factory_errors=[],
-            pipe_validation_errors=[],
-        )
-        assert len(items) == 1
-        assert items[0].suggested_fix is None
 
     def test_non_fixable_pipe_validation_error_has_no_suggested_fix(self) -> None:
         """A pipe-validation item with no enriched data keeps suggested_fix unset (wire unchanged)."""

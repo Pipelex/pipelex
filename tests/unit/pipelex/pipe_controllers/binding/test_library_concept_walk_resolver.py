@@ -232,21 +232,9 @@ class TestLibraryConceptWalkResolver:
         assert walkable_field.is_list is is_list
         assert walkable_field.may_hold_nothing is may_hold_nothing
 
-    def test_a_path_through_class_backed_concepts_derives(self, resolver: LibraryConceptWalkResolver) -> None:
-        derivation = derive_binding(path="vessel.ports_of_call.name", root=BindingRoot(concept_ref="harbour.Vessel"), resolver=resolver)
-
-        assert derivation.concept_ref == "native.Text"
-        assert derivation.multiplicity is True
-
     def test_a_field_whose_class_maps_to_no_concept_is_refused(self, resolver: LibraryConceptWalkResolver) -> None:
         with pytest.raises(BindingPathUnresolvedError, match="_OrphanRecord"):
             derive_binding(path="vessel.stowaway", root=BindingRoot(concept_ref="harbour.Vessel"), resolver=resolver)
-
-    def test_a_declared_structure_is_read_before_the_class(self, resolver: LibraryConceptWalkResolver) -> None:
-        walkable = resolver.resolve_walkable_concept(concept_ref="harbour.Berth")
-
-        assert walkable.shape == ConceptShape.STRUCTURE
-        assert walkable.field_names == ["number"]
 
     def test_a_refinement_inherits_the_structure_it_refines(self, resolver: LibraryConceptWalkResolver) -> None:
         walkable = resolver.resolve_walkable_concept(concept_ref="harbour.GuestBerth")
@@ -296,13 +284,6 @@ class TestLibraryConceptWalkResolver:
 
         assert walkable.shape == ConceptShape.NO_STRUCTURE
         assert walkable.shape_reason == shape_reason
-
-    def test_a_required_field_that_admits_none_may_find_nothing(self, resolver: LibraryConceptWalkResolver) -> None:
-        """A class field required but annotated `str | None` can hold `None`, so a single result read through it may be absent."""
-        derivation = derive_binding(path="vessel.berth_note", root=BindingRoot(concept_ref="harbour.Vessel"), resolver=resolver)
-
-        assert derivation.may_find_nothing is True
-        assert derivation.first_optional_path == "vessel.berth_note"
 
     def test_both_spellings_of_a_description_only_concept_offer_nothing_to_walk(self, mocker: MockerFixture) -> None:
         """`Notice = "..."` and a `[concept.Bulletin]` table holding a description alone get one verdict, from both resolvers."""

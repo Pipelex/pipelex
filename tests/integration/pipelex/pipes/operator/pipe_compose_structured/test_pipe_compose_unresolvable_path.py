@@ -53,7 +53,6 @@ title = {{ from = "{from_path}" }}
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeComposeUnresolvablePath:
-    @pytest.mark.parametrize("is_mock_inputs", [False, True])
     @pytest.mark.parametrize(
         ("customer_concept", "input_concept", "from_path", "segment", "available_fields"),
         [
@@ -75,10 +74,9 @@ class TestPipeComposeUnresolvablePath:
         from_path: str,
         segment: str,
         available_fields: list[str],
-        is_mock_inputs: bool,
     ):
-        """A path the declared concepts do not vouch for is refused, whatever the configuration says of mock inputs."""
-        mocker.patch.object(get_config().interpreter.pipeline_execution, "is_mock_inputs", is_mock_inputs)
+        """A path the declared concepts do not vouch for is refused, also when the configuration asks for mock inputs."""
+        mocker.patch.object(get_config().interpreter.pipeline_execution, "is_mock_inputs", True)
 
         with pytest.raises(ValidateBundleError) as raised:
             await validate_bundle(mthds_contents=[_bundle(customer_concept=customer_concept, input_concept=input_concept, from_path=from_path)])

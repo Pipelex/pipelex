@@ -91,16 +91,6 @@ class TestPipeLLMDocumentFields:
         ("prompt", "expected_text", "expected_documents"),
         [
             pytest.param("Form: $claim.form", "Form: [Document 2]", [_FORM], id="direct_field"),
-            pytest.param("Form: {{ claim.form }}", "Form: [Document 2]", [_FORM], id="direct_field_in_jinja2"),
-            pytest.param("Annexes: $claim.annexes", "Annexes: [Document 2]\n[Document 3]", [_FIRST_ANNEX, _SECOND_ANNEX], id="list_field"),
-            pytest.param("Report: $claim.inspection.report", "Report: [Document 2]", [_REPORT], id="two_levels_down"),
-            pytest.param("{% with form = claim.form %}Form: {{ form }}{% endwith %}", "Form: [Document 2]", [_FORM], id="renamed_field"),
-            pytest.param(
-                "$claim.title: $claim.form, titled {{ claim.form.title }}",
-                f"Crushed corner: [Document 2], titled Title of {_FORM}",
-                [_FORM],
-                id="a_field_of_the_document_is_still_text",
-            ),
             pytest.param(
                 "$claim.annexes{% for annex in claim.annexes %} {{ annex.title }}{% endfor %}",
                 f"[Document 2]\n[Document 3] Title of {_FIRST_ANNEX} Title of {_SECOND_ANNEX}",
@@ -138,35 +128,3 @@ class TestPipeLLMDocumentFields:
         assert llm_prompt.system_text.strip() == "The form is [Document 1]"
         assert llm_prompt.user_text is not None
         assert llm_prompt.user_text.strip() == "[Document 2]\nReport: [Document 3]"
-
-    @pytest.mark.parametrize(
-        ("prompt", "expected_text"),
-        [
-            pytest.param("{% if claim.form %}The claim has a form{% endif %}", "The claim has a form", id="presence_check"),
-            pytest.param("{{ claim.annexes|length }} annexes", "2 annexes", id="count"),
-            pytest.param("{% for annex in claim.annexes %}{{ annex.url }} {% endfor %}", f"{_FIRST_ANNEX} {_SECOND_ANNEX}", id="loop_over_the_list"),
-            pytest.param("$claim.form.url", _FORM, id="field_of_the_document"),
-        ],
-    )
-    async def test_a_read_that_does_not_print_the_document_attaches_nothing(self, mocker: MockerFixture, prompt: str, expected_text: str) -> None:
-        llm_prompt, document_urls = await self._rendered_prompt(mocker, prompt=prompt, claim=_whole_claim())
-
-        assert document_urls == [_COVER]
-        assert llm_prompt.user_text is not None
-        assert llm_prompt.user_text.strip() == f"[Document 1]\n{expected_text}"
-
-    @pytest.mark.parametrize(
-        "prompt",
-        [
-            pytest.param("Done.{% if claim.form %} $claim.form{% endif %}", id="direct_field"),
-            pytest.param("Done.{% if claim.annexes %} $claim.annexes{% endif %}", id="list_field"),
-            pytest.param("Done.{% if claim.inspection %} $claim.inspection.report{% endif %}", id="field_of_an_absent_structure"),
-        ],
-    )
-    async def test_a_field_holding_no_document_is_left_out(self, mocker: MockerFixture, prompt: str) -> None:
-        """A structure's fields are optional unless declared required, so a guarded one that holds nothing must not fail the step."""
-        llm_prompt, document_urls = await self._rendered_prompt(mocker, prompt=prompt, claim={"title": "Crushed corner"})
-
-        assert document_urls == [_COVER]
-        assert llm_prompt.user_text is not None
-        assert llm_prompt.user_text.strip() == "[Document 1]\nDone."

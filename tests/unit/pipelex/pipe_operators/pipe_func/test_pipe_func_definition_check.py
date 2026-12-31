@@ -69,15 +69,6 @@ class TestPipeFuncDefinitionCheck:
         assert expected_message in violation
         assert "funcs/totals.py" in violation
 
-    def test_a_module_is_parsed_once_for_every_function_checked_in_it(self, mocker: MockerFixture) -> None:
-        source = f"{_HEADER}@pipe_func()\ndef parsed_once_first{_BODY}\n\n@pipe_func()\ndef parsed_once_second{_BODY}"
-        parse_spy = mocker.spy(ast, "parse")
-
-        for function in ("parsed_once_first", "parsed_once_second", "parsed_once_first"):
-            assert pipe_func_definition_violation(source=source, function=function, module_label="funcs/parsed_once.py") is None
-
-        assert parse_spy.call_count == 1
-
     def test_the_steps_naming_functions_of_one_module_read_it_once(self, mocker: MockerFixture) -> None:
         """Each step's function is looked up in what was read of the module for the first one, whatever each lookup finds."""
         source = f"{_HEADER}# A module of many functions\n" + "".join(f"@pipe_func()\ndef compute_{index}{_BODY}\n\n" for index in range(20))

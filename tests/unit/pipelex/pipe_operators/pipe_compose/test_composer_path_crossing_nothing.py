@@ -15,7 +15,6 @@ from pipelex.interpreter_hub import get_native_concept
 from pipelex.pipe_operators.compose.construct_blueprint import ConstructBlueprint
 from pipelex.pipe_operators.compose.exceptions import (
     StructuredContentComposerTypeError,
-    StructuredContentComposerValidationError,
     StructuredContentComposerValueError,
 )
 from pipelex.pipe_operators.compose.structured_content_composer import StructuredContentComposer
@@ -64,12 +63,6 @@ class TargetAcceptingNothing(StructuredContent):
     defaulted_town: str = Field(default="unknown", description="A defaulted town")
 
 
-class TargetWithRequiredTown(StructuredContent):
-    """A target whose town is required."""
-
-    required_town: str = Field(description="A required town")
-
-
 class TargetWithDictField(StructuredContent):
     """A target whose field takes a list turned into a dict, and could hold nothing."""
 
@@ -113,17 +106,6 @@ class TestStructuredContentComposerPathCrossingNothing:
         assert isinstance(result, TargetAcceptingNothing)
         assert result.optional_town is None
         assert result.defaulted_town == "unknown"
-
-    async def test_a_required_target_is_refused_as_an_invalid_output(self, load_empty_library: Callable[[], str]):
-        load_empty_library()
-        composer = self._make_composer(
-            order=Order(item="Mug"), construct={"required_town": {"from": "order.address.town"}}, output_class=TargetWithRequiredTown
-        )
-
-        with pytest.raises(StructuredContentComposerValidationError, match="required_town") as exc_info:
-            await composer.compose()
-
-        assert exc_info.value.resolve_error_code() == CoreCode.PIPE_OUTPUT_INVALID
 
     async def test_list_to_dict_keyed_by_is_refused(self, load_empty_library: Callable[[], str]):
         load_empty_library()

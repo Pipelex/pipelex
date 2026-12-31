@@ -271,30 +271,32 @@ class TestPipeStructureSpreadsheet:
             {"line": 2, "item": "Ink", "amount": None, "approved": None, "due": None, "label": None},
         ]
 
+    @pytest.mark.parametrize(
+        "output_multiplicity",
+        [
+            pytest.param(None, id="no-multiplicity-asked"),
+            pytest.param(True, id="a-list-asked"),
+        ],
+    )
     @pytest.mark.asyncio(loop_scope="class")
-    async def test_a_csv_file_is_read_by_the_standard_conversions(self, job_metadata: JobMetadata) -> None:
+    async def test_a_csv_file_is_read_by_the_standard_conversions(
+        self, job_metadata: JobMetadata, output_multiplicity: VariableMultiplicity | None
+    ) -> None:
         csv_bytes = b"item,amount,approved,due\nPaper,12.5,yes,2026-03-04\n\nInk,,no,\n"
         document = DocumentContent(url=_data_url(data=csv_bytes, mime_type="text/csv"), mime_type="text/csv", filename="budget.csv")
 
-        items = await _run(pipe=_structure_pipe(), document=document, job_metadata=job_metadata, pipe_run_mode=PipeRunMode.LIVE)
+        items = await _run(
+            pipe=_structure_pipe(),
+            document=document,
+            job_metadata=job_metadata,
+            pipe_run_mode=PipeRunMode.LIVE,
+            output_multiplicity=output_multiplicity,
+        )
 
         assert [item.model_dump() for item in items] == [
             {"line": 1, "item": "Paper", "amount": 12.5, "approved": True, "due": date(2026, 3, 4), "label": None},
             {"line": 2, "item": "Ink", "amount": None, "approved": False, "due": None, "label": None},
         ]
-
-    @pytest.mark.asyncio(loop_scope="class")
-    async def test_a_value_the_standard_refuses_names_the_row_and_the_field(self, job_metadata: JobMetadata) -> None:
-        csv_bytes = b'item,amount\nPaper,"1,5"\n'
-        document = DocumentContent(url=_data_url(data=csv_bytes, mime_type="text/csv"), mime_type="text/csv", filename="budget.csv")
-
-        with pytest.raises(PipeRouterError) as exc_info:
-            await _run(pipe=_structure_pipe(), document=document, job_metadata=job_metadata, pipe_run_mode=PipeRunMode.LIVE)
-
-        assert isinstance(exc_info.value.__cause__, CsvCoercionError)
-        message = str(exc_info.value.__cause__)
-        assert "data row 1 (row 2)" in message
-        assert "field amount" in message
 
     @pytest.mark.asyncio(loop_scope="class")
     async def test_the_rows_of_one_table_share_one_pattern_search_budget(self, job_metadata: JobMetadata, mocker: MockerFixture) -> None:
@@ -364,14 +366,3 @@ class TestPipeStructureSpreadsheet:
         wire = cause.to_problem(view=ProblemView.CALLER).to_wire()
         assert wire.get("code") == CoreCode.METHOD_OUTPUT_MULTIPLICITY_MISMATCH
         assert wire.get("params") == {"pipe": "read_budget", "declared": "list", "expected": expected}, wire
-
-    @pytest.mark.asyncio(loop_scope="class")
-    async def test_a_run_asking_for_a_list_reads_the_table(self, job_metadata: JobMetadata) -> None:
-        csv_bytes = b"item,amount\nPaper,2\n"
-        document = DocumentContent(url=_data_url(data=csv_bytes, mime_type="text/csv"), mime_type="text/csv", filename="budget.csv")
-
-        items = await _run(
-            pipe=_structure_pipe(), document=document, job_metadata=job_metadata, pipe_run_mode=PipeRunMode.LIVE, output_multiplicity=True
-        )
-
-        assert [item.model_dump()["item"] for item in items] == ["Paper"]

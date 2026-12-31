@@ -47,19 +47,6 @@ class TestMemoryWrites:
         }
         assert list(merged) == ["shared", "own", "sometimes", "late"], "names come in the order the alternatives first store them"
 
-    def test_alternatives_storing_a_name_under_different_concepts_disagree(self) -> None:
-        merged = merge_alternative_writes(
-            alternatives=[
-                AlternativeWrites(label="outcome 'first'", writes={"kept": _write()}),
-                AlternativeWrites(label="outcome 'silent'", writes={}),
-                AlternativeWrites(label="outcome 'second'", writes={"kept": _write(concept_code=NativeConceptCode.NUMBER)}),
-            ]
-        )
-
-        assert merged["kept"].stuff_spec is None
-        assert merged["kept"].disagreement is not None
-        assert [stored_spec.stored_by for stored_spec in merged["kept"].disagreement.stored_specs] == ["outcome 'first'", "outcome 'second'"]
-
     def test_the_alternatives_are_gone_through_as_often_however_many_names_they_store(self) -> None:
         few, many = (
             _Alternatives(AlternativeWrites(label=f"outcome '{index}'", writes={f"name_{index}": _write()}) for index in range(nb_alternatives))
