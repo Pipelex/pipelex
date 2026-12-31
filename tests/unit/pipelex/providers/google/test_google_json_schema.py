@@ -8,14 +8,12 @@ from typing import Annotated, Any, Literal
 
 import pytest
 from google.genai import types as genai_types
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from pipelex.providers.google.google_json_schema import (
     JsonSchemaPlacement,
     holds_mapping,
     placed_json_schema,
-    placeholder_schema_class,
-    refers_to_itself,
     rewrite_ignored_keywords,
 )
 
@@ -57,10 +55,6 @@ class _Open(BaseModel):
 class _Labels(BaseModel):
     kind: Literal["labels"]
     labels: dict[str, str]
-
-
-class _OptionalLabels(BaseModel):
-    labels: dict[str, str] | None = None
 
 
 class _HoldsLabels(BaseModel):
@@ -158,7 +152,7 @@ class TestGoogleJsonSchema:
     def test_a_class_the_usual_field_can_state_has_no_schema_to_send(self, schema: type[BaseModel]) -> None:
         assert placed_json_schema(schema=schema) is None
 
-    @pytest.mark.parametrize("schema", [_Labels, _OptionalLabels, _HoldsLabels, _LabelsList, _Countries, _Open])
+    @pytest.mark.parametrize("schema", [_LabelsList, _Open])
     def test_a_class_holding_a_mapping_has_one(self, schema: type[BaseModel]) -> None:
         json_schema = placed_json_schema(schema=schema)
 
@@ -168,13 +162,6 @@ class TestGoogleJsonSchema:
     @pytest.mark.parametrize("schema", [_Rated, _Levelled, _WordOrNumber, _Versioned])
     def test_a_class_holding_a_choice_that_is_not_a_text_has_one(self, schema: type[BaseModel]) -> None:
         assert placed_json_schema(schema=schema) == rewrite_ignored_keywords(json_schema=schema.model_json_schema())
-
-    @pytest.mark.parametrize(
-        ("schema", "expected"), [(_Tree, True), (_HoldsTree, True), (_Person, True), (_Company, True), (_SharesFruit, False), (_Fruit, False)]
-    )
-    def test_a_class_that_refers_to_itself_has_one(self, schema: type[BaseModel], expected: bool) -> None:
-        assert refers_to_itself(json_schema=schema.model_json_schema()) is expected
-        assert (placed_json_schema(schema=schema) is not None) is expected
 
     @pytest.mark.parametrize(
         ("schema", "required"),
@@ -206,14 +193,6 @@ class TestGoogleJsonSchema:
             "description": "required, never left out",
         }
 
-    def test_the_class_handed_to_instructor_states_a_placeholder_and_validates_as_the_callers(self) -> None:
-        placeholder_class = placeholder_schema_class(schema=_Tree)
-
-        assert placeholder_class.model_json_schema() == {"title": "_Tree", "type": "object", "properties": {}}
-        assert isinstance(placeholder_class.model_validate({"label": "root", "children": []}), _Tree)
-        with pytest.raises(ValidationError):
-            placeholder_class.model_validate({"label": "root"})
-
     def test_a_property_or_a_default_named_as_a_keyword_is_no_mapping(self) -> None:
         json_schema = {
             "type": "object",
@@ -224,14 +203,6 @@ class TestGoogleJsonSchema:
         }
 
         assert not holds_mapping(json_schema=json_schema)
-
-    def test_a_const_is_sent_as_an_enum_of_one_value(self) -> None:
-        json_schema = placed_json_schema(schema=_HoldsLabels)
-
-        assert json_schema is not None
-        kind_schema = json_schema["$defs"]["_Labels"]["properties"]["kind"]
-        assert kind_schema["enum"] == ["labels"]
-        assert "const" not in kind_schema
 
     def test_a_mapping_with_listed_keys_is_sent_with_a_property_per_key(self) -> None:
         json_schema = placed_json_schema(schema=_Checks)

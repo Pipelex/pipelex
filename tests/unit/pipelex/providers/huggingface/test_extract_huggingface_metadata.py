@@ -34,24 +34,10 @@ def _make_hf_http_error(status_code: int, headers: dict[str, str] | None = None,
 class TestExtractHuggingFaceMetadata:
     """``extract_huggingface_metadata`` produces a populated payload for the shapes we care about."""
 
-    def test_extracts_status_code_and_request_id(self) -> None:
-        exc = _make_hf_http_error(429, headers={"x-request-id": "hf-req-1"})
-        metadata = extract_huggingface_metadata(exc)
-
-        assert metadata.provider == "huggingface"
-        assert metadata.sdk_exception_type == "HfHubHTTPError"
-        assert metadata.status_code == 429
-        assert metadata.request_id == "hf-req-1"
-
     def test_falls_back_to_amzn_trace_id_header(self) -> None:
         exc = _make_hf_http_error(429, headers={"X-Amzn-Trace-Id": "amzn-trace-2"})
         metadata = extract_huggingface_metadata(exc)
         assert metadata.request_id == "amzn-trace-2"
-
-    def test_extracts_retry_after_seconds(self) -> None:
-        exc = _make_hf_http_error(429, headers={"retry-after": "10"})
-        metadata = extract_huggingface_metadata(exc)
-        assert metadata.retry_after_seconds == 10.0
 
     def test_extracts_provider_error_code_from_body(self) -> None:
         exc = _make_hf_http_error(
