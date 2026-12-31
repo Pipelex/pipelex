@@ -197,6 +197,17 @@ class TestExcludedFields:
             assert "title" in rendering
             assert _MARKER not in rendering.lower()
 
+    async def test_a_value_the_form_describes_runs_and_the_defaults_still_apply(self, result: ValidateBundleResult) -> None:
+        working_memory = InputShaper.shape(
+            {"order": _ORDER_VALUE},
+            input_specs=self._pipe(result, code="split").inputs,
+            concept_provider=get_concept_library(),
+            read_scope=None,
+        )
+
+        order = cast("ExcludedFieldsOrder", working_memory.root["order"].content)
+        assert (order.unlisted_code, order.unlisted_base, order.address.unlisted_zone) == ("unlisted-code", "unlisted-base", 7)
+
     async def test_a_caller_may_still_send_an_excluded_field(self, result: ValidateBundleResult) -> None:
         working_memory = InputShaper.shape(
             {"order": {**_ORDER_VALUE, "unlisted_code": "unlisted-sent"}},

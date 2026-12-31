@@ -17,6 +17,34 @@ class TestTemplateImageAnalyzer:
     # Direct Image References
     # --------------------------------------------------------------------------
 
+    def test_single_image_variable_creates_direct_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
+        """Test that a single Image variable creates a DIRECT reference."""
+        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
+
+        result = TemplateImageAnalyzer.analyze_template_for_images(
+            template_source="Describe this image:\n@image",
+            input_specs={"image": "Image"},
+            domain_code="test_pipes",
+        )
+
+        assert len(result) == 1
+        assert result[0].variable_path == "image"
+        assert result[0].kind == ImageReferenceKind.DIRECT
+
+    def test_nested_path_to_image_creates_direct_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
+        """Test that a nested path to an Image field creates a DIRECT reference."""
+        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
+
+        result = TemplateImageAnalyzer.analyze_template_for_images(
+            template_source="Look at this:\n@page.page_view",
+            input_specs={"page": "Page"},
+            domain_code="test_pipes",
+        )
+
+        assert len(result) == 1
+        assert result[0].variable_path == "page.page_view"
+        assert result[0].kind == ImageReferenceKind.DIRECT
+
     def test_image_list_input_creates_direct_list_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
         """Test that Image[] input creates a DIRECT_LIST reference."""
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
@@ -64,6 +92,20 @@ class TestTemplateImageAnalyzer:
         assert len(result) == 1
         assert result[0].variable_path == "page"
         assert result[0].kind == ImageReferenceKind.NESTED
+
+    def test_direct_and_nested_combined(self, load_test_library: Callable[[list[Path]], None]) -> None:
+        """Test template with both direct image and nested image references."""
+        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
+
+        result = TemplateImageAnalyzer.analyze_template_for_images(
+            template_source="Compare:\n@extra_photo\nwith {{ page | with_images }}",
+            input_specs={"extra_photo": "Image", "page": "Page"},
+            domain_code="test_pipes",
+        )
+
+        assert len(result) == 2
+        kinds = {ref.kind for ref in result}
+        assert kinds == {ImageReferenceKind.DIRECT, ImageReferenceKind.NESTED}
 
     # --------------------------------------------------------------------------
     # No Images Cases
