@@ -233,7 +233,8 @@ make docs-list                - List deployed documentation versions
 make docs-deploy VERSION=x.y.z - Deploy docs as version x.y.z (local, no push)
 make docs-deploy-stable       - Deploy stable docs with 'latest' alias (CI only)
 make docs-deploy-specific-version-pre-release - Deploy docs for the current version with 'pre-release' alias (CI only)
-make docs-deploy-root          - Deploy root assets (404.html, robots.txt, index.html) to gh-pages
+make docs-deploy-root          - Commit root assets (404.html, robots.txt, index.html) to the local gh-pages branch
+make docs-publish              - Remove old versions, commit root assets, push gh-pages and wait for the live site (CI only)
 make docs-delete VERSION=x.y.z - Delete a deployed documentation version
 
 make serve-graph              - Start HTTP server to view ReactFlow graphs (PORT=8765, DIR=temp/test_outputs)
@@ -284,7 +285,7 @@ export HELP
 	test-count check-test-badge \
 	ts-toolchain test-ts-gates ttg test-ffmpeg-gate tfg \
 	serve-graph serve-graph-bg stop-graph-server view-graph sg vg \
-	docs-deploy-root
+	docs-deploy-root docs-publish
 
 all help:
 	@echo "$$HELP"
@@ -1233,6 +1234,15 @@ Allow: /sitemap.xml
 Allow: /llms.txt
 Allow: /llms-full.txt
 Disallow: /0.
+Disallow: /1.
+Disallow: /2.
+Disallow: /3.
+Disallow: /4.
+Disallow: /5.
+Disallow: /6.
+Disallow: /7.
+Disallow: /8.
+Disallow: /9.
 Disallow: /pre-release/
 Disallow: /404.html
 
@@ -1263,20 +1273,34 @@ docs-deploy: env generate-error-registry-quiet
 	$(call PRINT_TITLE,"Deploying documentation version $(if $(VERSION),$(VERSION),$(DOCS_VERSION))")
 	$(VENV_MIKE) deploy $(if $(VERSION),$(VERSION),$(DOCS_VERSION))
 
+# A deployment commits everything to the local gh-pages branch, checks its size, pushes it once, so that GitHub
+# publishes once, and succeeds only when the live site serves it (docs/CLAUDE.md, "Deployment").
 docs-deploy-stable: export PATH := $(VIRTUAL_ENV)/bin:$(PATH)
 docs-deploy-stable: env generate-error-registry-quiet
 	$(call PRINT_TITLE,"Deploying stable documentation $(DOCS_VERSION) with latest alias")
-	$(VENV_MIKE) deploy --push --update-aliases $(DOCS_VERSION) latest
-	$(VENV_MIKE) set-default --push latest
-	$(MAKE) docs-deploy-root
+	git fetch origin gh-pages
+	$(VENV_PIPELEX_DEV) docs-site-check-version --version "$(DOCS_VERSION)" --alias latest
+	$(VENV_MIKE) deploy --update-aliases $(DOCS_VERSION) latest
+	$(VENV_MIKE) set-default latest
+	$(MAKE) docs-publish DOCS_ALIAS=latest
 
 docs-deploy-specific-version-pre-release: export PATH := $(VIRTUAL_ENV)/bin:$(PATH)
 docs-deploy-specific-version-pre-release: env generate-error-registry-quiet
 	$(call PRINT_TITLE,"Deploying documentation $(DOCS_VERSION) with pre-release alias")
-	$(VENV_MIKE) deploy --push --update-aliases $(DOCS_VERSION) pre-release
-	$(MAKE) docs-deploy-root
+	git fetch origin gh-pages
+	$(VENV_PIPELEX_DEV) docs-site-check-version --version "$(DOCS_VERSION)" --alias pre-release
+	$(VENV_MIKE) deploy --update-aliases $(DOCS_VERSION) pre-release
+	$(MAKE) docs-publish DOCS_ALIAS=pre-release
 
-# Deploy root assets (404.html, robots.txt, index.html, sitemap.xml) to gh-pages.
+# The root assets come before the pruning, which fits the site to its budget with them counted.
+docs-publish: env
+	$(MAKE) docs-deploy-root
+	$(VENV_PIPELEX_DEV) docs-site-prune
+	$(VENV_PIPELEX_DEV) docs-site-check-size
+	git push origin gh-pages
+	$(VENV_PIPELEX_DEV) docs-site-verify
+
+# Commit root assets (404.html, robots.txt, index.html, sitemap.xml, published.json) to the local gh-pages branch.
 # The root sitemap is generated from latest/sitemap.xml (not $(DOCS_VERSION)/) so
 # that pre-release deploys don't overwrite it with pages not served at /latest/.
 # Mike does NOT rewrite sitemap URLs for aliases — latest/sitemap.xml contains
@@ -1289,13 +1313,16 @@ docs-deploy-specific-version-pre-release: env generate-error-registry-quiet
 # WARNING: Do NOT insert comments inside the shell continuation chain below.
 # Lines starting with # after a \ continuation become shell comments that silently
 # truncate the command.
+# published.json names the deployment, so that docs-site-verify recognises it on the live site; the run's attempt
+# is part of the name, so a re-run always commits something, which is what makes GitHub publish again.
+DOCS_ALIAS ?= latest
+DOCS_DEPLOYMENT := $(if $(GITHUB_RUN_ID),$(GITHUB_RUN_ID)-$(GITHUB_RUN_ATTEMPT),local-$(shell date -u +%Y%m%dT%H%M%SZ))
 docs-deploy-root: env
 ifeq ($(SITE_DOMAIN),)
 	$(error SITE_DOMAIN is empty — docs/CNAME is missing or blank. Cannot generate root assets with valid URLs)
 endif
-	$(call PRINT_TITLE,"Deploying root assets to gh-pages")
-	@git fetch origin gh-pages:gh-pages 2>/dev/null || true; \
-	TMPDIR=$$(mktemp -d); \
+	$(call PRINT_TITLE,"Committing root assets to gh-pages")
+	@TMPDIR=$$(mktemp -d); \
 	trap "cd '$(CURDIR)'; git worktree remove '$$TMPDIR' 2>/dev/null || true; rm -rf '$$TMPDIR'" EXIT; \
 	git worktree add "$$TMPDIR" gh-pages && \
 	cp docs/404.html "$$TMPDIR/404.html" && \
@@ -1305,12 +1332,12 @@ endif
 	if [ -f "$$TMPDIR/latest/llms.txt" ]; then cp "$$TMPDIR/latest/llms.txt" "$$TMPDIR/llms.txt"; fi && \
 	if [ -f "$$TMPDIR/latest/llms-full.txt" ]; then cp "$$TMPDIR/latest/llms-full.txt" "$$TMPDIR/llms-full.txt"; fi && \
 	$(VENV_PIPELEX_DEV) write-error-type-redirects --site-root "$$TMPDIR" --quiet && \
+	$(VENV_PIPELEX_DEV) docs-site-stamp --site-root "$$TMPDIR" --version "$(DOCS_VERSION)" --alias "$(DOCS_ALIAS)" --commit "$$(git rev-parse HEAD)" --deployment "$(DOCS_DEPLOYMENT)" && \
 	cd "$$TMPDIR" && \
-	git add 404.html robots.txt index.html sitemap.xml && \
+	git add 404.html robots.txt index.html sitemap.xml published.json && \
 	(git add -A llms.txt llms-full.txt 2>/dev/null || true) && \
 	if [ -d errors ]; then git add -A errors; fi && \
-	(git diff --cached --quiet || git commit -m "Update root assets (404.html, robots.txt, index.html, sitemap.xml, llms.txt, error type redirects)") && \
-	git push origin gh-pages
+	(git diff --cached --quiet || git commit -m "Update root assets (404.html, robots.txt, index.html, sitemap.xml, llms.txt, error type redirects)")
 
 docs-delete: export PATH := $(VIRTUAL_ENV)/bin:$(PATH)
 docs-delete: env
