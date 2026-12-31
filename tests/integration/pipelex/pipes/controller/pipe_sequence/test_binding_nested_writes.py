@@ -382,10 +382,10 @@ class TestBindingNestedWrites:
             assert record_spec is not None
             assert record_spec.concept.concept_ref == shape.record_concept_ref
         assert typed_flow.binding_specs[1].concept.concept_ref == "native.Number"
+        assert (sequence.analyze_taint().output_taint is not None) is shape.is_maybe_absent
         # A binding naming a field `record` lacks is refused with the concept the flow types `record` as there.
         with pytest.raises(PipeValidationError, match=f"'record' holds a '{shape.record_concept_ref}', which has no field 'height'"):
             _load_sequence(mthds_content=mthds_content.replace('"record.weight"', '"record.height"'), library_id=load_empty_library())
-        assert (sequence.analyze_taint().output_taint is not None) is shape.is_maybe_absent
         if shape.is_maybe_absent:
             plain_output_content = mthds_content.replace('output = "Number?"', 'output = "Number"')
             with pytest.raises(PipeValidationError) as exc_info:
