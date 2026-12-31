@@ -264,8 +264,10 @@ class TestFetchMethodPackage:
         outside_file.write_text("host content", encoding="utf-8")
         (package_dir / "sneaky.txt").symlink_to(outside_file)
 
-        with pytest.raises(MethodPackageSymlinkError, match=re.escape("sneaky.txt")):
+        with pytest.raises(MethodPackageSymlinkError, match=re.escape("'github.com/acme/sneaky' contains a symlink ('sneaky.txt')")) as exc_info:
             ensure_package_within_bounds(package_dir=package_dir, package_address="github.com/acme/sneaky")
+
+        assert str(tmp_path) not in str(exc_info.value)
 
     def test_a_symlinked_directory_is_refused(self, tmp_path: Path) -> None:
         """A package carrying a directory symlink is refused too."""
