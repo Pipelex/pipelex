@@ -265,10 +265,12 @@ class TestMockInputsRunStandIns:
         assert read_spy.await_count == (1 if is_source_given else 0)
 
     async def test_a_letter_given_outside_the_read_scope_is_refused(self, note_url: str) -> None:
-        with pytest.raises(PipelineExecutionError):
+        # The letter is really stored there, so that only the scope can refuse it, never a missing file.
+        letter_url = await get_storage_provider().store(data=LETTER.encode("utf-8"), key="org_xyz/assets/letter.txt")
+        with pytest.raises(PipelineExecutionError, match="it names a stored file this run may not read"):
             await _runner(read_scope=READ_SCOPE).execute(
                 mthds_contents=[_METHOD.format(note_url=note_url)],
-                inputs={"letter": {"concept": "Text", "content": {"url": "pipelex-storage://org_xyz/assets/letter.txt"}}},
+                inputs={"letter": {"concept": "Text", "content": {"url": letter_url}}},
             )
 
     @pytest.mark.parametrize(("pipe_run_mode", "mock_inputs"), [(PipeRunMode.LIVE, True), (PipeRunMode.DRY, False)])

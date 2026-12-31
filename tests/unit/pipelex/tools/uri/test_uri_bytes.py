@@ -122,14 +122,15 @@ class TestLoadBytesAndMimeTypeFromAnyUri:
         ],
     )
     async def test_a_caller_s_cap_reaches_the_url_fetch(self, mocker: MockerFixture, loader: Callable[..., Awaitable[object]]) -> None:
-        """A caller with a tighter limit of its own passes it, and the fetch refuses a body past it."""
+        """A caller with a tighter limit of its own passes it, and the fetch refuses a body past it, naming the input it was given."""
         _serve_from(mocker=mocker, response=served_response(content=CSS_BYTES, headers={"Content-Type": "text/css"}))
 
         with pytest.raises(RemoteFileTooLargeError) as exc_info:
-            await loader(STYLESHEET_URL, max_bytes=len(CSS_BYTES) - 1)
+            await loader(STYLESHEET_URL, max_bytes=len(CSS_BYTES) - 1, input_name="theme")
 
         assert exc_info.value.limit == len(CSS_BYTES) - 1
         assert exc_info.value.size == len(CSS_BYTES)
+        assert exc_info.value.input_name == "theme"
 
     @pytest.mark.parametrize(
         "uri_kind",
@@ -235,11 +236,3 @@ class TestLoadBytesAndMimeTypeFromAnyUri:
         loaded = await load_bytes_and_mime_type_from_any_uri(f"data:application/octet-stream;base64,{wrapped}", max_bytes=len(body))
 
         assert loaded.data == body
-
-    async def test_a_refused_url_fetch_names_the_input(self, mocker: MockerFixture) -> None:
-        _serve_from(mocker=mocker, response=served_response(content=CSS_BYTES, headers={"Content-Type": "text/css"}))
-
-        with pytest.raises(RemoteFileTooLargeError) as exc_info:
-            await load_bytes_from_any_uri(STYLESHEET_URL, max_bytes=len(CSS_BYTES) - 1, input_name="theme")
-
-        assert exc_info.value.input_name == "theme"

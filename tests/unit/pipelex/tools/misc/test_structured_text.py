@@ -1,6 +1,7 @@
 """Writing a value as indented text: the same text as before, measured as it grows."""
 
 import json
+from datetime import date
 from typing import Any
 
 import pytest
@@ -28,12 +29,19 @@ def _nested_lists(*, depth: int, width: int) -> Any:
 
 
 class TestStructuredText:
-    @pytest.mark.parametrize("encoder_class", [json.JSONEncoder, UniversalJSONEncoder])
-    def test_the_json_is_the_one_json_dumps_writes(self, encoder_class: type[json.JSONEncoder]) -> None:
-        expected = json.dumps(_ORDER, indent=4, cls=encoder_class)
-        assert indented_json(_ORDER, indent=4, encoder_class=encoder_class) == expected
+    @pytest.mark.parametrize(
+        ("encoder_class", "data"),
+        [
+            pytest.param(json.JSONEncoder, _ORDER, id="standard"),
+            # The date is a value the standard encoder refuses.
+            pytest.param(UniversalJSONEncoder, {**_ORDER, "placed_on": date(2026, 12, 28)}, id="universal"),
+        ],
+    )
+    def test_the_json_is_the_one_json_dumps_writes(self, encoder_class: type[json.JSONEncoder], data: dict[str, Any]) -> None:
+        expected = json.dumps(data, indent=4, cls=encoder_class)
+        assert indented_json(data, indent=4, encoder_class=encoder_class) == expected
         with recording_work_policy() as policy:
-            assert indented_json(_ORDER, indent=4, encoder_class=encoder_class) == expected
+            assert indented_json(data, indent=4, encoder_class=encoder_class) == expected
         assert policy.amounts_at(place=WorkPlace.STRUCTURED_TEXT, measure=WorkMeasure.CHARACTERS) == [len(expected)]
 
     @pytest.mark.parametrize(
