@@ -251,6 +251,7 @@ class TestEmbeddedImageLimits:
 
         # Each page reads the clock as it begins, as it asks and as it ends, and the time between two pages is not counted.
         assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.SECONDS) == [10, 30, 50]
+        assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS) == [0, 0, 0]
         assert reader_calls.count("load_images") == 2
         assert reader_calls.nb_closed == 1
 
