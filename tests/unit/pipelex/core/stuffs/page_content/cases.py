@@ -44,12 +44,8 @@ class PageContentCases:
         },
     }
 
-    # Expected outputs for render methods
-    EXPECTED_RENDERED_MARKDOWN = (
-        "# text_and_images\n\n## text: ### text: Page content text\n\n## images: None\n\n## raw_html: None\n\n# page_view: None"
-    )
-    EXPECTED_RENDERED_FOR_PROMPT = (
-        "# text_and_images\n\n## text: ### text: Page content text\n\n## images: None\n\n## raw_html: None\n\n# page_view: None"
-    )
+    # A page's text renderings are its text alone
+    EXPECTED_RENDERED_MARKDOWN = "Page content text"
+    EXPECTED_RENDERED_FOR_PROMPT = "Page content text"
     # TextAndImagesContent.rendered_html returns the text content (table format, skips None values)
     EXPECTED_RENDERED_HTML = "<table><tr><th>text_and_images</th><td>Page content text</td></tr></table>"

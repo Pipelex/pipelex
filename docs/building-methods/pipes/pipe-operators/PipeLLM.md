@@ -87,6 +87,34 @@ A field holding a list of images is read the same way: `$page.text_and_images.im
 
 An image field follows the rules of a [document field](#documents-inside-a-structured-input). It is sent where the prompt prints the field itself: a check that it is there, a count, or a loop that reads only captions sends nothing. A field that holds no image sends nothing either, so guard an optional one: `{% if page.page_view %}$page.page_view{% endif %}`.
 
+### Pages and Structures Holding Images
+
+A `Page` printed whole, with `@page` or `$page`, is written as its text. Its images and its page view are neither sent nor mentioned, and a `Page[]` is written the same way, page after page. To send the images too, use the `with_images` filter:
+
+```toml
+[pipe.describe_page]
+type = "PipeLLM"
+description = "Describe a page and its pictures"
+inputs = { page = "Page" }
+output = "Text"
+prompt = """
+Describe this page and its pictures:
+
+{{ page | with_images }}
+"""
+```
+
+To give the model something about the images without sending them, such as their captions, loop over them:
+
+```jinja2
+$page
+{% for image in page.text_and_images.images %}
+- {{ image.caption }}: {{ image.url }}
+{% endfor %}
+```
+
+Any other structure printed whole is written field by field. An image, a document or a recording it holds is written as its address and what describes it, such as its caption or its title. Its `public_url`, which may be a signed link, is left out.
+
 ### Multiple Images
 
 You can include multiple images in a single prompt by listing them in the inputs:

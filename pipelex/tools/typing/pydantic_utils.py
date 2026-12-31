@@ -15,6 +15,7 @@ from pipelex.tools.typing.validation_exceptions import InputFreeValueError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
+    from pydantic.fields import FieldInfo
     from pydantic_core import ErrorDetails
     from rich.repr import Result as RichReprResult
 
@@ -719,6 +720,19 @@ class ValueFormRenderable(Protocol):
 
 
 @runtime_checkable
+class HeldFormRenderable(Protocol):
+    """A model written, inside the text of the value that holds it, as something else than all of its fields.
+
+    A file, such as an `Image`, answers the dict of the fields it has, without its public link; a `Page` answers its text.
+    Only a structure's or a composite's text asks it: what the model is dumped, validated or written as JSON from stays its
+    fields. It is no `ValueFormRenderable`, whose dict the render budget sizes every rendering from, JSON included: a dict
+    leaving a field out would make that estimate fall below what a JSON rendering writes.
+    """
+
+    def rendered_held_form(self) -> dict[str, Any] | str: ...
+
+
+@runtime_checkable
 class ValueFieldReadable(Protocol):
     """A model one of whose fields may hold nothing while its value lives elsewhere: a reader of that field reads `require_value`.
 
@@ -730,6 +744,21 @@ class ValueFieldReadable(Protocol):
     def is_value_field(self, *, field_name: str) -> bool: ...
 
     def require_value(self) -> object: ...
+
+
+def _is_hidden_field(*, field_info: FieldInfo) -> bool:
+    json_schema_extra = field_info.json_schema_extra
+    if not isinstance(json_schema_extra, dict):
+        return False
+    return cast("dict[str, Any]", json_schema_extra).get(ExtraFieldAttribute.IS_HIDDEN) is True
+
+
+def is_showing_same_fields(*, model_class: type[BaseModel], base_class: type[BaseModel]) -> bool:
+    """Whether a class has the fields of the class it derives from, no more, and withholds none of them, hidden or left out of its dump."""
+    model_fields = model_class.model_fields
+    if model_fields.keys() != base_class.model_fields.keys():
+        return False
+    return not any(field_info.exclude or _is_hidden_field(field_info=field_info) for field_info in model_fields.values())
 
 
 def clean_model_to_dict(obj: BaseModel) -> dict[str, Any]:
@@ -754,6 +783,7 @@ def serialize_model(
     into a dictionary, omitting any fields marked with
     'json_schema_extra={ExtraFieldAttribute.IS_HIDDEN: True}'.
 
+    A model that is a `HeldFormRenderable` gives its held form, any hidden field left out of it, in place of its fields.
     The models held in a list, a tuple or a dict are serialized too, at any depth, a tuple as a list.
     Any other value that is not a BaseModel is returned as-is.
     """
@@ -777,13 +807,7 @@ def serialize_model(
     fields_to_exclude: set[str] = set()
 
     for field_name, field_info in obj.__class__.model_fields.items():
-        json_schema_extra = field_info.json_schema_extra
-        is_hidden: bool
-        if json_schema_extra and isinstance(json_schema_extra, dict):
-            typed_json_schema_extra = cast("dict[str, Any]", json_schema_extra)
-            is_hidden = typed_json_schema_extra.get(ExtraFieldAttribute.IS_HIDDEN) is True
-        else:
-            is_hidden = False
+        is_hidden = _is_hidden_field(field_info=field_info)
         match field_visibility:
             case FieldVisibility.ALL_FIELDS:
                 pass
@@ -794,13 +818,21 @@ def serialize_model(
                 if not is_hidden:
                     fields_to_exclude.add(field_name)
 
+    # A model written in another way inside the text of what holds it, such as a file or a page, answers that way.
+    field_values: dict[str, Any]
+    if isinstance(obj, HeldFormRenderable):
+        held_form = obj.rendered_held_form()
+        if isinstance(held_form, str):
+            return held_form
+        field_values = held_form
+    else:
+        field_values = {field_name: getattr(obj, field_name) for field_name in obj.__class__.model_fields}
+
     # Build a dict, omitting hidden fields. Recursively handle nested models.
     data: dict[str, Any] = {}
-    for field_name in obj.__class__.model_fields:
+    for field_name, value in field_values.items():
         if field_name in fields_to_exclude:
             continue  # Skip hidden fields
-
-        value = getattr(obj, field_name)
 
         # If the value is another BaseModel, or a list, a tuple or a dict that may hold some, recurse
         if isinstance(value, (BaseModel, list, tuple, dict)):
