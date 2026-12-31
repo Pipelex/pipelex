@@ -452,7 +452,7 @@ class TestXlsxLoader:
         assert read_format.spy_return_list == [False, True, True]
         assert max(len(call.args[0]) for call in read_format.call_args_list) < 20
 
-    @pytest.mark.parametrize(("name", "definition"), [("Print_Titles", "Expenses")])
+    @pytest.mark.parametrize(("name", "definition"), [("Print_Titles", "Expenses"), ("Print_Area", "Expenses"), ("Print_Titles", "Rows!$1:$1")])
     def test_print_names_change_nothing_to_the_rows_read(self, name: str, definition: str) -> None:
         def add_the_name(content: bytes) -> bytes:
             defined_name = f'<definedNames><definedName name="_xlnm.{name}" localSheetId="0">{definition}</definedName></definedNames>'

@@ -58,6 +58,13 @@ class TestEmbeddedImageLimits:
         assert _image_sizes(all_images) == {1: [(8, 8)], 2: [(8, 8)]}
         assert reader_calls.count("image_encoded") == 2
 
+    async def test_without_a_maximum_every_image_is_kept(self):
+        pdf = pages_with_images_pdf(page_images=[[gray_image_xobject(width=8, height=8)], [gray_image_xobject(width=6, height=4)]])
+
+        all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
+
+        assert _image_sizes(all_images) == {1: [(8, 8)], 2: [(6, 4)]}
+
     async def test_an_image_is_placed_where_its_page_draws_it(self):
         pdf = pages_with_images_pdf(page_images=[[gray_image_xobject(width=8, height=6), jpeg_image_xobject(width=16, height=8)]])
 
@@ -232,12 +239,16 @@ class TestEmbeddedImageLimits:
 
         assert reader_calls.count("image_encoded") == 2
 
-    async def test_every_page_of_a_document_showing_no_image_is_listed(self):
+    async def test_every_page_of_a_document_showing_no_image_is_asked_about_read_once_and_listed(self, mocker: MockerFixture):
+        reader_calls = ReaderCalls(mocker=mocker)
         pdf = blank_pages_pdf(page_sizes=[(100, 100)] * 3)
 
-        all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
+        with recording_work_policy() as policy:
+            all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
 
         assert all_images == {1: [], 2: [], 3: []}
+        assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS) == [0, 0, 0]
+        assert reader_calls.count("load_images") == 3
 
     async def test_the_time_a_page_takes_is_stated_before_the_next_one(self, mocker: MockerFixture):
         clock = iter(range(0, 1_000, 10))
