@@ -50,12 +50,12 @@ The published image is **generic and configuration-light**: Temporal is off, no 
 The only required env var is `OPENAI_API_KEY`: the image enables the `openai` backend, which serves every default language-model and image-generation tier of its model deck. To run on another provider instead, mount a backends override, as the [Configuration page](https://docs.pipelex.com/latest/api-server/configuration/) shows. Then run:
 
 ```bash
-docker run --name pipelex-api -p 8081:8081 \
+docker run --name pipelex-api -p 127.0.0.1:8081:8081 \
   -e OPENAI_API_KEY=your-openai-api-key \
   pipelex/pipelex-api:latest
 ```
 
-To require authentication on the API, add `-e AUTH_MODE=api_key -e API_KEY=your-secret` (or `AUTH_MODE=jwt` + `JWT_SECRET_KEY`). See [`.env.example`](https://github.com/Pipelex/pipelex/blob/main/api/.env.example) for the full list of supported variables and the [Configuration page](https://docs.pipelex.com/latest/api-server/configuration/) for `--env-file` and `docker compose` patterns if you'd rather keep config out of your shell history.
+This server asks for no credentials, so the command publishes its port to your own machine alone. Before you let other machines reach it, read [Authentication](https://docs.pipelex.com/latest/api-server/#authentication). To require authentication on the API, add `-e AUTH_MODE=api_key -e API_KEY=your-secret` (or `AUTH_MODE=jwt` + `JWT_SECRET_KEY`). See [`.env.example`](https://github.com/Pipelex/pipelex/blob/main/api/.env.example) for the full list of supported variables and the [Configuration page](https://docs.pipelex.com/latest/api-server/configuration/) for `--env-file` and `docker compose` patterns if you'd rather keep config out of your shell history.
 
 If you'd rather build the image yourself instead of pulling, replace `pipelex/pipelex-api:latest` with a local tag after `docker build -f api/Dockerfile -t pipelex-api .`, run from the root of a `Pipelex/pipelex` checkout: the build context is the repository root, so the image installs the pipelex library of the same commit.
 

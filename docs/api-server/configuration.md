@@ -19,6 +19,7 @@ The API reads its settings from environment variables. With Docker, the easiest 
 OPENAI_API_KEY=your-openai-api-key
 
 # Authentication for the API itself (optional — defaults to AUTH_MODE=none)
+# none is for a trusted network only: any caller can read the server's own files (see index.md)
 AUTH_MODE=none                 # one of: none | api_key | jwt (any other value refuses to start)
 API_KEY=your-api-key           # used when AUTH_MODE=api_key
 JWT_SECRET_KEY=your-jwt-secret # used when AUTH_MODE=jwt
@@ -199,7 +200,7 @@ docker run --name pipelex-api -p 8081:8081 --env-file .env pipelex/pipelex-api:l
 **Option 2 — Inline `-e` flags on `docker run`.** Best for one-off overrides or quickly testing a single value without editing files.
 
 ```bash
-docker run --name pipelex-api -p 8081:8081 \
+docker run --name pipelex-api -p 127.0.0.1:8081:8081 \
   -e OPENAI_API_KEY=your-openai-api-key \
   -e MAX_REQUEST_BODY_MIB=200 \
   pipelex/pipelex-api:latest
@@ -362,11 +363,11 @@ OPENAI_API_KEY=your-openai-api-key
 services:
   pipelex-api:
     image: pipelex/pipelex-api:latest
-    ports: ["8081:8081"]
+    ports: ["127.0.0.1:8081:8081"]
     env_file: .env
 ```
 
-`docker compose up`, then `curl http://localhost:8081/health`. No override file needed.
+`docker compose up`, then `curl http://localhost:8081/health`. No override file needed. This server asks for no credentials, so its port is published to your own machine alone.
 
 ### Local, with API key auth
 

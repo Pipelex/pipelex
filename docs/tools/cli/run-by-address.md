@@ -56,6 +56,9 @@ With `--hosted` (or `[run] execution = "hosted"`), `pipelex run method <ref>` fe
 pipelex run method github.com/Pipelex/methods/text_stats@v0.2.0 --hosted --inputs '{"text": "Hello world."}'
 ```
 
+!!! warning "A fetched method runs on your machine"
+    Without `--hosted`, the package's Python runs in Pipelex's own process, with your permissions. `pipelex validate method` and the `pipelex build` method commands already import its files, which runs their top-level code, and a run also calls its PipeFunc functions. Read the repository first, and pin a tag. The commit SHA Pipelex prints says exactly what was fetched. See [Methods You Did Not Write](../../configuration/project-trust.md#methods-you-did-not-write).
+
 ## Python in fetched methods: the hosted rule
 
 What decides whether Python in a method is acceptable is **where it would execute**:

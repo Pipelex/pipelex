@@ -40,8 +40,10 @@ class Invoice(StructuredContent):
 Classes inheriting from `StructuredContent` are automatically discovered and registered by Pipelex.
 
 !!! warning "Module Execution During Auto-Discovery"
-    When Pipelex discovers `StructuredContent` classes, it imports the module containing them. **Any code at the module level (outside functions/classes) will be executed during import.** This can have unintended side effects.
-    
+    When Pipelex discovers `StructuredContent` classes, it imports the module containing them. **Any code at the module level (outside functions/classes) will be executed during import**, and so will that of the modules it imports. This can have unintended side effects.
+
+    This happens each time a method is loaded, not only when it runs: `pipelex validate`, `pipelex show pipe`, `pipelex fix bundle`, `pipelex build` and `pipelex codegen` import these modules too, for a method in a folder and for one fetched by its address. **Read the Python of a method you did not write before you validate it**: see [Methods You Did Not Write](../../configuration/project-trust.md#methods-you-did-not-write).
+
     **Best practice:** Keep your `StructuredContent` classes in dedicated modules (e.g., `*_struct.py` files) with minimal module-level code, or ensure module-level code is safe to execute during discovery.
 
 !!! warning "Not available on the hosted API"

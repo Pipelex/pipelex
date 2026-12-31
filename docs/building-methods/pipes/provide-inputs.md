@@ -138,6 +138,11 @@ The type a file declares, in a data URL's header or in the `mime_type` of the ex
 
 A file given as an `http(s)` URL is downloaded by the step that reads it, and the download reads at most `[runtime.network] max_fetch_bytes`, 100 MB by default ([Network configuration](../../configuration/config-technical/network-config.md#how-much-a-download-reads)), or the step's own limit when it is smaller, such as the `max_source_bytes` of an Office file converted to PDF. A larger file fails the step with `input.too_large`, whose `params` name the input, the `limit` and the `size` the file declared or reached, in bytes; an uncompressed body whose declared size passes the limit is refused before anything is read, and any other body is cut off once it passes the limit, a compressed one counted at its decoded size, while its compressed bytes are held to the limit plus 64 KiB, a bound whose `limit` and `size` are in compressed bytes. To use a larger file, upload it and pass its storage reference, or, on a deployment you run, raise the limit.
 
+### An inputs file you did not write
+
+!!! warning "Read a method's inputs file before you run it"
+    A path in an inputs file can name any file you can read, inside the method's folder or outside it. Pipelex reads it as if you had typed it: the method's steps receive its content and can send it to a model, and a [hosted run](../../tools/cli/run.md#running-on-the-hosted-api) uploads it. `pipelex run bundle <dir>` also picks up an `inputs.json` or `inputs.toml` it finds in the folder when you give no `--inputs`. When the method comes from someone else, look at every path in that file first, or pass your own file with `--inputs`.
+
 ## The explicit format (escape hatch)
 
 The explicit envelope `{"concept": "...", "content": ...}` gives you direct control over which concept a value is interpreted as. It is now **compatibility-checked**: the concept you name must be compatible with the input's declared concept, otherwise the run fails with a clear error.
