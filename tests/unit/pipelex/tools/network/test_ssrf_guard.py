@@ -83,28 +83,25 @@ class TestSsrfGuard:
             await resolve_to_allowed_ips("nonexistent.invalid", port=80)
         assert "nonexistent.invalid" not in str(exc_info.value)
 
-    async def test_resolution_timeout_maps_to_connect_timeout(self, mocker: MockerFixture) -> None:
-        # DNS resolution is bounded by the connect timeout; a slow resolver surfaces as
-        # httpcore.ConnectTimeout (→ httpx.ConnectTimeout), not an unbounded hang.
+    @pytest.mark.parametrize(
+        ("connect_timeout", "configured_timeout"),
+        [
+            pytest.param(0.01, 10.0, id="bounded_by_the_connect_timeout"),
+            pytest.param(None, 0.01, id="bounded_by_the_configured_deadline_without_a_connect_timeout"),
+        ],
+    )
+    async def test_resolution_timeout_maps_to_connect_timeout(
+        self, mocker: MockerFixture, connect_timeout: float | None, configured_timeout: float
+    ) -> None:
+        # A slow resolver surfaces as httpcore.ConnectTimeout (→ httpx.ConnectTimeout), not an unbounded hang.
         def slow(*_args: object, **_kwargs: object) -> list[tuple[int, int, int, str, tuple[str, int]]]:
             time.sleep(0.2)
             return _addrinfo("93.184.216.34", 80)
 
         mocker.patch("socket.getaddrinfo", side_effect=slow)
+        mocker.patch.object(ssrf_guard_module, "name_resolution_timeout_seconds", return_value=configured_timeout)
         with pytest.raises(httpcore.ConnectTimeout):
-            await resolve_to_allowed_ips("slow.example", port=80, timeout=0.01)
-
-    async def test_a_resolution_without_a_connect_timeout_still_ends(self, mocker: MockerFixture) -> None:
-        """The configured resolution deadline bounds a resolution whose request set no connect timeout."""
-
-        def slow(*_args: object, **_kwargs: object) -> list[tuple[int, int, int, str, tuple[str, int]]]:
-            time.sleep(0.2)
-            return _addrinfo("93.184.216.34", 80)
-
-        mocker.patch("socket.getaddrinfo", side_effect=slow)
-        mocker.patch.object(ssrf_guard_module, "name_resolution_timeout_seconds", return_value=0.01)
-        with pytest.raises(httpcore.ConnectTimeout):
-            await resolve_to_allowed_ips("slow.example", port=80, timeout=None)
+            await resolve_to_allowed_ips("slow.example", port=80, timeout=connect_timeout)
 
     async def test_names_are_resolved_off_the_default_executor(self, mocker: MockerFixture) -> None:
         """A resolution runs on the resolver's own threads, so a slow one never holds a default-executor thread."""

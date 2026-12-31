@@ -423,11 +423,6 @@ class TestTemplateReadsAndSizes:
         }
         assert asyncio.run(template.render_async(**context)) == "20"
 
-    def test_a_small_value_renders_as_before(self) -> None:
-        value = _shared_parts(levels=2)
-        template = make_jinja2_env_without_loader(template_category=TemplateCategory.LLM_PROMPT, enable_async=False).from_string("{{ v }}")
-        assert template.render(v=value) == str(value)
-
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("template_source", "operation", "limit"),

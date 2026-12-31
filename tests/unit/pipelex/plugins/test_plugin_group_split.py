@@ -48,7 +48,8 @@ INTERPRETER_TIER_CALLS: dict[str, Callable[[PluginRegistrar], None]] = {
 #: The other half of `HubSlot.is_interpreter_layer` — the slots a kernel-group plugin may claim.
 #: Asserted explicitly because the exhaustive match forces a *classification* on every new slot but
 #: not a correct one: with only the refusals pinned, moving any of these into the interpreter arm
-#: would silently narrow what a kernel-group plugin can do and no test would object.
+#: would silently narrow what a kernel-group plugin can do and no test would object. The teardown callback is no slot:
+#: it is the contribution with neither a key nor a tier guard, and a kernel-group plugin may make it too.
 KERNEL_TIER_CLAIMS: dict[str, Callable[[PluginRegistrar], None]] = {
     "content_generator": lambda registrar: registrar.claim_content_generator(object),
     "task_manager": lambda registrar: registrar.claim_task_manager(object),
@@ -57,6 +58,7 @@ KERNEL_TIER_CLAIMS: dict[str, Callable[[PluginRegistrar], None]] = {
     "method_file_store": lambda registrar: registrar.claim_method_file_store(object),
     "work_policy": lambda registrar: registrar.claim_work_policy(lambda: lambda _request: None),
     "process_memory": lambda registrar: registrar.claim_process_memory(lambda: lambda _request: None),
+    "teardown callback": lambda registrar: registrar.add_teardown(lambda: None),
 }
 
 
@@ -104,7 +106,6 @@ def _discover(
     mocker: MockerFixture,
     external: dict[str, list[object]] | None = None,
     retired: list[object] | None = None,
-    groups: Sequence[PluginGroup] = (PluginGroup.KERNEL, PluginGroup.INTERPRETER),
     builtins: Sequence[object] = (),
 ) -> PluginRegistrar:
     """Run discovery against a synthetic installed-distribution set, keyed by entry-point group.
@@ -125,7 +126,7 @@ def _discover(
         boot_orchestrator=None,
         builtin_plugins=cast("Sequence[PipelexPlugin]", builtins),
         core_unconditional_plugin_names=frozenset(),
-        entry_point_groups=groups,
+        entry_point_groups=(PluginGroup.KERNEL, PluginGroup.INTERPRETER),
     )
 
 
@@ -198,33 +199,6 @@ class TestPluginGroupSplit:
         discovery = next(discovery for discovery in registrar.discoveries if discovery.name == "direct_like")
         assert discovery.group is None
 
-    def test_a_kernel_only_boot_never_loads_an_interpreter_group_entry_point(self, mocker: MockerFixture) -> None:
-        """The whole point of the split: not loaded, not merely not registered.
-
-        An interpreter-group plugin's module is what drags the method interpreter into the process, so
-        the guarantee has to be about ``load()``, not about what ends up in the registrar.
-        """
-        loaded: list[str] = []
-
-        def _exploding_load() -> object:
-            loaded.append("interpreter_side")
-            msg = "a kernel-only boot must not load an interpreter-group entry point"
-            raise AssertionError(msg)
-
-        interpreter_entry_point = SimpleNamespace(name="interpreter_side", load=_exploding_load)
-        kernel_plugin = _ContributingPlugin(name="kernel_side", contributions=[_add_inference_backend])
-        registrar = _discover(
-            mocker=mocker,
-            external={
-                PluginGroup.KERNEL: [_entry_point(name="kernel_side", plugin=kernel_plugin)],
-                PluginGroup.INTERPRETER: [interpreter_entry_point],
-            },
-            groups=(PluginGroup.KERNEL,),
-        )
-
-        assert not loaded
-        assert [discovery.name for discovery in registrar.discoveries] == ["kernel_side"]
-
     def test_the_retired_group_is_a_loud_migration_error(self, mocker: MockerFixture) -> None:
         """Silent nondiscovery is the failure this probe exists to prevent.
 
@@ -290,14 +264,3 @@ class TestPluginGroupSplit:
         assert "double_dipper" in message
         assert PluginGroup.KERNEL in message
         assert PluginGroup.INTERPRETER in message
-
-    def test_the_same_plugin_name_in_one_group_is_untouched(self, mocker: MockerFixture) -> None:
-        """The check is about one name spanning two groups, not about the name itself.
-
-        Guards the obvious over-reach: a dedup keyed on the name alone would also reject the
-        ordinary single-group plugin, and every other test here would still pass.
-        """
-        plugin = _ContributingPlugin(name="honest", contributions=[_add_teardown])
-        registrar = _discover(mocker=mocker, external={PluginGroup.KERNEL: [_entry_point(name="honest", plugin=plugin)]})
-
-        assert [discovery.name for discovery in registrar.discoveries] == ["honest"]

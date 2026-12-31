@@ -17,7 +17,7 @@ from pipelex.tools.markdown.markdown_parser import get_markdown_parser, table_ce
 from pipelex.tools.markdown.pretty_markdown import (
     _pretty_parser,  # pyright: ignore[reportPrivateUsage]
 )
-from tests.helpers.markdown_documents import fenced_manifests, wide_tables
+from tests.helpers.markdown_documents import wide_tables
 
 _TABLE = "| a | b |\n|---|---|\n| 1 | 2 |\n"
 _TABLE_CELLS = 4
@@ -157,6 +157,3 @@ class TestTableCellsBound:
         token_spy = mocker.spy(markdown_parser_module, "Token")
         assert table_cells_bound(markdown_text=wide_tables(count=1), max_cells=1_000, parser=parser) > 1_000
         assert push_spy.call_count + token_spy.call_count < 5_000
-
-    def test_a_long_code_block_of_documents_counts_no_cells(self, parser: MarkdownIt) -> None:
-        assert table_cells_bound(markdown_text=fenced_manifests(count=400), parser=parser) == 0

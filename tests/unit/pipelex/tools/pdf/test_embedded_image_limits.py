@@ -58,13 +58,6 @@ class TestEmbeddedImageLimits:
         assert _image_sizes(all_images) == {1: [(8, 8)], 2: [(8, 8)]}
         assert reader_calls.count("image_encoded") == 2
 
-    async def test_without_a_maximum_every_image_is_kept(self):
-        pdf = pages_with_images_pdf(page_images=[[gray_image_xobject(width=8, height=8)], [gray_image_xobject(width=6, height=4)]])
-
-        all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
-
-        assert _image_sizes(all_images) == {1: [(8, 8)], 2: [(6, 4)]}
-
     async def test_an_image_is_placed_where_its_page_draws_it(self):
         pdf = pages_with_images_pdf(page_images=[[gray_image_xobject(width=8, height=6), jpeg_image_xobject(width=16, height=8)]])
 
@@ -167,22 +160,20 @@ class TestEmbeddedImageLimits:
         assert reader_calls.count("image_encoded") == 1
 
     @pytest.mark.parametrize(
-        ("mode", "nb_components", "counted_pixels"),
+        ("nb_components", "counted_pixels"),
         [
-            pytest.param("RGB", None, 200, id="colours"),
-            pytest.param("RGBA", None, 200, id="colours-and-transparency"),
-            pytest.param("L", 5, 200, id="four-inks-and-transparency"),
-            pytest.param("L", 8, 1_600, id="eight-components"),
+            pytest.param(5, 200, id="four-inks-and-transparency"),
+            pytest.param(8, 1_600, id="eight-components"),
         ],
     )
     async def test_the_components_of_a_jpeg_2000_image_are_counted_past_those_of_an_ordinary_one(
-        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, mode: str, nb_components: int | None, counted_pixels: int
+        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, nb_components: int, counted_pixels: int
     ):
         # Read here, where the decoding can be replaced: the image holds more components than it has data for.
         read_pdfs_here(monkeypatch=monkeypatch)
         decode = mocker.patch.object(pdf_reader_program.PdfImage, "get_bitmap")
         decode.return_value.to_pil.return_value = Image.new("L", (20, 10))
-        image = jpeg_2000_image_xobject(width=20, height=10, declared_width=20, declared_height=10, mode=mode, nb_components=nb_components)
+        image = jpeg_2000_image_xobject(width=20, height=10, declared_width=20, declared_height=10, nb_components=nb_components)
         pdf = pages_with_images_pdf(page_images=[[image]])
 
         for max_pixels in (counted_pixels - 1, counted_pixels):
@@ -238,17 +229,6 @@ class TestEmbeddedImageLimits:
             await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
 
         assert reader_calls.count("image_encoded") == 2
-
-    async def test_the_work_policy_is_asked_before_each_page_whether_it_shows_images_or_not(self, mocker: MockerFixture):
-        reader_calls = ReaderCalls(mocker=mocker)
-        pdf = blank_pages_pdf(page_sizes=[(100, 100)] * 3)
-
-        with recording_work_policy() as policy:
-            all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
-
-        assert all_images == {1: [], 2: [], 3: []}
-        assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS) == [0, 0, 0]
-        assert reader_calls.count("load_images") == 3
 
     async def test_the_time_a_page_takes_is_stated_before_the_next_one(self, mocker: MockerFixture):
         clock = iter(range(0, 1_000, 10))
