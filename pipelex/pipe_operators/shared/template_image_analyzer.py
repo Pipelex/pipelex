@@ -3,6 +3,10 @@
 This module provides the TemplateImageAnalyzer class which examines Jinja2 templates
 to determine which variables reference images (directly or nested) and how they
 should be extracted at runtime.
+
+A dotted reference (`$page.page_view`) is followed through the concept's structure to the field it names, a single
+image or a list of them. As for a document, it references an image only where the template prints the field: asking
+whether the field is there, counting it, looping over it or making another value of it sends no image.
 """
 
 from pipelex.cogt.templating.template_preprocessor import preprocess_template
@@ -10,10 +14,12 @@ from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
-from pipelex.core.stuffs.image_field_search import NestedImageSearch, structure_class_of, types_reached
+from pipelex.core.stuffs.image_content import ImageContent
+from pipelex.core.stuffs.image_field_search import NestedImageSearch, is_list_of_contents_type, structure_class_of, types_reached
 from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_required_concept
 from pipelex.kernel.prompt_references import ImageReference, ImageReferenceKind
 from pipelex.pipe_operators.shared.exceptions import WithImagesFilterError
+from pipelex.pipe_operators.shared.template_printed_paths import find_printed_dotted_paths
 from pipelex.tools.jinja2.jinja2_models import Jinja2FilterName
 from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_variable_references
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -66,6 +72,8 @@ class TemplateImageAnalyzer:
         image_references: list[ImageReference] = []
         # One search for the whole template, so a structure that several references reach is searched once.
         image_search = NestedImageSearch()
+        # The dotted paths the template prints, found once a dotted reference needs them.
+        printed_paths: set[str] | None = None
 
         for var_ref in variable_refs:
             # Get the root variable name (for dotted paths like "doc.cover")
@@ -119,7 +127,17 @@ class TemplateImageAnalyzer:
                         kind=ImageReferenceKind.NESTED,
                     )
                 )
-            elif is_image_content:
+                continue
+
+            if var_ref.path != root_var and (is_image_content or is_list_of_images):
+                if printed_paths is None:
+                    printed_paths = find_printed_dotted_paths(
+                        template_source=template_source, input_names=set(input_specs), template_category=template_category
+                    )
+                if var_ref.path not in printed_paths:
+                    continue
+
+            if is_image_content:
                 # Direct ImageContent reference
                 image_references.append(
                     ImageReference(
@@ -225,14 +243,17 @@ class TemplateImageAnalyzer:
             return (False, False, has_nested)
 
         # For dotted paths (e.g., "doc.cover"), follow the path's own fields through the structure: the field it reaches is
-        # an image when it is an image field itself, and holds nested images when it is a structure holding some.
+        # an image or a list of images when its type says so, and holds nested images when it is a structure holding some, or
+        # a list of such structures.
         if not var_path.startswith(f"{root_var}."):
             return None
         field_names = var_path[len(root_var) + 1 :].split(".")
         root_class = get_concept_library().get_structure_class(concept=root_concept)
         reached_types = types_reached(content_class=root_class, field_names=field_names)
-        if any(image_search.is_image_field_type(member_type=reached_type) for reached_type in reached_types):
+        if any(isinstance(reached_type, type) and issubclass(reached_type, ImageContent) for reached_type in reached_types):
             return (True, False, False)
+        if any(is_list_of_contents_type(field_type=reached_type, content_class=ImageContent) for reached_type in reached_types):
+            return (False, True, False)
         reached_classes = [
             reached_class for reached_type in reached_types if (reached_class := structure_class_of(member_type=reached_type)) is not None
         ]
@@ -242,4 +263,6 @@ class TemplateImageAnalyzer:
             has_nested = any(image_field_counts)
         else:
             has_nested = any(image_search.holds_image(content_class=reached_class) for reached_class in reached_classes)
+        # A list of structures holding images is itself one image field to the search, which opens lists.
+        has_nested = has_nested or any(image_search.is_image_field_type(member_type=reached_type) for reached_type in reached_types)
         return (False, False, True) if has_nested else None

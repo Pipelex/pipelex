@@ -83,6 +83,10 @@ In this example:
 
 An input name is always a plain name: a key such as `"page.page_view" = "Image"` is refused as `invalid_input_name`. When a pipe should receive only the field, under a name of its own, the calling sequence binds the field with a binding step, `{ from = "page.page_view", result = "page_view" }`, and the pipe declares `page_view = "Image"`.
 
+A field holding a list of images is read the same way: `$page.text_and_images.images` sends every image of the list and prints their numbers, `[Image 1], [Image 2]`.
+
+An image field follows the rules of a [document field](#documents-inside-a-structured-input). It is sent where the prompt prints the field itself: a check that it is there, a count, or a loop that reads only captions sends nothing. A field that holds no image sends nothing either, so guard an optional one: `{% if page.page_view %}$page.page_view{% endif %}`.
+
 ### Pages and Structures Holding Images
 
 A `Page` printed whole, with `@page` or `$page`, is written as its text. Its images and its page view are neither sent nor mentioned, and a `Page[]` is written the same way, page after page. To send the images too, use the `with_images` filter:

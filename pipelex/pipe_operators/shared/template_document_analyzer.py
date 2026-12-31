@@ -14,7 +14,7 @@ documents to carry their address, title and snippet, and no model reads a web pa
 them prints them as text.
 """
 
-from typing import Any, cast, get_args, get_origin
+from typing import Any
 
 from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.core.concepts.concept import Concept
@@ -22,8 +22,7 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
 from pipelex.core.stuffs.document_content import DocumentContent
-from pipelex.core.stuffs.image_field_search import field_member_types, list_content_item_types, types_reached
-from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.image_field_search import is_list_of_contents_type, types_reached
 from pipelex.core.stuffs.search_result_content import SearchResultContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_required_concept
@@ -210,7 +209,7 @@ class TemplateDocumentAnalyzer:
         reached_types = types_reached(content_class=root_class, field_names=field_names)
         if any(_is_document_type(field_type=reached_type) for reached_type in reached_types):
             return (True, False)
-        if any(_is_document_list_type(field_type=reached_type) for reached_type in reached_types):
+        if any(is_list_of_contents_type(field_type=reached_type, content_class=DocumentContent) for reached_type in reached_types):
             return (False, True)
         return None
 
@@ -226,14 +225,3 @@ def _is_sources_of_a_search(*, root_class: type[StuffContent], field_names: list
 
 def _is_document_type(*, field_type: Any) -> bool:
     return isinstance(field_type, type) and issubclass(field_type, DocumentContent)
-
-
-def _is_document_list_type(*, field_type: Any) -> bool:
-    """Whether a field holding `field_type` holds a list of documents: `list[DocumentContent]` or a `ListContent` of them."""
-    if get_origin(field_type) in {list, tuple}:
-        item_types = get_args(field_type)
-    elif isinstance(field_type, type) and issubclass(field_type, ListContent):
-        item_types = list_content_item_types(list_content_type=cast("type[Any]", field_type))
-    else:
-        return False
-    return any(_is_document_type(field_type=member_type) for item_type in item_types for member_type in field_member_types(field_type=item_type))
