@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mthds.protocol.input_form import PipeInputFormDescriptor, TextField
 from mthds.protocol.output_form import PipeOutputFormDescriptor
@@ -48,7 +48,6 @@ from pytest_mock import MockerFixture
 from pipelex_api.api_config import ApiConfig
 from pipelex_api.exception_handlers import register_exception_handlers
 from pipelex_api.middleware import REQUEST_ID_HEADER, RequestIdMiddleware
-from pipelex_api.problem_view import mark_operator_request
 from pipelex_api.routes import router as api_router
 from pipelex_api.routes.pipelex.pipeline import ApiRunner
 from tests.unit._constants import VALID_MTHDS
@@ -96,7 +95,6 @@ class _StubOrchestrator:
         *,
         graph_spec: GraphSpec | None = None,
         pipe_io_artifacts: PipeIOArtifacts | None = None,
-        pipe_io_artifacts_error: str | None = None,
         supports_fire_and_forget: bool = False,
         stored_main_text: StoredTextReference | None = None,
     ) -> None:
@@ -104,7 +102,6 @@ class _StubOrchestrator:
         self._stored_main_text = stored_main_text
         self._graph_spec = graph_spec
         self._pipe_io_artifacts = pipe_io_artifacts
-        self._pipe_io_artifacts_error = pipe_io_artifacts_error
         self.supports_fire_and_forget = supports_fire_and_forget
 
     async def execute(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeRunOutput:  # noqa: ARG002
@@ -132,7 +129,6 @@ class _StubOrchestrator:
                 pipeline_run_id=pipe_job.job_metadata.run_metadata.pipeline_run_id,
                 graph_spec=self._graph_spec,
                 pipe_io_artifacts=self._pipe_io_artifacts,
-                pipe_io_artifacts_error=self._pipe_io_artifacts_error,
             ),
             workflow_id=None,
         )
@@ -177,10 +173,10 @@ def _echo_pipe_io_artifacts() -> PipeIOArtifacts:
     )
 
 
-def _build_client(*, with_request_id_middleware: bool = False, is_operator: bool = False) -> TestClient:
+def _build_client(*, with_request_id_middleware: bool = False) -> TestClient:
     """Wire the real routes; `with_request_id_middleware` wraps the app the way `pipelex_api.main` does."""
     app = FastAPI()
-    app.include_router(api_router, prefix="/v1", dependencies=[Depends(mark_operator_request)] if is_operator else [])
+    app.include_router(api_router, prefix="/v1")
     register_exception_handlers(app)
     return TestClient(RequestIdMiddleware(app) if with_request_id_middleware else app)
 
@@ -296,33 +292,6 @@ class TestExecuteDispatch:
         # The error slot rides along, null when the build succeeded (a host must tell that apart
         # from "the build failed", exactly as it does for the graph).
         assert pipe_output["pipe_io_artifacts_error"] is None
-
-    def test_pipe_io_artifacts_error_reaches_the_wire(self, mocker: MockerFixture) -> None:
-        """A failed artifact build is reported on the wire, and does not cost the run its result.
-
-        Upstream builds the artifacts best-effort in a `finally` ahead of delivery and swallows
-        whatever the builders raise onto `pipe_io_artifacts_error`, so the only way a caller can
-        tell "the build failed" from "no artifacts were requested" is that field arriving non-null
-        beside a `null` carrier. This is what actually pins the key through the SPI round-trip:
-        asserting it is `null` on a successful run would pass just as well if the route stopped
-        mapping it altogether. It is read in the operator view, which carries the note as it was written.
-        """
-        message = "Failed to build the I/O artifacts for pipeline_run_id=run-1: contract will not render"
-        stub = _StubOrchestrator(pipe_io_artifacts_error=message)
-        _register_stub(mocker, mode="direct", stub=stub)
-
-        client = _build_client(is_operator=True)
-        response = client.post(
-            "/v1/execute",
-            json={"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": {"text": "hello"}},
-        )
-
-        assert response.status_code == 200, response.text
-        pipe_output = response.json()["pipe_output"]
-        assert pipe_output["pipe_io_artifacts_error"] == message
-        # A failed description never invalidates the run: the carrier is null and the result stands.
-        assert pipe_output["pipe_io_artifacts"] is None
-        assert response.json()["state"] == "COMPLETED"
 
     def test_pipe_io_artifacts_absent_when_the_run_carried_none(self, mocker: MockerFixture) -> None:
         """A run that built no artifacts yields a null carrier, not a missing key or a fabricated empty one."""

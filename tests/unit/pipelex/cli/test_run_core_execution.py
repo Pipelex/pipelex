@@ -230,7 +230,7 @@ class TestRunCoreExecution:
 
     @pytest.mark.usefixtures("config_mock", "console")
     def test_inline_json_inputs_passed_to_runner(self, mocker: MockerFixture) -> None:
-        """Inline JSON inputs are parsed and forwarded to the runner."""
+        """Inline JSON inputs are parsed and forwarded to the runner, with no base directory since they come from no file."""
         pipe_output = self._make_pipe_output(mocker)
         runner_class_mock = self._mock_runner(mocker, pipe_output)
 
@@ -238,10 +238,11 @@ class TestRunCoreExecution:
 
         execute_kwargs = runner_class_mock.return_value.execute.call_args.kwargs
         assert execute_kwargs["inputs"] == {"topic": "cats"}
+        assert runner_class_mock.call_args.kwargs["inputs_base_dir"] is None
 
     @pytest.mark.usefixtures("config_mock", "console")
     def test_file_inputs_loaded_and_resolved(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        """File inputs are loaded and run through the path resolver."""
+        """File inputs are loaded and run through the path resolver, and the runner gets the file's directory as their base."""
         inputs_file = tmp_path / "inputs.json"
         inputs_file.write_text(json.dumps({"topic": "dogs"}), encoding="utf-8")
         resolver_mock = mocker.patch(
@@ -256,30 +257,7 @@ class TestRunCoreExecution:
         resolver_mock.assert_called_once_with({"topic": "dogs"}, base_dir=tmp_path.resolve())
         execute_kwargs = runner_class_mock.return_value.execute.call_args.kwargs
         assert execute_kwargs["inputs"] == {"topic": "dogs", "resolved": True}
-
-    @pytest.mark.usefixtures("config_mock", "console")
-    def test_file_inputs_thread_base_dir_to_runner(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        """File-loaded inputs hand the file's parent dir to the runner as inputs_base_dir (D3)."""
-        inputs_file = tmp_path / "inputs.json"
-        inputs_file.write_text(json.dumps({"photo": "photo.jpg"}), encoding="utf-8")
-        pipe_output = self._make_pipe_output(mocker)
-        runner_class_mock = self._mock_runner(mocker, pipe_output)
-
-        _run_async(_call_execute_run(inputs=str(inputs_file)))
-
-        ctor_kwargs = runner_class_mock.call_args.kwargs
-        assert ctor_kwargs["inputs_base_dir"] == tmp_path.resolve()
-
-    @pytest.mark.usefixtures("config_mock", "console")
-    def test_inline_json_inputs_have_no_base_dir(self, mocker: MockerFixture) -> None:
-        """Inline JSON inputs come from no file — the runner gets inputs_base_dir=None."""
-        pipe_output = self._make_pipe_output(mocker)
-        runner_class_mock = self._mock_runner(mocker, pipe_output)
-
-        _run_async(_call_execute_run(inputs='{"topic": "cats"}'))
-
-        ctor_kwargs = runner_class_mock.call_args.kwargs
-        assert ctor_kwargs["inputs_base_dir"] is None
+        assert runner_class_mock.call_args.kwargs["inputs_base_dir"] == tmp_path.resolve()
 
     @pytest.mark.usefixtures("config_mock", "console")
     def test_toml_file_inputs_loaded_and_resolved(self, mocker: MockerFixture, tmp_path: Path) -> None:

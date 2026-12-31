@@ -9,7 +9,8 @@ mechanism that prevents first-party spec drift (master plan, eng review):
   `test_execute_dispatch`, those of `/validate` and `/models` in `test_validate_and_models_routes`.
 - The `RunRequest` anyOf rule, a body with neither `pipe_code` nor `mthds_contents` rejected
   with 422, is checked in `test_run_source_precondition`.
-- `GET /version` is public (no auth) and returns the `VersionInfo` shape.
+- `GET /version` is public (no auth) on the production app, the only protocol route that is; its `VersionInfo` shape is
+  checked in `test_simple_routes`.
 - A client-supplied `pipeline_run_id` on `/start` is honored (master D11 — this
   source-available runner accepts it; `StartAck.pipeline_run_id` echoes it back).
 - The webhook E2E: `/start` with `callback_urls` on a deployment with a completion
@@ -32,9 +33,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import httpx
-from fastapi import Depends, FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from mthds.protocol.protocol import PROTOCOL_VERSION
 from pipelex.pipe_run.caller_webhook_delivery import CALLER_WEBHOOK_SECRET_ENV
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment, DeliveryStatus
 from pipelex.pipe_run.delivery_executor import DeliveryExecutor
@@ -44,9 +44,7 @@ from typing_extensions import override
 
 from pipelex_api.exception_handlers import register_exception_handlers
 from pipelex_api.routes import router as api_router
-from pipelex_api.routes.version import router as version_router
 from pipelex_api.run_webhooks import COMPLETION_CALLBACK_URL_ENV
-from pipelex_api.security import verify_api_key
 from tests.unit._constants import VALID_MTHDS
 from tests.unit._routes import served_api_routes
 from tests.unit.cases import ProblemCases
@@ -91,26 +89,21 @@ class TestProtocolConformance:
         legacy = [path for path in served_paths if path.startswith("/api/v1") or "/pipeline/" in path or "_version" in path]
         assert legacy == [], f"legacy paths must not be served: {legacy}"
 
-    def test_version_is_public_and_protocol_shaped(self):
-        """`GET /v1/version` answers WITHOUT credentials even when every other route requires auth."""
-        app = FastAPI(redirect_slashes=False)
-        # Mirror `pipelex_api.main` wiring under AUTH_MODE=api_key: version mounts
-        # outside the auth dependency, everything else inside it.
-        app.include_router(version_router, prefix="/v1")
-        app.include_router(api_router, prefix="/v1", dependencies=[Depends(verify_api_key)])
-        register_exception_handlers(app)
-        client = TestClient(app)
+    def test_version_alone_of_the_protocol_routes_answers_without_authentication(self, mocker: MockerFixture):
+        """On the production app, `GET /v1/version` answers a caller the authentication refuses, and every other protocol route does not."""
+        # Imported in-test so a bad env var fails THIS test, not collection of the whole module.
+        from pipelex_api.main import auth_dependency, fastapi_app  # noqa: PLC0415
 
-        # No Authorization header: the auth-gated surface rejects...
-        assert client.get("/v1/models").status_code == 401
-        # ...but the protocol handshake stays open.
-        response = client.get("/v1/version")
-        assert response.status_code == 200
-        body = response.json()
-        assert body["protocol_version"] == PROTOCOL_VERSION
-        assert body["implementation"] == "pipelex-api"
-        assert body["implementation_version"]
-        assert body["runtime_version"]
+        def refuse_every_caller() -> None:
+            raise HTTPException(status_code=401)
+
+        # Whatever AUTH_MODE selected, the dependency `main` mounted now refuses, so a 401 tells which routes it guards.
+        mocker.patch.dict(fastapi_app.dependency_overrides, {auth_dependency: refuse_every_caller})
+        client = TestClient(fastapi_app)
+
+        statuses = {path: client.request(method, path).status_code for path, method in PROTOCOL_PATHS.items()}
+
+        assert statuses == {path: 200 if path == "/v1/version" else 401 for path in PROTOCOL_PATHS}
 
     def test_start_delivers_the_caller_event_and_the_completion_notice_each_to_its_own_hop(self, mocker: MockerFixture):
         """`/start` honors the client `pipeline_run_id`, answers 202, and delivers two hops that never mix.
