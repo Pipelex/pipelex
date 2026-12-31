@@ -9,20 +9,12 @@ not lie under the read scope.
 """
 
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
 from fastapi import FastAPI, Request, Response
 from fastapi.testclient import TestClient
-from pipelex.core.memory.working_memory import MAIN_STUFF_NAME
-from pipelex.core.pipes.pipe_output import PipeOutput
-from pipelex.pipe_run.delivery_assignment import DeliveryAssignment
-from pipelex.pipe_run.pipe_job import PipeJob
-from pipelex.pipeline.ordered_run_setup import ordered_run_setup
-from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.plugins.orchestrator_registry import OrchestratorRegistry
-from pipelex.runtime_bridge.payloads import PipelexPipeDispatchAck, PipelexPipeRunOutput
-from pipelex.runtime_bridge.serialization import serialize_completed_output
 from pipelex.system.storage_scope import DRY_RUN_STORAGE_SCOPE, LOCAL_STORAGE_SCOPE, SINGLE_TENANT_USER_ID
 from pytest_mock import MockerFixture
 
@@ -32,9 +24,7 @@ from pipelex_api.routes import router as api_router
 from pipelex_api.security import RequestUser
 from tests.unit._constants import VALID_MTHDS
 from tests.unit._problems import assert_problem
-
-if TYPE_CHECKING:
-    from pipelex.system.job_metadata import RunMetadata
+from tests.unit._recording_orchestrator import RecordingOrchestrator
 
 _PIPELINE_NS = "pipelex_api.routes.pipelex.pipeline"
 _MODE = "temporal"
@@ -43,35 +33,11 @@ _SUCCESS_STATUS = {"/v1/execute": 200, "/v1/start": 202}
 _USER_ID = "user_a"
 
 
-class _RecordingOrchestrator:
-    """Records the `RunMetadata` of every job it is handed, on either arm."""
-
-    supports_fire_and_forget = True
-
-    def __init__(self) -> None:
-        self.run_metadatas: list[RunMetadata] = []
-
-    async def execute(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeRunOutput:  # noqa: ARG002
-        self.run_metadatas.append(pipe_job.job_metadata.run_metadata)
-        working_memory = pipe_job.get_working_memory()
-        working_memory.set_alias(alias=MAIN_STUFF_NAME, target=next(iter(working_memory.root)))
-        return serialize_completed_output(
-            pipe_output=PipeOutput(working_memory=working_memory, pipeline_run_id=pipe_job.job_metadata.run_metadata.pipeline_run_id),
-            workflow_id=None,
-        )
-
-    async def start(self, *, order: PipeRunOrder, method: OrderedMethod, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:  # noqa: ARG002
-        # The worker's setup, run in this process: the job a worker builds from the order is what this test reads.
-        async with ordered_run_setup(order=order, method=method) as pipe_job:
-            self.run_metadatas.append(pipe_job.job_metadata.run_metadata)
-            return PipelexPipeDispatchAck(pipeline_run_id=pipe_job.job_metadata.run_metadata.pipeline_run_id, workflow_id="wf-read-scope")
-
-
-def _build_client(mocker: MockerFixture, *, user_id: str | None = None) -> tuple[TestClient, _RecordingOrchestrator]:
+def _build_client(mocker: MockerFixture, *, user_id: str | None = None) -> tuple[TestClient, RecordingOrchestrator]:
     """An app on a stub async-capable orchestrator; `user_id` makes it a deployment that identifies callers."""
     config = ApiConfig(orchestration_mode=_MODE, allow_request_orchestration_mode_override=False)
     mocker.patch(f"{_PIPELINE_NS}.get_api_config", return_value=config)
-    orchestrator = _RecordingOrchestrator()
+    orchestrator = RecordingOrchestrator()
     mocker.patch(f"{_PIPELINE_NS}.get_orchestrator_registry", return_value=OrchestratorRegistry({_MODE: orchestrator}))
     app = FastAPI()
     app.include_router(api_router, prefix="/v1")
