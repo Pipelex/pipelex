@@ -239,7 +239,11 @@ class TestEmbeddedImageLimits:
 
         assert reader_calls.count("image_encoded") == 2
 
-    async def test_every_page_of_a_document_showing_no_image_is_asked_about_read_once_and_listed(self, mocker: MockerFixture):
+    async def test_every_page_of_a_document_showing_no_image_is_asked_about_read_once_and_listed(
+        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Read here, since waiting a second on the reading process asks the policy once more.
+        read_pdfs_here(monkeypatch=monkeypatch)
         reader_calls = ReaderCalls(mocker=mocker)
         pdf = blank_pages_pdf(page_sizes=[(100, 100)] * 3)
 
