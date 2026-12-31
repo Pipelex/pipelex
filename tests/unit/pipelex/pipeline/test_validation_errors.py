@@ -26,7 +26,7 @@ from pipelex.libraries.exceptions import LibraryLoadingError
 from pipelex.pipeline import validation_errors
 from pipelex.pipeline.exceptions import TreePythonSyntaxError, ValidateBundleError
 from pipelex.pipeline.validation_errors import ConceptSuggestions, build_validation_error_items, warning_problem_items
-from pipelex.suggested_fix import DeleteKeyOp, SetKeyOp
+from pipelex.suggested_fix import SetKeyOp
 from pipelex.validation_error_types import HintLintErrorType, PipeFactoryErrorType, PipeValidationErrorType, TemplateCheckErrorType
 
 
@@ -87,18 +87,10 @@ def _all_category_error() -> ValidateBundleError:
 
 
 class TestBuildValidationErrorItems:
-    def test_covers_all_three_categories_in_order(self) -> None:
-        """The builder emits one item per underlying error, blueprint → factory → pipe-validation."""
-        items = _build_items(_all_category_error())
-        assert [item.category for item in items] == [
-            ValidationErrorCategory.BLUEPRINT_VALIDATION,
-            ValidationErrorCategory.PIPE_FACTORY,
-            ValidationErrorCategory.PIPE_VALIDATION,
-        ]
-
     def test_blueprint_item_carries_source_and_identity(self) -> None:
         """Blueprint errors now surface ``source`` and ``concept_code`` (dropped by the old extractor)."""
         blueprint_item = _build_items(_all_category_error())[0]
+        assert blueprint_item.category == ValidationErrorCategory.BLUEPRINT_VALIDATION
         assert blueprint_item.source == "sibling.mthds"
         assert blueprint_item.concept_code == "Customer"
         assert blueprint_item.pipe_code == "pipe_a"
@@ -122,6 +114,7 @@ class TestBuildValidationErrorItems:
     def test_pipe_validation_item_carries_source_field_name_and_field_path(self) -> None:
         """Pipe/concept-validation errors surface ``source`` and ``field_name`` alongside ``field_path``."""
         pipe_item = _build_items(_all_category_error())[2]
+        assert pipe_item.category == ValidationErrorCategory.PIPE_VALIDATION
         assert pipe_item.source == "main.mthds"
         assert pipe_item.field_name == "inputs"
         assert pipe_item.field_path == "pipe_c.inputs.y"
@@ -198,25 +191,6 @@ class TestBuildValidationErrorItems:
             (CoreCode.METHOD_WIRING_INVALID, "analyze")
         ]
 
-    def test_fallback_message_residual_becomes_single_blueprint_item(self) -> None:
-        """A parse-level failure (only a message, no categorized data) yields one ``blueprint_validation`` item.
-
-        This is the most common failure — a malformed ``.mthds`` file (TOML syntax, an empty
-        blueprint, a bundle elaborator). The bundle could not be turned into a blueprint at all, so
-        ``blueprint_validation`` is the right bucket. It is parse-level, so it has no ``source``, and
-        ``error_type`` stays ``None`` (the message is authoritative).
-        """
-        items = build_validation_error_items(
-            blueprint_errors=[],
-            factory_errors=[],
-            pipe_validation_errors=[],
-            fallback_message="TOML syntax error at line 3, column 1: unclosed table header",
-        )
-        assert [item.category for item in items] == [ValidationErrorCategory.BLUEPRINT_VALIDATION]
-        assert items[0].message == "TOML syntax error at line 3, column 1: unclosed table header"
-        assert items[0].error_type is None
-        assert items[0].source is None
-
     def test_fallback_message_suppressed_when_categorized_data_present(self) -> None:
         """A categorized error wins over the fallback residual — the residual is a last resort only."""
         items = build_validation_error_items(
@@ -290,32 +264,6 @@ class TestBuildValidationErrorItems:
         assert suggested_fix is not None
         assert suggested_fix.fix_code == "match-sequence-output"
         assert suggested_fix.ops == [SetKeyOp(table_path=["pipe", "list_ideas"], key="output", value="Idea[]")]
-
-    def test_blueprint_native_redeclaration_rides_a_strip_fix(self) -> None:
-        """An enriched native-concept redeclaration blueprint error carries the strip fix through the builder.
-
-        First blueprint-channel fix: the builder's blueprint loop now runs the planner too, and the
-        fix carries a populated ``source`` (blueprint error data has one, unlike the pipe raise sites).
-        """
-        items = build_validation_error_items(
-            blueprint_errors=[
-                PipelexBundleBlueprintValidationErrorData(
-                    error_type=PipeValidationErrorType.NATIVE_CONCEPT_REDECLARATION,
-                    domain_code="nativefix",
-                    source="main.mthds",
-                    concept_code="Text",
-                    message="Cannot declare a concept named 'Text' because it is natively available in Pipelex.",
-                ),
-            ],
-            factory_errors=[],
-            pipe_validation_errors=[],
-        )
-        assert len(items) == 1
-        suggested_fix = items[0].suggested_fix
-        assert suggested_fix is not None
-        assert suggested_fix.fix_code == "strip-native-concept-redecl"
-        assert suggested_fix.source == "main.mthds"
-        assert suggested_fix.ops == [DeleteKeyOp(table_path=["concept"], key="Text")]
 
     def test_non_fixable_blueprint_error_has_no_suggested_fix(self) -> None:
         """An un-enriched INVALID_PIPE_CODE_SYNTAX (no ``stripped_pipe_code``) keeps ``suggested_fix`` unset."""

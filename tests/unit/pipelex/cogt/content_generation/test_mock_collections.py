@@ -40,16 +40,14 @@ class TestMockCollections:
             pytest.param(Annotated[set[bool], Field(min_length=2)], 2, id="both-booleans"),
             pytest.param(Annotated[set[tuple[_ZeroOrOne, _ZeroOrOne]], Field(min_length=3)], 3, id="pairs"),
             pytest.param(Annotated[dict[_ZeroToTwo, str], Field(min_length=3)], 3, id="every-key"),
+            # Several texts would come in the order of Python's string hashes, which change with the process
+            pytest.param(Annotated[set[str], Field(max_length=5)], 1, id="set-of-no-least-length"),
+            pytest.param(Annotated[frozenset[str], Field(max_length=5)], 1, id="frozenset-of-no-least-length"),
         ],
     )
     def test_a_collection_of_distinct_values_is_filled(self, annotation: Any, length: int) -> None:
         for _ in separate_mock_scopes(count=5):
             assert len(_built(annotation=annotation)["items"]) == length
-
-    @pytest.mark.parametrize("container", [set[str], frozenset[str]])
-    def test_a_set_stating_no_least_length_holds_one_item(self, container: Any) -> None:
-        """The order of several texts would follow Python's string hashes, which change with the process."""
-        assert len(_built(annotation=Annotated[container, Field(max_length=5)])["items"]) == 1
 
     @pytest.mark.parametrize("container", [set[int], list[int], dict[int, str]])
     def test_a_greatest_length_alone_gives_a_short_collection(self, container: Any) -> None:

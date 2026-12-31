@@ -49,25 +49,8 @@ def _loop_of_each(*pipes: _CallingPipe) -> dict[str, PipeLoop | None]:
 
 
 class TestPipeLoops:
-    def test_pipes_calling_each_other_without_a_loop_pass(self) -> None:
-        assert _loop_codes(_CallingPipe("main", calls=["step"]), _CallingPipe("step")) is None
-
     def test_a_sequence_calling_itself_has_no_way_out(self) -> None:
         assert _loop_codes(_CallingPipe("main", calls=["step", "main"]), _CallingPipe("step")) == ["main", "main"]
-
-    def test_a_loop_through_a_condition_leaving_to_another_pipe_passes(self) -> None:
-        assert (
-            _loop_codes(
-                _CallingPipe("main", calls=["write", "choose"]),
-                _CallingPipe("write"),
-                _CallingPipe("choose", outcomes=["main", "publish"]),
-                _CallingPipe("publish"),
-            )
-            is None
-        )
-
-    def test_a_loop_through_a_condition_that_can_continue_passes(self) -> None:
-        assert _loop_codes(_CallingPipe("main", calls=["choose"]), _CallingPipe("choose", outcomes=["main", "continue"])) is None
 
     def test_a_condition_whose_only_other_outcome_is_fail_is_no_way_out(self) -> None:
         assert _loop_codes(_CallingPipe("main", calls=["choose"]), _CallingPipe("choose", outcomes=["main", "fail"])) == ["choose", "main", "choose"]

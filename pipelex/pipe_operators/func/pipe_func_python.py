@@ -14,9 +14,12 @@ A `function_name` is an import path from an import root, which is one of three p
   program builds in memory beside its own modules. The module is located through the import system's finders without
   importing it, then imported as any module of the program is.
 
-Validation never runs Python: it locates the module, reads its source, and proves from the syntax tree that the
-function is a top-level `def` or `async def` carrying the `@pipe_func()` marker (`pipe_func_definition_check`). The
-function's calling convention is checked once it is imported, when its step first runs.
+Proving a function runs no Python: validation locates the module, reads its source, and proves from the syntax tree
+that the function is a top-level `def` or `async def` carrying the `@pipe_func()` marker (`pipe_func_definition_check`).
+The function's calling convention is checked once it is imported, when its step first runs, dry or live. So validating
+the method as a whole does run its Python, unless the deployment is sandbox-hosted: its dry run imports the modules of
+the functions it reaches, without calling them, and loading its library imports every file that declares a structure
+class. Each import runs the top-level code of the file and of the modules it imports.
 """
 
 import importlib

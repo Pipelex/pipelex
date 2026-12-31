@@ -111,6 +111,7 @@ class TestMockNumbersAndDates:
             pytest.param({"minimum": 0}, MOCK_NUMBER_WINDOW, id="minimum-below-the-window"),
             pytest.param({"maximum": 1_000_000_000}, MOCK_NUMBER_WINDOW, id="maximum-past-the-window"),
             pytest.param({"minimum": 0, "maximum": 1_000_000_000}, MOCK_NUMBER_WINDOW, id="both-around-the-window"),
+            pytest.param({"minimum": 0, "maximum": math.inf}, MOCK_NUMBER_WINDOW, id="infinite-maximum"),
             pytest.param({"minimum": 1, "maximum": 5}, range(1, 6), id="narrow-range"),
             pytest.param({"minimum": 0, "maximum": 3}, range(1, 4), id="narrow-range-from-zero"),
             pytest.param({"minimum": 0, "maximum": 6}, range(1, 6), id="just-enough-inside"),
@@ -245,10 +246,6 @@ class TestMockNumbersAndDates:
         """The build validates each value, so a mock past its bounds fails it."""
         assert all(type(value) is float for value in _built_values(annotation=Annotated[float, Field(**constraints)]))
 
-    def test_an_infinite_bound_of_a_number_content_bounds_nothing(self) -> None:
-        for _ in separate_mock_scopes(count=20):
-            assert mock_number(facts={"minimum": 0, "maximum": math.inf}) in MOCK_NUMBER_WINDOW
-
     def test_a_date_after_the_last_ones_is_still_a_date(self) -> None:
         earliest = date(9999, 12, 20)
         for value in _built_values(annotation=Annotated[date, Field(gt=earliest)]):
@@ -270,8 +267,10 @@ class TestMockNumbersAndDates:
             assert value.replace(tzinfo=None) >= datetime(2031, 5, 1)
             assert value.tzinfo == offset
 
-    def test_a_datetime_between_close_bounds_is_strictly_between_them(self) -> None:
-        opening, closing = datetime(2031, 5, 1, 8, 0), datetime(2031, 5, 1, 18, 0)
+    @pytest.mark.parametrize("opening_hour", [pytest.param(8, id="a-whole-day-inside"), pytest.param(10, id="only-a-part-of-a-day-inside")])
+    def test_a_datetime_between_close_bounds_is_strictly_between_them(self, opening_hour: int) -> None:
+        """A mock datetime is a whole number of days after 09:00, but for bounds with no such moment inside."""
+        opening, closing = datetime(2031, 5, 1, opening_hour), datetime(2031, 5, 1, 18)
         for value in _built_values(annotation=Annotated[datetime, Field(ge=opening, le=closing)]):
             assert opening < value < closing
 

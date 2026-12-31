@@ -36,6 +36,7 @@ from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.runtime_hub import RuntimeHub
 from pipelex.system.configuration.config_loader import ConfigLoader
 from pipelex.system.job_metadata import JobMetadata, OtelContext, RunMetadata
+from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.telemetry.otel_constants import OTelConstants, PipelexSpanAttr, SpanOutcome
 from pipelex.system.telemetry.otel_factory import OtelFactory
 from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
@@ -81,12 +82,20 @@ class TestRepeatedValues:
 
         assert twice.characters == len("a_component_with_a_long_name") + _TEXT_NAMES + len("x")
 
-    @pytest.mark.parametrize("number", [0, 7, -12, 10**100, 10**4000 - 1])
-    def test_an_integer_held_many_times_repeats_its_digits(self, number: int) -> None:
+    @pytest.mark.parametrize(
+        ("number", "digits"),
+        [
+            pytest.param(0, 1, id="zero"),
+            pytest.param(7, 1, id="one-digit"),
+            pytest.param(-12, 2, id="negative"),
+            pytest.param(10**100, 101, id="long"),
+            pytest.param(10**5000 - 1, 5000, id="longer-than-python-writes"),
+        ],
+    )
+    def test_an_integer_held_many_times_repeats_its_digits(self, number: int, digits: int) -> None:
         shared = [number]
         repeats = measure_repeats(value=[shared] * 3)
 
-        digits = len(str(abs(number))) if number.bit_length() < 10_000 else 4000
         assert 2 * digits <= repeats.characters <= 2 * (digits + 1)
 
     def test_a_part_held_twice_is_written_once_more(self) -> None:
@@ -204,12 +213,16 @@ class TestRepeatedValues:
 
         assert exc_info.value.slot == "the run's values"
 
+    @pytest.mark.parametrize(("run_mode", "run_method"), [(PipeRunMode.LIVE, "_live_run_pipe"), (PipeRunMode.DRY, "_dry_run_pipe")])
     @pytest.mark.asyncio(loop_scope="class")
     async def test_a_pipe_whose_output_repeats_past_the_limits_fails_its_run(
         self,
         mocker: MockerFixture,
         load_empty_library: Callable[[], str],
+        run_mode: PipeRunMode,
+        run_method: str,
     ) -> None:
+        """A live run and a dry one each hold the output to the limits at a place of their own."""
         load_empty_library()
         mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=SMALL_LIMITS)
         pipe = PipeFactory[PipeLLM].make_from_blueprint(
@@ -220,7 +233,7 @@ class TestRepeatedValues:
         empty_presence_scan = InputPresenceScan(missing_names=[], forced_absent=[], liftable=[])
         mocker.patch.object(PipeLLM, "validate_before_run", mocker.AsyncMock(return_value=empty_presence_scan))
         mocker.patch.object(PipeLLM, "validate_after_run", mocker.AsyncMock(return_value=None))
-        mocker.patch.object(PipeLLM, "_live_run_pipe", mocker.AsyncMock(return_value=_memory_of(contents=[_pairs_chain(depth=10, text="abc")])))
+        mocker.patch.object(PipeLLM, run_method, mocker.AsyncMock(return_value=_memory_of(contents=[_pairs_chain(depth=10, text="abc")])))
         job_metadata = JobMetadata(
             run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="pytest", pipeline_run_id="test-run")
         )
@@ -229,7 +242,7 @@ class TestRepeatedValues:
             await pipe.run_pipe(
                 job_metadata=job_metadata,
                 working_memory=WorkingMemoryFactory.make_empty(),
-                pipe_run_params=PipeRunParamsFactory.make_run_params(),
+                pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=run_mode),
             )
 
         assert exc_info.value.slot == "the output of the pipe 'combine'"

@@ -441,6 +441,7 @@ class TestRunHostedCli:
         assert not (run_folder / "main_stuff.md").exists()
         reported = failure_output.getvalue()
         assert "A stored text of the run's output could not be loaded" in reported
+        assert "the text at $ in its output" in reported
         assert "unsupported_url" in reported
         assert HostedStoredTexts.FOREIGN_URL in reported
         printed = output.getvalue()

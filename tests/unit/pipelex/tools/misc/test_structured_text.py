@@ -1,6 +1,7 @@
 """Writing a value as indented text: the same text as before, measured as it grows."""
 
 import json
+from datetime import date
 from typing import Any
 
 import pytest
@@ -28,12 +29,19 @@ def _nested_lists(*, depth: int, width: int) -> Any:
 
 
 class TestStructuredText:
-    @pytest.mark.parametrize("encoder_class", [json.JSONEncoder, UniversalJSONEncoder])
-    def test_the_json_is_the_one_json_dumps_writes(self, encoder_class: type[json.JSONEncoder]) -> None:
-        expected = json.dumps(_ORDER, indent=4, cls=encoder_class)
-        assert indented_json(_ORDER, indent=4, encoder_class=encoder_class) == expected
+    @pytest.mark.parametrize(
+        ("encoder_class", "data"),
+        [
+            pytest.param(json.JSONEncoder, _ORDER, id="standard"),
+            # The date is a value the standard encoder refuses.
+            pytest.param(UniversalJSONEncoder, {**_ORDER, "placed_on": date(2026, 12, 28)}, id="universal"),
+        ],
+    )
+    def test_the_json_is_the_one_json_dumps_writes(self, encoder_class: type[json.JSONEncoder], data: dict[str, Any]) -> None:
+        expected = json.dumps(data, indent=4, cls=encoder_class)
+        assert indented_json(data, indent=4, encoder_class=encoder_class) == expected
         with recording_work_policy() as policy:
-            assert indented_json(_ORDER, indent=4, encoder_class=encoder_class) == expected
+            assert indented_json(data, indent=4, encoder_class=encoder_class) == expected
         assert policy.amounts_at(place=WorkPlace.STRUCTURED_TEXT, measure=WorkMeasure.CHARACTERS) == [len(expected)]
 
     @pytest.mark.parametrize(
@@ -50,6 +58,13 @@ class TestStructuredText:
     )
     def test_markdown_of_nested_data(self, topic: str, data: Any, expected: str) -> None:
         assert convert_to_markdown(data) == expected, topic
+
+    def test_a_refused_json_is_written_without_indentation(self) -> None:
+        nested = _nested_lists(depth=60, width=50)
+        with recording_work_policy(limits={WorkPlace.STRUCTURED_TEXT: 1000}):
+            assert indented_json_or_compact(nested, indent=2) == json.dumps(nested)
+            with writing_json_compactly():
+                assert indented_json(nested, indent=4) == json.dumps(nested)
 
     @pytest.mark.parametrize("is_markdown", [True, False])
     def test_the_length_is_stated_as_the_text_grows(self, is_markdown: bool) -> None:
@@ -69,13 +84,6 @@ class TestStructuredText:
         with recording_work_policy(limits={WorkPlace.STRUCTURED_TEXT: 100_000}) as policy, pytest.raises(WorkRefusedError):
             write()
         assert policy.amounts_at(place=WorkPlace.STRUCTURED_TEXT, measure=WorkMeasure.CHARACTERS)[-1] < 200_000
-
-    def test_a_refused_json_is_written_without_indentation(self) -> None:
-        nested = _nested_lists(depth=60, width=50)
-        with recording_work_policy(limits={WorkPlace.STRUCTURED_TEXT: 1000}):
-            assert indented_json_or_compact(nested, indent=2) == json.dumps(nested)
-            with writing_json_compactly():
-                assert indented_json(nested, indent=4) == json.dumps(nested)
 
     @pytest.mark.parametrize("indent", [2, 4])
     def test_the_length_asked_about_is_the_length_once_indented(self, indent: int) -> None:

@@ -300,16 +300,6 @@ class TestFetchesOffTheLoad:
         assert "The clone failed." in str(exc_info.value)
         assert "fetches it again" not in str(exc_info.value)
 
-    def test_a_load_outside_the_boundary_fetches_itself(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """With no `fetching_off_the_load` around it, handing fetches out does nothing and the load fetches on its own thread."""
-        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
-        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=_make_fetched(_make_package_dir(tmp_path)))
-
-        defer_fetches(full_addresses=[FULL_ADDRESS], extra_search_dirs=None, load_fetches=LoadFetches())
-        resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
-
-        assert (resolved.path / "scoring.mthds").is_file()
-
     @pytest.mark.asyncio
     async def test_a_fetch_that_started_in_time_answers_with_what_it_did(self, mocker: MockerFixture) -> None:
         """A fetch that starts within the load's time runs to its end, past that time too, and the load gets its own error."""

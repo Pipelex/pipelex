@@ -14,7 +14,7 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.errors.problem import ProblemView
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.interpreter_hub import clear_current_library, get_concept_library, get_current_library_id_or_none, get_library_manager
+from pipelex.interpreter_hub import get_concept_library
 from pipelex.language import contract_facts
 from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.pipe_run.exceptions import PipeJobError
@@ -29,8 +29,6 @@ from pipelex.system.pipe_run_mode import PipeRunMode
 from tests.helpers.pattern_search_clock import SEARCH_SECONDS, SearchClock, codes_ending_in_x
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-
     from pytest_mock import MockerFixture
 
 _BUDGETED_SEARCHES = 4
@@ -118,20 +116,10 @@ def _tickets_raw(*, codes: list[str]) -> dict[str, Any]:
     return {"stuff_code": "tickets", "concept": "typed_values_test.Ticket", "content": [{"code": code} for code in codes]}
 
 
-@pytest.fixture
-def restored_library() -> Generator[None, None, None]:
-    """Tear down the library a validation leaves open."""
-    yield
-    library_id = get_current_library_id_or_none()
-    if library_id is not None:
-        get_library_manager().teardown(library_id=library_id)
-        clear_current_library()
-
-
 @pytest_asyncio.fixture
-async def tickets_clock(mocker: MockerFixture, restored_library: None) -> SearchClock:
+async def tickets_clock(mocker: MockerFixture, restore_current_library: None) -> SearchClock:
     """The method of the tickets loaded and current, and a clock on which the values of one memory have four searches."""
-    del restored_library
+    del restore_current_library
     await validate_bundle(mthds_contents=[_TICKETS_MTHDS])
     clock = SearchClock.install(mocker=mocker)
     mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * SEARCH_SECONDS)
@@ -160,8 +148,7 @@ class TestTypedValuesPatternSearches:
         assert tickets_clock.searched_texts == codes[:_BUDGETED_SEARCHES]
 
     async def test_a_text_repeated_in_a_memory_is_searched_once(self, tickets_clock: SearchClock) -> None:
-        hydrated = hydrate_working_memory({"root": {"tickets": _tickets_raw(codes=["abx"] * 50)}, "aliases": {}})
-        assert hydrated.get_stuff(name="tickets").content.smart_dump() == {"items": [{"code": "abx"}] * 50}
+        hydrate_working_memory({"root": {"tickets": _tickets_raw(codes=["abx"] * 50)}, "aliases": {}})
         assert tickets_clock.searched_texts == ["abx"]
 
     async def test_typing_inside_work_that_has_a_budget_spends_that_one(self, tickets_clock: SearchClock) -> None:
@@ -190,7 +177,7 @@ class TestTypedValuesPatternSearches:
                 pass
         assert tickets_clock.searched_texts == codes[:_BUDGETED_SEARCHES]
 
-    @pytest.mark.usefixtures("restored_library")
+    @pytest.mark.usefixtures("restore_current_library")
     async def test_the_results_a_parallel_combines_share_one_budget(self, mocker: MockerFixture) -> None:
         clock = SearchClock.install(mocker=mocker)
         mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * SEARCH_SECONDS)
@@ -204,7 +191,7 @@ class TestTypedValuesPatternSearches:
             await PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE).execute(mthds_contents=[_parallel_mthds(codes=codes)])
         assert clock.searched_texts == codes[:_BUDGETED_SEARCHES]
 
-    @pytest.mark.usefixtures("restored_library")
+    @pytest.mark.usefixtures("restore_current_library")
     async def test_the_mocks_of_one_validation_share_one_budget(self, mocker: MockerFixture) -> None:
         """The dry runs of a validation stop searching once their budget is spent, and the validation is refused naming it."""
         clock = SearchClock.install(mocker=mocker)

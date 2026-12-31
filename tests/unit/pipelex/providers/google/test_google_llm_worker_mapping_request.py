@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.core.stuffs.json_content import JSONContent
-from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIELDS, generation_schema
+from pipelex.core.stuffs.stored_value_content import generation_schema
 from pipelex.providers.google.google_exceptions import GoogleLLMWorkerError
 from tests.helpers.google_structured_request import GENAI_STRUCTURE_METHODS, make_structured_worker
 from tests.helpers.instructor_test_utils import DummySchema, make_llm_job
@@ -86,19 +86,8 @@ class TestGoogleLLMWorkerMappingRequest:
         assert older_field is None
         assert _has_open_node(newer_field)
         assert "const" not in str(newer_field)
-
-    async def test_a_json_content_is_asked_for_its_value_alone(self, mocker: MockerFixture, structure_method: StructureMethod) -> None:
-        captured: dict[str, Any] = {}
-        worker = make_structured_worker(
-            mocker, structure_method=structure_method, captured=captured, schema_name=JSONContent.__name__, payload={"json_obj": {"city": "Paris"}}
-        )
-
-        with generation_schema():
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=JSONContent)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        _, newer_field = _sent_schemas(config=captured["config"], structure_method=structure_method)
-        assert "json_obj" in newer_field["properties"]
-        assert not newer_field["properties"].keys() & set(STORED_VALUE_REFERENCE_FIELDS)
+        # A JSON content is asked for its value alone, not for the fields that refer to a stored one
+        assert newer_field["properties"].keys() == payload.keys()
 
     async def test_a_class_with_no_mapping_keeps_the_request_instructor_builds(
         self, mocker: MockerFixture, structure_method: StructureMethod

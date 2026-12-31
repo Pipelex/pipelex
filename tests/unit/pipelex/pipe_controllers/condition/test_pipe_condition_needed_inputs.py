@@ -19,49 +19,6 @@ from pipelex.pipe_operators.llm.pipe_llm_blueprint import PipeLLMBlueprint
 class TestPipeConditionNeededInputs:
     """Tests for PipeCondition.needed_inputs method."""
 
-    def test_needed_inputs_collects_expression_variables(self, load_empty_library: Callable[[], None]):
-        """Test that variables from the expression are collected as needed inputs."""
-        load_empty_library()
-        domain_code = "test_domain"
-        concept_library = get_concept_library()
-
-        # Create concepts
-        text_concept = ConceptFactory.make_from_blueprint(
-            domain_code=domain_code,
-            concept_code="TextOutput",
-            blueprint_or_string_description=ConceptBlueprint(description="Text output"),
-        )
-        concept_library.add_concepts(concepts=[text_concept])
-
-        # Create PipeCondition with expression that uses variables
-        pipe_condition_blueprint = PipeConditionBlueprint(
-            description="Condition with expression variables",
-            inputs={"status": "native.Text", "priority": "native.Text"},
-            output="native.Text?",
-            expression="status",  # Uses 'status' variable (gets wrapped in {{ }} internally)
-            outcomes={"active": SpecialOutcome.CONTINUE, "inactive": SpecialOutcome.CONTINUE},
-            default_outcome=SpecialOutcome.CONTINUE,
-        )
-
-        pipe_condition = PipeFactory[PipeCondition].make_from_blueprint(
-            domain_code=domain_code,
-            pipe_code="test_condition",
-            blueprint=pipe_condition_blueprint,
-        )
-
-        # Get needed inputs
-        needed_inputs = pipe_condition.needed_inputs()
-
-        # Verify it returns InputStuffSpecs
-        assert isinstance(needed_inputs, InputStuffSpecs)
-
-        # The expression uses 'status', so it should be in needed inputs
-        assert "status" in needed_inputs.root
-        # The concept for expression variables comes from the declared inputs
-        assert needed_inputs.root["status"].concept.code == NativeConceptCode.TEXT
-
-        concept_library.teardown()
-
     def test_needed_inputs_collects_from_mapped_pipes(self, load_empty_library: Callable[[], None]):
         """Test that needed_inputs collects inputs from all mapped pipes."""
         load_empty_library()
@@ -99,7 +56,7 @@ class TestPipeConditionNeededInputs:
 
         pipe_b_blueprint = PipeLLMBlueprint(
             description="Pipe B",
-            inputs={"other_doc": document_concept.concept_ref},
+            inputs={"other_doc": f"{document_concept.concept_ref}[]"},
             output=analysis_concept.concept_ref,
             prompt="Summarize: $other_doc",
         )
@@ -141,65 +98,8 @@ class TestPipeConditionNeededInputs:
         assert needed_inputs.root["doc_input"].concept.code == document_concept.code
         assert needed_inputs.root["other_doc"].concept.code == document_concept.code
 
-        concept_library.teardown()
-
-    def test_needed_inputs_preserves_multiplicity(self, load_empty_library: Callable[[], None]):
-        """Test that needed_inputs correctly preserves multiplicity from mapped pipes."""
-        load_empty_library()
-        domain_code = "test_domain"
-        concept_library = get_concept_library()
-        pipe_library = get_pipe_library()
-
-        # Create concepts
-        item_concept = ConceptFactory.make_from_blueprint(
-            domain_code=domain_code,
-            concept_code="Item",
-            blueprint_or_string_description=ConceptBlueprint(description="An item"),
-        )
-        result_concept = ConceptFactory.make_from_blueprint(
-            domain_code=domain_code,
-            concept_code="Result",
-            blueprint_or_string_description=ConceptBlueprint(description="A result"),
-        )
-        concept_library.add_concepts(concepts=[item_concept, result_concept])
-
-        # Create a pipe with multiplicity input (list of items)
-        pipe_with_list_blueprint = PipeLLMBlueprint(
-            description="Pipe with list input",
-            inputs={"items": f"{item_concept.concept_ref}[]"},  # List multiplicity
-            output=result_concept.concept_ref,
-            prompt="Process items: $items",
-        )
-        pipe_with_list = PipeFactory[PipeLLM].make_from_blueprint(
-            domain_code=domain_code,
-            pipe_code="pipe_with_list",
-            blueprint=pipe_with_list_blueprint,
-            concept_codes_from_the_same_domain=[item_concept.code, result_concept.code],
-        )
-        pipe_library.add_new_pipe(pipe=pipe_with_list)
-
-        # Create PipeCondition that maps to this pipe
-        pipe_condition_blueprint = PipeConditionBlueprint(
-            description="Condition with list input pipe",
-            inputs={"mode": "native.Text"},
-            output=f"{result_concept.concept_ref}?",
-            expression="mode",
-            outcomes={"batch": "test_domain.pipe_with_list"},
-            default_outcome=SpecialOutcome.CONTINUE,
-        )
-
-        pipe_condition = PipeFactory[PipeCondition].make_from_blueprint(
-            domain_code=domain_code,
-            pipe_code="test_condition",
-            blueprint=pipe_condition_blueprint,
-        )
-
-        # Get needed inputs
-        needed_inputs = pipe_condition.needed_inputs()
-
-        # Verify multiplicity is preserved
-        assert "items" in needed_inputs.root
-        assert needed_inputs.root["items"].multiplicity is True  # [] means list (True)
+        # A list input the condition does not declare stays a list
+        assert needed_inputs.root["other_doc"].multiplicity is True
 
         concept_library.teardown()
 
@@ -391,9 +291,8 @@ class TestPipeConditionOutputValidation:
 
         concept_library.teardown()
 
-    @pytest.mark.xfail(reason="Anything output is currently allowed")
-    def test_validate_output_all_pipes_same_output_anything_not_allowed(self, load_empty_library: Callable[[], None]):
-        """Test that using Anything output when all mapped pipes have the same output raises an error."""
+    def test_validate_output_all_pipes_same_output_anything_is_accepted(self, load_empty_library: Callable[[], None]):
+        """Test that Anything is accepted as the output of a condition whose only mapped pipe gives a concept."""
         load_empty_library()
         domain_code = "test_domain"
         concept_library = get_concept_library()
@@ -426,9 +325,9 @@ class TestPipeConditionOutputValidation:
         )
         pipe_library.add_new_pipe(pipe=pipe_a)
 
-        # Create PipeCondition with Anything output - NOT ALLOWED when all pipes have the same output
+        # Create PipeCondition with Anything output
         pipe_condition_blueprint = PipeConditionBlueprint(
-            description="Condition with Anything output when not needed",
+            description="Condition with Anything output over one concept",
             inputs={"selector": "native.Text"},
             output=f"{NativeConceptCode.ANYTHING.concept_ref}?",
             expression="selector",
@@ -442,11 +341,8 @@ class TestPipeConditionOutputValidation:
             blueprint=pipe_condition_blueprint,
         )
 
-        # Should raise - all pipes have the same output, so Anything is not allowed
-        with pytest.raises(PipeValidationError) as exc_info:
-            pipe_condition.validate_output_with_library()
-
-        assert "same output" in str(exc_info.value).lower() or output_concept.concept_ref in str(exc_info.value)
+        # Should not raise - Anything takes any outcome
+        pipe_condition.validate_output_with_library()
 
         concept_library.teardown()
 
@@ -610,15 +506,16 @@ class TestPipeConditionSpecialOutcomes:
     """Tests for PipeCondition with special outcomes (CONTINUE, FAIL)."""
 
     @pytest.mark.parametrize(
-        ("outcome", "output", "variable_name"),
+        ("outcome", "output", "variable_name", "unread_inputs"),
         [
-            (SpecialOutcome.CONTINUE, "native.Text?", "status"),
-            (SpecialOutcome.FAIL, "native.Text", "error_type"),
+            (SpecialOutcome.CONTINUE, "native.Text?", "status", {}),
+            (SpecialOutcome.CONTINUE, "native.Text?", "status", {"priority": "native.Text"}),
+            (SpecialOutcome.FAIL, "native.Text", "error_type", {}),
         ],
-        ids=["all_continue", "all_fail"],
+        ids=["all_continue", "beside_an_input_nothing_reads", "all_fail"],
     )
     def test_needed_inputs_with_only_special_outcomes(
-        self, outcome: SpecialOutcome, output: str, variable_name: str, load_empty_library: Callable[[], None]
+        self, outcome: SpecialOutcome, output: str, variable_name: str, unread_inputs: dict[str, str], load_empty_library: Callable[[], None]
     ):
         """Test needed_inputs when every outcome is the same special outcome (no actual pipes)."""
         load_empty_library()
@@ -628,7 +525,7 @@ class TestPipeConditionSpecialOutcomes:
             pipe_code="test_condition",
             blueprint=PipeConditionBlueprint(
                 description="Condition with only special outcomes",
-                inputs={variable_name: "native.Text"},
+                inputs={variable_name: "native.Text", **unread_inputs},
                 output=output,
                 expression=variable_name,
                 outcomes={"first": outcome, "second": outcome},
@@ -642,6 +539,8 @@ class TestPipeConditionSpecialOutcomes:
         assert isinstance(needed_inputs, InputStuffSpecs)
         assert variable_name in needed_inputs.root
         assert len(needed_inputs.root) == 1
+        # The expression's variable has the concept the condition declares for it
+        assert needed_inputs.root[variable_name].concept.code == NativeConceptCode.TEXT
 
     def test_needed_inputs_with_mixed_pipe_and_fail(self, load_empty_library: Callable[[], None]):
         """Test needed_inputs when some outcomes are pipes and some are FAIL."""

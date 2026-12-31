@@ -303,6 +303,8 @@ country = "France"
 
 The file it finds must be a regular file, and it is read without following a link. A symbolic link of either name, a folder or any other entry fails the run with an `AutoDetectedInputsFileError` naming it, so a method you checked out cannot point its `inputs.json` at data outside its folder, even when its `.gitignore` keeps the link out of its [method tree](../../building-methods/method-trees.md#what-a-tree-holds); a link the tree holds refuses the tree itself, as any symbolic link in a method tree does. Replace the link with the file itself, or name the file with `--inputs`, which reads a link as given.
 
+The paths written inside the file are not limited to the folder: they can name any file you can read. Look at them before you run a method you did not write, since the run reads those files and a hosted run uploads them. See [An inputs file you did not write](../../building-methods/pipes/provide-inputs.md#an-inputs-file-you-did-not-write).
+
 ## Output Format
 
 The output JSON contains the complete working memory after pipeline execution, including all intermediate results and the final output.
@@ -318,6 +320,9 @@ Beside `graphspec.json`, and gated by the same `graphspec_json` flag, the run wr
 - `output_form.json` - each pipe's output-form descriptor
 
 They are the same artifacts a validation report returns under those names, keyed by namespaced `pipe_ref` for every pipe in the library the run executed against, and they are what a graph viewer needs to show a data node's value rather than only the concept's structure: `reactflow.html` embeds those of the graph's own pipes, and the VS Code extension and `pipelex graph render` read the files from the graphspec's own directory, so keep them beside a graph you move. A run with `--no-graph` writes none of them. See [Execution Graph Tracing](../../under-the-hood/execution-graph-tracing.md#outputs).
+
+!!! warning "HTML results are untrusted"
+    `main_stuff.html` and the HTML tab of `main_stuff_viewer.html` can hold markup and scripts that came from the method, its inputs or a web page it read. Pipelex does not protect whoever opens them: see [HTML results are untrusted](../../building-methods/concepts/native-concepts.md#html-results-are-untrusted).
 
 ### Stored values in the main output
 

@@ -153,6 +153,13 @@ class TestPipeFuncSandboxStoredValues:
                 asyncio.run(store_large_values_of_sandbox_response(request=request, response=response))
             with pytest.raises(WorkRefusedError):
                 pipe_func_execution_result_from_response(response)
+        # A memory that cannot be rebuilt fails in another way when it is asked about too late.
+        malformed_response = response.model_copy(update={"output_memory_raw": {"root": "no memory", "aliases": 3}})
+        with recording_work_policy(limits={WorkPlace.FUNCTION_RESPONSE_READ: 0}):
+            with pytest.raises(WorkRefusedError):
+                asyncio.run(store_large_values_of_sandbox_response(request=request, response=malformed_response))
+            with pytest.raises(WorkRefusedError):
+                pipe_func_execution_result_from_response(malformed_response)
 
         assert policy.amounts_at(place=WorkPlace.FUNCTION_RESPONSE_READ, measure=WorkMeasure.VALUES) == [nb_values]
         assert policy.requests[0].caller_identity == CallerIdentity(user_id="user")

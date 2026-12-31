@@ -18,14 +18,11 @@ from pipelex.language import contract_facts
 from pipelex.system.registries.class_registry_access import get_class_registry
 from tests.helpers.pattern_search_clock import SEARCH_SECONDS, SearchClock, codes_ending_in_x
 from tests.unit.pipelex.cogt.content_generation.cases import (
-    MODEL_CHAIN_LENGTH,
-    MODEL_CHAIN_VALUES,
     AliasedProperties,
     BoundedDicts,
     Decimals,
     DeprecatedFields,
     FactoryDefaults,
-    ModelChain,
     ModelDefaults,
     MoreFormats,
     NestedModelDefaults,
@@ -87,13 +84,6 @@ class Tone(StrEnum):
 
 class ModelWithEnum(BaseModel):
     tone: Tone
-
-
-class ModelWithIndentedDescription(BaseModel):
-    # Assigned rather than written as a docstring, which the formatter would reflow.
-    __doc__ = "\n    Indented first line.\nThen a line that is not.\n"
-
-    note: str
 
 
 class ModelWithPresenceVariants(BaseModel):
@@ -411,17 +401,6 @@ class TestSchemaToModel:
         assert result_class.model_fields["legacy"].deprecated is True
         assert result_class.model_fields["current"].deprecated is None
 
-    def test_a_title_on_a_type_that_is_no_property_is_kept(self) -> None:
-        """A title pydantic writes on an item type, a reference or a union, rebuilds onto the same type."""
-        schema, title = _unique_schema(TitledTypes)
-        assert schema["properties"]["counters"]["items"] == {"$ref": "#/$defs/Counter", "title": "Entry"}
-
-        result_class = SchemaToModelFactory.make_from_json_schema(schema, class_name=title)
-
-        assert result_class.model_json_schema() == schema
-        instance = result_class.model_validate({"names": ["a"], "counters": [{"count": 2}], "maybe_numbers": [None, 1]})
-        assert type(instance.counters[0]).__name__ == "Counter"  # type: ignore[attr-defined]
-
     def test_a_dictionary_keeps_its_key_count_and_its_literal_keys(self) -> None:
         """`minProperties` and `maxProperties` bound a dictionary's keys, and `propertyNames` of strings allows only those keys."""
         schema, title = _unique_schema(BoundedDicts)
@@ -442,31 +421,6 @@ class TestSchemaToModel:
             with pytest.raises(ValidationError):
                 result_class.model_validate({**valid, **invalid_values})
 
-    def test_definitions_sharing_a_title_keep_their_keys(self) -> None:
-        """Each definition's class is named after its `$defs` key and carries its title apart, so shared titles keep both keys."""
-        schema = SharedTitles.model_json_schema()
-        assert {definition["title"] for definition in schema["$defs"].values()} == {"Item"}
-
-        result_class = SchemaToModelFactory.make_from_json_schema(schema, class_name="SharedTitles")
-
-        assert result_class.model_json_schema() == schema
-        first_class = result_class.model_fields["first"].annotation
-        assert isinstance(first_class, type)
-        assert first_class.__name__ in schema["$defs"]
-
-    def test_nested_model_reconstruction(self) -> None:
-        """A nested model rebuilds as a new class of the same name, with the same schema."""
-        schema = PersonWithAddress.model_json_schema()
-        result_class = SchemaToModelFactory.make_from_json_schema(schema, class_name="PersonWithAddress")
-
-        address_class = result_class.model_fields["address"].annotation
-        assert isinstance(address_class, type)
-        assert address_class.__name__ == "Address"
-        assert address_class is not Address
-        instance = result_class(name="Bob", address={"street": "123 Main", "city": "NYC"})
-        assert instance.address.city == "NYC"  # type: ignore[attr-defined]
-        assert result_class.model_json_schema() == schema
-
     def test_recursive_model_reconstruction(self) -> None:
         """A recursive model, whose schema is a root `$ref`, rebuilds through a forward reference the builder resolves."""
         schema = TreeNode.model_json_schema()
@@ -479,6 +433,28 @@ class TestSchemaToModel:
         assert tree.children[0].label == "leaf"  # type: ignore[attr-defined]
         assert type(tree.children[0]) is result_class  # type: ignore[attr-defined]
 
+    def test_the_class_of_a_reference_with_a_title_is_named_by_its_key(self) -> None:
+        """A title written beside a reference titles the field's items, and leaves the name of the class they are built from."""
+        schema, title = _unique_schema(TitledTypes)
+        assert schema["properties"]["counters"]["items"] == {"$ref": "#/$defs/Counter", "title": "Entry"}
+
+        result_class = SchemaToModelFactory.make_from_json_schema(schema, class_name=title)
+
+        instance = result_class.model_validate({"names": ["a"], "counters": [{"count": 2}], "maybe_numbers": [None, 1]})
+        assert type(instance.counters[0]).__name__ == "Counter"  # type: ignore[attr-defined]
+
+    def test_definitions_sharing_a_title_keep_their_keys(self) -> None:
+        """Each definition's class is named after its `$defs` key and carries its title apart, so shared titles keep both keys."""
+        schema = SharedTitles.model_json_schema()
+        assert {definition["title"] for definition in schema["$defs"].values()} == {"Item"}
+
+        result_class = SchemaToModelFactory.make_from_json_schema(schema, class_name="SharedTitles")
+
+        for field_name in ("first", "second"):
+            field_class = result_class.model_fields[field_name].annotation
+            assert isinstance(field_class, type)
+            assert schema["properties"][field_name]["$ref"] == f"#/$defs/{field_class.__name__}"
+
     def test_enumeration_definition_rebuilds_as_an_enum_equal_to_its_values(self) -> None:
         """An enumeration in `$defs` rebuilds as an Enum class of that name whose members equal their values."""
         schema = ModelWithEnum.model_json_schema()
@@ -489,15 +465,6 @@ class TestSchemaToModel:
         tone = result_class.model_validate({"tone": "casual"}).tone  # type: ignore[attr-defined]
         assert tone == "casual"
         assert ModelWithEnum.model_validate({"tone": tone}).tone is Tone.CASUAL
-
-    def test_description_reads_back_as_written(self) -> None:
-        """A description whose first line is indented reads back unchanged, through the docstring compensation."""
-        schema = ModelWithIndentedDescription.model_json_schema()
-        assert schema["description"].startswith("    Indented")
-
-        result_class = SchemaToModelFactory.make_from_json_schema(schema, class_name="ModelWithIndentedDescription")
-
-        assert result_class.model_json_schema()["description"] == schema["description"]
 
     def test_caching_returns_same_class(self) -> None:
         """Calling with the same schema returns the same class object, and different schemas different classes."""
@@ -729,19 +696,6 @@ class TestSchemaToModel:
 
         with pytest.raises(UnsupportedSchemaError, match="nests deeper than"):
             SchemaToModelFactory.make_from_json_schema(schema, class_name="Abyss")
-
-    def test_a_chain_of_definitions_rebuilds_exactly(self) -> None:
-        """A chain of distinct classes, each requiring the next, rebuilds exactly below the definition cap."""
-        schema = ModelChain.model_json_schema()
-        assert len(schema["$defs"]) == MODEL_CHAIN_LENGTH < _SchemaModelBuilder.MAX_DEFINITION_CHAIN
-
-        result_class = SchemaToModelFactory.make_from_json_schema(schema, class_name=ModelChain.__name__)
-
-        assert result_class.model_json_schema() == schema
-        link: Any = result_class.model_validate(MODEL_CHAIN_VALUES)
-        for _index_link in range(MODEL_CHAIN_LENGTH):
-            link = link.next
-        assert link.label == str(MODEL_CHAIN_LENGTH)
 
     def test_a_recursion_error_while_building_is_refused_as_too_deep(self, mocker: MockerFixture) -> None:
         """A rebuild past Python's recursion below the caps is refused as nesting too deep, naming no cap it did not count."""

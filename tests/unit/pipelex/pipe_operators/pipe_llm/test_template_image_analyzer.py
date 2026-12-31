@@ -18,7 +18,10 @@ class TestTemplateImageAnalyzer:
     # --------------------------------------------------------------------------
 
     def test_single_image_variable_creates_direct_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that a single Image variable creates a DIRECT reference."""
+        """Test that a single Image variable creates a DIRECT reference.
+
+        The `at` row of `test_every_syntax_creates_a_direct_reference` asserts the same, but is recorded as slow, so the everyday run skips it.
+        """
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
 
         result = TemplateImageAnalyzer.analyze_template_for_images(
@@ -29,20 +32,6 @@ class TestTemplateImageAnalyzer:
 
         assert len(result) == 1
         assert result[0].variable_path == "image"
-        assert result[0].kind == ImageReferenceKind.DIRECT
-
-    def test_nested_path_to_image_creates_direct_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that a nested path to an Image field creates a DIRECT reference."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateImageAnalyzer.analyze_template_for_images(
-            template_source="Look at this:\n@page.page_view",
-            input_specs={"page": "Page"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 1
-        assert result[0].variable_path == "page.page_view"
         assert result[0].kind == ImageReferenceKind.DIRECT
 
     def test_image_list_input_creates_direct_list_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
@@ -93,6 +82,20 @@ class TestTemplateImageAnalyzer:
         assert result[0].variable_path == "page"
         assert result[0].kind == ImageReferenceKind.NESTED
 
+    def test_direct_and_nested_combined(self, load_test_library: Callable[[list[Path]], None]) -> None:
+        """Test template with both direct image and nested image references."""
+        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
+
+        result = TemplateImageAnalyzer.analyze_template_for_images(
+            template_source="Compare:\n@extra_photo\nwith {{ page | with_images }}",
+            input_specs={"extra_photo": "Image", "page": "Page"},
+            domain_code="test_pipes",
+        )
+
+        assert len(result) == 2
+        kinds = {ref.kind for ref in result}
+        assert kinds == {ImageReferenceKind.DIRECT, ImageReferenceKind.NESTED}
+
     # --------------------------------------------------------------------------
     # No Images Cases
     # --------------------------------------------------------------------------
@@ -104,6 +107,8 @@ class TestTemplateImageAnalyzer:
             pytest.param("Describe the page:\n@page", {"page": "Page"}, id="struct_without_filter"),
             pytest.param("Process this:\n@text", {"text": "Text"}, id="text"),
             pytest.param("Hello $name, your age is $age", {"name": "Text", "age": "Text"}, id="several_texts"),
+            # A Dynamic is compatible with every concept, which does not make it an image.
+            pytest.param("Process this:\n@dynamic_in\nand inline $dynamic_in", {"dynamic_in": "Dynamic"}, id="dynamic"),
         ],
     )
     def test_no_image_reference(self, load_test_library: Callable[[list[Path]], None], template_source: str, input_specs: dict[str, str]) -> None:
@@ -141,6 +146,7 @@ class TestTemplateImageAnalyzer:
         )
 
         assert len(result) == 1
+        assert result[0].variable_path == "portrait"
         assert result[0].kind == ImageReferenceKind.DIRECT
 
     # --------------------------------------------------------------------------
@@ -168,39 +174,3 @@ class TestTemplateImageAnalyzer:
                 input_specs=input_specs,
                 domain_code="test_pipes",
             )
-
-    # --------------------------------------------------------------------------
-    # Mixed References
-    # --------------------------------------------------------------------------
-
-    def test_direct_and_nested_combined(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test template with both direct image and nested image references."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateImageAnalyzer.analyze_template_for_images(
-            template_source="Compare:\n@extra_photo\nwith {{ page | with_images }}",
-            input_specs={"extra_photo": "Image", "page": "Page"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 2
-        kinds = {ref.kind for ref in result}
-        assert kinds == {ImageReferenceKind.DIRECT, ImageReferenceKind.NESTED}
-
-    # --------------------------------------------------------------------------
-    # Dynamic concepts: no static classification
-    # --------------------------------------------------------------------------
-
-    def test_dynamic_input_yields_no_image_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """A Dynamic input referenced plainly is never statically an image: its universal
-        compatibility answers a different question than "is this definitely an image".
-        """
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateImageAnalyzer.analyze_template_for_images(
-            template_source="Process this:\n@dynamic_in\nand inline $dynamic_in",
-            input_specs={"dynamic_in": "Dynamic"},
-            domain_code="test_pipes",
-        )
-
-        assert result == []

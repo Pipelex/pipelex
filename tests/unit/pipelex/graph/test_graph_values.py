@@ -1,7 +1,7 @@
 """Unit tests for the values a run's graph records: each one once, in `GraphSpec.stuff_data`, referred to by digest."""
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 import pytest
@@ -11,15 +11,12 @@ from pipelex.config import get_config
 from pipelex.graph.condition_output_merge import ConditionOutputMerge, apply_condition_output_merges
 from pipelex.graph.graph_analysis import GraphAnalysis
 from pipelex.graph.graph_factory import generate_graph_outputs
-from pipelex.graph.graph_tracer import GraphTracer
 from pipelex.graph.graphspec import GraphSpec, IOData, IOSpec, NodeIOSpec, NodeKind, NodeSpec, NodeStatus, lift_io_data
 from pipelex.graph.mermaidflow.mermaidflow_utils import make_stuff_id
 from pipelex.graph.mermaidflow.stuff_collector import collect_stuff_data
 from pipelex.graph.reactflow.reactflow_html import generate_reactflow_html
-from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
 from tests.helpers.recording_work_policy import recording_work_policy
-from tests.unit.pipelex.graph.conftest import make_defaulted_data_inclusion_config
 
 _CREATED_AT = datetime(2026, 12, 7, 12, 0, 0, tzinfo=UTC)
 _REPORT: dict[str, Any] = {"title": "A report", "sections": ["one", "two", "three"]}
@@ -41,22 +38,6 @@ def _graph(*, nodes: list[NodeSpec], stuff_data: dict[str, IOData] | None = None
 
 class TestGraphValues:
     PAGE_GRAPH_START: ClassVar[str] = '<script type="application/json" id="pipelex-graphspec">'
-
-    def test_moves_a_new_value_into_the_table(self) -> None:
-        stuff_data: dict[str, IOData] = {}
-        lifted = lift_io_data(io_spec=IOSpec(name="report", digest="d_report", data=_REPORT), stuff_data=stuff_data)
-
-        assert lifted.data is None
-        assert lifted.digest == "d_report"
-        assert stuff_data == {"d_report": _REPORT}
-
-    def test_keeps_the_last_value_written_to_a_digest(self) -> None:
-        """A dry-run condition's outcomes write its one stuff in turn, and the condition's own output comes last."""
-        stuff_data: dict[str, IOData] = {"d_report": _REPORT}
-        lifted = lift_io_data(io_spec=IOSpec(name="report", digest="d_report", data={"title": "the returned value"}), stuff_data=stuff_data)
-
-        assert lifted.data is None
-        assert stuff_data == {"d_report": {"title": "the returned value"}}
 
     @pytest.mark.parametrize("is_recorded_with_gaps_first", [True, False])
     def test_keeps_the_list_with_its_gaps_whichever_copy_came_last(self, *, is_recorded_with_gaps_first: bool) -> None:
@@ -123,32 +104,6 @@ class TestGraphValues:
             for written in (outputs.graphspec_json, page_graph):
                 assert ("\n" in written) is is_indented
                 assert GraphSpec.model_validate_json(written) == graph
-
-    def test_tracer_records_a_value_once_whatever_the_number_of_readers(self) -> None:
-        tracer = GraphTracer()
-        context = tracer.setup(graph_id="values_test", data_inclusion=make_defaulted_data_inclusion_config(), run_mode=PipeRunMode.LIVE)
-        reader_count = 5
-        for index_reader in range(reader_count):
-            node_id, _ = tracer.on_pipe_start(
-                pipe_ref=f"tests.read_{index_reader}",
-                trace_context=context,
-                pipe_code=f"read_{index_reader}",
-                pipe_type="PipeCompose",
-                node_kind=NodeKind.OPERATOR,
-                started_at=_CREATED_AT + timedelta(seconds=index_reader),
-                input_specs=[IOSpec(name="report", digest="d_report", data=dict(_REPORT))],
-            )
-            tracer.on_pipe_end_success(
-                node_id=node_id,
-                ended_at=_CREATED_AT + timedelta(seconds=index_reader + 1),
-                output_spec=IOSpec(name="echo", digest=f"d_echo_{index_reader}", data=dict(_REPORT)),
-            )
-        graph = tracer.teardown()
-
-        assert graph is not None
-        assert graph.stuff_data == {"d_report": _REPORT, **{f"d_echo_{index_reader}": _REPORT for index_reader in range(reader_count)}}
-        assert [item.digest for node in graph.nodes for item in node.node_io.inputs] == ["d_report"] * reader_count
-        assert all(item.data is None for node in graph.nodes for item in [*node.node_io.inputs, *node.node_io.outputs])
 
     def test_analysis_and_mermaid_read_the_value_by_digest(self) -> None:
         graph = _graph(

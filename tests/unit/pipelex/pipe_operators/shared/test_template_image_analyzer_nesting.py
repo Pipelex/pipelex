@@ -95,7 +95,7 @@ class TestTemplateImageAnalyzerNesting:
         )
 
         references_by_path = {image_reference.variable_path: image_reference for image_reference in image_references}
-        assert len(references_by_path) == len(photo_paths) + 1
+        assert len(image_references) == len(references_by_path) == len(photo_paths) + 1
         for photo_path in photo_paths:
             assert references_by_path[f"{photo_path}.photo"].kind == ImageReferenceKind.DIRECT
         assert references_by_path[near_bottom].kind == ImageReferenceKind.NESTED
@@ -122,7 +122,9 @@ class TestTemplateImageAnalyzerNesting:
     def test_a_structure_holding_more_image_fields_than_the_limit_is_refused(
         self, load_empty_library: Callable[[], str], mocker: MockerFixture, template_source: str
     ) -> None:
-        """A template reading a structure that holds more image fields than this runtime analyzes is refused, naming the limit."""
+        """A template reading, through one field or several, a structure that holds more image fields than this runtime analyzes is
+        refused, naming the limit.
+        """
         mocker.patch.object(image_field_search, "get_max_nested_image_paths", return_value=8)
         _load_album(library_id=load_empty_library(), depth=6)
 

@@ -3,9 +3,9 @@
 instructor reads most of these answers as ones that fail the schema, and would ask again until its attempts are spent, and
 hands back one that happens to satisfy it. Each worker's structured call is driven through the real instructor loop over
 the provider's real SDK client, on a stubbed transport, so what is read is the answer as the SDK parses it. The Anthropic
-worker's stops are in `anthropic/test_anthropic_structured_stop.py`, and the cuts instructor reads itself in
-`test_instructor_incomplete_output.py`. instructor also reads an incomplete Responses API answer and a Gemini
-one cut at its limit, and raises for them: one test here raises as it does, without its loop.
+worker's stops are in `anthropic/test_anthropic_structured_stop.py`, and its cuts, which instructor reads itself, in
+`test_instructor_incomplete_output.py`. instructor also reads a chat or Mistral answer finished on `length`, an incomplete
+Responses API answer and a Gemini one cut at its limit, and raises for them itself.
 """
 
 from __future__ import annotations
@@ -14,15 +14,14 @@ import json
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 import pytest
-from google.genai.types import GenerateContentResponse
 from instructor.core import IncompleteOutputException
 from mthds.protocol.problem.registry import CoreCode
-from openai.types.responses import Response
 from pydantic import create_model
 
 from pipelex.base_exceptions import iter_traceback_chain
 from pipelex.cogt.exceptions import (
     CompletionOutputKind,
+    CompletionTruncationLimit,
     LLMCompletionError,
     LLMCompletionRefusedError,
     LLMCompletionTruncatedError,
@@ -49,7 +48,6 @@ from tests.unit.pipelex.providers.google.cases import GeminiOutputTokensCases
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from instructor.core import Hooks
     from pytest_mock import MockerFixture
 
     from pipelex.cogt.llm.llm_job import LLMJob
@@ -161,6 +159,8 @@ class _Stop(NamedTuple):
     # The value the error names, when it is not the stop itself
     expected_stop_reason: str | None = None
     refusal: str | None = None
+    # Whether instructor reads the stop itself, so that its exception is the cause of the error
+    is_read_by_instructor: bool = False
     # Writes the answer in place of the mode's own writer
     make_answer: _MakeAnswer | None = None
 
@@ -210,6 +210,7 @@ _STOPS_BY_WORKER: list[tuple[dict[str, _Mode], list[_Stop]]] = [
             # OpenAI's own refusal comes in a field beside a normal stop, and wins over a cut
             _Stop("stop", (_NOTHING, _SATISFYING), _REFUSED, expected_stop_reason="refusal", refusal=_REFUSAL_TEXT),
             _Stop("length", (_NOTHING,), _REFUSED, expected_stop_reason="refusal", refusal=_REFUSAL_TEXT),
+            _Stop("length", (_UNFINISHED,), _TRUNCATED, is_read_by_instructor=True),
             _Stop("model_context_window_exceeded", (_UNFINISHED, _SATISFYING), _CONTEXT),
             _Stop("max_tokens", (_UNFINISHED, _SATISFYING), _TRUNCATED),
         ],
@@ -227,6 +228,7 @@ _STOPS_BY_WORKER: list[tuple[dict[str, _Mode], list[_Stop]]] = [
         [
             _Stop("model_length", (_NOTHING, _UNFINISHED, _SATISFYING), _CONTEXT),
             _Stop("content_filter", (_NOTHING,), _REFUSED),
+            _Stop("length", (_UNFINISHED,), _TRUNCATED, is_read_by_instructor=True),
         ],
     ),
     (
@@ -312,54 +314,14 @@ class TestStructuredStop:
             assert error.pipe_code == STOP_TEST_PIPE_CODE
             assert error.stop_reason == stop_reason
         if isinstance(error, LLMCompletionTruncatedError):
+            is_output_limit = stop.expected_code == _TRUNCATED
+            assert error.truncation_limit == (CompletionTruncationLimit.MAX_TOKENS if is_output_limit else CompletionTruncationLimit.CONTEXT_WINDOW)
             assert error.max_tokens == _MAX_TOKENS
             assert error.output_tokens == _OUTPUT_TOKENS
-
-    @pytest.mark.parametrize(
-        ("mode_id", "stop", "expected_code"),
-        [
-            ("responses-tools", "max_output_tokens", _TRUNCATED),
-            ("responses-tools", "content_filter", _REFUSED),
-            ("gemini-json", "MAX_TOKENS", _TRUNCATED),
-            ("gemini-tools", "MAX_TOKENS", _TRUNCATED),
-        ],
-    )
-    async def test_a_stop_instructor_raises_for_itself_is_raised_as_what_it_is(
-        self, mocker: MockerFixture, mode_id: str, stop: str, expected_code: CoreCode
-    ) -> None:
-        """Instructor raises its own exception for these answers, after its hooks have seen them."""
-        mode = (_RESPONSES_MODES | _GEMINI_MODES)[mode_id]
-        body = mode.make_answer(output=_UNFINISHED, calls_tool=mode.calls_tool, stop=stop)
-        # Built without validation, as the OpenAI SDK builds an answer
-        answer: Any = Response.construct(**body) if mode_id in _RESPONSES_MODES else GenerateContentResponse.model_validate(body)
-
-        def raise_incomplete(*, hooks: Hooks, **_kwargs: Any) -> None:
-            hooks.emit_completion_arguments()
-            hooks.emit_completion_response(answer)
-            raise IncompleteOutputException(last_completion=answer)
-
-        instructor_client = mocker.MagicMock()
-        instructor_client.responses.create_with_completion = mocker.AsyncMock(side_effect=raise_incomplete)
-        instructor_client.chat.completions.create_with_completion = mocker.AsyncMock(side_effect=raise_incomplete)
-        llm_job = _structured_job()
-        transport = StubTransport()
-        async with transport.make_httpx_client() as httpx_client, transport.make_httpx2_client() as httpx2_client:
-            worker: Any = mode.make_worker(mocker, mode.structure_method, HttpClients(httpx_client=httpx_client, httpx2_client=httpx2_client))
-            worker.instructor_for_objects = instructor_client
-            with pytest.raises(LLMCompletionError) as exc_info:
-                await worker._gen_object(llm_job=llm_job, schema=DummySchema)  # ruff: ignore[private-member-access]
-
-        error = exc_info.value
-        assert error.resolve_error_code() == expected_code
-        assert isinstance(error, LLMCompletionRefusedError | LLMCompletionTruncatedError)
-        assert error.output_kind == CompletionOutputKind.STRUCTURED
-        assert error.pipe_code == STOP_TEST_PIPE_CODE
-        assert error.stop_reason == stop
-        if isinstance(error, LLMCompletionTruncatedError):
-            assert error.max_tokens == _MAX_TOKENS
-            assert error.output_tokens == _OUTPUT_TOKENS
-        assert llm_job.job_report.attempt_count == 1
-        assert _output_tokens_spent(llm_job) == _OUTPUT_TOKENS
+            assert f"finished the structured output of pipe '{STOP_TEST_PIPE_CODE}'" in error.message
+            assert "so the structured output is incomplete" in error.message
+        if stop.is_read_by_instructor:
+            assert isinstance(error.__cause__, IncompleteOutputException)
 
     @pytest.mark.parametrize(
         ("malformed", "expected_stop_reason"),
@@ -399,6 +361,7 @@ class TestStructuredStop:
             await _generate(mocker, mode=mode, llm_job=llm_job, transport=transport)
 
         assert exc_info.value.output_tokens == expected_output_tokens
+        assert llm_job.job_report.attempt_count == 1
         # The usage the job reports, and is priced on, still counts the two apart
         tokens_usage = llm_job.job_report.llm_tokens_usage
         assert tokens_usage is not None
@@ -418,6 +381,21 @@ class TestStructuredStop:
         assert len(transport.bodies) == 2
         assert llm_job.job_report.attempt_count == 2
         assert _output_tokens_spent(llm_job) == 2 * _OUTPUT_TOKENS
+
+    @pytest.mark.parametrize("mode", [pytest.param(mode, id=mode_id) for mode_id, mode in (_CHAT_MODES | _MISTRAL_MODES).items()])
+    async def test_a_cut_of_a_re_ask_names_its_own_output_tokens(self, mocker: MockerFixture, mode: _Mode) -> None:
+        first_usage = {"prompt_tokens": 1, "completion_tokens": 4 * _OUTPUT_TOKENS, "total_tokens": 1 + 4 * _OUTPUT_TOKENS}
+        invalid = mode.make_answer(output=_INVALID, calls_tool=mode.calls_tool, stop=mode.normal_stop) | {"usage": first_usage}
+        cut = mode.make_answer(output=_UNFINISHED, calls_tool=mode.calls_tool, stop="length")
+        transport = _scripted_transport([invalid, cut])
+
+        with pytest.raises(LLMCompletionTruncatedError) as exc_info:
+            await _generate(mocker, mode=mode, llm_job=_structured_job(), transport=transport)
+
+        assert len(transport.bodies) == 2
+        assert exc_info.value.resolve_error_code() == CoreCode.MODEL_OUTPUT_TRUNCATED
+        # Not those of the first attempt, nor the sum of the two
+        assert exc_info.value.output_tokens == _OUTPUT_TOKENS
 
     @pytest.mark.parametrize("mode", _MODES)
     async def test_an_answer_failing_the_schema_is_still_asked_again(self, mocker: MockerFixture, mode: _Mode) -> None:

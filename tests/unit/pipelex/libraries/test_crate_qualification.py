@@ -1,10 +1,10 @@
 """Unit tests for `qualify_crate` — that it rewrites what it claims to, and only that.
 
-The *resolution rule* (which pipe a bare ref resolves to when several domains declare the code, which
-refs are left alone) is covered through `normalize_crate` in `test_crate_normalization.py` and stays
-there. What lives here is the standalone pass's own contract: that every ref kind it advertises
-actually comes back rewritten, that it does not touch its input, and that meeting it twice is the
-same as meeting it once.
+The *resolution rule* (which pipe a bare ref resolves to when several domains declare the code) is
+covered through `normalize_crate` in `test_crate_normalization.py` and stays there. What lives here is
+the standalone pass's own contract: that every ref kind it advertises actually comes back rewritten,
+that the special outcomes are left alone, that it does not touch its input, and that meeting it twice
+is the same as meeting it once.
 
 That first one is not a formality. A test module built around a fixture full of bare refs can assert
 nothing about the *output* and still go green against a pass that does nothing at all — the envelope

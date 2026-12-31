@@ -27,7 +27,7 @@ from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_and_images_content import TextAndImagesContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.kernel.exceptions import PromptContentError
-from pipelex.kernel.prompt_assembly import PromptFiles, UserPromptContent, assemble_user_prompt
+from pipelex.kernel.prompt_assembly import UserPromptContent, assemble_user_prompt
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.templating.templating_style import TagStyle, TemplatingStyle
@@ -241,90 +241,35 @@ class TestPromptAssembly:
         assert isinstance(document, PromptDocumentUri)
         assert document.mime_type == "application/pdf"
 
-    async def test_an_image_a_filter_registers_names_the_input_it_came_from(self) -> None:
-        """A `with_images` filter over an input registers its images under that input's name, as a refusal of one names it."""
-        content = UserPromptContent(template=_template("Read: {{ page | with_images }}"))
+    @pytest.mark.parametrize(
+        ("template_source", "expected_images"),
+        [
+            pytest.param("Read: {{ page | with_images }}", [(_PAGE_VIEW, "page")], id="input"),
+            # A field is held under no name the render was given.
+            pytest.param("Read: {{ page.text_and_images | with_images }} {{ page.page_view | with_images }}", [(_PAGE_VIEW, "page")], id="field"),
+            # A loop's variable is no input.
+            pytest.param(
+                "{% for item in album %}{{ item | with_images }} {% endfor %}",
+                [(_ALBUM_FIRST, "album"), (_ALBUM_SECOND, "album")],
+                id="list_item",
+            ),
+            pytest.param("{% set cover = page.page_view %}Read: {{ cover | with_images }}", [(_PAGE_VIEW, "page")], id="name_set_to_a_field"),
+            pytest.param("{% set cover = page %}Read: {{ cover | with_images }}", [(_PAGE_VIEW, "page")], id="renamed_input"),
+        ],
+    )
+    async def test_an_image_a_filter_registers_names_the_input_it_came_from(
+        self, template_source: str, expected_images: list[tuple[str, str]]
+    ) -> None:
+        """A `with_images` filter registers its images under the name of the pipe input holding them, as a refusal of one names it,
+        never under a name the template sets itself.
+        """
+        content = UserPromptContent(template=_template(template_source))
 
         assembled = await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
 
-        (image,) = assembled.images
-        assert isinstance(image, PromptImageUri)
-        assert image.uri == _PAGE_VIEW
-        assert image.input_name == "page"
-
-    async def test_an_image_of_a_field_names_the_input_that_holds_it(self) -> None:
-        """A field of an input is held under no name the render was given, so its images name the input that holds them."""
-        content = UserPromptContent(template=_template("Read: {{ page.text_and_images | with_images }} {{ page.page_view | with_images }}"))
-
-        assembled = await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
-
-        (image,) = assembled.images
-        assert isinstance(image, PromptImageUri)
-        assert image.input_name == "page"
-
-    async def test_an_image_of_a_list_item_names_the_list_input(self) -> None:
-        """A loop's variable is no input, so the images of each item name the list input that holds them."""
-        content = UserPromptContent(template=_template("{% for item in album %}{{ item | with_images }} {% endfor %}"))
-
-        assembled = await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
-
-        assert [image.uri for image in assembled.images if isinstance(image, PromptImageUri)] == [_ALBUM_FIRST, _ALBUM_SECOND]
-        assert [image.input_name for image in assembled.images] == ["album", "album"]
-
-    async def test_a_name_a_template_sets_is_no_input(self) -> None:
-        """A name the template sets itself is no input of the pipe: an image of a field it renames names the input holding it."""
-        content = UserPromptContent(template=_template("{% set cover = page.page_view %}Read: {{ cover | with_images }}"))
-
-        assembled = await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
-
-        (image,) = assembled.images
-        assert isinstance(image, PromptImageUri)
-        assert image.input_name == "page"
-
-    async def test_an_input_a_template_renames_keeps_its_own_name(self) -> None:
-        """A template's alias of an input is the input still: its images name the input, never the alias."""
-        content = UserPromptContent(template=_template("{% set cover = page %}Read: {{ cover | with_images }}"))
-
-        assembled = await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
-
-        (image,) = assembled.images
-        assert isinstance(image, PromptImageUri)
-        assert image.input_name == "page"
-
-    async def test_a_text_only_prompt_has_no_files(self) -> None:
-        assembled = await assemble_user_prompt(
-            prompt_content=UserPromptContent(template=_template("Note: $note")),
-            context_provider=_every_kind_of_file(),
-            templating_style=_STYLE,
-        )
-
-        assert assembled.text == "Note: Handle with care."
-        assert assembled.images == []
-        assert assembled.documents == []
-
-    async def test_templates_sharing_one_registry_number_one_sequence(self) -> None:
-        """A PipeLLM's system prompt registers first, so its image takes the lower number in both texts."""
-        memory = _every_kind_of_file()
-        prompt_files = PromptFiles.make_from_references(
-            context_provider=memory,
-            image_references=[
-                ImageReference(variable_path="photo", kind=ImageReferenceKind.DIRECT),
-                ImageReference(variable_path="album", kind=ImageReferenceKind.DIRECT_LIST),
-            ],
-            document_references=[],
-        )
-        template_params = prompt_files.template_params(extra_params=None)
-
-        first_text = await prompt_files.render(
-            template_blueprint=_template("First: $photo"), context_provider=memory, extra_params=template_params, templating_style=_STYLE
-        )
-        second_text = await prompt_files.render(
-            template_blueprint=_template("Second: $album"), context_provider=memory, extra_params=template_params, templating_style=_STYLE
-        )
-
-        assert first_text == "First: [Image 1]"
-        assert second_text == "Second: [Image 2], [Image 3]"
-        assert len(prompt_files.prompt_images()) == 3
+        images = [image for image in assembled.images if isinstance(image, PromptImageUri)]
+        assert len(images) == len(assembled.images)
+        assert [(image.uri, image.input_name) for image in images] == expected_images
 
     async def test_the_callers_extra_params_are_left_untouched(self) -> None:
         extra_params: dict[str, Any] = {"suffix": "!"}

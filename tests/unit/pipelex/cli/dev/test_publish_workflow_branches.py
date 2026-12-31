@@ -51,7 +51,9 @@ def _step_script(*, workflow: tuple[str, str, str]) -> str:
     return str(scripts[0])
 
 
-def _run_step(*, workflow: tuple[str, str, str], started_from: str, commit_branch: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+def _run_step(
+    *, workflow: tuple[str, str, str], started_from: str, commit_branch: str, tmp_path: Path, version: str = "1.2.3"
+) -> subprocess.CompletedProcess[str]:
     fake_gh = tmp_path / "gh"
     fake_gh.write_text(FAKE_GH, encoding="utf-8")
     fake_gh.chmod(0o755)
@@ -64,7 +66,7 @@ def _run_step(*, workflow: tuple[str, str, str], started_from: str, commit_branc
         "GITHUB_REF_NAME": started_from,
         "GITHUB_REPOSITORY": "Pipelex/pipelex",
         "GITHUB_SHA": RELEASE_SHA,
-        "VERSION": "1.2.3",
+        "VERSION": version,
     }
     script = _step_script(workflow=workflow)
     return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
@@ -95,6 +97,17 @@ class TestPublishWorkflowBranches:
 
     @needs_jq
     def test_the_image_of_a_pre_release_can_be_retried_from_main(self, tmp_path: Path) -> None:
+        """The image gets its own tag, and `latest` stays where it is."""
+        result = _run_step(
+            workflow=DOCKER_HUB_WORKFLOW, started_from="main", commit_branch="pre-release/v1.2.3rc1", tmp_path=tmp_path, version="1.2.3rc1"
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert f"{RELEASE_SHA} is on pre-release/v1.2.3rc1" in result.stdout
+        assert (tmp_path / "output").read_text(encoding="utf-8").splitlines() == [f"sha={RELEASE_SHA}", "push_latest=false"]
+
+    @needs_jq
+    def test_the_image_of_a_stable_version_on_a_pre_release_branch_can_be_retried_from_main(self, tmp_path: Path) -> None:
+        """The branch is found by its name alone, however it spells the candidate and whatever the version."""
         result = _run_step(workflow=DOCKER_HUB_WORKFLOW, started_from="main", commit_branch="pre-release/v1.2.3-rc.1", tmp_path=tmp_path)
         assert result.returncode == 0, result.stdout + result.stderr
         assert f"{RELEASE_SHA} is on pre-release/v1.2.3-rc.1" in result.stdout

@@ -51,10 +51,12 @@ prompt = "Say $subject"
 """
 
 
-def _config(*, generate_graph: bool, graphspec_json: bool = True, reactflow_html: bool = True) -> PipelineExecutionConfig:
+def _config(
+    *, generate_graph: bool, generate_usage: bool = False, graphspec_json: bool = True, reactflow_html: bool = True
+) -> PipelineExecutionConfig:
     config = get_config().interpreter.pipeline_execution.with_execution_overrides(
         generate_graph=generate_graph,
-        generate_usage=False,
+        generate_usage=generate_usage,
         mock_inputs=True,
     )
     inclusion = config.graph.graphs_inclusion.model_copy(update={"graphspec_json": graphspec_json, "reactflow_html": reactflow_html})
@@ -74,11 +76,14 @@ class TestDirectPipeIOArtifacts:
         response = await runner.execute(pipe_code="echo_topic", mthds_contents=[_MTHDS])
         return response.pipe_output
 
-    async def test_graph_off_carries_no_artifacts(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
-        """The artifacts exist to describe a graph's data: no graph, no artifacts, and no error either."""
+    @pytest.mark.parametrize("generate_usage", [False, True])
+    async def test_graph_off_carries_no_artifacts(
+        self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture, generate_usage: bool
+    ) -> None:
+        """The artifacts exist to describe a graph's data: no graph, no artifacts, and no error either, even in a run traced for its usage."""
         self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_artifacts_off")))
 
-        pipe_output = await self._run(_config(generate_graph=False))
+        pipe_output = await self._run(_config(generate_graph=False, generate_usage=generate_usage))
 
         assert pipe_output.graph_spec is None
         assert pipe_output.pipe_io_artifacts is None

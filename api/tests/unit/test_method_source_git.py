@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from mthds.method_tree.digest import digest_of_contents
+from pipelex.libraries.exceptions import MethodTreeLoadError
 from pipelex.methods.exceptions import MethodPackageSymlinkError
 
 from pipelex_api.method_source import fetched_method
@@ -47,7 +48,7 @@ class TestMethodSourceGit:
         assert fetched.provenance.tree_digest == digest_of_contents(contents)
         assert fetched.label == f"'{STUB_METHOD_ADDRESS}'"
 
-    def test_a_committed_symbolic_link_is_refused_by_tree_path_and_address(self, install_method_package: Callable[..., Path]) -> None:
+    def test_a_symbolic_link_of_the_working_tree_is_refused_by_path_and_address(self, install_method_package: Callable[..., Path]) -> None:
         package_dir = install_method_package(files={"documents.mthds": VALID_MTHDS})
         (package_dir / "linked.mthds").symlink_to("documents.mthds")
         _commit_all(package_dir=package_dir)
@@ -55,6 +56,23 @@ class TestMethodSourceGit:
         with pytest.raises(MethodPackageSymlinkError) as exc_info:
             fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY)
 
+        message = str(exc_info.value)
+        assert "linked.mthds" in message
+        assert STUB_METHOD_ADDRESS in message
+        assert "pipelex-package-" not in message
+        assert tempfile.gettempdir() not in message
+
+    def test_a_committed_symbolic_link_is_refused_by_tree_path_and_address(self, install_method_package: Callable[..., Path]) -> None:
+        package_dir = install_method_package(files={"documents.mthds": VALID_MTHDS})
+        (package_dir / "linked.mthds").symlink_to("documents.mthds")
+        _commit_all(package_dir=package_dir)
+        # Only the commit holds the link, so the check of the clone's working tree has nothing to refuse.
+        (package_dir / "linked.mthds").unlink()
+
+        with pytest.raises(MethodTreeLoadError) as exc_info:
+            fetched_method(_METHOD_REF, caller_identity=STUB_CALLER_IDENTITY)
+
+        assert exc_info.value.problem_params() == {"reason": "symbolic_link"}
         message = str(exc_info.value)
         assert "linked.mthds" in message
         assert STUB_METHOD_ADDRESS in message

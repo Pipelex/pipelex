@@ -47,7 +47,8 @@ class TestPatternCompileWork:
             pytest.param("[a-z]", 5, id="a_class_as_written"),
             pytest.param("a{3}", 5, id="a_copy_for_each_repeat_and_one_for_the_further_ones"),
             pytest.param("a{3,9}", 6, id="its_length_when_it_holds_less"),
-            pytest.param("abcd{1}", 7, id="a_count_of_one_repeats_nothing"),
+            pytest.param("(?:abcdefgh){1}", 15, id="a_count_of_one_repeats_nothing"),
+            pytest.param("(?:abcdefgh)+a{1}", 20, id="a_count_of_one_after_a_single_character"),
             pytest.param("(?:abcdefghijklmnop){01}", 24, id="a_count_of_one_written_with_a_zero"),
             pytest.param("(?:abcdefghijklmnop){1,01}", 26, id="a_range_of_one"),
             pytest.param("(?x)(?:abcdefghijklmnop){ 1 }", 29, id="a_verbose_count_of_one"),
@@ -57,8 +58,8 @@ class TestPatternCompileWork:
             pytest.param("(?:abcdefgh)*", 13, id="one_copy_when_none_is_asked_for"),
             pytest.param("(?:(?:abcdefgh)+)+", 41, id="copies_of_copies"),
             pytest.param("(?:(?:abcdefgh){2}){2}", 88, id="counts_multiplied"),
-            pytest.param("(?:abcdefgh){e<=0}+", 19, id="a_constraint_the_engine_drops"),
-            pytest.param("(?x)(?:abcdefgh) + # letters", 28, id="a_verbose_pattern"),
+            pytest.param("(?:abcdefghijklmnop){e<=0}+", 35, id="a_constraint_the_engine_drops"),
+            pytest.param("(?x)(?:abcdefghijklmnop) + # end", 35, id="a_verbose_pattern"),
         ],
     )
     def test_the_characters_of_a_pattern_are_those_the_engine_writes_out(self, pattern: str, characters: int) -> None:
@@ -102,11 +103,6 @@ class TestPatternCompileWork:
             with pytest.raises(WorkRefusedError):
                 constraint_break_message(value="abab", facts={ContractFactKey.PATTERN: _PATTERN})
         assert _asked(policy=policy) == [(1, _CHARACTERS)] * 2
-
-    def test_a_refusal_is_not_kept(self) -> None:
-        with recording_work_policy(limits={WorkPlace.PATTERN_COMPILE: 1}), pytest.raises(WorkRefusedError):
-            pattern_compile_error(pattern=_PATTERN)
-        assert pattern_compile_error(pattern=_PATTERN) is None
 
     @pytest.mark.parametrize("pattern", ["[a-z", "a{20000}", "a" * 5000])
     def test_a_pattern_the_language_refuses_asks_nothing(self, pattern: str) -> None:

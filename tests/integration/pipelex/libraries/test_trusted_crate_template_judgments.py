@@ -1,8 +1,10 @@
 from collections import Counter
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
+from typing import Any
 
 import jinja2
 import pytest
+from kajson import kajson
 from kajson.class_registry import ClassRegistry
 from kajson.kajson_manager import KajsonManager
 from pydantic import ValidationError
@@ -17,9 +19,7 @@ from pipelex.pipe_operators.compose.pipe_compose import PipeCompose
 from pipelex.pipe_operators.llm.pipe_llm import PipeLLM
 from pipelex.tools.jinja2.jinja2_parsing import sharing_template_parses, trusting_authored_templates
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
+DESCRIBE_SYSTEM_PROMPT = "You describe the photos of the report {{ report.title }}."
 DESCRIBE_PROMPT = "Describe the photo $photo of the report $report.title, whose body reads: $report.body"
 RENDER_TEMPLATE = "<h1>{{ report.title }}</h1>{% if note %}<p>{{ note }}</p>{% endif %}<div>{{ report.body }}</div>"
 UNGUARDED_RENDER_TEMPLATE = "<h1>{{ report.title }}</h1><p>{{ note }}</p><div>{{ report.body }}</div>"
@@ -44,6 +44,7 @@ description = "Describe the report's photo"
 inputs = {{ report = "Report", photo = "Image" }}
 output = "Text"
 model = "$testing-text"
+system_prompt = "{DESCRIBE_SYSTEM_PROMPT}"
 prompt = "{DESCRIBE_PROMPT}"
 
 [pipe.render]
@@ -119,8 +120,8 @@ class TestTrustedCrateTemplateJudgments:
             assert private_name_spy.call_count == 0
             assert optional_guard_spy.call_count == 0
         else:
-            # Both templates get the private-name lint; only the template of the pipe with an optional input gets the guard-lint.
-            assert private_name_spy.call_count == 2
+            # Every template gets the private-name lint; only the template of the pipe with an optional input gets the guard-lint.
+            assert private_name_spy.call_count == 3
             assert optional_guard_spy.call_count == 1
         repeated_parses = {source: count for source, count in parsed_sources.items() if count > 1}
         assert not repeated_parses, f"templates parsed more than once in one load: {repeated_parses}"
@@ -156,17 +157,30 @@ class TestTrustedCrateTemplateJudgments:
             for library_id in opened_library_ids:
                 library_manager.teardown(library_id=library_id)
 
-    def test_a_trusted_decode_of_a_crate_parses_no_template(self, mocker: MockerFixture) -> None:
-        """Decoding a crate as the worker decodes a run's start argument parses no template under trust, and each once without."""
-        encoded_crate = _make_crate(render_template=RENDER_TEMPLATE).model_dump_json()
+    @pytest.mark.parametrize(
+        ("encode", "decode"),
+        [
+            pytest.param(LibraryCrate.model_dump_json, LibraryCrate.model_validate_json, id="pydantic"),
+            pytest.param(kajson.dumps, kajson.loads, id="kajson"),
+        ],
+    )
+    def test_a_trusted_decode_of_a_crate_parses_no_template(
+        self,
+        mocker: MockerFixture,
+        encode: Callable[[LibraryCrate], str],
+        decode: Callable[[str], LibraryCrate],
+    ) -> None:
+        """Decoding a crate parses no template under trust, and each once without, from its own JSON and from the kajson a worker is sent."""
+        crate = _make_crate(render_template=RENDER_TEMPLATE)
+        encoded_crate = encode(crate)
         parsed_sources = _counting_parses(mocker=mocker)
         with sharing_template_parses():
-            untrusted_crate = LibraryCrate.model_validate_json(encoded_crate)
-        # The blueprints' input checks parse the compose template and the prompt, once each.
-        assert sum(parsed_sources.values()) == 2
+            untrusted_crate = decode(encoded_crate)
+        # The blueprints' input checks parse the compose template, the prompt and the system prompt, once each.
+        assert sum(parsed_sources.values()) == 3
 
         parsed_sources.clear()
         with sharing_template_parses(), trusting_authored_templates():
-            trusted_crate = LibraryCrate.model_validate_json(encoded_crate)
+            trusted_crate = decode(encoded_crate)
         assert not parsed_sources
-        assert trusted_crate == untrusted_crate
+        assert trusted_crate == untrusted_crate == crate

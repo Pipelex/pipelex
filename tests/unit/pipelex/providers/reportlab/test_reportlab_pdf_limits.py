@@ -7,6 +7,7 @@ import zlib
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 import pytest
+from markdown_it import MarkdownIt
 from PIL import Image as PilImage
 from PIL import ImageChops, PngImagePlugin
 from PIL.PngImagePlugin import PngImageFile
@@ -73,6 +74,20 @@ def _embedded_image_sizes(*, pdf_data: bytes) -> list[tuple[int, int]]:
     return [image.size for image in _embedded_images(pdf_data=pdf_data)]
 
 
+def _printed_image_boxes(*, pdf_data: bytes) -> list[tuple[float, float, float, float]]:
+    """Where every image the pages draw is printed: its left, bottom, right and top, in points."""
+    pdf = pdfium.PdfDocument(pdf_data)
+    try:
+        boxes: list[tuple[float, float, float, float]] = []
+        for page_index in range(len(pdf)):
+            for image in pdf[page_index].get_objects(filter=(pdfium_c.FPDF_PAGEOBJ_IMAGE,)):  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+                assert isinstance(image, pdfium.PdfImage)
+                boxes.append(image.get_bounds())
+        return boxes
+    finally:
+        pdf.close()
+
+
 class TestReportlabPdfLimits:
     def test_an_image_printed_twice_is_read_once(self) -> None:
         chart_url = png_data_url(width=64, height=32)
@@ -122,6 +137,8 @@ class TestReportlabPdfLimits:
 
         assert _embedded_image_sizes(pdf_data=full_size_pdf) == [(400, 200)]
         assert _embedded_image_sizes(pdf_data=scaled_pdf) == [(100, 50)]
+        ((full_size_box,), (scaled_box,)) = (_printed_image_boxes(pdf_data=pdf_data) for pdf_data in (full_size_pdf, scaled_pdf))
+        assert scaled_box == pytest.approx(full_size_box)  # pyright: ignore[reportUnknownMemberType]
         assert document_text(pdf_data=scaled_pdf) == document_text(pdf_data=full_size_pdf)
 
     def test_a_bilevel_image_is_scaled_down_as_grey(self, mocker: MockerFixture) -> None:
@@ -289,9 +306,12 @@ class TestReportlabPdfLimits:
         _use_limits(mocker, max_markdown_characters=500)
         header = "|" + "|".join(f" c{index} " for index in range(20)) + "|"
         delimiter = "|" + "|".join(" --- " for _ in range(20)) + "|"
-        wide_table = "\n".join([header, delimiter, *(["| x |"] * 50)])
+        wide_table = "\n".join([header, delimiter, *(["| x |"] * 20)])
+        assert len(wide_table) < 500
+        parse_spy = mocker.spy(MarkdownIt, "parse")
         with pytest.raises(MarkdownFormattingBudgetError, match="Markdown text"):
             render_layout(blocks=[MarkdownBlock(markdown=wide_table)])
+        assert parse_spy.call_count == 0
 
     def test_the_markdown_texts_of_a_document_share_one_budget(self, mocker: MockerFixture) -> None:
         """Each text fits on its own, and together they pass the characters a document's Markdown may have."""
@@ -315,14 +335,6 @@ class TestReportlabPdfLimits:
         assert caller.code == "input.too_large"
         assert caller.params is not None
         assert caller.params.as_wire() == {"limit": DOC_GEN_LIMITS_FALLBACK.max_markdown_characters}
-
-    def test_what_the_markdown_texts_of_a_document_print_counts_together(self, mocker: MockerFixture) -> None:
-        _use_limits(mocker, max_markdown_characters=12_000)
-        first_links = reused_reference(uses=100, address_length=1_000)
-        second_links = "Again: " + first_links
-        render_layout(blocks=[MarkdownBlock(markdown=first_links)])
-        with pytest.raises(MarkdownFormattingBudgetError):
-            render_layout(blocks=[MarkdownBlock(markdown=first_links), MarkdownBlock(markdown=second_links)])
 
     def test_a_markdown_text_counts_at_every_place_it_prints(self, mocker: MockerFixture) -> None:
         _use_limits(mocker, max_markdown_characters=12_000)

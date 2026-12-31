@@ -211,18 +211,16 @@ class TemplateImageAnalyzer:
             if is_image:
                 return (True, False, False)
 
-            # Check if it has nested images (loose compatibility)
-            has_nested = get_concept_library().is_compatible(
-                tested_concept=root_concept,
-                wanted_concept=native_image_concept,
-                strict=False,
-            )
-            if has_nested:
-                root_class = get_concept_library().get_structure_class(concept=root_concept)
-                if is_counting_image_fields:
-                    has_nested = image_search.image_path_count(content_class=root_class) > 0
-                else:
-                    has_nested = image_search.holds_image(content_class=root_class)
+            if not root_concept.declares_a_structure_class:
+                # A concept with no structure class, such as Anything, has no fields to search
+                return (False, False, False)
+
+            # The search answers alone whether the structure holds an image: it opens lists and nested structures, at any depth
+            root_class = get_concept_library().get_structure_class(concept=root_concept)
+            if is_counting_image_fields:
+                has_nested = image_search.image_path_count(content_class=root_class) > 0
+            else:
+                has_nested = image_search.holds_image(content_class=root_class)
 
             return (False, False, has_nested)
 
