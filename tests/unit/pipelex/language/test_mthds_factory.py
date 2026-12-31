@@ -283,40 +283,26 @@ class TestMthdsFactoryUnit:
         """Every inline table gets a space inside each brace, once, and Jinja2 templates are left alone."""
         assert MthdsFactory.add_spaces_to_inline_tables(input_toml) == expected
 
-    def test_make_table_obj_for_pipe(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
-        """Test making table object for pipe section."""
+    def test_a_pipe_is_written_in_the_configured_field_order(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
+        """The fields of each pipe follow the configured order, the others come last, and a nested mapping is written inline."""
         _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
 
-        pipe_data = {
-            "type": "PipeLLM",
-            "description": "Test pipe",
-            "inputs": {"input1": "Text"},
-            "output": "Text",
-            "nested_config": {"param1": "value1", "param2": 42},
+        section = {
+            "my_pipe": {
+                "extra": 42,
+                "output": "Text",
+                "inputs": {"input1": "Text"},
+                "description": "Test pipe",
+                "type": "PipeLLM",
+            }
         }
 
-        result = MthdsFactory.make_table_obj_for_pipe(pipe_data)
+        result = MthdsFactory.make_table_obj_for_pipe(section)
 
         assert isinstance(result, tomlkit.items.Table)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-        assert "type" in result
-        assert "description" in result
-        assert "inputs" in result
-        assert "output" in result
-        assert "nested_config" in result
-
-    def test_make_table_obj_for_concept_with_structure(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
-        """Test making table object for concept with structure."""
-        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
-
-        concept_data = {"ComplexConcept": {"description": "A complex concept", "structure": {"field1": "string", "field2": "int"}}}
-
-        result = MthdsFactory.make_table_obj_for_concept(concept_data)
-
-        assert isinstance(result, tomlkit.items.Table)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-        assert "ComplexConcept" in result
-        assert isinstance(result["ComplexConcept"], tomlkit.items.Table)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-        assert "description" in result["ComplexConcept"]
-        assert "structure" in result["ComplexConcept"]
+        assert result.as_string() == (
+            "[my_pipe]\ntype = 'PipeLLM'\ndescription = 'Test pipe'\ninputs = {input1 = 'Text'}\noutput = 'Text'\nextra = 42\n"
+        )
 
     def test_make_table_obj_for_concept_structure_string(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
         """Test concept with structure as string."""
@@ -331,56 +317,40 @@ class TestMthdsFactoryUnit:
         assert isinstance(concept_table, tomlkit.items.Table)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
         assert concept_table["structure"] == "SomeClass"
 
-    def test_make_table_obj_for_concept_invalid_structure(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
-        """Test error handling for invalid structure types."""
+    @pytest.mark.parametrize(
+        ("concept_data", "message"),
+        [
+            pytest.param({"InvalidConcept": 123}, "Concept field value is not a mapping", id="concept"),
+            pytest.param({"InvalidConcept": {"structure": 123}}, "Structure field value is not a mapping", id="structure"),
+            pytest.param(
+                {"InvalidConcept": {"structure": {"field": 123}}},
+                "Structure field value is neither a string nor a mapping",
+                id="structure field",
+            ),
+        ],
+    )
+    def test_a_concept_value_of_the_wrong_type_is_refused(
+        self, mocker: MockerFixture, mock_mthds_config: MthdsConfig, concept_data: dict[str, Any], message: str
+    ):
         _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
 
-        concept_data = {
-            "InvalidConcept": {
-                "structure": 123  # Invalid type
-            }
-        }
-
-        with pytest.raises(TypeError, match="Structure field value is not a mapping"):
+        with pytest.raises(TypeError, match=message):
             MthdsFactory.make_table_obj_for_concept(concept_data)
 
-    def test_make_table_obj_for_concept_invalid_concept_value(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
-        """Test error handling for invalid concept value types."""
+    @pytest.mark.parametrize(
+        ("spaces", "inputs"),
+        [
+            pytest.param(True, "{ text = 'Text' }", id="spaces"),
+            pytest.param(False, "{text = 'Text'}", id="no spaces"),
+        ],
+    )
+    def test_inline_tables_are_spaced_as_configured(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig, spaces: bool, inputs: str):
+        mock_mthds_config.inline_tables.spaces_inside_curly_braces = spaces
         _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
 
-        concept_data = {
-            "InvalidConcept": 123  # Invalid type
-        }
+        result = MthdsFactory.dict_to_mthds_styled_toml({"domain": "test", "pipe": {"my_pipe": {"inputs": {"text": "Text"}}}})
 
-        with pytest.raises(TypeError, match="Concept field value is not a mapping"):
-            MthdsFactory.make_table_obj_for_concept(concept_data)
-
-    def test_dict_to_mthds_styled_toml_with_spacing(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
-        """Test dict to MTHDS styled TOML with spacing enabled."""
-        mock_mthds_config.inline_tables.spaces_inside_curly_braces = True
-        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
-        mock_add_spaces = mocker.patch.object(MthdsFactory, "add_spaces_to_inline_tables", return_value="spaced_output")
-
-        data = {"domain": "test", "description": "test domain"}
-
-        result = MthdsFactory.dict_to_mthds_styled_toml(data)
-
-        assert result == "spaced_output"
-        mock_add_spaces.assert_called_once()
-
-    def test_dict_to_mthds_styled_toml_without_spacing(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
-        """Test dict to MTHDS styled TOML without spacing."""
-        mock_mthds_config.inline_tables.spaces_inside_curly_braces = False
-        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
-        mock_add_spaces = mocker.patch.object(MthdsFactory, "add_spaces_to_inline_tables")
-
-        data = {"domain": "test", "description": "test domain"}
-
-        result = MthdsFactory.dict_to_mthds_styled_toml(data)
-
-        # Should not call add_spaces_to_inline_tables
-        mock_add_spaces.assert_not_called()
-        assert isinstance(result, str)
+        assert result == f"domain = 'test'\n\n[pipe.my_pipe]\ninputs = {inputs}\n"
 
     def test_dict_to_mthds_styled_toml_with_concept_section(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
         """Test dict to MTHDS styled TOML with concept section."""
@@ -394,42 +364,8 @@ class TestMthdsFactoryUnit:
         assert "[concept]" in result
         assert "TestConcept" in result
 
-    def test_pipe_compose_construct_serialization_format(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
-        """Test PipeComposeBlueprint construct serializes to correct MTHDS format."""
-        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
-
-        blueprint = PipelexBundleBlueprint(
-            domain="test_domain",
-            pipe={
-                "compose_test": PipeComposeBlueprint.model_validate(
-                    {
-                        "description": "Test compose",
-                        "inputs": {"data": "Text", "info": "Text"},
-                        "output": "JSON",
-                        "construct": {
-                            "value": {"from": "data.field"},
-                            "name": {"from": "info.name"},
-                        },
-                    }
-                )
-            },
-        )
-
-        mthds_content = MthdsFactory.make_mthds_content(blueprint=blueprint)
-
-        # Should have nested table section, not inline
-        assert "[pipe.compose_test.construct]" in mthds_content
-        # Should use concise format { from = '...' }
-        assert "value = { from = 'data.field' }" in mthds_content
-        assert "name = { from = 'info.name' }" in mthds_content
-        # Should NOT have internal field names
-        assert "construct_blueprint" not in mthds_content
-        assert "fields" not in mthds_content
-        assert "from_path" not in mthds_content
-        assert "method" not in mthds_content
-
-    def test_pipe_compose_construct_fixed_and_template_serialization(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
-        """Test PipeComposeBlueprint construct with FIXED and TEMPLATE methods serializes correctly."""
+    def test_a_construct_is_written_as_the_author_writes_it(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
+        """A construct is a table of its own, holding each field the way it is authored and none of the blueprint's field names."""
         _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
 
         blueprint = PipelexBundleBlueprint(
@@ -453,17 +389,21 @@ class TestMthdsFactoryUnit:
 
         mthds_content = MthdsFactory.make_mthds_content(blueprint=blueprint)
 
-        # Should have nested table section
-        assert "[pipe.compose_mixed.construct]" in mthds_content
-        # Fixed values should appear directly
-        assert "fixed_string = 'hello world'" in mthds_content
-        assert "fixed_number = 42" in mthds_content
-        # From var should use { from = '...' }
-        assert "from_var = { from = 'data.value' }" in mthds_content
-        # Template should use { template = '...' }
-        assert "templated = { template = 'Hello {{ data.name }}!' }" in mthds_content
-        # Should NOT have internal field names (as key names in construct)
-        assert "fixed_value" not in mthds_content
-        assert "from_path" not in mthds_content
-        # Check that 'method' does not appear as a key in construct section
-        assert "method =" not in mthds_content
+        assert (
+            mthds_content
+            == """\
+domain = 'test_domain'
+
+[pipe.compose_mixed]
+type = 'PipeCompose'
+description = 'Mixed construct methods'
+inputs = { data = 'Text' }
+output = 'JSON'
+
+[pipe.compose_mixed.construct]
+fixed_string = 'hello world'
+fixed_number = 42
+from_var = { from = 'data.value' }
+templated = { template = 'Hello {{ data.name }}!' }
+"""
+        )
