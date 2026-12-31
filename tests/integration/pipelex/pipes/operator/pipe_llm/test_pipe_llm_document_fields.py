@@ -128,3 +128,19 @@ class TestPipeLLMDocumentFields:
         assert llm_prompt.system_text.strip() == "The form is [Document 1]"
         assert llm_prompt.user_text is not None
         assert llm_prompt.user_text.strip() == "[Document 2]\nReport: [Document 3]"
+
+    @pytest.mark.parametrize(
+        "prompt",
+        [
+            pytest.param("Done.{% if claim.form %} $claim.form{% endif %}", id="direct_field"),
+            pytest.param("Done.{% if claim.annexes %} $claim.annexes{% endif %}", id="list_field"),
+            pytest.param("Done.{% if claim.inspection %} $claim.inspection.report{% endif %}", id="field_of_an_absent_structure"),
+        ],
+    )
+    async def test_a_field_holding_no_document_is_left_out(self, mocker: MockerFixture, prompt: str) -> None:
+        """A structure's fields are optional unless declared required, so a guarded one that holds nothing must not fail the step."""
+        llm_prompt, document_urls = await self._rendered_prompt(mocker, prompt=prompt, claim={"title": "Crushed corner"})
+
+        assert document_urls == [_COVER]
+        assert llm_prompt.user_text is not None
+        assert llm_prompt.user_text.strip() == "[Document 1]\nDone."

@@ -180,6 +180,14 @@ class TestValidationStandIns:
         await _validate(entry_point=entry_point, mthds_content=_method(url=url), tmp_path=tmp_path)
         assert read_spy.await_count == 0
 
+    @pytest.mark.parametrize("entry_point", list(EntryPoint))
+    async def test_an_address_outside_the_read_scope_or_with_nothing_at_it_does_not_change_the_verdict(
+        self, entry_point: EntryPoint, tmp_path: Path, read_spy: MockType
+    ) -> None:
+        for url in ("pipelex-storage://org_xyz/assets/note.txt", str(tmp_path / "no_such_note.txt")):
+            await _validate(entry_point=entry_point, mthds_content=_method(url=url), tmp_path=tmp_path)
+        assert read_spy.await_count == 0
+
     @pytest.mark.parametrize("entry_point", [entry_point for entry_point in EntryPoint if entry_point is not EntryPoint.GRAPH])
     async def test_the_dry_runs_carry_the_read_scope_of_the_host(
         self, entry_point: EntryPoint, tmp_path: Path, read_spy: MockType, mocker: MockerFixture

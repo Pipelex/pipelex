@@ -227,6 +227,18 @@ output = "Composite??"
 steps = [{ pipe = "both", result = "composite" }]
 """
 
+_INTOLERANT = """
+[pipe.main]
+type = "PipeSequence"
+description = "Nothing tolerates the failure"
+inputs = { source = "Text" }
+output = "Text?"
+steps = [
+    { pipe = "fragile_plain", result = "first" },
+    { pipe = "follow", result = "report" },
+]
+"""
+
 _PARALLEL = """
 [pipe.main]
 type = "PipeParallel"
@@ -609,6 +621,12 @@ class TestToleratedFailure:
         assert stacks.keys() == {"main", "insist", "fragile"}
         assert all(stacks.values())
         assert _SECRET in str(stacks["fragile"])
+
+    async def test_no_marker_means_the_run_fails(self):
+        with pytest.raises(PipelineExecutionError) as exc_info:
+            await _execute(_INTOLERANT)
+
+        assert exc_info.value.to_problem(view=ProblemView.CALLER).code == CoreCode.PIPE_FUNCTION_RAISED
 
     async def test_a_branch_of_a_parallel_is_tolerated(self):
         response = await _execute(_PARALLEL)
