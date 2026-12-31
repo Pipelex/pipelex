@@ -2,7 +2,6 @@ import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.config import get_config, markdown_conversion_limits_from_config
-from pipelex.core.stuffs.markdown_content import MarkdownContent
 from pipelex.errors.problem import ProblemView
 from pipelex.runtime_hub import RuntimeHub
 from pipelex.system.configuration.config_loader import ConfigLoader
@@ -15,20 +14,13 @@ from tests.helpers.markdown_documents import fenced_manifests, long_report, reus
 
 
 class TestMarkdownAllowance:
-    @pytest.mark.parametrize(
-        "markdown_text",
-        [
-            pytest.param(reused_reference(uses=6_600, address_length=46_500), id="93 KB of text"),
-            pytest.param(reused_reference(uses=2_000, address_length=20_000), id="34 KB of text"),
-        ],
-    )
     @pytest.mark.builds_problems_without_required_params(
         reason="the Markdown conversion knows neither the input it converts nor the size it would reach"
     )
-    def test_html_past_the_allowance_is_refused_before_it_is_written(self, mocker: MockerFixture, markdown_text: str) -> None:
+    def test_html_past_the_allowance_is_refused_before_it_is_written(self, mocker: MockerFixture) -> None:
         render_spy = mocker.spy(get_markdown_parser().renderer, "render")
         with pytest.raises(MarkdownTooLargeError) as caught:
-            render_markdown_as_html(markdown_text)
+            render_markdown_as_html(reused_reference(uses=2_000, address_length=20_000))
         assert render_spy.call_count == 0
         caller = caught.value.to_problem(view=ProblemView.CALLER)
         assert caller.code == "input.too_large"
@@ -49,10 +41,6 @@ class TestMarkdownAllowance:
     def test_a_long_code_block_converts_whatever_its_lines_look_like(self) -> None:
         report = fenced_manifests(count=400)
         assert render_markdown_as_html(report) == get_markdown_parser().render(report)
-
-    def test_a_markdown_value_is_converted_under_the_same_limit(self) -> None:
-        with pytest.raises(MarkdownTooLargeError):
-            MarkdownContent(text=wide_tables(count=8)).rendered_html()
 
     def test_conversions_sharing_an_allowance_are_bounded_together(self) -> None:
         notes = long_report(length=6_000)

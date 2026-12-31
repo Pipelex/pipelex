@@ -139,13 +139,18 @@ class TestGotenbergConverter:
         assert second.converter_version == "9.3.1"
         assert gotenberg.other_requests == []
 
-    async def test_a_retried_conversion_is_stamped_with_the_version_of_the_answer_that_carried_the_pdf(self) -> None:
-        gotenberg = _ScriptedGotenberg(answers=[httpx.Response(500, headers={CONVERTER_VERSION_HEADER: "9.2.0"}), _pdf(version="9.3.1")])
+    @pytest.mark.parametrize("status", [400, 422, 500, 504, 429])
+    async def test_a_retried_conversion_is_stamped_with_the_version_of_the_answer_that_carried_the_pdf(self, status: int) -> None:
+        """A first unreadable or busy answer is tried once more, and its own version is not the one the PDF is stamped with."""
+        first_answer = httpx.Response(status, text="an answer", headers={CONVERTER_VERSION_HEADER: "9.2.0"})
+        gotenberg = _ScriptedGotenberg(answers=[first_answer, _pdf(version="9.3.1")])
         converter = _make_converter(gotenberg=gotenberg)
 
         converted = await converter.convert_to_pdf(data=SOURCE_BYTES, format_key="docx")
 
+        assert converted.pdf_bytes == PDF_BYTES
         assert converted.converter_version == "9.3.1"
+        assert len(gotenberg.convert_requests) == 2
 
     @pytest.mark.parametrize("version", [None, "", "   "], ids=["no-header", "empty", "blank"])
     async def test_a_pdf_whose_answer_names_no_version_is_a_misconfigured_converter_and_final(self, version: str | None) -> None:
@@ -164,16 +169,6 @@ class TestGotenbergConverter:
         assert problem.code == CoreCode.RUNTIME_MISCONFIGURED
         assert problem.diagnostics is not None
         assert problem.diagnostics.params == {"component": "runtime.document_conversion"}
-
-    @pytest.mark.parametrize("status", [400, 422, 500, 504])
-    async def test_a_first_unreadable_answer_is_tried_once_more(self, status: int) -> None:
-        gotenberg = _ScriptedGotenberg(answers=[_status(status), _pdf()])
-        converter = _make_converter(gotenberg=gotenberg)
-
-        converted = await converter.convert_to_pdf(data=SOURCE_BYTES, format_key="docx")
-
-        assert converted.pdf_bytes == PDF_BYTES
-        assert len(gotenberg.convert_requests) == 2
 
     @pytest.mark.parametrize("status", [400, 422, 500, 504])
     async def test_a_second_unreadable_answer_is_the_file_unreadable(self, status: int) -> None:
@@ -226,15 +221,6 @@ class TestGotenbergConverter:
         assert problem.params.as_wire() == {"input": "budget"}
         assert problem.detail == "The input 'budget' is too large for the step that reads it, in size or in the time it takes to process."
         assert problem.next_step.detail == "Make the input 'budget' smaller or simpler, then send the request again."
-
-    async def test_a_429_is_tried_again_after_a_pause(self) -> None:
-        gotenberg = _ScriptedGotenberg(answers=[_status(429), _pdf()])
-        converter = _make_converter(gotenberg=gotenberg)
-
-        converted = await converter.convert_to_pdf(data=SOURCE_BYTES, format_key="pptx")
-
-        assert converted.pdf_bytes == PDF_BYTES
-        assert len(gotenberg.convert_requests) == 2
 
     async def test_the_pauses_are_the_default_delays(self, mocker: MockerFixture) -> None:
         sleep = mocker.patch("pipelex.tools.document_conversion.gotenberg_converter.asyncio.sleep", new=mocker.AsyncMock())

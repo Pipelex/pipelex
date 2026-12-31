@@ -111,11 +111,12 @@ class TestRunSourcePrecondition:
         )
         assert "`future_arg`, `method_id`" in problem["diagnostics"]["message"]
 
-    def test_empty_body_keeps_the_base_guidance(self, mocker: MockerFixture):
+    @pytest.mark.parametrize("route", ["/v1/execute", "/v1/start"])
+    def test_empty_body_keeps_the_base_guidance(self, mocker: MockerFixture, route: str):
         # Nothing to name — the caller sent no extension at all, so the message stays the
         # one that explains what a run source IS.
         client, _ = _build_client(mocker, as_operator=True)
-        response = client.post("/v1/execute", json={})
+        response = client.post(route, json={})
         problem = _assert_request_refusal(response, code=CoreCode.REQUEST_INVALID, params={"field": "pipe_code"})
         message = problem["diagnostics"]["message"]
         assert _BASE_PRECONDITION_FRAGMENT in message

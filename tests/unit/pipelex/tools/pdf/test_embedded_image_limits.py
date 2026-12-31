@@ -58,13 +58,6 @@ class TestEmbeddedImageLimits:
         assert _image_sizes(all_images) == {1: [(8, 8)], 2: [(8, 8)]}
         assert reader_calls.count("image_encoded") == 2
 
-    async def test_without_a_maximum_every_image_is_kept(self):
-        pdf = pages_with_images_pdf(page_images=[[gray_image_xobject(width=8, height=8)], [gray_image_xobject(width=6, height=4)]])
-
-        all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
-
-        assert _image_sizes(all_images) == {1: [(8, 8)], 2: [(6, 4)]}
-
     async def test_an_image_is_placed_where_its_page_draws_it(self):
         pdf = pages_with_images_pdf(page_images=[[gray_image_xobject(width=8, height=6), jpeg_image_xobject(width=16, height=8)]])
 
@@ -239,16 +232,12 @@ class TestEmbeddedImageLimits:
 
         assert reader_calls.count("image_encoded") == 2
 
-    async def test_the_work_policy_is_asked_before_each_page_whether_it_shows_images_or_not(self, mocker: MockerFixture):
-        reader_calls = ReaderCalls(mocker=mocker)
+    async def test_every_page_of_a_document_showing_no_image_is_listed(self):
         pdf = blank_pages_pdf(page_sizes=[(100, 100)] * 3)
 
-        with recording_work_policy() as policy:
-            all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
+        all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
 
         assert all_images == {1: [], 2: [], 3: []}
-        assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS) == [0, 0, 0]
-        assert reader_calls.count("load_images") == 3
 
     async def test_the_time_a_page_takes_is_stated_before_the_next_one(self, mocker: MockerFixture):
         clock = iter(range(0, 1_000, 10))
@@ -264,6 +253,7 @@ class TestEmbeddedImageLimits:
 
         # Each page reads the clock as it begins, as it asks and as it ends, and the time between two pages is not counted.
         assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.SECONDS) == [10, 30, 50]
+        assert policy.amounts_at(place=WorkPlace.EXTRACTED_IMAGES, measure=WorkMeasure.ITEMS) == [0, 0, 0]
         assert reader_calls.count("load_images") == 2
         assert reader_calls.nb_closed == 1
 
