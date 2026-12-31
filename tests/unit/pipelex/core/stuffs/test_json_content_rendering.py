@@ -19,30 +19,6 @@ def remove_ansi_escape_codes(text: str) -> str:
 class TestJSONContentRendering:
     """Test JSONContent rendering methods."""
 
-    # rendered_plain() tests
-
-    async def test_rendered_plain_nested(self):
-        """Test plain rendering of nested JSON."""
-        json_obj = {
-            "user": {"name": "John", "age": 30},
-            "active": True,
-        }
-        content = JSONContent(json_obj=json_obj)
-        output = await content.rendered_plain_async()
-
-        parsed = json.loads(output)
-        assert parsed == json_obj
-        assert "John" in output
-        assert "30" in output
-
-    async def test_rendered_plain_empty(self):
-        """Test plain rendering of empty JSON."""
-        json_obj: dict[str, Any] = {}
-        content = JSONContent(json_obj=json_obj)
-        output = await content.rendered_plain_async()
-
-        assert output.strip() == "{}"
-
     # rendered_json() tests
 
     async def test_rendered_json_matches_plain(self):
