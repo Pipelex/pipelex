@@ -97,7 +97,8 @@ class TestDeliberateDivergencesFromTheEngine:
         assert len(elements) == 1
         assert elements == [{"label": "label_value"}]
 
-    def test_a_fixed_count_list_inside_a_structure_renders_one_example_element(self):
+    @pytest.mark.parametrize("explicit", [False, True])
+    def test_a_fixed_count_list_inside_a_structure_renders_one_example_element(self, explicit: bool):
         """The same rule below the top level, where a list is a field of the slot's own structure."""
         gadget = {
             "kind": "object",
@@ -106,7 +107,8 @@ class TestDeliberateDivergencesFromTheEngine:
             "required": True,
             "fields": [{"kind": "list", "name": "tags", "required": True, "item_count": 1_000_000, "item": {"kind": "text", "required": True}}],
         }
-        content = project_inputs_template(descriptor=_descriptor(gadget), explicit=False)["gadget"]
+        template = project_inputs_template(descriptor=_descriptor(gadget), explicit=explicit)
+        content = template["gadget"]["content"] if explicit else template["gadget"]
         assert len(content["tags"]) == 1
         assert content == {"tags": ["tags_item_value"]}
 
@@ -151,7 +153,7 @@ class TestShapes:
 
 
 class TestPlaceholdersByKind:
-    """Every leaf kind's fill-in value, at a slot and inside a structure; `enum`, whose value is one of its own choices, has its own test."""
+    """Every leaf kind's fill-in value, at a slot and inside a structure."""
 
     @pytest.mark.parametrize(
         ("node", "expected"),
@@ -165,6 +167,7 @@ class TestPlaceholdersByKind:
             ({"kind": "number", "integer": True}, 0),
             ({"kind": "number", "integer": False}, 0.0),
             ({"kind": "boolean", "concept_ref": "native.YesNo"}, False),
+            ({"kind": "enum", "choices": ["draft", "final"]}, "draft"),
             ({"kind": "image", "concept_ref": "native.Image"}, "https://mock.invalid/url"),
             ({"kind": "document", "concept_ref": "native.Document"}, "https://mock.invalid/url"),
         ],
@@ -226,6 +229,8 @@ class TestOutOfMatrixNatives:
                 ],
                 {"choice": "choice_value", "confidence": 0.0},
             ),
+            ("native.Page", [_text(name="inner")], {"inner": "inner_value"}),
+            ("native.Html", [_text(name="inner")], {"inner": "inner_value"}),
             ("native.TextAndImages", [_text(name="inner")], {"inner": "inner_value"}),
             (
                 "native.Rating",
