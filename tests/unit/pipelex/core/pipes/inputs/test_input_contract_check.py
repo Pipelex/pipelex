@@ -13,6 +13,7 @@ from pipelex.core.pipes.inputs.input_contract_check import (
     make_input_contract_check,
 )
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
+from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.system.exceptions import WorkRefusedError
@@ -59,7 +60,10 @@ class TestInputContractCheck:
         assert found_break.field == "number"
 
     def test_the_check_carries_plain_values_a_process_without_the_bundle_reads(self, mocker: MockerFixture) -> None:
-        """A value of a class the bundle generated travels as a plain content, and a stored text loaded here travels as its text."""
+        """A value of a class the bundle generated travels as a plain content, and a stored text loaded here travels as its text.
+
+        The values of a list keep their order, a stored text not loaded staying a reference among them.
+        """
         generated_text_class = create_model("probe__Tone", __base__=TextContent)
         generated_number_class = create_model("probe__Amount", __base__=NumberContent)
         loaded_text = TextContent(text="ABC")
@@ -68,7 +72,7 @@ class TestInputContractCheck:
             "tone": generated_text_class(text="calm"),
             "amount": generated_number_class(number=2),
             "code": loaded_text,
-            "notes": _reference(),
+            "notes": ListContent[TextContent](items=[TextContent(text="first"), _reference(), TextContent(text="last")]),
         }
         stuff_spec = cast("StuffSpec", mocker.Mock(spec=StuffSpec, contract_facts={"min_length": 3}, choice_values=None))
         constrained_specs = dict.fromkeys(roots, stuff_spec)
@@ -78,15 +82,16 @@ class TestInputContractCheck:
         read_back = InputContractCheck.model_validate_json(check.model_dump_json())
 
         assert read_back.uri_references == uri_references
-        values = {input_name: slot.values[0] for input_name, slot in read_back.slots.items()}
-        assert [type(value) for value in values.values()] == [TextContent, NumberContent, TextContent, TextContent]
-        assert values["tone"] == TextContent(text="calm")
-        assert values["amount"] == NumberContent(number=2)
-        assert values["code"] == TextContent(text="ABC")
-        notes = values["notes"]
-        assert isinstance(notes, TextContent)
-        assert notes.url == _STORED_URL
-        assert not notes.is_loaded
+        values = {input_name: slot.values for input_name, slot in read_back.slots.items()}
+        assert {type(value) for value in values["tone"] + values["code"] + values["notes"]} == {TextContent}
+        assert values["tone"] == [TextContent(text="calm")]
+        assert [type(value) for value in values["amount"]] == [NumberContent]
+        assert values["amount"] == [NumberContent(number=2)]
+        assert values["code"] == [TextContent(text="ABC")]
+        assert values["notes"] == [TextContent(text="first"), _reference(), TextContent(text="last")]
+        stored_note = values["notes"][1]
+        assert isinstance(stored_note, TextContent)
+        assert not stored_note.is_loaded
 
     def test_a_text_given_again_is_checked_once_and_what_is_checked_is_stated(self, mocker: MockerFixture) -> None:
         """The same text meets the same verdict, so a slot holding it many times costs one check."""
