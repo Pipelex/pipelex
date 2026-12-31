@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from operator import itemgetter
 from pathlib import Path
 
 import httpx
@@ -33,14 +34,14 @@ from pipelex.cli.dev_cli.commands.docs_site.site_branch import (
 from pipelex.runtime_hub import get_console
 
 
-def _print_line(line: str) -> None:
+def _print_line(*, line: str) -> None:
     get_console().print(line, markup=False, highlight=False, soft_wrap=True)
 
 
 def _fail(*, heading: str, faults: list[str]) -> typer.Exit:
     get_console().print(f"[bold red]{heading}[/bold red]")
     for fault in faults:
-        _print_line(f"  - {fault}")
+        _print_line(line=f"  - {fault}")
     return typer.Exit(1)
 
 
@@ -58,9 +59,9 @@ def docs_site_prune_cmd() -> None:
             delete_versions(repo_root=repo_root, versions=plan.removed)
     except DocsSiteError as exc:
         raise _fail(heading="The old versions of the documentation were not removed:", faults=[str(exc)]) from exc
-    _print_line(f"Kept: {', '.join(plan.kept)}")
-    _print_line(f"Removed: {', '.join(plan.removed) or 'none'}")
-    _print_line(f"The site goes from {format_size(size=sizes.total)} to {format_size(size=plan.size_after)}")
+    _print_line(line=f"Kept: {', '.join(plan.kept)}")
+    _print_line(line=f"Removed: {', '.join(plan.removed) or 'none'}")
+    _print_line(line=f"The site goes from {format_size(size=sizes.total)} to {format_size(size=plan.size_after)}")
 
 
 def docs_site_stamp_cmd(*, site_root: Path, stamp: DeploymentStamp) -> None:
@@ -76,10 +77,10 @@ def docs_site_check_size_cmd() -> None:
         raise _fail(heading="The documentation site could not be measured:", faults=[str(exc)]) from exc
     summary = f"The documentation site takes {format_size(size=sizes.total)} of its {format_size(size=SITE_BUDGET_BYTES)}"
     if sizes.total > SITE_BUDGET_BYTES:
-        largest = sorted(sizes.by_version.items(), key=lambda item: item[1], reverse=True)
+        largest = sorted(sizes.by_version.items(), key=itemgetter(1), reverse=True)
         faults = [f"{version}: {format_size(size=size)}" for version, size in largest]
         raise _fail(heading=f"{summary}, so it must not be pushed. Its versions, aliases counted:", faults=faults)
-    _print_line(summary)
+    _print_line(line=summary)
 
 
 def docs_site_verify_cmd(*, timeout_seconds: int) -> None:
@@ -93,7 +94,7 @@ def docs_site_verify_cmd(*, timeout_seconds: int) -> None:
             wait_until_published(client=client, expected=expected, timeout_seconds=timeout_seconds)
     except DocsSiteError as exc:
         raise _fail(heading="The documentation was pushed but is not published:", faults=[str(exc)]) from exc
-    _print_line(f"{SITE_URL}/{expected.alias}/ serves {expected.version}")
+    _print_line(line=f"{SITE_URL}/{expected.alias}/ serves {expected.version}")
 
 
 def docs_site_check_cmd(*, ref: str) -> None:
@@ -108,11 +109,13 @@ def docs_site_check_cmd(*, ref: str) -> None:
                 branch_pushed_at=read_pushed_at(repo_root=repo_root, ref=ref),
                 branch_size=measure_site(repo_root=repo_root, ref=ref).total,
                 released=fetch_released_package(client=client),
-                now=datetime.now(tz=timezone.utc),
+                now=datetime.now(tz=UTC),
             )
         faults = find_faults(reading=reading, budget=SITE_BUDGET_BYTES)
     except DocsSiteError as exc:
         raise _fail(heading="The documentation site could not be checked:", faults=[str(exc)]) from exc
     if faults:
         raise _fail(heading="The documentation site is not as it should be:", faults=faults)
-    _print_line(f"The documentation site is up to date: PyPI has {reading.released.version}, the site takes {format_size(size=reading.branch_size)}")
+    _print_line(
+        line=f"The documentation site is up to date: PyPI has {reading.released.version}, the site takes {format_size(size=reading.branch_size)}"
+    )

@@ -42,7 +42,7 @@ class RetentionPlan(BaseModel):
     size_after: int
 
 
-def parse_version(version: str) -> Version:
+def parse_version(*, version: str) -> Version:
     """The version a folder of the site is named after.
 
     Raises:
@@ -84,7 +84,7 @@ def plan_retention(
     if latest is None:
         msg = f"no version of the documentation site is '{LATEST_ALIAS}'"
         raise DocsSiteError(msg)
-    parsed = {entry.version: parse_version(entry.version) for entry in versions}
+    parsed = {entry.version: parse_version(version=entry.version) for entry in versions}
     newest_first = sorted(parsed, key=lambda version: parsed[version], reverse=True)
 
     protected = {latest}

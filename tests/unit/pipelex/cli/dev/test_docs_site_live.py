@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import httpx
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
-NOW = datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 31, 12, tzinfo=UTC)
 LONG_AGO = NOW - timedelta(days=1)
 JUST_NOW = NOW - timedelta(minutes=30)
 BUDGET = 1_000_000
@@ -98,13 +98,17 @@ class TestDocsSiteLive:
             (_reading(alias="pre-release"), "The live site lists no 'latest' version."),
             (
                 _reading(live_stamp=OLD_STAMP),
-                "GitHub Pages has not published the site's branch: it holds 0.11.0 (latest, deployment 2-1), "
-                "and the live site serves 0.10.0 (latest, deployment 1-1).",
+                (
+                    "GitHub Pages has not published the site's branch: it holds 0.11.0 (latest, deployment 2-1), "
+                    "and the live site serves 0.10.0 (latest, deployment 1-1)."
+                ),
             ),
             (
                 _reading(live_stamp=None),
-                "GitHub Pages has not published the site's branch: it holds 0.11.0 (latest, deployment 2-1), "
-                "and the live site serves a deployment that carries no stamp.",
+                (
+                    "GitHub Pages has not published the site's branch: it holds 0.11.0 (latest, deployment 2-1), "
+                    "and the live site serves a deployment that carries no stamp."
+                ),
             ),
             (_reading(size=2 * BUDGET), "The site takes 2 MB, over its budget of 1 MB."),
         ],

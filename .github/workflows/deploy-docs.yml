@@ -73,7 +73,8 @@ jobs:
         if: ${{ failure() }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api "repos/$GITHUB_REPOSITORY/pages/builds/latest" --jq '"The latest Pages build is \(.status), for \(.commit): \(.error.message // "no error given")"'
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pages/builds/latest" --jq '"The latest Pages build is \(.status), for \(.commit): \(.error.message // "no error given")"'
 
   # Posts one message to #alerting-github when a deployment from `main` does not end
   # with the site online, and the outcome of a dispatched run that ticked `notify`.

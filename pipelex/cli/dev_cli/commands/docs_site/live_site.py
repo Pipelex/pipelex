@@ -22,6 +22,7 @@ SITE_URL = "https://docs.pipelex.com"
 PYPI_URL = "https://pypi.org/pypi/pipelex/json"
 
 REQUEST_TIMEOUT_SECONDS = 30
+HTTP_NOT_FOUND = 404
 REQUEST_ATTEMPTS = 3
 RETRY_DELAY_SECONDS = 10
 POLL_INTERVAL_SECONDS = 15
@@ -90,7 +91,7 @@ def fetch_live_stamp(*, client: httpx.Client) -> DeploymentStamp | None:
     """The deployment the live site serves, or None when it serves one that carries no stamp."""
     url = f"{SITE_URL}/{STAMP_FILE}"
     response = _get(client=client, url=url)
-    if response.status_code == httpx.codes.NOT_FOUND:
+    if response.status_code == HTTP_NOT_FOUND:
         return None
     if not response.is_success:
         msg = f"{url} answers {response.status_code}"
@@ -141,7 +142,7 @@ def find_faults(*, reading: SiteReading, budget: int) -> list[str]:
     if live_latest is None:
         faults.append(f"The live site lists no '{LATEST_ALIAS}' version.")
     elif (
-        parse_version(live_latest) < parse_version(reading.released.version)
+        parse_version(version=live_latest) < parse_version(version=reading.released.version)
         and reading.now - reading.released.released_at > PUBLICATION_ALLOWANCE
     ):
         faults.append(f"The live site serves {live_latest} as '{LATEST_ALIAS}', while PyPI has {reading.released.version}.")
