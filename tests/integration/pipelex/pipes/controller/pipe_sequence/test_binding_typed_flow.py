@@ -404,6 +404,17 @@ class TestBindingTypedFlow:
         assert flow.final_slots["record"].stuff_spec is not None
         assert flow.final_slots["record"].stuff_spec.concept.concept_ref == "depot_records.Parcel"
 
+    def test_a_binding_walking_the_replaced_concept_is_refused(self, load_empty_library: Callable[[], str]) -> None:
+        """The library refuses the sequence when it loads: the root was replaced by a Parcel, which has no `total`."""
+        mthds_content = _REBOUND_ROOT_BUNDLE.replace('{ from = "record.weight", result = "weight" }', '{ from = "record.total", result = "weight" }')
+
+        with pytest.raises(PipeValidationError) as exc_info:
+            _load_sequence(mthds_content=mthds_content, library_id=load_empty_library(), pipe_code="read_records")
+
+        assert exc_info.value.error_type == PipeValidationErrorType.BINDING_PATH_UNRESOLVED
+        assert exc_info.value.pipe_code == "read_records"
+        assert "holds a 'depot_records.Parcel', which has no field 'total'. Its fields are: 'weight', 'labels'." in str(exc_info.value)
+
     @pytest.mark.parametrize(
         ("output", "is_refused"),
         [

@@ -79,6 +79,7 @@ class TestPipeDocGenTemplateWarnings:
         assert [warning for warning in report.warnings if warning.error_type == TemplateCheckErrorType.TEMPLATE_CHECK_WARNING] == [_NOTES_WARNING]
         # Once, in the main pipe's dry run, which also draws the graph.
         assert len(stub_engines.check_requests) == 1
+        assert stub_engines.engine.jobs == []
         assert _template_check_log_calls(warning_spy) == []
 
     async def test_a_finding_with_an_empty_location_is_reported_with_no_location(self, tmp_path: Path, stub_engines: StubEngines) -> None:
