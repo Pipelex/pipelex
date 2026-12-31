@@ -1,3 +1,0 @@
-User-agent: *
-Allow: /
-Sitemap: https://docs.pipelex.com/sitemap.xml
