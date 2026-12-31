@@ -164,19 +164,21 @@ class UndeclaredFileGuard(PrintGuard):
         if held_concept_ref in _CONCEPTS_WITHOUT_FIELDS:
             held_concept_ref = None
         field_path, _, path_in_item = held_file.path.partition("[")
-        if "." in path_in_item:
-            # Declaring the list would not do: a prompt sends no file read from an item of a list of structures
-            item_concept = f"`{held_concept_ref}`" if held_concept_ref and field_path == input_name else "the concept of one item"
-            return (
-                f"a prompt sends no file read from an item of a list, so run a pipe on each item of '{field_path}', declared as {item_concept}",
-                None,
+        if field_path == input_name:
+            declared = (
+                f"`{held_concept_ref}[]`, a list of the concept its items hold, or as a list of another whose structure declares that field"
+                if held_concept_ref
+                else "a list of a concept whose structure declares that field"
             )
+            return f"declare '{input_name}' as {declared} as `{file_concept}`, and print the field itself in a loop over the list", held_concept_ref
 
         declared = (
             f"`{held_concept_ref}`, the concept it holds, or as another whose structure declares that field as `{file_concept}`"
             if held_concept_ref
             else f"a concept whose structure declares that field as `{file_concept}`"
         )
+        if "." in path_in_item:
+            return f"declare '{input_name}' as {declared}, and print the field itself in a loop over '{field_path}'", held_concept_ref
         return f"declare '{input_name}' as {declared}, and print the field itself, `${field_path}`", held_concept_ref
 
 

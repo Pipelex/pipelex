@@ -234,7 +234,7 @@ def _memory_read_by_prompt(*, prompt_content: LlmPromptContent, memory: WorkingM
         prompt_content.system_document_references,
         prompt_content.user_document_references,
     ):
-        read_names.update(get_root_from_dotted_path(reference.variable_path) for reference in references or [])
+        read_names.update(reference.root_name for reference in references or [])
 
     read_root = {name: stuff for name, stuff in memory.root.items() if name in read_names}
     read_aliases: dict[str, str] = {}

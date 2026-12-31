@@ -133,6 +133,35 @@ class TestPipeJudgeLoadRefusals:
             mthds_contents=[PipeJudgeLoadCases.bundle(inputs='{ search = "SearchResult" }', prompt=prompt, question=question, step_fields=_MODEL)]
         )
 
+    @pytest.mark.usefixtures("text_only_judgment_model")
+    async def test_a_file_the_prompt_prints_in_a_loop_is_refused_for_a_text_only_model(self) -> None:
+        bundle = PipeJudgeLoadCases.bundle(
+            inputs='{ claims = "Claim[]" }',
+            prompt="{% for claim in claims %}{{ claim.form }}{% endfor %}",
+            step_fields=_MODEL,
+            concept_tables=PipeJudgeLoadCases.CLAIM_CONCEPT_TABLES,
+        )
+
+        refusal = await _refusal(bundle)
+
+        assert _only_problem_item(refusal).code == CoreCode.MODEL_CAPABILITY_UNSUPPORTED
+        assert "presents 'claims[].form' in its prompt" in str(refusal.__cause__)
+
+    @pytest.mark.usefixtures("judgment_model_reading_files")
+    async def test_a_question_reading_a_file_in_a_loop_names_the_input(self) -> None:
+        bundle = PipeJudgeLoadCases.bundle(
+            inputs='{ message = "Text", claims = "Claim[]" }',
+            question="Is each signed?{% for claim in claims %}{{ claim.form }}{% endfor %}",
+            step_fields=_MODEL,
+            concept_tables=PipeJudgeLoadCases.CLAIM_CONCEPT_TABLES,
+        )
+
+        item = _only_problem_item(await _refusal(bundle))
+
+        assert item.code == CoreCode.METHOD_INPUT_CONCEPT_MISMATCH
+        assert item.params is not None
+        assert item.params.as_wire() == {"pipe": "judge_it", "input": "claims", "declared": "judge_load.Claim"}
+
     @pytest.mark.usefixtures("judgment_model_reading_files")
     @pytest.mark.parametrize("question", ["Is $claim.photo damaged?", "Is $claim.form signed?"])
     async def test_a_question_reading_a_file_field_names_the_input_and_its_concept(self, question: str) -> None:

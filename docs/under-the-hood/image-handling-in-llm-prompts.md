@@ -75,6 +75,16 @@ A dotted path is followed through the structure of the input to the field it nam
 - **The field is sent only where the template prints it.** Asking whether it is there (`{% if page.page_view %}`), counting a list or looping over it for its captions makes no reference (`template_printed_paths.py`).
 - **A field that holds no image in a run takes no number and sends nothing**, so a guard around an optional field decides what the prompt says.
 
+### Images Read in a Loop
+
+`{% for page in pages %}{{ page.page_view }}{% endfor %}` prints an image of each item of `pages`. The analysis binds the loop variable to an item of the list it iterates, so the reference it makes has a path crossing the list, `pages[].page_view` (`template_item_files.py`). A document is referenced the same way.
+
+A loop may skip items, so which files are sent is known only once it has run. The files at such a path therefore take no number in advance: `PromptFiles` finds them in the value when the prompt is rendered, and gives each its number the first time a template prints it, after every image read directly. An image never printed is never sent. Each file is named after the item it came from, `pages[2].page_view`, in an error about it.
+
+The documents at such a path are also found before the prompt is handed to its leaf, since an Office file may have to be converted to PDF first. They travel as `unnumbered_documents` in the `PromptFileRegistrations`. All of them are prepared, whatever the loop then prints.
+
+### Lists of Structures Printed Whole
+
 A field holding a list of structures, themselves holding images, is no list of images: it is written as text, and `| with_images` sends its images.
 
 ### NESTED References

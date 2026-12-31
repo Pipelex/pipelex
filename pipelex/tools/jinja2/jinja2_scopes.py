@@ -32,8 +32,7 @@ from typing import Protocol
 
 from jinja2 import nodes
 
-# The segment standing for "an item of the list" in a path reached through a loop variable.
-LIST_ITEM_SEGMENT = "[]"
+from pipelex.tools.jinja2.item_paths import LIST_ITEM_SEGMENT
 
 # The names a template binds where a node stands, each mapped to the input path it stands for, or to None when it
 # cannot be followed (a `set`, a macro argument, `loop`). A name absent from the bindings is an input, or a global.

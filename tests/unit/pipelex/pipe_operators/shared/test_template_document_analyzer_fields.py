@@ -127,6 +127,44 @@ class TestTemplateDocumentAnalyzerFields:
         ]
 
     @pytest.mark.parametrize(
+        ("template_source", "input_spec", "expected"),
+        [
+            pytest.param(
+                "{% for annex in claim.annexes %}{{ annex }}{% endfor %}",
+                "Claim",
+                [("claim.annexes[]", DocumentReferenceKind.DIRECT)],
+                id="list_of_documents",
+            ),
+            pytest.param(
+                "{% for visit in claim.visits %}{{ visit.report }}{% endfor %}",
+                "Claim",
+                [("claim.visits[].report", DocumentReferenceKind.DIRECT)],
+                id="list_of_structures",
+            ),
+            pytest.param(
+                "{% for one in claim %}{{ one.form }}{{ one.annexes }}{% for visit in one.visits %}{{ visit.report }}{% endfor %}{% endfor %}",
+                "Claim[]",
+                [
+                    ("claim[].form", DocumentReferenceKind.DIRECT),
+                    ("claim[].annexes", DocumentReferenceKind.DIRECT_LIST),
+                    ("claim[].visits[].report", DocumentReferenceKind.DIRECT),
+                ],
+                id="list_input",
+            ),
+            pytest.param(
+                "{% for claim in claim %}{{ claim.form }}{% endfor %}",
+                "Claim[]",
+                [("claim[].form", DocumentReferenceKind.DIRECT)],
+                id="loop_variable_named_as_the_input",
+            ),
+        ],
+    )
+    def test_a_document_printed_in_a_loop_is_a_reference_crossing_the_list(
+        self, load_empty_library: Callable[[], str], template_source: str, input_spec: str, expected: list[tuple[str, DocumentReferenceKind]]
+    ) -> None:
+        assert self._references(load_empty_library, template_source=template_source, input_specs={"claim": input_spec}) == expected
+
+    @pytest.mark.parametrize(
         ("template_source", "input_spec"),
         [
             pytest.param("$claim.title", "Claim", id="text_field"),
@@ -145,7 +183,8 @@ class TestTemplateDocumentAnalyzerFields:
             pytest.param("{{ claim.annexes|length }}", "Claim", id="count"),
             pytest.param("{{ claim.annexes|map(attribute='title')|join(', ') }}", "Claim", id="titles_of_a_list"),
             pytest.param("{{ claim.annexes[0] }}", "Claim", id="one_item_of_a_list"),
-            pytest.param("{% for annex in claim.annexes %}{{ annex }}{% endfor %}", "Claim", id="loop"),
+            pytest.param("{% for annex in claim.annexes %}{{ annex.title }}{% endfor %}", "Claim", id="titles_in_a_loop"),
+            pytest.param("{% for visit in claim.visits %}{{ visit }}{% endfor %}", "Claim", id="structures_in_a_loop"),
             pytest.param("{% for annex in claim.annexes[:1] %}{{ annex.title }}{% endfor %}", "Claim", id="loop_over_a_slice"),
             pytest.param("{% for annex in claim.annexes or [] %}{{ annex.title }}{% endfor %}", "Claim", id="loop_over_a_list_or_none"),
             pytest.param("{% set annexes = claim.annexes %}{% for annex in annexes %}{{ annex.title }}{% endfor %}", "Claim", id="set_then_loop"),
@@ -161,6 +200,8 @@ class TestTemplateDocumentAnalyzerFields:
             pytest.param("$source.search.sources", "Report", id="of_a_field"),
             pytest.param("$source.sources", "PressReview", id="of_a_concept_refining_it"),
             pytest.param("$source.review.sources", "Report", id="of_a_field_holding_a_concept_refining_it"),
+            pytest.param("{% for page in source.sources %}{{ page }}{% endfor %}", "SearchResult", id="each_in_a_loop"),
+            pytest.param("{% for report in source %}{{ report.search.sources }}{% endfor %}", "Report[]", id="of_an_item_of_a_list"),
         ],
     )
     def test_the_sources_of_a_search_are_no_reference(self, load_empty_library: Callable[[], str], template_source: str, input_spec: str) -> None:

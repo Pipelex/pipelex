@@ -13,6 +13,33 @@ from enum import StrEnum
 from pydantic import BaseModel, Field
 from typing_extensions import override
 
+from pipelex.tools.jinja2.item_paths import LIST_ITEM_SEGMENT, split_path_segments
+
+
+class FileReference(BaseModel):
+    """The path a template reads a file at, whatever its kind.
+
+    A path may cross a list, when the template reads it through a loop variable: `claims[].form` is the form of each item of
+    `claims`. The files at such a path are known when the prompt is assembled, and each is sent only if the template prints it.
+    """
+
+    variable_path: str = Field(description="The variable path referenced in the template, e.g., 'portrait', 'doc.cover', 'claims[].form'")
+
+    @property
+    def segments(self) -> tuple[str, ...]:
+        """The path's segments, `("claims", "[]", "form")`."""
+        return split_path_segments(path=self.variable_path)
+
+    @property
+    def root_name(self) -> str:
+        """The input the path starts from."""
+        return self.segments[0]
+
+    @property
+    def is_read_from_items(self) -> bool:
+        """Whether the path crosses a list, so that it names a file of each item."""
+        return LIST_ITEM_SEGMENT in self.segments
+
 
 class ImageReferenceKind(StrEnum):
     """The kind of image reference in a template."""
@@ -28,7 +55,7 @@ class ImageReferenceKind(StrEnum):
     e.g., {{ document | with_images }}"""
 
 
-class ImageReference(BaseModel):
+class ImageReference(FileReference):
     """Represents an image reference found in a template.
 
     This model captures:
@@ -38,8 +65,6 @@ class ImageReference(BaseModel):
     A nested reference does not say where its structure holds images: the `with_images` filter finds them in the value
     when the prompt is rendered.
     """
-
-    variable_path: str = Field(description="The variable path referenced in the template, e.g., 'portrait', 'doc.cover', 'pages'")
 
     kind: ImageReferenceKind = Field(description="The kind of image reference")
 
@@ -72,15 +97,13 @@ class DocumentReferenceKind(StrEnum):
     """Direct reference to a ListContent of DocumentContent, e.g., {{ documents }}"""
 
 
-class DocumentReference(BaseModel):
+class DocumentReference(FileReference):
     """Represents a document reference found in a template.
 
     This model captures:
     - The variable path referenced in the template
     - The kind of reference (direct or list)
     """
-
-    variable_path: str = Field(description="The variable path referenced in the template, e.g., 'report', 'submission.pdf', 'documents'")
 
     kind: DocumentReferenceKind = Field(description="The kind of document reference")
 

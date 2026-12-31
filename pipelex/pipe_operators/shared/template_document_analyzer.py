@@ -7,7 +7,9 @@ should be extracted at runtime.
 A dotted reference (`$claim.form`) is followed through the concept's structure to the field it names, as the
 image analyzer follows one. It references a document only where the template prints the field: asking whether
 the field is there, comparing it, counting it, looping over it or making another value of it with a filter such
-as `map` prints no document, so a prompt listing the titles of a claim's annexes does not send the annexes.
+as `map` prints no document, so a prompt listing the titles of a claim's annexes does not send the annexes. A document
+printed through a loop variable (`{% for claim in claims %}{{ claim.form }}`) is referenced by the path crossing the list,
+`claims[].form` (`template_item_files.py`).
 
 The sources of a `SearchResult` are no reference wherever they are held: they are citations of web pages, typed as
 documents to carry their address, title and snippet, and no model reads a web page as a file. A prompt that prints
@@ -18,21 +20,17 @@ from typing import Any
 
 from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.core.concepts.concept import Concept
-from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_field_search import is_list_of_contents_type, types_reached
-from pipelex.core.stuffs.search_result_content import SearchResultContent
-from pipelex.core.stuffs.stuff_content import StuffContent
-from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_required_concept
+from pipelex.interpreter_hub import get_concept_library, get_native_concept
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind
+from pipelex.pipe_operators.shared.template_item_files import find_item_file_paths, is_sources_of_a_search, resolve_input_concept
 from pipelex.pipe_operators.shared.template_printed_paths import find_printed_dotted_paths
 from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_variable_references
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
-
-_SEARCH_SOURCES_FIELD = "sources"
 
 
 class TemplateDocumentAnalyzer:
@@ -103,7 +101,7 @@ class TemplateDocumentAnalyzer:
                     continue
 
             # Resolve the concept for this variable
-            concept = cls._resolve_concept(input_spec, domain_code=domain_code)
+            concept = resolve_input_concept(concept_spec=input_spec, domain_code=domain_code)
 
             # Determine what type the variable path resolves to
             resolved_type_info = cls._resolve_variable_type(var_ref.path, root_var=root_var, root_concept=concept)
@@ -134,28 +132,17 @@ class TemplateDocumentAnalyzer:
                     )
                 )
 
+        document_references.extend(
+            DocumentReference(variable_path=item_path, kind=DocumentReferenceKind.DIRECT_LIST if is_list else DocumentReferenceKind.DIRECT)
+            for item_path, is_list in find_item_file_paths(
+                template_source=template_source,
+                input_specs=input_specs,
+                domain_code=domain_code,
+                template_category=template_category,
+                content_class=DocumentContent,
+            )
+        )
         return document_references
-
-    @classmethod
-    def _resolve_concept(cls, concept_ref_or_code: str, *, domain_code: str) -> Concept:
-        """Resolve a concept reference to a Concept object.
-
-        Handles multiplicity brackets like Document[] or Document[3] by stripping them.
-        """
-        # Strip multiplicity brackets (e.g., "Document[]" -> "Document")
-        parsed = parse_concept_with_multiplicity(concept_ref_or_code)
-        clean_concept_ref = parsed.concept_ref_or_code
-
-        domain_and_code = ConceptFactory.make_domain_and_concept_code_from_concept_ref_or_code(
-            domain_code=domain_code,
-            concept_ref_or_code=clean_concept_ref,
-        )
-        return get_required_concept(
-            concept_ref=ConceptFactory.make_concept_ref_with_domain(
-                domain_code=domain_and_code.domain_code,
-                concept_code=domain_and_code.concept_code,
-            ),
-        )
 
     @classmethod
     def _resolve_variable_type(
@@ -204,7 +191,7 @@ class TemplateDocumentAnalyzer:
             return None
         root_class = get_concept_library().get_structure_class(concept=root_concept)
         field_names = var_path[len(root_var) + 1 :].split(".")
-        if _is_sources_of_a_search(root_class=root_class, field_names=field_names):
+        if is_sources_of_a_search(root_class=root_class, segments=field_names):
             return None
         reached_types = types_reached(content_class=root_class, field_names=field_names)
         if any(_is_document_type(field_type=reached_type) for reached_type in reached_types):
@@ -212,15 +199,6 @@ class TemplateDocumentAnalyzer:
         if any(is_list_of_contents_type(field_type=reached_type, content_class=DocumentContent) for reached_type in reached_types):
             return (False, True)
         return None
-
-
-def _is_sources_of_a_search(*, root_class: type[StuffContent], field_names: list[str]) -> bool:
-    """Whether the path ends at the `sources` of a `SearchResult`, the input itself, a field of it at any depth, or a concept refining it."""
-    *holder_names, last_name = field_names
-    if last_name != _SEARCH_SOURCES_FIELD:
-        return False
-    holder_types = types_reached(content_class=root_class, field_names=holder_names) if holder_names else [root_class]
-    return any(isinstance(holder_type, type) and issubclass(holder_type, SearchResultContent) for holder_type in holder_types)
 
 
 def _is_document_type(*, field_type: Any) -> bool:

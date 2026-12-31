@@ -487,6 +487,28 @@ prompt = "Compare these transcripts: $transcripts, given their summaries: $summa
             assert consumer.covers(file_input_path=("transcripts", 1))
             assert not consumer.covers(file_input_path=("notes", 1))
 
+    def test_a_document_printed_in_a_loop_is_a_conditional_consumer(self, load_empty_library: Callable[[], str]):
+        """The loop decides, once it runs, which items it prints, so a format no model reads is no reason to refuse the run at setup."""
+        pipes = """
+[concept.Claim]
+description = "A claim"
+[concept.Claim.structure]
+form = { type = "concept", concept_ref = "native.Document", description = "The form" }
+annexes = { type = "list", item_type = "concept", item_concept_ref = "native.Document", description = "The annexes" }
+
+[pipe.main]
+type = "PipeLLM"
+description = "Read every claim"
+inputs = { claims = "Claim[]" }
+output = "Text"
+prompt = "{% for claim in claims %}{{ claim.form }}{% for annex in claim.annexes %}{{ annex }}{% endfor %}{% endfor %}"
+"""
+        consumers = _consumers(load_empty_library=load_empty_library, domain="fic_loop", pipes=pipes)
+
+        assert _summary(consumers["claims"]) == [("main", "claims[].annexes[]", True), ("main", "claims[].form", True)]
+        assert any(consumer.covers(file_input_path=("claims", 1, "form")) for consumer in consumers["claims"])
+        assert any(consumer.covers(file_input_path=("claims", 0, "annexes", 2)) for consumer in consumers["claims"])
+
     def test_a_pipe_judge_consumes_the_documents_its_prompt_references(self, load_empty_library: Callable[[], str], mocker: MockerFixture):
         """The prompt presents the documents it references by variable path, a single document and a list alike, as a PipeLLM's does."""
         model_deck = get_model_deck()

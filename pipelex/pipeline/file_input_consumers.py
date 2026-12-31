@@ -84,6 +84,7 @@ from pipelex.pipeline.exceptions import FileInputWalkBudgetError, PipelineInputF
 from pipelex.pipeline.input_normalizer import IdentifiedFileInput
 from pipelex.runtime_hub import get_model_deck
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
+from pipelex.tools.jinja2.item_paths import split_path_segments
 from pipelex.tools.misc.filetype_utils import PDF_FORMAT_KEY, UNKNOWN_FILE_TYPE, describe_file_format, describe_format_keys
 from pipelex.tools.misc.path_scoped_memo import PathScopedMemo
 from pipelex.tools.tabular.table_reader import table_format_named_by
@@ -878,7 +879,7 @@ def _record_file_format_receivers(*, pipe: PipeAbstract, frame: _Frame, walk: _C
 
 def _tracked_path(*, frame: _Frame, variable_path: str) -> tuple[str, ...] | None:
     """The entry path a dotted variable path stands for, when its root is tracked: `case.attachment` → `("case", "attachment")`."""
-    root_name, *field_names = variable_path.split(".")
+    root_name, *field_names = split_path_segments(path=variable_path)
     if root_path := frame.get(name=root_name):
         return (*root_path, *field_names)
     return None
@@ -1045,6 +1046,8 @@ def _record_document_consumers(
         return
     for document_reference in document_references:
         consumed_path = _tracked_path(frame=frame, variable_path=document_reference.variable_path)
+        # A document read from the items of a list is sent only if the template prints it, which a loop may not do for each
+        is_reference_conditional = is_conditional or document_reference.is_read_from_items
         if consumed_path is None:
             continue
         consumers.append(
@@ -1058,7 +1061,7 @@ def _record_document_consumers(
                 readable_formats=readable_formats,
                 formats_read_by_every_model=formats_read_by_every_model,
                 reads_web_pages=False,
-                is_conditional=is_conditional,
+                is_conditional=is_reference_conditional,
                 asks_for_page_views=False,
             )
         )

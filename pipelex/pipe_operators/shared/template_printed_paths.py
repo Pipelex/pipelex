@@ -1,9 +1,10 @@
-"""Find the dotted paths whose own value a template prints, as opposed to those it only asks something of.
+"""Find the paths whose own value a template prints, as opposed to those it only asks something of.
 
 The document analyzer sends a document held in a field only where the prompt prints the field: a document sent to a
 model that the prompt never shows is one nobody asked for. A presence check, a comparison, a count, a loop's iteration
 and a filter that makes another value of the field (`claim.annexes|map(attribute='title')`) print no such value. A field
-printed through a name the template gives it, by a `set`, a `with` or a macro's argument, is printed.
+printed through a name the template gives it, by a `set`, a `with` or a macro's argument, is printed. A loop variable is
+an item of the list it iterates, so what is printed through one is a path crossing that list, `claims[].form`.
 
 This says nothing of what a path holds, which the analyzer reads from the structure of the input.
 """
@@ -13,14 +14,29 @@ from jinja2.exceptions import TemplateSyntaxError, UndefinedError
 
 from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.tools.jinja2.exceptions import Jinja2DetectVariablesError, Jinja2StuffError
+from pipelex.tools.jinja2.item_paths import LIST_ITEM_SEGMENT
 from pipelex.tools.jinja2.jinja2_environment import make_jinja2_env_without_loader
 from pipelex.tools.jinja2.jinja2_parsing import read_jinja2_template
-from pipelex.tools.jinja2.jinja2_scopes import ScopeBindings, attribute_chain, walk_template_reads
+from pipelex.tools.jinja2.jinja2_scopes import ScopeBindings, attribute_chain, resolve_bound_path, walk_template_reads
 from pipelex.tools.jinja2.template_category import TemplateCategory
 
 
 def find_printed_dotted_paths(*, template_source: str, input_names: set[str], template_category: TemplateCategory) -> set[str]:
-    """The dotted paths into the inputs whose value the template prints, as `claim.form`.
+    """The dotted paths into the inputs whose value the template prints, as `claim.form`, those crossing a list left aside.
+
+    Raises:
+        Jinja2DetectVariablesError: The template does not parse.
+    """
+    return {
+        ".".join(segments)
+        for segments in find_printed_paths(template_source=template_source, input_names=input_names, template_category=template_category)
+        if len(segments) > 1 and LIST_ITEM_SEGMENT not in segments
+    }
+
+
+def find_printed_paths(*, template_source: str, input_names: set[str], template_category: TemplateCategory) -> list[tuple[str, ...]]:
+    """The paths into the inputs whose value the template prints, as segments (`("claims", "[]", "form")`), each once, in the
+    order they are read.
 
     Raises:
         Jinja2DetectVariablesError: The template does not parse.
@@ -33,20 +49,22 @@ def find_printed_dotted_paths(*, template_source: str, input_names: set[str], te
         msg = f"Jinja2 detect printed paths — the template does not parse: '{parse_error}', template_category: {template_category}"
         raise Jinja2DetectVariablesError(msg) from parse_error
     printed_node_ids = _ids_of_printed_expressions(template=parsed_ast)
-    printed_paths: set[str] = set()
+    printed_paths: dict[tuple[str, ...], None] = {}
 
     def collect_printed_path(*, node: nodes.Node, bindings: ScopeBindings) -> bool:
         chain = attribute_chain(node)
         if chain is None:
             return False
         name, attributes = chain
-        # A name the template binds hides the input of that name
-        if id(node) in printed_node_ids and attributes and name in input_names and name not in bindings:
-            printed_paths.add(".".join([name, *attributes]))
+        if id(node) in printed_node_ids:
+            # A name the template binds hides the input of that name, and stands for the path it is bound to
+            path = resolve_bound_path(name=name, attributes=attributes, bindings=bindings)
+            if path is not None and path[0] in input_names:
+                printed_paths[path] = None
         return True
 
     walk_template_reads(template=parsed_ast, global_names=set(jinja2_env.globals), handle_read=collect_printed_path)
-    return printed_paths
+    return list(printed_paths)
 
 
 # The filters that hand a file on, or print its token, rather than make another value of it: `$x` is written with

@@ -422,7 +422,7 @@ async def _with_readable_documents(
     It runs before the prompt is handed to its leaf, since the conversion is a leaf of its own.
     """
     with job_metadata.log_context():
-        registered_documents = list(unrendered_prompt.files.documents.values())
+        registered_documents = unrendered_prompt.files.documents_to_prepare
         if not registered_documents:
             return unrendered_prompt
         readable_documents = await readable_prompt_documents(
