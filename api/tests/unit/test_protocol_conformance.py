@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pipelex.pipe_run.caller_webhook_delivery import CALLER_WEBHOOK_SECRET_ENV
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment, DeliveryStatus
@@ -45,6 +45,7 @@ from typing_extensions import override
 from pipelex_api.exception_handlers import register_exception_handlers
 from pipelex_api.routes import router as api_router
 from pipelex_api.run_webhooks import COMPLETION_CALLBACK_URL_ENV
+from pipelex_api.security import verify_api_key
 from tests.unit._constants import VALID_MTHDS
 from tests.unit._routes import served_api_routes
 from tests.unit.cases import ProblemCases
@@ -104,6 +105,14 @@ class TestProtocolConformance:
         statuses = {path: client.request(method, path).status_code for path, method in PROTOCOL_PATHS.items()}
 
         assert statuses == {path: 200 if path == "/v1/version" else 401 for path in PROTOCOL_PATHS}
+
+    def test_the_models_route_refuses_a_caller_without_a_credential(self):
+        """Under `AUTH_MODE=api_key` the real check stands in front of `/models`, whose own handler needs no caller."""
+        app = FastAPI(redirect_slashes=False)
+        app.include_router(api_router, prefix="/v1", dependencies=[Depends(verify_api_key)])
+        register_exception_handlers(app)
+
+        assert TestClient(app).get("/v1/models").status_code == 401
 
     def test_start_delivers_the_caller_event_and_the_completion_notice_each_to_its_own_hop(self, mocker: MockerFixture):
         """`/start` honors the client `pipeline_run_id`, answers 202, and delivers two hops that never mix.
