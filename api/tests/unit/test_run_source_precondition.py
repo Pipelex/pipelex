@@ -122,6 +122,13 @@ class TestRunSourcePrecondition:
         assert _BASE_PRECONDITION_FRAGMENT in message
         assert "not handled by this deployment" not in message
 
+    @pytest.mark.parametrize("route", ["/v1/execute", "/v1/start"])
+    def test_an_empty_body_is_refused_to_a_caller_too(self, mocker: MockerFixture, route: str):
+        """The refusal a caller reads keeps the status, the media type and the field, without the operator's `diagnostics`."""
+        client, _ = _build_client(mocker)
+        problem = _assert_request_refusal(client.post(route, json={}), code=CoreCode.REQUEST_INVALID, params={"field": "pipe_code"})
+        assert "diagnostics" not in problem
+
     def test_server_handled_extras_are_never_named_as_unhandled(self, mocker: MockerFixture):
         # `callback_urls` / `orchestration_mode` / `storage_scope` / `pipeline_run_id` ARE
         # handled here (`PipelineApiExtras`). A source-less body carrying only those is still

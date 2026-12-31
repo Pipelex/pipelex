@@ -39,6 +39,7 @@ from tests.unit._constants import (
     STUB_CALLER_IDENTITY,
     STUB_METHOD_ADDRESS,
     UNRESOLVED_PACKAGE_MTHDS,
+    UNRESOLVED_PACKAGE_REFERENCE,
     VENDORED_PROBE_ADDRESS,
     VENDORED_PROBE_FILES,
     VENDORED_PROBE_MANIFEST,
@@ -304,6 +305,22 @@ class TestVendoredMethodPackages:
         assert problem["params"] == {"reason": "manifest_missing", "path": ".mthds/methods/unfinished/METHODS.toml"}, problem
 
     @pytest.mark.parametrize("route", ["/v1/pipe-io", "/v1/resolve", "/v1/codegen"])
+    def test_a_crate_route_resolves_the_dependency_a_method_ref_ships(
+        self, mocker: MockerFixture, tmp_path: Path, install_method_package: Callable[..., Path], route: str
+    ):
+        """The crate routes read a fetched package's tree with the packages it ships, as `/v1/validate` and a run do."""
+        install_method_package(files={"smoke.mthds": UNRESOLVED_PACKAGE_MTHDS, **_package_vendoring_files()})
+        client = _build_client(mocker, tmp_path=tmp_path)
+        body: dict[str, Any] = {"method_ref": _METHOD_REF}
+        if route == "/v1/codegen":
+            body |= {"kind": "types", "target": "ts-zod"}
+
+        response = client.post(route, json=body)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["is_valid"] is True, response.text
+
+    @pytest.mark.parametrize("route", ["/v1/pipe-io", "/v1/resolve", "/v1/codegen"])
     def test_a_crate_route_resolves_a_dependency_sent_beside_the_tree(self, mocker: MockerFixture, tmp_path: Path, route: str):
         """A dependency sent in `dependencies` answers the call."""
         client = _build_client(mocker, tmp_path=tmp_path)
@@ -355,6 +372,22 @@ class TestVendoredMethodPackages:
         body = response.json()
         assert body["is_valid"] is True, body
         assert body["mthds_contents"] == [UNRESOLVED_PACKAGE_MTHDS]
+
+    def test_validate_by_method_ref_without_the_dependency_is_an_invalid_verdict(
+        self, mocker: MockerFixture, tmp_path: Path, install_method_package: Callable[..., Path]
+    ):
+        install_method_package(files={"smoke.mthds": UNRESOLVED_PACKAGE_MTHDS})
+        client = _build_client(mocker, tmp_path=tmp_path)
+
+        response = client.post("/v1/validate", json={"method_ref": _METHOD_REF})
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["is_valid"] is False
+        package_address = UNRESOLVED_PACKAGE_REFERENCE.split("->", maxsplit=1)[0]
+        assert [(item["code"], item["params"]) for item in body["errors"]] == [
+            ("method.dependency_missing", {"kind": "package", "name": package_address, "reason": "not_found"})
+        ], body
 
 
 def _package_vendoring_files() -> dict[str, str]:
