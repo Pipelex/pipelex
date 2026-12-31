@@ -304,6 +304,13 @@ class TestMthdsFactoryUnit:
             "[my_pipe]\ntype = 'PipeLLM'\ndescription = 'Test pipe'\ninputs = {input1 = 'Text'}\noutput = 'Text'\nextra = 42\n"
         )
 
+    def test_a_plain_value_in_a_pipe_section_is_kept(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
+        _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
+
+        result = MthdsFactory.make_table_obj_for_pipe({"note": "A plain value"})
+
+        assert result.as_string() == "note = 'A plain value'\n"
+
     def test_make_table_obj_for_concept_structure_string(self, mocker: MockerFixture, mock_mthds_config: MthdsConfig):
         """Test concept with structure as string."""
         _mock_config = mocker.patch.object(MthdsFactory, "_mthds_config", return_value=mock_mthds_config)
