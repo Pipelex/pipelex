@@ -230,6 +230,13 @@ class TestEmbeddedImageLimits:
 
         assert reader_calls.count("image_encoded") == 2
 
+    async def test_every_page_of_a_document_showing_no_image_is_listed(self):
+        pdf = blank_pages_pdf(page_sizes=[(100, 100)] * 3)
+
+        all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
+
+        assert all_images == {1: [], 2: [], 3: []}
+
     async def test_the_time_a_page_takes_is_stated_before_the_next_one(self, mocker: MockerFixture):
         clock = iter(range(0, 1_000, 10))
         mocker.patch.object(extracted_images_tally.time, "monotonic", side_effect=lambda: next(clock))

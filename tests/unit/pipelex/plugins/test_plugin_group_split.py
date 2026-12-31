@@ -164,7 +164,8 @@ class TestPluginGroupSplit:
         plugin = _ContributingPlugin(name="kernel_claimant", contributions=[KERNEL_TIER_CLAIMS[slot]])
         registrar = _discover(mocker=mocker, external={PluginGroup.KERNEL: [_entry_point(name="kernel_claimant", plugin=plugin)]})
 
-        discovery = next(discovery for discovery in registrar.discoveries if discovery.name == "kernel_claimant")
+        [discovery] = registrar.discoveries
+        assert discovery.name == "kernel_claimant"
         assert discovery.group == PluginGroup.KERNEL
         assert slot in str(discovery.contributions)
 
@@ -220,15 +221,20 @@ class TestPluginGroupSplit:
         assert PluginGroup.INTERPRETER in message
 
     def test_a_group_the_caller_did_not_ask_for_is_never_even_queried(self, mocker: MockerFixture) -> None:
-        """Group filtering happens at the metadata query, not by discarding loaded plugins afterwards."""
+        """Group filtering happens at the metadata query, not by discarding loaded plugins afterwards.
+
+        A kernel-only boot therefore never loads an interpreter-group plugin, whose module is what drags the method
+        interpreter into the process, and it still registers the plugins of the group it asked for.
+        """
+        kernel_plugin = _ContributingPlugin(name="kernel_side", contributions=[_add_inference_backend])
         queried: list[str] = []
 
         def _record(*, group: str) -> list[object]:
             queried.append(group)
-            return []
+            return [_entry_point(name="kernel_side", plugin=kernel_plugin)] if group == PluginGroup.KERNEL else []
 
         mocker.patch("importlib.metadata.entry_points", side_effect=_record)
-        build_registrar(
+        registrar = build_registrar(
             config=_fake_config(),
             boot_orchestrator=None,
             builtin_plugins=[],
@@ -239,6 +245,7 @@ class TestPluginGroupSplit:
         assert PluginGroup.INTERPRETER not in queried
         assert PluginGroup.KERNEL in queried
         assert RETIRED_ENTRY_POINT_GROUP in queried
+        assert [discovery.name for discovery in registrar.discoveries] == ["kernel_side"]
 
     def test_a_plugin_declared_under_both_groups_fails_loud(self, mocker: MockerFixture) -> None:
         """One plugin, two groups: read twice, loaded twice, and `register` run twice.

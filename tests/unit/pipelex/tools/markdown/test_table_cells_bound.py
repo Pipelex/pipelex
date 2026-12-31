@@ -17,7 +17,7 @@ from pipelex.tools.markdown.markdown_parser import get_markdown_parser, table_ce
 from pipelex.tools.markdown.pretty_markdown import (
     _pretty_parser,  # pyright: ignore[reportPrivateUsage]
 )
-from tests.helpers.markdown_documents import wide_tables
+from tests.helpers.markdown_documents import fenced_manifests, wide_tables
 
 _TABLE = "| a | b |\n|---|---|\n| 1 | 2 |\n"
 _TABLE_CELLS = 4
@@ -106,6 +106,7 @@ class TestTableCellsBound:
             pytest.param("- step\n\n  ```\n  | a | b |\n  |---|---|\n\n  | 1 |\n  ```\n", id="fence_in_a_list_item"),
             pytest.param("- ```\n  | a | b |\n  |---|---|\n  ```\n", id="fence_on_the_line_of_a_list_marker"),
             pytest.param("> ```\n> | a | b |\n> |---|---|\n> ```\n", id="fence_in_a_quote"),
+            pytest.param(fenced_manifests(count=400), id="long_fence_of_documents"),
         ],
     )
     def test_the_lines_of_a_code_block_count_no_cells(self, document: str, parser: MarkdownIt) -> None:
