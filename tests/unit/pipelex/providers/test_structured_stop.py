@@ -3,9 +3,9 @@
 instructor reads most of these answers as ones that fail the schema, and would ask again until its attempts are spent, and
 hands back one that happens to satisfy it. Each worker's structured call is driven through the real instructor loop over
 the provider's real SDK client, on a stubbed transport, so what is read is the answer as the SDK parses it. The Anthropic
-worker's stops are in `anthropic/test_anthropic_structured_stop.py`, and the cuts instructor reads itself in
-`test_instructor_incomplete_output.py`. instructor also reads an incomplete Responses API answer and a Gemini
-one cut at its limit, and raises for them itself.
+worker's stops are in `anthropic/test_anthropic_structured_stop.py`, and its cuts, which instructor reads itself, in
+`test_instructor_incomplete_output.py`. instructor also reads a chat or Mistral answer finished on `length`, an incomplete
+Responses API answer and a Gemini one cut at its limit, and raises for them itself.
 """
 
 from __future__ import annotations
@@ -14,12 +14,14 @@ import json
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 import pytest
+from instructor.core import IncompleteOutputException
 from mthds.protocol.problem.registry import CoreCode
 from pydantic import create_model
 
 from pipelex.base_exceptions import iter_traceback_chain
 from pipelex.cogt.exceptions import (
     CompletionOutputKind,
+    CompletionTruncationLimit,
     LLMCompletionError,
     LLMCompletionRefusedError,
     LLMCompletionTruncatedError,
@@ -157,6 +159,8 @@ class _Stop(NamedTuple):
     # The value the error names, when it is not the stop itself
     expected_stop_reason: str | None = None
     refusal: str | None = None
+    # Whether instructor reads the stop itself, so that its exception is the cause of the error
+    is_read_by_instructor: bool = False
     # Writes the answer in place of the mode's own writer
     make_answer: _MakeAnswer | None = None
 
@@ -206,6 +210,7 @@ _STOPS_BY_WORKER: list[tuple[dict[str, _Mode], list[_Stop]]] = [
             # OpenAI's own refusal comes in a field beside a normal stop, and wins over a cut
             _Stop("stop", (_NOTHING, _SATISFYING), _REFUSED, expected_stop_reason="refusal", refusal=_REFUSAL_TEXT),
             _Stop("length", (_NOTHING,), _REFUSED, expected_stop_reason="refusal", refusal=_REFUSAL_TEXT),
+            _Stop("length", (_UNFINISHED,), _TRUNCATED, is_read_by_instructor=True),
             _Stop("model_context_window_exceeded", (_UNFINISHED, _SATISFYING), _CONTEXT),
             _Stop("max_tokens", (_UNFINISHED, _SATISFYING), _TRUNCATED),
         ],
@@ -223,6 +228,7 @@ _STOPS_BY_WORKER: list[tuple[dict[str, _Mode], list[_Stop]]] = [
         [
             _Stop("model_length", (_NOTHING, _UNFINISHED, _SATISFYING), _CONTEXT),
             _Stop("content_filter", (_NOTHING,), _REFUSED),
+            _Stop("length", (_UNFINISHED,), _TRUNCATED, is_read_by_instructor=True),
         ],
     ),
     (
@@ -308,8 +314,12 @@ class TestStructuredStop:
             assert error.pipe_code == STOP_TEST_PIPE_CODE
             assert error.stop_reason == stop_reason
         if isinstance(error, LLMCompletionTruncatedError):
+            is_output_limit = stop.expected_code == _TRUNCATED
+            assert error.truncation_limit == (CompletionTruncationLimit.MAX_TOKENS if is_output_limit else CompletionTruncationLimit.CONTEXT_WINDOW)
             assert error.max_tokens == _MAX_TOKENS
             assert error.output_tokens == _OUTPUT_TOKENS
+        if stop.is_read_by_instructor:
+            assert isinstance(error.__cause__, IncompleteOutputException)
 
     @pytest.mark.parametrize(
         ("malformed", "expected_stop_reason"),
@@ -369,6 +379,21 @@ class TestStructuredStop:
         assert len(transport.bodies) == 2
         assert llm_job.job_report.attempt_count == 2
         assert _output_tokens_spent(llm_job) == 2 * _OUTPUT_TOKENS
+
+    @pytest.mark.parametrize("mode", [pytest.param(mode, id=mode_id) for mode_id, mode in (_CHAT_MODES | _MISTRAL_MODES).items()])
+    async def test_a_cut_of_a_re_ask_names_its_own_output_tokens(self, mocker: MockerFixture, mode: _Mode) -> None:
+        first_usage = {"prompt_tokens": 1, "completion_tokens": 4 * _OUTPUT_TOKENS, "total_tokens": 1 + 4 * _OUTPUT_TOKENS}
+        invalid = mode.make_answer(output=_INVALID, calls_tool=mode.calls_tool, stop=mode.normal_stop) | {"usage": first_usage}
+        cut = mode.make_answer(output=_UNFINISHED, calls_tool=mode.calls_tool, stop="length")
+        transport = _scripted_transport([invalid, cut])
+
+        with pytest.raises(LLMCompletionTruncatedError) as exc_info:
+            await _generate(mocker, mode=mode, llm_job=_structured_job(), transport=transport)
+
+        assert len(transport.bodies) == 2
+        assert exc_info.value.resolve_error_code() == CoreCode.MODEL_OUTPUT_TRUNCATED
+        # Not those of the first attempt, nor the sum of the two
+        assert exc_info.value.output_tokens == _OUTPUT_TOKENS
 
     @pytest.mark.parametrize("mode", _MODES)
     async def test_an_answer_failing_the_schema_is_still_asked_again(self, mocker: MockerFixture, mode: _Mode) -> None:

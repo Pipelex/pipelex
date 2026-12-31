@@ -57,17 +57,21 @@ class TestRunRenderResources:
         mocker.patch("pipelex.core.method_trees.method_files.get_method_file_store", return_value=store)
         return store
 
+    @pytest.mark.parametrize("read_scope", ["org/acme", None])
     async def test_a_url_joined_to_the_base_reads_the_method_file_through_the_store(
-        self, mocker: MockerFixture, method_store: LocalMethodFileStore
+        self, mocker: MockerFixture, method_store: LocalMethodFileStore, read_scope: str | None
     ) -> None:
-        """The image beside the template, a stylesheet and the font it names are read from the tree, the listing once."""
+        """The image beside the template, a stylesheet and the font it names are read from the tree, the listing once.
+
+        So is a relative URL the engine hands as written, joined to no base.
+        """
         tree = method_store.hold_files(holder="library", files={path: HeldFile.of_bytes(data=data) for path, data in _METHOD_FILES.items()})
         url_base = _template_url_base(tree_digest=tree.digest)
         listing_spy = mocker.spy(method_store, "read_tree_listing")
         loader = mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", new_callable=mocker.AsyncMock)
         resources = RunRenderResources(
             storage_provider=mocker.MagicMock(spec=StorageProviderAbstract),
-            read_scope="org/acme",
+            read_scope=read_scope,
             loop=asyncio.get_running_loop(),
             document=_html_document(url_base=url_base),
         )
@@ -75,30 +79,17 @@ class TestRunRenderResources:
         stylesheet_url = urljoin(url_base.base_url, "../styles/print.css")
         font_url = urljoin(stylesheet_url, "../fonts/brand.woff2")
 
-        loaded = [await asyncio.to_thread(resources.load, uri=url, position="a file of the document") for url in (logo_url, stylesheet_url, font_url)]
+        urls = (logo_url, stylesheet_url, font_url, "../fonts/brand.woff2")
+        loaded = [await asyncio.to_thread(resources.load, uri=url, position="a file of the document") for url in urls]
 
         assert loaded == [
             LoadedResource(data=_METHOD_FILES["templates/logo.png"], mime_type=None),
             LoadedResource(data=_METHOD_FILES["styles/print.css"], mime_type=None),
             LoadedResource(data=_METHOD_FILES["fonts/brand.woff2"], mime_type=None),
+            LoadedResource(data=_METHOD_FILES["fonts/brand.woff2"], mime_type=None),
         ]
-        listing_spy.assert_called_once_with(tree_digest=tree.digest, read_scope="org/acme")
+        listing_spy.assert_called_once_with(tree_digest=tree.digest, read_scope=read_scope)
         loader.assert_not_awaited()
-
-    async def test_a_relative_url_handed_as_written_resolves_against_the_template(
-        self, mocker: MockerFixture, method_store: LocalMethodFileStore
-    ) -> None:
-        tree = method_store.hold_files(holder="library", files={path: HeldFile.of_bytes(data=data) for path, data in _METHOD_FILES.items()})
-        resources = RunRenderResources(
-            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract),
-            read_scope=None,
-            loop=asyncio.get_running_loop(),
-            document=_html_document(url_base=_template_url_base(tree_digest=tree.digest)),
-        )
-
-        loaded = await asyncio.to_thread(resources.load, uri="../fonts/brand.woff2", position="font 1 of the document")
-
-        assert loaded == LoadedResource(data=_METHOD_FILES["fonts/brand.woff2"], mime_type=None)
 
     @pytest.mark.parametrize(
         ("written", "code", "named"),
