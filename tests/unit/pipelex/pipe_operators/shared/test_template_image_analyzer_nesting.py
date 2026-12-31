@@ -95,7 +95,7 @@ class TestTemplateImageAnalyzerNesting:
         )
 
         references_by_path = {image_reference.variable_path: image_reference for image_reference in image_references}
-        assert len(references_by_path) == len(photo_paths) + 1
+        assert len(image_references) == len(references_by_path) == len(photo_paths) + 1
         for photo_path in photo_paths:
             assert references_by_path[f"{photo_path}.photo"].kind == ImageReferenceKind.DIRECT
         assert references_by_path[near_bottom].kind == ImageReferenceKind.NESTED

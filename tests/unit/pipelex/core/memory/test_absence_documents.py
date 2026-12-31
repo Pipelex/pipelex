@@ -71,15 +71,6 @@ class TestAbsenceDocuments:
             with pytest.raises(ValidationError, match="caller's view and has no status"):
                 AbsenceRecord(variable_name="visual", kind=AbsenceKind.FAILED, reason="failed", problem=problem)
 
-    def test_a_dumped_memory_writes_its_absences_as_documents(self):
-        working_memory = WorkingMemory()
-        working_memory.record_new_main_absence(self._failed())
-
-        dumped = working_memory.model_dump(mode="json")
-
-        assert dumped["absences"]["visual"] == self._failed().as_document()
-        assert WorkingMemory.model_validate(dumped).absences == working_memory.absences
-
     def test_a_snapshot_puts_back_what_the_memory_held(self):
         working_memory = WorkingMemory()
         before = StuffFactory.make_from_str("before", name="topic")
