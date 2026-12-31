@@ -142,20 +142,10 @@ def serving_callers_fixture() -> Generator[None, None, None]:
 
 def _make_fetched_dep(tmp_path: Path, *, with_python: bool = False) -> FetchedMethodPackage:
     """Build the dependency package on disk and wrap it as a fetch result."""
-    package_dir = tmp_path / "fetched-dep"
-    package_dir.mkdir(parents=True)
-    (package_dir / "METHODS.toml").write_text(DEP_MANIFEST, encoding="utf-8")
-    (package_dir / "scoring.mthds").write_text(DEP_BUNDLE, encoding="utf-8")
+    fetched = _make_fetched_version(tmp_path / "fetched-dep", ref=parse_method_ref(DEP_ALIAS), commit_sha=COMMIT_SHA, bundle=DEP_BUNDLE)
     if with_python:
-        (package_dir / "helpers.py").write_text(HELPER_MODULE, encoding="utf-8")
-    return FetchedMethodPackage(
-        ref=parse_method_ref(DEP_ALIAS),
-        full_address=DEP_ALIAS,
-        commit_sha=COMMIT_SHA,
-        clone_dir=tmp_path,
-        package_dir=package_dir,
-        manifest=parse_methods_toml(DEP_MANIFEST),
-    )
+        (fetched.package_dir / "helpers.py").write_text(HELPER_MODULE, encoding="utf-8")
+    return fetched
 
 
 def _make_fetched_version(package_dir: Path, *, ref: MethodRef, commit_sha: str, bundle: str, name: str = "scoring") -> FetchedMethodPackage:
@@ -330,12 +320,10 @@ class TestAddressDependencyFetchOnMiss:
         assert exc_info.value.problem_params() == {"origin": "package"}
         assert DEP_ALIAS in exc_info.value.message
 
-    @pytest.mark.usefixtures("global_methods_dir", "serving_callers")
+    @pytest.mark.usefixtures("global_methods_dir", "serving_callers", "sandbox_hosted_mode")
     def test_a_fetched_dependency_shipping_python_loads_on_a_sandbox_hosted_server(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """Where PipeFunc runs in a sandbox, the server loads a fetched package holding Python."""
         mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
-        mocker.patch("pipelex.config.is_pipe_func_sandbox_hosted", return_value=True)
-        mocker.patch("pipelex.methods.fetch_on_miss.is_pipe_func_sandbox_hosted", return_value=False)
         mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=_make_fetched_dep(tmp_path, with_python=True))
 
         library_manager = get_library_manager()

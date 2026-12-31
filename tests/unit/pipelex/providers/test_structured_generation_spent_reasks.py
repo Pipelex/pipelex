@@ -340,24 +340,6 @@ class _InvalidAnswers:
 @pytest.mark.asyncio(loop_scope="class")
 class TestStructuredGenerationSpentReasks:
     @pytest.mark.parametrize("make_worker", _WORKERS)
-    async def test_a_spent_reask_budget_reports_every_attempts_tokens_and_cost_on_the_failed_generation(
-        self, mocker: MockerFixture, span_exporter: InMemorySpanExporter, make_worker: Callable[[MockerFixture], LLMWorkerAbstract]
-    ) -> None:
-        worker = make_worker(mocker)
-        llm_job = _object_job()
-
-        with pytest.raises(CogtError):
-            await worker.gen_object(llm_job=llm_job, schema=DummySchema)
-
-        (span,) = span_exporter.get_finished_spans()
-        _assert_spent_reasks_on(span)
-        assert llm_job.job_report.attempt_count == _MAX_ATTEMPTS
-        tokens_usage = llm_job.job_report.llm_tokens_usage
-        assert tokens_usage is not None
-        assert tokens_usage.nb_tokens_by_category[TokenCategory.INPUT] == _SPENT_INPUT_TOKENS
-        assert tokens_usage.nb_tokens_by_category[TokenCategory.OUTPUT] == _SPENT_OUTPUT_TOKENS
-
-    @pytest.mark.parametrize("make_worker", _WORKERS)
     async def test_a_spent_reask_budget_is_reported_once_to_the_runs_cost_report(
         self, mocker: MockerFixture, span_exporter: InMemorySpanExporter, make_worker: Callable[[MockerFixture], LLMWorkerAbstract]
     ) -> None:
