@@ -81,7 +81,7 @@ A dotted path is followed through the structure of the input to the field it nam
 
 A loop may skip items, so which files are sent is known only once it has run. The files at such a path therefore take no number in advance: `PromptFiles` finds them in the value when the prompt is rendered, and gives each its number the first time a template prints it, after every image read directly. An image never printed is never sent. Each file is named after the item it came from, `pages[2].page_view`, in an error about it.
 
-The documents at such a path are also found before the prompt is handed to its leaf, since an Office file may have to be converted to PDF first. They travel as `unnumbered_documents` in the `PromptFileRegistrations`. All of them are prepared, whatever the loop then prints.
+The documents at such a path are also found before the prompt is handed to its leaf, since an Office file may have to be converted to PDF first. They travel as `unnumbered_documents` in the `PromptFileRegistrations`. All of them are prepared, whatever the loop then prints. One that cannot be sent, because it has no address or its conversion failed for a fault of the file, does not stop the step there: its problem travels beside it as `unsendable_documents`, and the render raises it, as an `UnsendablePromptDocumentError`, only when a template prints that document. A failure that is not the file's own, such as a converter that cannot be reached or a read refused for security, stops the step at once.
 
 ### Lists of Structures Printed Whole
 

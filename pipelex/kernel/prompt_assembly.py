@@ -33,7 +33,8 @@ file: it takes no number, and the template prints it as it prints any other valu
 (`{% for claim in claims %}{{ claim.form }}`), and a loop may skip items, so which files are sent is known only once it has
 run. Its reference names a path crossing the list, `claims[].form`. Registering finds the documents at that path, since an
 operator may have to convert them, and gives them no number. Rendering finds the files again in its own memory, by the same
-path, and numbers each the first time a template prints it, after every direct file. One never printed is never sent.
+path, and numbers each the first time a template prints it, after every direct file. One never printed is never sent, and
+what is wrong with it, an address it lacks or a conversion that failed, fails the render only if a template prints it.
 
 **A file no reference names is refused, never printed.** An input declared `Dynamic` may hold an image or a document in a
 run, and nothing declared it, so no reference was made for it. A template printing it would write its URL as text, so the
@@ -66,7 +67,8 @@ from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_artefact import StuffArtefact
-from pipelex.kernel.exceptions import PromptContentError
+from pipelex.errors.problem import PipelexProblem, ProblemView, make_location, make_problem
+from pipelex.kernel.exceptions import PromptContentError, UnsendablePromptDocumentError
 from pipelex.kernel.file_list_artefact import FileListArtefact
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
 from pipelex.kernel.undeclared_prompt_files import PresentedFiles, UndeclaredFileGuard
@@ -79,9 +81,13 @@ from pipelex.tools.jinja2.template_owner import TemplateOwner
 from pipelex.tools.misc.context_provider_abstract import ContextProviderAbstract
 from pipelex.tools.misc.dict_utils import substitute_nested_in_context
 from pipelex.tools.misc.exceptions import ContextProviderError
+from pipelex.tools.misc.filetype_utils import UNKNOWN_FILE_TYPE
 from pipelex.tools.templating.templating_style import TemplatingStyle
 
 _ItemT = TypeVar("_ItemT")
+
+# Why a document with no address cannot be sent, the `reason` of `input.file_unreadable`.
+_NO_ADDRESS_REASON = "no_address"
 
 
 class UserPromptContent(BaseModel):
@@ -161,6 +167,8 @@ class PromptFiles:
         self._item_images: list[ItemFiles] = []
         self._item_documents: list[ItemFiles] = []
         self._unnumbered_documents: dict[str, PromptDocument] = {}
+        # Why each document found there that cannot be sent cannot, raised if a template prints it.
+        self._unsendable_documents: dict[str, PipelexProblem] = {}
         # Why each missing item of a referenced list is missing, keyed by its place as the items are, `album[2]`.
         self._missing_item_reasons: dict[str, str] = {}
         # What the prompt references, counted for the work policy: its files, and how many distinct images they registered.
@@ -253,6 +261,7 @@ class PromptFiles:
         prompt_files._item_images = list(registrations.item_images)
         prompt_files._item_documents = list(registrations.item_documents)
         prompt_files._unnumbered_documents = dict(registrations.unnumbered_documents)
+        prompt_files._unsendable_documents = dict(registrations.unsendable_documents)
         return prompt_files
 
     def to_registrations(self) -> PromptFileRegistrations:
@@ -271,6 +280,7 @@ class PromptFiles:
             item_images=list(self._item_images),
             item_documents=list(self._item_documents),
             unnumbered_documents=dict(self._unnumbered_documents),
+            unsendable_documents=dict(self._unsendable_documents),
             dynamic_input_names=list(self._dynamic_input_names),
             referenced_file_count=self._referenced_file_count,
         )
@@ -399,21 +409,39 @@ class PromptFiles:
             add(value=value, files_by_path=files_by_path)
 
     def _number_item_file(self, *, file_path: str, file_content: ImageContent | DocumentContent) -> str:
-        """The token of a file read from an item, numbered after the last one of its kind unless it has its number."""
+        """The token of a file read from an item, numbered after the last one of its kind unless it has its number.
+
+        Raises:
+            UnsendablePromptDocumentError: The document cannot be sent.
+        """
         if isinstance(file_content, ImageContent):
             registry_index = self._image_registry.register_image(file_content)
             self._image_registry_indices.setdefault(file_path, registry_index)
             return _image_token(registry_index=registry_index)
+        if file_path in self._unsendable_documents:
+            problem = self._unsendable_documents[file_path]
+            msg = f"The prompt prints the document '{file_path}', which cannot be sent: {problem.detail}"
+            raise UnsendablePromptDocumentError(msg, problem=problem)
         if file_path not in self._documents:
             self._documents[file_path] = self._unnumbered_documents.pop(file_path)
         return f"[Document {list(self._documents).index(file_path) + 1}]"
 
     def _register_item_documents(self, *, context_provider: ContextProviderAbstract) -> None:
-        """Find the documents at the paths crossing a list, which take no number yet. One a direct reference names keeps its own."""
+        """Find the documents at the paths crossing a list, which take no number yet. One a direct reference names keeps its own.
+
+        Every one of them counts for the work policy, printed or not, since each may have to be converted before the render.
+        """
         for item_documents in self._item_documents:
             for _, documents_by_path in _files_of_items(item_files=item_documents, content_class=DocumentContent, context_provider=context_provider):
                 for document_path, document_content in documents_by_path.items():
-                    if document_path not in self._documents and document_path not in self._unnumbered_documents:
+                    if not document_content.url:
+                        self._unsendable_documents[document_path] = make_problem(
+                            code=CoreCode.INPUT_FILE_UNREADABLE,
+                            view=ProblemView.OPERATOR,
+                            params={"input": document_path, "file_type": UNKNOWN_FILE_TYPE, "reason": _NO_ADDRESS_REASON},
+                            location=make_location(input_name=document_path),
+                        )
+                    elif document_path not in self._documents and document_path not in self._unnumbered_documents:
                         self._unnumbered_documents[document_path] = PromptDocumentFactory.make_prompt_document(
                             uri=document_content.url, mime_type=document_content.mime_type, input_name=document_path
                         )
@@ -439,6 +467,7 @@ class PromptFiles:
 
         Raises:
             UndeclaredPromptFileError: when the template prints a file an input declared `Dynamic` holds.
+            UnsendablePromptDocumentError: when the template prints, in a loop, a document that cannot be sent.
         """
         effective_style = template_blueprint.templating_style or templating_style
 

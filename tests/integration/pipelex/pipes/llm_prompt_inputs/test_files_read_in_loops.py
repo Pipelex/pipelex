@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 import pytest
+from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.cogt.document.prompt_document import PromptDocument, PromptDocumentUri
 from pipelex.cogt.image.prompt_image import PromptImageUri
@@ -20,12 +21,16 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
+from pipelex.errors.problem import ProblemView
 from pipelex.interpreter_hub import get_concept_library, get_library_manager, get_native_concept, get_required_concept, get_required_pipe
-from pipelex.kernel.prompt_assembly import PromptFiles
+from pipelex.kernel.exceptions import UnsendablePromptDocumentError
+from pipelex.kernel.prompt_assembly import PromptFiles, UserPromptContent, assemble_user_prompt
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
 from pipelex.kernel.templating_style_ops import resolve_templating_style
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.pipe_operators.llm.pipe_llm import PipeLLM
+from pipelex.pipe_operators.shared.template_file_references import analyze_template_file_references
+from pipelex.runtime_hub import get_class_registry
 from pipelex.tools.jinja2.template_category import TemplateCategory
 
 _BUNDLE = """
@@ -104,6 +109,13 @@ def _sent(*, llm_prompt: LLMPrompt) -> list[str]:
     """The name of each image sent, then of each document, in the order their tokens number them."""
     images = [image.uri.rsplit("/", 1)[-1] for image in llm_prompt.user_images or [] if isinstance(image, PromptImageUri)]
     return images + _names_of(documents=llm_prompt.user_documents)
+
+
+class ProofBySeveralFiles(StructuredContent):
+    """A field that holds one file or a list of them, which only a class written in Python can declare."""
+
+    proof: DocumentContent | list[DocumentContent] | None = None
+    view: ImageContent | list[ImageContent] | None = None
 
 
 class _Exhibit(StructuredContent):
@@ -273,6 +285,70 @@ class TestFilesReadInLoops:
         ]
         assert [image.input_name for image in llm_prompt.user_images or [] if isinstance(image, PromptImageUri)] == ["files[2].photo"]
 
+    async def test_a_document_without_an_address_fails_the_prompt_only_when_printed(self, load_empty_library: Callable[[], str]) -> None:
+        files = [_claim("a") | {"form": {"url": ""}}, _claim("b")]
+
+        guarded = await _prompt(
+            library_id=load_empty_library(),
+            prompt="{% for c in files %}{% if c.form.url %}{{ c.form }}{% endif %}{% endfor %}",
+            files=files,
+            input_spec="Claim[]",
+        )
+        assert guarded.user_text == "[Document 1]"
+        assert _sent(llm_prompt=guarded) == ["b.pdf"]
+
+        with pytest.raises(UnsendablePromptDocumentError) as exc_info:
+            await _prompt(library_id=load_empty_library(), prompt="{% for c in files %}{{ c.form }}{% endfor %}", files=files, input_spec="Claim[]")
+        problem = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert problem.code == CoreCode.INPUT_FILE_UNREADABLE
+        assert problem.location is not None
+        assert problem.location.input == "files[1].form"
+
+    async def test_a_field_holding_one_file_or_a_list_sends_both(self, load_empty_library: Callable[[], str]) -> None:
+        library_id = load_empty_library()
+        get_class_registry().register_class(ProofBySeveralFiles)
+        source = """
+domain = "invented_proofs"
+description = "Invented proofs"
+
+[concept.ProofBySeveralFiles]
+description = "A proof"
+structure = "ProofBySeveralFiles"
+"""
+        blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=source, mthds_source="proofs.mthds")
+        get_library_manager().load_from_blueprints(library_id=library_id, blueprints=[blueprint])
+        template = "{% for p in proofs %}{{ p.proof }} {{ p.view }};{% endfor %}"
+        references = analyze_template_file_references(
+            template_source=template, input_specs={"proofs": "ProofBySeveralFiles[]"}, domain_code="invented_proofs"
+        )
+        proofs = ListContent[ProofBySeveralFiles](
+            items=[
+                ProofBySeveralFiles(proof=DocumentContent(url=_url("a.pdf")), view=ImageContent(url=_url("a.png"))),
+                ProofBySeveralFiles(
+                    proof=[DocumentContent(url=_url("b-1.pdf")), DocumentContent(url=_url("b-2.pdf"))],
+                    view=[ImageContent(url=_url("b-1.png")), ImageContent(url=_url("b-2.png"))],
+                ),
+            ]
+        )
+
+        assembled = await assemble_user_prompt(
+            prompt_content=UserPromptContent(
+                template=TemplateBlueprint(template=template, category=TemplateCategory.LLM_PROMPT),
+                image_references=references.image_references,
+                document_references=references.document_references,
+            ),
+            context_provider=WorkingMemoryFactory.make_from_single_stuff(
+                stuff=StuffFactory.make_stuff(
+                    concept=get_required_concept(concept_ref="invented_proofs.ProofBySeveralFiles"), content=proofs, name="proofs"
+                )
+            ),
+            templating_style=resolve_templating_style(authored=None),
+        )
+
+        assert assembled.text == "[Document 1] [Image 1];[Document 2]\n[Document 3] [Image 2], [Image 3];"
+        assert _names_of(documents=assembled.documents) == ["a.pdf", "b-1.pdf", "b-2.pdf"]
+        assert len(assembled.images) == 3
+
     async def test_the_leaf_sends_the_prepared_document_of_the_items_it_prints(self, load_empty_library: Callable[[], str]) -> None:
         """The operator prepares every document a loop may print, and the leaf, given them as JSON, sends those it does."""
         load_empty_library()
@@ -294,13 +370,14 @@ class TestFilesReadInLoops:
                 DocumentReference(variable_path="exhibits[].pages", kind=DocumentReferenceKind.DIRECT_LIST),
             ],
         ).to_registrations()
-        assert _names_of(documents=registered.documents_to_prepare) == ["a.docx", "c.docx", "c-1.docx"]
-        prepared = registered.with_documents(
-            documents=[
-                document.model_copy(update={"uri": document.uri.replace(".docx", ".pdf")})
-                for document in registered.documents_to_prepare
+        assert _names_of(documents=list(registered.unnumbered_documents.values())) == ["a.docx", "c.docx", "c-1.docx"]
+        prepared = registered.with_unnumbered_documents(
+            documents={
+                document_path: document.model_copy(update={"uri": document.uri.replace(".docx", ".pdf")})
+                for document_path, document in registered.unnumbered_documents.items()
                 if isinstance(document, PromptDocumentUri)
-            ]
+            },
+            problems={},
         )
 
         leaf_files = PromptFiles.make_from_registrations(

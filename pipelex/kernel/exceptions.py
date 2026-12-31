@@ -7,6 +7,7 @@ from typing_extensions import override
 from pipelex.base_exceptions import PipelexConfigError, PipelexError
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.errors.error_code_declaration import ErrorCodeSet
+from pipelex.errors.problem import PipelexProblem
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
 
@@ -19,6 +20,25 @@ class PromptContentError(PipelexError):
     """
 
     error_code = ErrorCodeSet(default=CoreCode.RUNTIME_UNEXPECTED, others=(CoreCode.METHOD_WIRING_INVALID,))
+
+
+class UnsendablePromptDocumentError(PipelexError):
+    """A prompt prints, in a loop, a document that cannot be sent: it has no address, or it could not be converted.
+
+    A loop may skip items, so what is wrong with one of their documents is kept until a template prints that document,
+    and raised then. The error stands for the failure that was kept: it carries its problem, and its own class's code is
+    never the one reported (``PipelexError.recovered_problem``).
+    """
+
+    error_code = CoreCode.RUNTIME_UNEXPECTED
+
+    def __init__(self, message: str, *, problem: PipelexProblem):
+        super().__init__(message)
+        self.problem = problem
+
+    @override
+    def recovered_problem(self) -> PipelexProblem | None:
+        return self.problem
 
 
 class UndeclaredPromptFileError(PipelexError):

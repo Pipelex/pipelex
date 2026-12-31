@@ -165,7 +165,8 @@ class WorkPlace(StrEnum):
     MANIFEST_EXAMPLES = "manifest_examples"
 
     # Numbering the images and documents one prompt presents. ITEMS: how many the prompt references, a file listed twice counted twice,
-    # with the images the `with_images` filter found once its templates are rendered.
+    # with the images the `with_images` filter found, or a loop printed, once its templates are rendered. Every document a loop could
+    # print counts, printed or not, since each may have to be converted before the render.
     PROMPT_FILES = "prompt_files"
 
     # Rendering the template fields of one construct. ITEMS: the fields rendered. CHARACTERS: the texts they rendered to, all kept together.

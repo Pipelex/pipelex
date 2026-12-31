@@ -481,6 +481,7 @@ UnknownPipeFuncExecutionModeError | pipelex.plugin.not_found
 UnknownSecretsMethodError | pipelex.plugin.not_found
 UnknownStorageMethodError | pipelex.plugin.not_found
 UnknownVarPrefixError | pipelex.config.invalid
+UnsendablePromptDocumentError | runtime.unexpected
 UnsupportedImageMimeTypeError | one of input.file_type_unsupported, provider.response_invalid
 UnsupportedSchemaError | runtime.unexpected
 UriContentTooLargeError | input.too_large

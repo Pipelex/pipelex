@@ -68,7 +68,8 @@ def find_item_file_paths(
         reached_types = types_reached(content_class=root_class, field_names=segments_in_root)
         if any(isinstance(reached_type, type) and issubclass(reached_type, content_class) for reached_type in reached_types):
             item_file_paths.append(ItemFilePath(path=join_path_segments(segments=segments), is_list=False))
-        elif any(is_list_of_contents_type(field_type=reached_type, content_class=content_class) for reached_type in reached_types):
+        # Not an `elif`: a field typed by a union may hold one file in an item and a list of them in the next.
+        if any(is_list_of_contents_type(field_type=reached_type, content_class=content_class) for reached_type in reached_types):
             item_file_paths.append(ItemFilePath(path=join_path_segments(segments=segments), is_list=True))
     return item_file_paths
 

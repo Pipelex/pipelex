@@ -155,6 +155,7 @@ async def render_llm_prompt(
         StorageNotConfiguredError: A stored value is a storage URI and no storage provider is given.
         Jinja2TemplateInvalidError: A template cannot render as written, located on its prompt field.
         UndeclaredPromptFileError: A template prints a file an input declared `Dynamic` holds.
+        UnsendablePromptDocumentError: A template prints, in a loop, a document that cannot be sent.
     """
     # The memory is typed again where the leaf runs: the operator's own in-process, and otherwise from its transport form,
     # in a library holding the run's concepts, current while the templates render.
