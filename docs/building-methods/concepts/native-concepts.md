@@ -487,6 +487,17 @@ Read the markup in Python with `require_inner_html()`.
 
 **Use for:** Rendered HTML fragments, styled content blocks, HTML-based reports.
 
+#### HTML results are untrusted
+
+!!! warning "Pipelex does not protect whoever opens an HTML result"
+    An `Html` value is rendered as it is, scripts included. Its markup can come from the method, from its inputs, from a model's answer or from a web page a step fetched, and Pipelex neither removes scripts from it nor limits what they do in a browser. This holds for the value itself, for `main_stuff.html` and for the HTML tab of `main_stuff_viewer.html`.
+
+Treat an HTML result as you would a page from an unknown site:
+
+- Open it only when you trust the method and everything that went into the run.
+- In your own application, never insert it into one of your pages. Show it in an `<iframe>` with the `sandbox` attribute and without `allow-same-origin`, or serve it from a domain that holds no session and no data of yours.
+- When you need only the words, declare the output as `Text` or `Markdown`. The HTML view of a `Markdown` value shows raw HTML as text.
+
 ### Stored values
 
 A `Text`, `Markdown`, `Html` or `JSON` value may live in storage and travel as a reference, exactly as an image or a document does, so that a long page, a fetched web page or a large JSON document need not be copied into every step, trace event and result that carries it. The value field is then absent, and the content carries `url`, `size`, `mime_type` and `preview` instead:

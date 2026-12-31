@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **The documentation says what to check before using a method you did not write**: Project Trust has a new section, "Methods You Did Not Write", and the pages it links now state that checking a method, with `pipelex validate` for instance, imports its Python files and so runs their top-level code, that an inputs file can name any file you can read, that HTML results are untrusted, and that an API server started with `AUTH_MODE=none` belongs on a trusted network only. None of these behaviours changed.
+
 ### Fixed
 
 - **`| with_images` accepts an input holding its images in a list or at any depth**: `{{ gallery|with_images }}` is accepted and sends the images when the structure of `gallery` holds a list of images, a list of structures holding some, or a structure holding some further down, where the method was refused with "the type has no nested images". An input whose structure holds no image is still refused, and so is a `Dynamic` or `Anything` one. A structure read this way is held to `max_nested_image_paths` like any other.

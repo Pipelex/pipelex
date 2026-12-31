@@ -1,6 +1,6 @@
 ---
 title: "Project Trust"
-description: "Pipelex applies a project's .pipelex/ and .env only once you trust its folder: how to trust one, and how to declare trust in CI and on servers."
+description: "Pipelex applies a project's .pipelex/ and .env only once you trust its folder: how to trust one, how to declare trust in CI and on servers, and what to read before using a method you did not write."
 ---
 
 # Project Trust
@@ -39,6 +39,16 @@ Trust covers one folder: the `.pipelex/` and the `.env` that stand directly in i
 - **The `.env`** is the one of the working directory. When you run a command from a subfolder that has a `.env` of its own, the notice names both folders.
 
 A `.pipelex/` that holds only the `storage/` and `traces/` folders of your own runs carries no configuration, so Pipelex says nothing about it. A `.pipelex/` that is your home configuration directory needs no trust. When it is only a link to that directory, Pipelex reads it, but `pipelex init --local` and `pipelex update --local` write through it only once you trust the project.
+
+## Methods You Did Not Write
+
+Folder trust is about configuration. It does not decide whether a method is safe to use, and Pipelex does not ask you before it loads one. When a method comes from someone else, read these before you use it on your own machine:
+
+- **Its Python files, before you even validate it.** Loading a method imports the Python files that declare its [structure classes](../building-methods/concepts/python-classes.md), and the dry run that validates it imports those holding the functions of its [PipeFunc](../building-methods/pipes/pipe-operators/PipeFunc.md) steps. Importing a file runs its top-level code, with your permissions. So `pipelex validate` and every other command that loads or checks the method can run its Python, for a method fetched by its address as for one in a folder. The functions themselves are called only by a real run.
+- **Its inputs file, before you run it.** An `inputs.json` or `inputs.toml` that comes with a method can [name any file you can read](../building-methods/pipes/provide-inputs.md#an-inputs-file-you-did-not-write), and a hosted run uploads the files it names.
+- **Its HTML results, before you open or publish them.** They can hold [markup and scripts](../building-methods/concepts/native-concepts.md#html-results-are-untrusted) that came from the method, its inputs or a web page it read.
+
+To check a method without running its Python, read its files, or work in a container or a virtual machine that holds nothing you need to protect.
 
 ## Projects You Create
 
