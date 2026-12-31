@@ -65,7 +65,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
 )
 from pipelex.tools.markdown.exceptions import MarkdownParserDependencyError, MarkdownTooLargeError
 from pipelex.tools.markdown.markdown_conversion_config import markdown_conversion_limits_slot
-from pipelex.tools.markdown.markdown_link_rules import link_text, show_image
+from pipelex.tools.markdown.markdown_link_rules import link_text, measure_labels, show_image
 
 if TYPE_CHECKING:
     from markdown_it.rules_inline import StateInline
@@ -125,6 +125,7 @@ def get_markdown_parser() -> MarkdownIt:
     parser.inline.ruler.at("linkify", link_bare_url)
     parser.inline.ruler.at("link", link_text)
     parser.inline.ruler.at("image", show_image)
+    parser.core.ruler.before("inline", "measure_labels", measure_labels)
     parser.core.ruler.at("linkify", link_remaining_addresses)
     parser.inline.ruler2.at("fragments_join", join_text_fragments)
     return parser

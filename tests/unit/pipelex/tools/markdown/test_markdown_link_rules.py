@@ -1,4 +1,5 @@
 import random
+from typing import Any
 
 import pytest
 from markdown_it import MarkdownIt
@@ -40,6 +41,9 @@ _REFERENCES = f'[r]: /ref "t"\n[a]: /a\n[{_LONG_LABEL}]: /long\n[{_LONG_LABEL}ß
 def _parser_with_markdown_it_rules() -> MarkdownIt:
     """Pipelex's parser, with markdown-it's own rules for links, images and the addresses left once a text is parsed."""
     parser = get_markdown_parser.__wrapped__()
+    parser.linkify = MarkdownIt().linkify
+    assert parser.linkify is not None
+    parser.linkify.set({"fuzzy_link": False, "fuzzy_email": False})  # pyright: ignore[reportUnknownMemberType]
     parser.inline.ruler.at("link", link)
     parser.inline.ruler.at("image", image)
     parser.core.ruler.at("linkify", linkify)
@@ -72,6 +76,13 @@ class TestMarkdownLinkRules:
         html = render_markdown_as_html(document)
         assert 'href="/' in html or 'src="/' in html
         assert html == _parser_with_markdown_it_rules().render(document)
+
+    def test_a_reference_is_found_in_each_text_parsed_with_one_environment(self) -> None:
+        parser = get_markdown_parser()
+        env: dict[str, Any] = {}
+        for label in (_LONG_LABEL, f"{_LONG_LABEL}again"):
+            env.pop("references", None)
+            assert '<a href="/u">' in parser.render(f"[{label}]\n\n[{label}]: /u", env)
 
     @pytest.mark.parametrize("ending", ["", " ]", " ](/u)", ' ](/u "title"', " ][r]", " ][x]"])
     def test_a_line_is_gone_through_once_whatever_brackets_it_holds(self, mocker: MockerFixture, ending: str) -> None:

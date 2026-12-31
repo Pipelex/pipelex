@@ -9,12 +9,13 @@ more for each bracket.
 
 from array import array
 from collections.abc import Generator
-from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 from markdown_it.common.utils import normalizeReference
 from markdown_it.helpers import parseLinkDestination, parseLinkTitle
 
 if TYPE_CHECKING:
+    from markdown_it.rules_core import StateCore
     from markdown_it.rules_inline import StateInline
     from markdown_it.token import Token
 
@@ -58,6 +59,11 @@ class _FoundLinks:
         self.endings: dict[tuple[int, int, bool], _Ending | None] = {}
         # The length, as a label is compared, of the text up to each position, measured as far as a long text has been looked up.
         self.label_lengths: array[int] = array("Q", [0])
+
+
+def measure_labels(state: "StateCore") -> None:  # kw-only: ignore - markdown-it calls its rules by position
+    """Note the lengths of the labels a document defines, once its blocks are parsed and before its inline text is."""
+    state.env[_LABEL_LENGTHS_KEY] = frozenset(map(len, state.env.get("references", ())))
 
 
 def link_text(state: "StateInline", silent: bool) -> bool:  # kw-only: ignore
@@ -228,20 +234,10 @@ def _after_spaces(*, state: "StateInline", position: int) -> int:
 
 def _reference_named(*, state: "StateInline", start: int, end: int) -> _Target | None:
     """What the reference named by the text from `start` to `end` points to, or None when the document defines no such one."""
-    if end - start > _MAX_LENGTH_LOOKED_UP and _label_length(state=state, start=start, end=end) not in _label_lengths_of(state=state):
+    if end - start > _MAX_LENGTH_LOOKED_UP and _label_length(state=state, start=start, end=end) not in state.env[_LABEL_LENGTHS_KEY]:
         return None
     reference = state.env["references"].get(normalizeReference(state.src[start:end]))
     return _Target(href=reference["href"], title=reference["title"]) if reference else None
-
-
-def _label_lengths_of(*, state: "StateInline") -> frozenset[int]:
-    """The lengths of the labels the document defines, all known before its inline text is parsed, kept by how many there are."""
-    references = cast("dict[str, Any]", state.env["references"])
-    lengths_by_count = cast("dict[int, frozenset[int]]", state.env.setdefault(_LABEL_LENGTHS_KEY, {}))
-    lengths = lengths_by_count.get(len(references))
-    if lengths is None:
-        lengths = lengths_by_count[len(references)] = frozenset(map(len, references))
-    return lengths
 
 
 def _label_length(*, state: "StateInline", start: int, end: int) -> int:
