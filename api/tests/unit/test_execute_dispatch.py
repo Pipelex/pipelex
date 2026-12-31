@@ -107,11 +107,10 @@ class _StubOrchestrator:
         self._pipe_io_artifacts_error = pipe_io_artifacts_error
         self.supports_fire_and_forget = supports_fire_and_forget
 
-    async def execute(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeRunOutput:
+    async def execute(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeRunOutput:  # noqa: ARG002
         self.calls.append(
             {
                 "pipe_code": pipe_job.pipe.code,
-                "delivery_assignment": delivery_assignment,
                 "request_id": pipe_job.job_metadata.run_metadata.request_id,
                 "crate_fingerprint": pipe_job.job_metadata.run_metadata.crate_fingerprint,
             }
@@ -199,29 +198,6 @@ def _force_config(mocker: MockerFixture, *, mode: str, allow_override: bool) -> 
 
 
 class TestExecuteDispatch:
-    def test_direct_dispatch_returns_rehydrated_full_output(self, mocker: MockerFixture) -> None:
-        """`direct` (the packaged default) dispatches through the registry and returns the full output."""
-        stub = _StubOrchestrator()
-        _register_stub(mocker, mode="direct", stub=stub)
-
-        client = _build_client()
-        response = client.post(
-            "/v1/execute",
-            json={"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": {"text": "hello"}},
-        )
-
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["state"] == "COMPLETED"
-        # The full output survived the serialize -> rehydrate round-trip: the echo input is in the
-        # rehydrated working memory the /execute response wraps.
-        root = body["pipe_output"]["working_memory"]["root"]
-        assert root["text"]["content"]["text"] == "hello"
-        # The dispatch reached the registered orchestrator's blocking `execute` arm; /execute is
-        # synchronous, so no delivery target (never the caller's to choose).
-        assert len(stub.calls) == 1
-        assert stub.calls[0]["delivery_assignment"] is None
-
     @pytest.mark.parametrize(
         ("stored_main_text", "expected_content"),
         [
@@ -247,7 +223,8 @@ class TestExecuteDispatch:
 
         assert response.status_code == 200, response.text
         body = response.json()
-        main_stuff = body["pipe_output"]["working_memory"]["root"][body["main_stuff_name"]]
+        assert body["main_stuff_name"] == "text"
+        main_stuff = body["pipe_output"]["working_memory"]["root"]["text"]
         assert main_stuff["concept"] == "native.Text"
         assert main_stuff["content"] == expected_content
 

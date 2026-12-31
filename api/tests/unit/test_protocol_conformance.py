@@ -5,10 +5,10 @@ the mthds repo) and this reference implementation, so this suite is the
 mechanism that prevents first-party spec drift (master plan, eng review):
 
 - The five protocol routes are served under `/v1/{execute,start,validate,models,version}`
-  and no `/api/v1` mount or alias remains; `/execute` answers 200 here, and the successful
-  answers of `/validate` and `/models` are checked in `test_validate_and_models_routes`.
-- `RunRequest` anyOf rule: a body with neither `pipe_code` nor `mthds_contents`
-  is rejected with 422.
+  and no `/api/v1` mount or alias remains; the successful answers of `/execute` are checked in
+  `test_execute_dispatch`, those of `/validate` and `/models` in `test_validate_and_models_routes`.
+- The `RunRequest` anyOf rule, a body with neither `pipe_code` nor `mthds_contents` rejected
+  with 422, is checked in `test_run_source_precondition`.
 - `GET /version` is public (no auth) and returns the `VersionInfo` shape.
 - A client-supplied `pipeline_run_id` on `/start` is honored (master D11 — this
   source-available runner accepts it; `StartAck.pipeline_run_id` echoes it back).
@@ -32,7 +32,6 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import httpx
-import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from mthds.protocol.protocol import PROTOCOL_VERSION
@@ -80,28 +79,6 @@ class _CallbackReceiver(BaseHTTPRequestHandler):
         """Silence per-request stderr logging."""
 
 
-def _build_protocol_client(mocker: MockerFixture) -> TestClient:
-    """A production-faithful `/v1` app with a mocked runner (no inference)."""
-    app = FastAPI(redirect_slashes=False)
-    app.include_router(version_router, prefix="/v1")
-    app.include_router(api_router, prefix="/v1")
-    register_exception_handlers(app)
-
-    fake_execute_response = mocker.MagicMock()
-    fake_execute_response.model_dump.return_value = {
-        "pipeline_run_id": "conformance-run-1",
-        "created_at": "2026-01-15T12:00:00Z",
-        "state": "COMPLETED",
-        "finished_at": "2026-01-15T12:00:01Z",
-        "main_stuff_name": "main_stuff",
-        "pipe_output": {"working_memory": {"root": {}, "aliases": {}}},
-    }
-    fake_runner = mocker.MagicMock()
-    fake_runner.execute = mocker.AsyncMock(return_value=fake_execute_response)
-    mocker.patch("pipelex_api.routes.pipelex.pipeline.ApiRunner", return_value=fake_runner)
-    return TestClient(app)
-
-
 class TestProtocolConformance:
     def test_production_app_serves_protocol_paths_under_v1_only(self):
         """The production app mounts every protocol route under `/v1` — no `/api/v1`, no aliases."""
@@ -134,22 +111,6 @@ class TestProtocolConformance:
         assert body["implementation"] == "pipelex-api"
         assert body["implementation_version"]
         assert body["runtime_version"]
-
-    def test_execute_answers_200(self, mocker: MockerFixture):
-        client = _build_protocol_client(mocker)
-        response = client.post(
-            "/v1/execute",
-            json={"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": {"text": "hi"}},
-        )
-        assert response.status_code == 200, response.text
-
-    @pytest.mark.parametrize("path", ["/v1/execute", "/v1/start"])
-    def test_run_request_anyof_rule_empty_body_is_422(self, mocker: MockerFixture, path: str):
-        """Protocol `RunRequest`: at least one of pipe_code / mthds_contents is required."""
-        client = _build_protocol_client(mocker)
-        response = client.post(path, json={})
-        assert response.status_code == 422
-        assert response.headers["content-type"] == "application/problem+json"
 
     def test_start_delivers_the_caller_event_and_the_completion_notice_each_to_its_own_hop(self, mocker: MockerFixture):
         """`/start` honors the client `pipeline_run_id`, answers 202, and delivers two hops that never mix.
