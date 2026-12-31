@@ -249,8 +249,10 @@ class TestGoogleJsonSchema:
             "described": {"anyOf": [{"$ref": "#/$defs/_Labels"}], "description": "The labels to print"},
         }
 
-    def test_a_root_ref_beside_its_definitions_is_left_as_it_is(self) -> None:
-        json_schema = {"$ref": "#/$defs/Node", "$defs": {"Node": {"type": "object", "additionalProperties": True}}}
+    def test_a_ref_with_no_description_is_left_as_it_is(self) -> None:
+        node_ref = {"$ref": "#/$defs/Node"}
+        properties = {"children": {"type": "array", "items": node_ref}, "following": {"anyOf": [node_ref, {"type": "null"}]}}
+        json_schema = {**node_ref, "$defs": {"Node": {"type": "object", "properties": properties, "additionalProperties": True}}}
 
         assert rewrite_ignored_keywords(json_schema=json_schema) == json_schema
 
