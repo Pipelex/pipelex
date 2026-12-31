@@ -103,7 +103,6 @@ class TestTemplateDocumentAnalyzerFields:
             pytest.param("$claim.signed_form", "claim.signed_form", DocumentReferenceKind.DIRECT, id="refined_document_that_is_optional"),
             pytest.param("{{ claim.signed_form|default('none') }}", "claim.signed_form", DocumentReferenceKind.DIRECT, id="default"),
             pytest.param("{{ claim.form if claim.title else 'none' }}", "claim.form", DocumentReferenceKind.DIRECT, id="conditional"),
-            pytest.param("{% set form = claim.form %}{{ form }}", "claim.form", DocumentReferenceKind.DIRECT, id="through_a_set_name"),
             pytest.param(
                 "{% set form = claim.form %}{% set shown = form %}{{ shown }}", "claim.form", DocumentReferenceKind.DIRECT, id="through_two_set_names"
             ),

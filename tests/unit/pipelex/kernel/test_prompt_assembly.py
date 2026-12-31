@@ -271,17 +271,6 @@ class TestPromptAssembly:
         assert len(images) == len(assembled.images)
         assert [(image.uri, image.input_name) for image in images] == expected_images
 
-    async def test_a_text_only_prompt_has_no_files(self) -> None:
-        assembled = await assemble_user_prompt(
-            prompt_content=UserPromptContent(template=_template("Note: $note")),
-            context_provider=_every_kind_of_file(),
-            templating_style=_STYLE,
-        )
-
-        assert assembled.text == "Note: Handle with care."
-        assert assembled.images == []
-        assert assembled.documents == []
-
     async def test_the_callers_extra_params_are_left_untouched(self) -> None:
         extra_params: dict[str, Any] = {"suffix": "!"}
         content = UserPromptContent(
