@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **The documentation says what to check before using a method you did not write**: Project Trust has a new section, "Methods You Did Not Write", and the pages it links now state that checking a method, with `pipelex validate` for instance, imports its Python files and so runs their top-level code, that an inputs file can name any file you can read, that HTML results are untrusted, and that an API server started with `AUTH_MODE=none` belongs on a trusted network only. None of these behaviours changed.
+- **The documentation says what to check before using a method you did not write**: Project Trust has a new section, "Methods You Did Not Write", and the pages it links now state that checking a method, with `pipelex validate` for instance, imports its Python files and so runs their top-level code, that an inputs file can name any file you can read, that HTML results are untrusted, and that an API server started with `AUTH_MODE=none` belongs on a trusted network only. The API server's quick start and its other examples without authentication now publish the port to your own machine alone, with `-p 127.0.0.1:8081:8081`. None of these behaviours changed.
 
 ### Fixed
 

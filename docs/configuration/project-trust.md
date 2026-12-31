@@ -48,7 +48,7 @@ Folder trust is about configuration. It does not decide whether a method is safe
 - **Its inputs file, before you run it.** An `inputs.json` or `inputs.toml` that comes with a method can [name any file you can read](../building-methods/pipes/provide-inputs.md#an-inputs-file-you-did-not-write), and a hosted run uploads the files it names.
 - **Its HTML results, before you open or publish them.** They can hold [markup and scripts](../building-methods/concepts/native-concepts.md#html-results-are-untrusted) that came from the method, its inputs or a web page it read.
 
-To check a method without running its Python, read its files, or work in a container or a virtual machine that holds nothing you need to protect.
+To check a method without running any of its Python, read its files and do not load it. To validate or run a method you do not trust, do it in a container or a virtual machine that holds nothing you need to protect: its Python still runs there, so give that place no credentials and no network access the method does not need.
 
 ## Projects You Create
 

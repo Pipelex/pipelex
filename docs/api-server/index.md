@@ -45,12 +45,12 @@ Deploy the Pipelex API anywhere that runs Docker (your laptop, ECS, Cloud Run, K
 The only required env var is `OPENAI_API_KEY`. The image enables the `openai` backend, which serves every default language-model and image-generation tier of its model deck. To call another provider instead, such as Anthropic, Bedrock, Vertex or OpenRouter, mount your own backends override, as the [Configuration](configuration.md) page shows.
 
 ```bash
-docker run --name pipelex-api -p 8081:8081 \
+docker run --name pipelex-api -p 127.0.0.1:8081:8081 \
   -e OPENAI_API_KEY=your-openai-api-key \
   pipelex/pipelex-api:latest
 ```
 
-To require authentication on the API itself, add `-e AUTH_MODE=api_key -e API_KEY=your-secret` (or `AUTH_MODE=jwt` + `JWT_SECRET_KEY`). The full set of accepted env vars is documented in [Configuration](configuration.md) and in the server's [`.env.example`](https://github.com/Pipelex/pipelex/blob/main/api/.env.example).
+This server asks for no credentials, so the command publishes its port to your own machine alone. Before you let other machines reach it, read [Authentication](#authentication). To require authentication on the API itself, add `-e AUTH_MODE=api_key -e API_KEY=your-secret` (or `AUTH_MODE=jwt` + `JWT_SECRET_KEY`). The full set of accepted env vars is documented in [Configuration](configuration.md) and in the server's [`.env.example`](https://github.com/Pipelex/pipelex/blob/main/api/.env.example).
 
 If you'd rather keep config out of your shell history, use `--env-file .env` or a `docker-compose.yml` instead — see [Configuration → Setting env vars in Docker](configuration.md#setting-env-vars-in-docker) for both patterns.
 
@@ -113,7 +113,7 @@ By default (`AUTH_MODE=none`), the API requires no authentication. This is the d
 !!! warning "Trusted networks only"
     A server without authentication is for a network where you trust everyone who can reach it. Every caller can run methods at your expense and, since the server treats all of them as one tenant, read the files the server's own process can read and everything in its storage. Never expose such a server to the internet or to a shared network.
 
-    On your own machine, publish the port to that machine alone, with `-p 127.0.0.1:8081:8081` in place of `-p 8081:8081`, which listens on every network interface. For anything else, choose one of the modes below. `AUTH_MODE=api_key` still makes all the holders of the key one tenant with the same reach, so give the key only to people you trust that far. `AUTH_MODE=jwt` gives each caller a scope of its own and reads no file of the server for them.
+    On your own machine, publish the port to that machine alone, with `-p 127.0.0.1:8081:8081` as the quick start does. `-p 8081:8081` listens on every network interface. For anything else, choose one of the modes below. `AUTH_MODE=api_key` still makes all the holders of the key one tenant with the same reach, so give the key only to people you trust that far. `AUTH_MODE=jwt` gives each caller a scope of its own and reads no file of the server for them.
 
 If you sit this API behind a trusted reverse proxy that authenticates users and forwards the caller identity via the `X-User-Id` header, set `TRUST_FORWARDED_IDENTITY_HEADERS=true` to honor it. The runner is a generic execution engine — it does not own user metadata (email, OAuth subject, auth method), so a single opaque caller id is the entire trusted surface. The value must be a single path-safe segment (`is_safe_user_id`), and one that is not is refused with a `422` `request.invalid` naming the header. **Default is off** — without this flag the API ignores `X-User-Id` entirely and the deployment is treated as single-tenant. With it on, a request arriving *without* the header is rejected with `401` `auth.missing_credential`, with no `WWW-Authenticate` challenge since the runner reads no bearer token in this mode: turning the flag on asserts that a proxy authenticates every caller, so a missing id means that proxy is absent, misconfigured or bypassed. Only enable it when your proxy strips any inbound copy of the header before adding its own; otherwise, any external client can spoof user identity by sending it directly.
 

@@ -132,16 +132,16 @@ Tabular references use the same relative-path resolution, but v1 reads local tab
 
 Callers that don't load from a file — the Python API and the hosted client — should pass absolute URLs or storage URIs, since there is no inputs-file directory to resolve against.
 
-### An inputs file you did not write
-
-!!! warning "Read a method's inputs file before you run it"
-    A path in an inputs file can name any file you can read, inside the method's folder or outside it. Pipelex reads it as if you had typed it: the method's steps receive its content and can send it to a model, and a [hosted run](../../tools/cli/run.md#running-on-the-hosted-api) uploads it. `pipelex run bundle <dir>` also picks up an `inputs.json` or `inputs.toml` it finds in the folder when you give no `--inputs`. When the method comes from someone else, look at every path in that file first, or pass your own file with `--inputs`.
-
 A file can also be given inline as a base64 data URL, `data:<type>/<subtype>[;parameters];base64,<payload>`, such as `"data:image/png;base64,iVBORw0KGgo…"`. Its header ends at its first comma, as browsers read it, and the scheme and the `;base64` marker may be written in any case. A data URL that is not base64, such as `data:text/plain,hello`, is refused, and so is one whose header is not one media type.
 
 The type a file declares, in a data URL's header or in the `mime_type` of the explicit format, is read as its bare `type/subtype`, lowercased and without its parameters: `text/plain;charset=utf-8` is `text/plain`, and a relocated data URL is stored under that bare type. Its parameters are dropped unread, as browsers skip a parameter they cannot parse, and a header that gives parameters without a type, such as `data:;charset=utf-8;base64,…`, declares no type. A declaration that holds a comma or a control character, or whose part before its first `;` is not a `type/subtype`, is refused naming the input. The file's own bytes still decide its format when they identify one, so a `data:image/png` URL holding a PDF is a PDF.
 
 A file given as an `http(s)` URL is downloaded by the step that reads it, and the download reads at most `[runtime.network] max_fetch_bytes`, 100 MB by default ([Network configuration](../../configuration/config-technical/network-config.md#how-much-a-download-reads)), or the step's own limit when it is smaller, such as the `max_source_bytes` of an Office file converted to PDF. A larger file fails the step with `input.too_large`, whose `params` name the input, the `limit` and the `size` the file declared or reached, in bytes; an uncompressed body whose declared size passes the limit is refused before anything is read, and any other body is cut off once it passes the limit, a compressed one counted at its decoded size, while its compressed bytes are held to the limit plus 64 KiB, a bound whose `limit` and `size` are in compressed bytes. To use a larger file, upload it and pass its storage reference, or, on a deployment you run, raise the limit.
+
+### An inputs file you did not write
+
+!!! warning "Read a method's inputs file before you run it"
+    A path in an inputs file can name any file you can read, inside the method's folder or outside it. Pipelex reads it as if you had typed it: the method's steps receive its content and can send it to a model, and a [hosted run](../../tools/cli/run.md#running-on-the-hosted-api) uploads it. `pipelex run bundle <dir>` also picks up an `inputs.json` or `inputs.toml` it finds in the folder when you give no `--inputs`. When the method comes from someone else, look at every path in that file first, or pass your own file with `--inputs`.
 
 ## The explicit format (escape hatch)
 
