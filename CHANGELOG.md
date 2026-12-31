@@ -4,6 +4,7 @@
 
 ### Changed
 
+- **`mthds` and `pipelex-sdk` versions (Breaking)**: the pins move to `mthds==0.36.1` and to `pipelex-sdk==0.100.0`, the release built on it. Everyone downstream inherits those exact versions.
 - **The documentation says what to check before using a method you did not write**: Project Trust has a new section, "Methods You Did Not Write", and the pages it links now state that checking a method, with `pipelex validate` for instance, imports its Python files and so runs their top-level code, that an inputs file can name any file you can read, that HTML results are untrusted, and that an API server started with `AUTH_MODE=none` belongs on a trusted network only. The API server's quick start and its other examples without authentication now publish the port to your own machine alone, with `-p 127.0.0.1:8081:8081`. None of these behaviours changed.
 - **The documentation site keeps recent versions only**: docs.pipelex.com serves the newest patch of each recent minor version, and a pre-release while it is newer than the latest release. A link to an older version opens the same page of the latest documentation. The documentation of any release remains in the repository, at its tag.
 
