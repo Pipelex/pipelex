@@ -11,6 +11,7 @@ imports it only where it is installed.
 
 import io
 import zipfile
+from functools import cached_property
 from typing import IO, TYPE_CHECKING, Any, cast
 
 from mthds.protocol.problem.registry import InputTooLargeUnit
@@ -292,6 +293,22 @@ class _BoundedWorksheetReader(WorksheetReader):
                 last_row, last_column = max(last_row, last_cell[0]), max(last_column, last_cell[1])
 
 
+class _SharedFormula:
+    """A formula several cells share: its text and the cell that states it."""
+
+    def __init__(self, *, text: str, row: int, column: int) -> None:
+        self.text = text
+        self.row = row
+        self.column = column
+        # The formula ready to be written in other cells, once one of them asks for it.
+        self.filled_formula: FilledFormula | None = None
+
+    @cached_property
+    def nb_bytes(self) -> int:
+        """The size of the text, measured once, when the first of the other cells asks for it."""
+        return _nb_bytes_of(text=self.text)
+
+
 class _BoundedSheetParser(WorkSheetParser):
     """openpyxl's parser of a sheet, which counts the text of a formula several cells share as it writes it in each."""
 
@@ -310,8 +327,8 @@ class _BoundedSheetParser(WorkSheetParser):
         super().__init__(source, shared_strings, data_only, epoch, date_formats, timedelta_formats)
         self._writes_shared_formulas = writes_shared_formulas
         self._expansion = expansion
-        # The text of each formula cells share, by the index they name it with, and the cell holding it, as (row, column).
-        self._shared_texts: dict[str | None, tuple[str, int, int]] = {}
+        # Each formula cells share, by the index they name it with.
+        self._shared_formulas: dict[str | None, _SharedFormula] = {}
         # The formulas written in several cells, by their text: each is read once, however many others are written between its cells.
         self._filled_formulas: dict[str, FilledFormula] = {}
 
@@ -323,17 +340,18 @@ class _BoundedSheetParser(WorkSheetParser):
         address = element.get("r")
         row, column = coordinate_to_tuple(address) if address else (self.row_counter, self.col_counter)
         shared_index = formula.get("si")
-        shared = self._shared_texts.get(shared_index)
+        shared = self._shared_formulas.get(shared_index)
         if shared is None:
             text = f"={formula.text or ''}"
             if text != "=":
-                self._shared_texts[shared_index] = (text, row, column)
+                self._shared_formulas[shared_index] = _SharedFormula(text=text, row=row, column=column)
             return text
         if not self._writes_shared_formulas:
             return "="
-        text, first_row, first_column = shared
-        self._expansion.ask_for_formula(nb_bytes=_nb_bytes_of(text=text))
-        moved_text = self._filled_formula_of(formula=text).moved(row_offset=row - first_row, column_offset=column - first_column)
+        self._expansion.ask_for_formula(nb_bytes=shared.nb_bytes)
+        if shared.filled_formula is None:
+            shared.filled_formula = self._filled_formula_of(formula=shared.text)
+        moved_text = shared.filled_formula.moved(row_offset=row - shared.row, column_offset=column - shared.column)
         self._expansion.add_formula(nb_bytes=_nb_bytes_of(text=moved_text))
         return moved_text
 

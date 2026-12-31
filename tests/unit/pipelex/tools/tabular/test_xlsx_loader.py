@@ -350,6 +350,21 @@ class TestXlsxLoader:
         assert [str(worksheet[address].value)[-6:] for address in ("G23", "H23")] == ["A4,A4)", "B4,B4)"]
         assert prepare.call_count == 2
 
+    def test_a_formula_is_measured_once_for_all_the_cells_it_fills(self, mocker: MockerFixture) -> None:
+        measure = mocker.spy(xlsx_loader, "_nb_bytes_of")
+        # openpyxl writes a name without the sheet's title before it, so the text written in each cell is the name alone.
+        formula = f"'{'é' * 1_000}'!rate"
+
+        with recording_work_policy() as policy:
+            worksheet = _load(
+                raw_bytes=_with_filled_formula(raw_bytes=sheet_workbook(cells={"A1": "item"}), formula=formula, nb_cells=50), data_only=False
+            ).worksheets[0]
+
+        assert worksheet["G69"].value == "=rate"
+        assert [call.kwargs["text"] for call in measure.call_args_list] == [f"={formula}", *["=rate"] * 49]
+        nb_formula_bytes = len(f"={formula}".encode())
+        assert policy.amounts_at(place=WorkPlace.FILLED_FORMULAS, measure=WorkMeasure.BYTES) == [nb_formula_bytes, 49 * len("=rate")]
+
     def test_the_text_of_a_filled_formula_is_counted_in_bytes(self) -> None:
         raw_bytes = _with_filled_formula(
             raw_bytes=sheet_workbook(cells={"A1": "item", "A2": "Paper"}), formula=f'"{"é" * 1000}"&amp;A1', nb_cells=101
