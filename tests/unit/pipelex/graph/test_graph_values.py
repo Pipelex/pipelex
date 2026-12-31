@@ -81,6 +81,11 @@ class TestGraphValues:
         with pytest.raises(ValidationError, match="records each value once"):
             _graph(nodes=[_node(node_id="write", outputs=[IOSpec(name="report", digest="d_report", data=_REPORT)])])
 
+    def test_round_trips_the_values_through_json(self) -> None:
+        graph = _graph(nodes=[_node(node_id="write", outputs=[IOSpec(name="report", digest="d_report")])], stuff_data={"d_report": _REPORT})
+
+        assert GraphSpec.model_validate_json(graph.to_json()).stuff_data == {"d_report": _REPORT}
+
     @pytest.mark.asyncio
     async def test_the_graph_files_ask_the_work_policy_about_their_indentation(self) -> None:
         """A refused length leaves the same graph without indentation; one that passes leaves the file as it is without a policy."""

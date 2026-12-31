@@ -342,8 +342,10 @@ class TestContractFactProjection:
     @pytest.mark.parametrize(
         ("slot", "stored_text", "is_list", "refusal"),
         [
+            pytest.param("code", "AB", False, "fewer than 3 characters", id="length"),
             pytest.param("tone", "shouty", False, "not one of the options", id="choices"),
             pytest.param("tags", "NOT", True, "does not match the pattern", id="pattern-on-an-item"),
+            pytest.param("mail", "not-an-email", False, "not well-formed as email", id="format"),
             pytest.param("code", "ABC", False, None, id="honoured"),
         ],
     )
