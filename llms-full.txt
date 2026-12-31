@@ -3715,8 +3715,10 @@ class Invoice(StructuredContent):
 Classes inheriting from `StructuredContent` are automatically discovered and registered by Pipelex.
 
 !!! warning "Module Execution During Auto-Discovery"
-    When Pipelex discovers `StructuredContent` classes, it imports the module containing them. **Any code at the module level (outside functions/classes) will be executed during import.** This can have unintended side effects.
-    
+    When Pipelex discovers `StructuredContent` classes, it imports the module containing them. **Any code at the module level (outside functions/classes) will be executed during import**, and so will that of the modules it imports. This can have unintended side effects.
+
+    This happens each time a method is loaded, not only when it runs: `pipelex validate`, `pipelex show pipe`, `pipelex fix bundle`, `pipelex build` and `pipelex codegen` import these modules too, for a method in a folder and for one fetched by its address. **Read the Python of a method you did not write before you validate it**: see [Methods You Did Not Write](../../configuration/project-trust.md#methods-you-did-not-write).
+
     **Best practice:** Keep your `StructuredContent` classes in dedicated modules (e.g., `*_struct.py` files) with minimal module-level code, or ensure module-level code is safe to execute during discovery.
 
 !!! warning "Not available on the hosted API"
@@ -4452,6 +4454,17 @@ class HtmlContent(StuffContent):
 Read the markup in Python with `require_inner_html()`.
 
 **Use for:** Rendered HTML fragments, styled content blocks, HTML-based reports.
+
+#### HTML results are untrusted
+
+!!! warning "Pipelex does not protect whoever opens an HTML result"
+    An `Html` value is rendered as it is, scripts included. Its markup can come from the method, from its inputs, from a model's answer or from a web page a step fetched, and Pipelex neither removes scripts from it nor limits what they do in a browser. This holds for the value itself, for `main_stuff.html` and for the HTML tab of `main_stuff_viewer.html`.
+
+Treat an HTML result as you would a page from an unknown site:
+
+- Open it only when you trust the method and everything that went into the run.
+- In your own application, never insert it into one of your pages. Show it in an `<iframe>` with the `sandbox` attribute and without `allow-same-origin`, or serve it from a domain that holds no session and no data of yours.
+- When you need only the words, declare the output as `Text` or `Markdown`. The HTML view of a `Markdown` value shows raw HTML as text.
 
 ### Stored values
 
@@ -6737,6 +6750,11 @@ A file can also be given inline as a base64 data URL, `data:<type>/<subtype>[;pa
 The type a file declares, in a data URL's header or in the `mime_type` of the explicit format, is read as its bare `type/subtype`, lowercased and without its parameters: `text/plain;charset=utf-8` is `text/plain`, and a relocated data URL is stored under that bare type. Its parameters are dropped unread, as browsers skip a parameter they cannot parse, and a header that gives parameters without a type, such as `data:;charset=utf-8;base64,…`, declares no type. A declaration that holds a comma or a control character, or whose part before its first `;` is not a `type/subtype`, is refused naming the input. The file's own bytes still decide its format when they identify one, so a `data:image/png` URL holding a PDF is a PDF.
 
 A file given as an `http(s)` URL is downloaded by the step that reads it, and the download reads at most `[runtime.network] max_fetch_bytes`, 100 MB by default ([Network configuration](../../configuration/config-technical/network-config.md#how-much-a-download-reads)), or the step's own limit when it is smaller, such as the `max_source_bytes` of an Office file converted to PDF. A larger file fails the step with `input.too_large`, whose `params` name the input, the `limit` and the `size` the file declared or reached, in bytes; an uncompressed body whose declared size passes the limit is refused before anything is read, and any other body is cut off once it passes the limit, a compressed one counted at its decoded size, while its compressed bytes are held to the limit plus 64 KiB, a bound whose `limit` and `size` are in compressed bytes. To use a larger file, upload it and pass its storage reference, or, on a deployment you run, raise the limit.
+
+### An inputs file you did not write
+
+!!! warning "Read a method's inputs file before you run it"
+    A path in an inputs file can name any file you can read, inside the method's folder or outside it. Pipelex reads it as if you had typed it: the method's steps receive its content and can send it to a model, and a [hosted run](../../tools/cli/run.md#running-on-the-hosted-api) uploads it. `pipelex run bundle <dir>` also picks up an `inputs.json` or `inputs.toml` it finds in the folder when you give no `--inputs`. When the method comes from someone else, look at every path in that file first, or pass your own file with `--inputs`.
 
 ## The explicit format (escape hatch)
 
@@ -10318,11 +10336,11 @@ The `PipeFunc` operator provides an essential escape hatch, allowing you to exec
 
 A `PipeFunc` step names a Python function of its method by the function's **import path from the root of the method's tree**: `function_name = "funcs.totals.compute_totals"` names the function `compute_totals` of the file `funcs/totals.py` in the method's folder. The [method tree](../../method-trees.md) is the set of files the method is made of, so the function travels with the method wherever the method goes.
 
-1. **Validation** locates the module in the tree and proves, from its source and without running any Python, that the function is a top-level `def` or `async def` of the module carrying the `@pipe_func()` marker. A function it cannot find or prove is a `pipe_func_function_refused` validation error on the step's `function_name`, saying what is missing.
-2. **The step's first run** imports the module under its real name, with the tree's root first on Python's import path, so the module imports its siblings in the tree as it would anywhere else (`from funcs.rates import VAT_RATE`). The imported function is then checked against the calling convention and the step's output.
-3. **Each run** calls the function with the current `working_memory`, and stores what it returns as the step's output.
+1. **The load** locates the module in the tree and proves, from its source and without importing the module, that the function is a top-level `def` or `async def` of the module carrying the `@pipe_func()` marker. A function it cannot find or prove is a `pipe_func_function_refused` validation error on the step's `function_name`, saying what is missing.
+2. **The step's first run, dry or real,** imports the module under its real name, with the tree's root first on Python's import path, so the module imports its siblings in the tree as it would anywhere else (`from funcs.rates import VAT_RATE`). The imported function is then checked against the calling convention and the step's output. Validating a method dry-runs its steps, so it imports the module too, and never calls the function.
+3. **Each real run** calls the function with the current `working_memory`, and stores what it returns as the step's output.
 
-Nothing is discovered or imported when Pipelex starts: a module's top-level code runs when a step that names one of its functions first runs.
+Nothing is discovered or imported when Pipelex starts: a module's top-level code runs when a step that names one of its functions first runs, dry or real, or when the method loads if the module declares a [structure class](../../concepts/python-classes.md) or is imported by one that does. Read the Python of a method you did not write before you validate it: see [Methods You Did Not Write](../../../configuration/project-trust.md#methods-you-did-not-write).
 
 ## Writing a function
 
@@ -13046,6 +13064,9 @@ pipelex validate bundle ...    # Validate a bundle file or directory
 pipelex validate method ...    # Validate an installed method package
 ```
 
+!!! warning "Validating a method can run its Python"
+    Validation calls no model and none of the method's functions, but it imports the Python files that declare its [structure classes](../../building-methods/concepts/python-classes.md) and those that hold its [PipeFunc](../../building-methods/pipes/pipe-operators/PipeFunc.md) functions, which runs their top-level code on your machine. A method fetched by its address is no exception. Read the Python of a method you did not write before you validate it: see [Methods You Did Not Write](../../configuration/project-trust.md#methods-you-did-not-write).
+
 !!! tip "Shorthand"
     `pipelex validate --all` and `pipelex validate <pipe_code>` are shortcuts that default to the `pipe` subcommand. You can omit `pipe` for convenience.
 
@@ -13623,6 +13644,8 @@ country = "France"
 
 The file it finds must be a regular file, and it is read without following a link. A symbolic link of either name, a folder or any other entry fails the run with an `AutoDetectedInputsFileError` naming it, so a method you checked out cannot point its `inputs.json` at data outside its folder, even when its `.gitignore` keeps the link out of its [method tree](../../building-methods/method-trees.md#what-a-tree-holds); a link the tree holds refuses the tree itself, as any symbolic link in a method tree does. Replace the link with the file itself, or name the file with `--inputs`, which reads a link as given.
 
+The paths written inside the file are not limited to the folder: they can name any file you can read. Look at them before you run a method you did not write, since the run reads those files and a hosted run uploads them. See [An inputs file you did not write](../../building-methods/pipes/provide-inputs.md#an-inputs-file-you-did-not-write).
+
 ## Output Format
 
 The output JSON contains the complete working memory after pipeline execution, including all intermediate results and the final output.
@@ -13638,6 +13661,9 @@ Beside `graphspec.json`, and gated by the same `graphspec_json` flag, the run wr
 - `output_form.json` - each pipe's output-form descriptor
 
 They are the same artifacts a validation report returns under those names, keyed by namespaced `pipe_ref` for every pipe in the library the run executed against, and they are what a graph viewer needs to show a data node's value rather than only the concept's structure: `reactflow.html` embeds those of the graph's own pipes, and the VS Code extension and `pipelex graph render` read the files from the graphspec's own directory, so keep them beside a graph you move. A run with `--no-graph` writes none of them. See [Execution Graph Tracing](../../under-the-hood/execution-graph-tracing.md#outputs).
+
+!!! warning "HTML results are untrusted"
+    `main_stuff.html` and the HTML tab of `main_stuff_viewer.html` can hold markup and scripts that came from the method, its inputs or a web page it read. Pipelex does not protect whoever opens them: see [HTML results are untrusted](../../building-methods/concepts/native-concepts.md#html-results-are-untrusted).
 
 ### Stored values in the main output
 
@@ -13728,6 +13754,9 @@ With `--hosted` (or `[run] execution = "hosted"`), `pipelex run method <ref>` fe
 ```bash
 pipelex run method github.com/Pipelex/methods/text_stats@v0.2.0 --hosted --inputs '{"text": "Hello world."}'
 ```
+
+!!! warning "A fetched method runs on your machine"
+    Without `--hosted`, the package's Python runs in Pipelex's own process, with your permissions. `pipelex validate method` and the `pipelex build` method commands already import its files, which runs their top-level code, and a run also calls its PipeFunc functions. Read the repository first, and pin a tag. The commit SHA Pipelex prints says exactly what was fetched. See [Methods You Did Not Write](../../configuration/project-trust.md#methods-you-did-not-write).
 
 ## Python in fetched methods: the hosted rule
 
@@ -15091,6 +15120,16 @@ Trust covers one folder: the `.pipelex/` and the `.env` that stand directly in i
 - **The `.env`** is the one of the working directory. When you run a command from a subfolder that has a `.env` of its own, the notice names both folders.
 
 A `.pipelex/` that holds only the `storage/` and `traces/` folders of your own runs carries no configuration, so Pipelex says nothing about it. A `.pipelex/` that is your home configuration directory needs no trust. When it is only a link to that directory, Pipelex reads it, but `pipelex init --local` and `pipelex update --local` write through it only once you trust the project.
+
+## Methods You Did Not Write
+
+Folder trust is about configuration. It does not decide whether a method is safe to use, and Pipelex does not ask you before it loads one. When a method comes from someone else, read these before you use it on your own machine:
+
+- **Its Python files, before you even validate it.** Loading a method imports the Python files that declare its [structure classes](../building-methods/concepts/python-classes.md), and the dry run that validates it imports those holding the functions of its [PipeFunc](../building-methods/pipes/pipe-operators/PipeFunc.md) steps. Importing a file runs its top-level code, with your permissions. So `pipelex validate` and every other command that loads or checks the method can run its Python, for a method fetched by its address as for one in a folder. The functions themselves are called only by a real run.
+- **Its inputs file, before you run it.** An `inputs.json` or `inputs.toml` that comes with a method can [name any file you can read](../building-methods/pipes/provide-inputs.md#an-inputs-file-you-did-not-write), and a hosted run uploads the files it names.
+- **Its HTML results, before you open or publish them.** They can hold [markup and scripts](../building-methods/concepts/native-concepts.md#html-results-are-untrusted) that came from the method, its inputs or a web page it read.
+
+To check a method without running any of its Python, read its files and do not load it. To validate or run a method you do not trust, do it in a container or a virtual machine that holds nothing you need to protect: its Python still runs there, so give that place no credentials and no network access the method does not need.
 
 ## Projects You Create
 
@@ -22569,11 +22608,13 @@ When a struct contains images but isn't itself an image type, you must explicitl
 
 ```toml
 [pipe.describe_document]
-inputs = { doc = "Document" }
-prompt = "{{ doc | with_images }}"
+inputs = { page = "Page" }
+prompt = "{{ page | with_images }}"
 ```
 
 Without `| with_images`, only the text representation is sent. With it, nested images are extracted and included.
+
+The structure may hold its images in a field, in a list, in a list of structures or in a structure nested at any depth. The filter is refused when the method loads if the structure holds no image anywhere, if the input is itself an `Image` (write `$image` or `@image`), or if the input is `Dynamic` or `Anything`, since nothing says what those hold.
 
 ---
 
@@ -22650,7 +22691,7 @@ page_view: [Image 2]
 | Structure | Without Filter | With Filter |
 |-----------|---------------|-------------|
 | `Page` | Text only | Text + images |
-| `Document` | Text only | Text + images |
+| `Document` | Text only | Refused: a `Document` holds no image field |
 | `list[Article]` | Text only | Text + all nested images |
 | Custom struct with images | Text only | Text + images |
 
@@ -22694,7 +22735,7 @@ When a PipeLLM is created from a blueprint, the `TemplateImageAnalyzer` examines
 1. **Parse prompt template AST** - Extract all variable references with their filters
 2. **Resolve types** - Look up each variable's type from input specifications
 3. **Determine reference kind** - Based on type and filters applied
-4. **Check nested references** - For NESTED references, count the image fields the structure holds, which must be at least one and at most [`max_nested_image_paths`](../configuration/config-technical/library-config.md)
+4. **Check nested references** - For NESTED references, count the image fields the structure holds at any depth, lists included, which must be at least one and at most [`max_nested_image_paths`](../configuration/config-technical/library-config.md)
 
 A reference keeps the path the template reads and its kind. It does not list where a structure holds its images: the `with_images` filter finds them in the value itself when the prompt is rendered.
 
@@ -28608,7 +28649,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates. The last column says whether the output marker [`??`](https://mthds.ai/latest/language/optionality/#tolerating-a-failure) tolerates a failure with the code.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.154.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.155.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -32162,12 +32203,12 @@ Deploy the Pipelex API anywhere that runs Docker (your laptop, ECS, Cloud Run, K
 The only required env var is `OPENAI_API_KEY`. The image enables the `openai` backend, which serves every default language-model and image-generation tier of its model deck. To call another provider instead, such as Anthropic, Bedrock, Vertex or OpenRouter, mount your own backends override, as the [Configuration](configuration.md) page shows.
 
 ```bash
-docker run --name pipelex-api -p 8081:8081 \
+docker run --name pipelex-api -p 127.0.0.1:8081:8081 \
   -e OPENAI_API_KEY=your-openai-api-key \
   pipelex/pipelex-api:latest
 ```
 
-To require authentication on the API itself, add `-e AUTH_MODE=api_key -e API_KEY=your-secret` (or `AUTH_MODE=jwt` + `JWT_SECRET_KEY`). The full set of accepted env vars is documented in [Configuration](configuration.md) and in the server's [`.env.example`](https://github.com/Pipelex/pipelex/blob/main/api/.env.example).
+This server asks for no credentials, so the command publishes its port to your own machine alone. Before you let other machines reach it, read [Authentication](#authentication). To require authentication on the API itself, add `-e AUTH_MODE=api_key -e API_KEY=your-secret` (or `AUTH_MODE=jwt` + `JWT_SECRET_KEY`). The full set of accepted env vars is documented in [Configuration](configuration.md) and in the server's [`.env.example`](https://github.com/Pipelex/pipelex/blob/main/api/.env.example).
 
 If you'd rather keep config out of your shell history, use `--env-file .env` or a `docker-compose.yml` instead — see [Configuration → Setting env vars in Docker](configuration.md#setting-env-vars-in-docker) for both patterns.
 
@@ -32226,6 +32267,11 @@ Every mode decides from the request's headers alone, and every authenticated rou
 ### No Authentication (Default)
 
 By default (`AUTH_MODE=none`), the API requires no authentication. This is the default for self-hosted deployments and for running behind an API Gateway that handles auth.
+
+!!! warning "Trusted networks only"
+    A server without authentication is for a network where you trust everyone who can reach it. Every caller can run methods at your expense and, since the server treats all of them as one tenant, read the files the server's own process can read and everything in its storage. Never expose such a server to the internet or to a shared network.
+
+    On your own machine, publish the port to that machine alone, with `-p 127.0.0.1:8081:8081` as the quick start does. `-p 8081:8081` listens on every network interface. For anything else, choose one of the modes below. `AUTH_MODE=api_key` still makes all the holders of the key one tenant with the same reach, so give the key only to people you trust that far. `AUTH_MODE=jwt` gives each caller a scope of its own and reads no file of the server for them.
 
 If you sit this API behind a trusted reverse proxy that authenticates users and forwards the caller identity via the `X-User-Id` header, set `TRUST_FORWARDED_IDENTITY_HEADERS=true` to honor it. The runner is a generic execution engine — it does not own user metadata (email, OAuth subject, auth method), so a single opaque caller id is the entire trusted surface. The value must be a single path-safe segment (`is_safe_user_id`), and one that is not is refused with a `422` `request.invalid` naming the header. **Default is off** — without this flag the API ignores `X-User-Id` entirely and the deployment is treated as single-tenant. With it on, a request arriving *without* the header is rejected with `401` `auth.missing_credential`, with no `WWW-Authenticate` challenge since the runner reads no bearer token in this mode: turning the flag on asserts that a proxy authenticates every caller, so a missing id means that proxy is absent, misconfigured or bypassed. Only enable it when your proxy strips any inbound copy of the header before adding its own; otherwise, any external client can spoof user identity by sending it directly.
 
@@ -32355,6 +32401,7 @@ The API reads its settings from environment variables. With Docker, the easiest 
 OPENAI_API_KEY=your-openai-api-key
 
 # Authentication for the API itself (optional — defaults to AUTH_MODE=none)
+# none is for a trusted network only: any caller can read the server's own files (see index.md)
 AUTH_MODE=none                 # one of: none | api_key | jwt (any other value refuses to start)
 API_KEY=your-api-key           # used when AUTH_MODE=api_key
 JWT_SECRET_KEY=your-jwt-secret # used when AUTH_MODE=jwt
@@ -32535,7 +32582,7 @@ docker run --name pipelex-api -p 8081:8081 --env-file .env pipelex/pipelex-api:l
 **Option 2 — Inline `-e` flags on `docker run`.** Best for one-off overrides or quickly testing a single value without editing files.
 
 ```bash
-docker run --name pipelex-api -p 8081:8081 \
+docker run --name pipelex-api -p 127.0.0.1:8081:8081 \
   -e OPENAI_API_KEY=your-openai-api-key \
   -e MAX_REQUEST_BODY_MIB=200 \
   pipelex/pipelex-api:latest
@@ -32698,11 +32745,11 @@ OPENAI_API_KEY=your-openai-api-key
 services:
   pipelex-api:
     image: pipelex/pipelex-api:latest
-    ports: ["8081:8081"]
+    ports: ["127.0.0.1:8081:8081"]
     env_file: .env
 ```
 
-`docker compose up`, then `curl http://localhost:8081/health`. No override file needed.
+`docker compose up`, then `curl http://localhost:8081/health`. No override file needed. This server asks for no credentials, so its port is published to your own machine alone.
 
 ### Local, with API key auth
 
