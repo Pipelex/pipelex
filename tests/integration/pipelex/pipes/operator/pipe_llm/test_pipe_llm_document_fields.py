@@ -91,6 +91,13 @@ class TestPipeLLMDocumentFields:
         ("prompt", "expected_text", "expected_documents"),
         [
             pytest.param("Form: $claim.form", "Form: [Document 2]", [_FORM], id="direct_field"),
+            pytest.param("{% with form = claim.form %}Form: {{ form }}{% endwith %}", "Form: [Document 2]", [_FORM], id="renamed_field"),
+            pytest.param(
+                "$claim.title: $claim.form, titled {{ claim.form.title }}",
+                f"Crushed corner: [Document 2], titled Title of {_FORM}",
+                [_FORM],
+                id="a_field_of_the_document_is_still_text",
+            ),
             pytest.param(
                 "$claim.annexes{% for annex in claim.annexes %} {{ annex.title }}{% endfor %}",
                 f"[Document 2]\n[Document 3] Title of {_FIRST_ANNEX} Title of {_SECOND_ANNEX}",
