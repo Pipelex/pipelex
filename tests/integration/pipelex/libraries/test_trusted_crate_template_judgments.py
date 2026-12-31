@@ -1,8 +1,10 @@
 from collections import Counter
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
+from typing import Any
 
 import jinja2
 import pytest
+from kajson import kajson
 from kajson.class_registry import ClassRegistry
 from kajson.kajson_manager import KajsonManager
 from pydantic import ValidationError
@@ -16,9 +18,6 @@ from pipelex.pipe_machinery import template_guard_lint
 from pipelex.pipe_operators.compose.pipe_compose import PipeCompose
 from pipelex.pipe_operators.llm.pipe_llm import PipeLLM
 from pipelex.tools.jinja2.jinja2_parsing import sharing_template_parses, trusting_authored_templates
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 DESCRIBE_SYSTEM_PROMPT = "You describe the photos of the report {{ report.title }}."
 DESCRIBE_PROMPT = "Describe the photo $photo of the report $report.title, whose body reads: $report.body"
@@ -158,18 +157,30 @@ class TestTrustedCrateTemplateJudgments:
             for library_id in opened_library_ids:
                 library_manager.teardown(library_id=library_id)
 
-    def test_a_trusted_decode_of_a_crate_parses_no_template(self, mocker: MockerFixture) -> None:
-        """Decoding a crate as the worker decodes a run's start argument parses no template under trust, and each once without."""
+    @pytest.mark.parametrize(
+        ("encode", "decode"),
+        [
+            pytest.param(LibraryCrate.model_dump_json, LibraryCrate.model_validate_json, id="pydantic"),
+            pytest.param(kajson.dumps, kajson.loads, id="kajson"),
+        ],
+    )
+    def test_a_trusted_decode_of_a_crate_parses_no_template(
+        self,
+        mocker: MockerFixture,
+        encode: Callable[[LibraryCrate], str],
+        decode: Callable[[str], LibraryCrate],
+    ) -> None:
+        """Decoding a crate parses no template under trust, and each once without, from its own JSON and from the kajson a worker is sent."""
         crate = _make_crate(render_template=RENDER_TEMPLATE)
-        encoded_crate = crate.model_dump_json()
+        encoded_crate = encode(crate)
         parsed_sources = _counting_parses(mocker=mocker)
         with sharing_template_parses():
-            untrusted_crate = LibraryCrate.model_validate_json(encoded_crate)
+            untrusted_crate = decode(encoded_crate)
         # The blueprints' input checks parse the compose template, the prompt and the system prompt, once each.
         assert sum(parsed_sources.values()) == 3
 
         parsed_sources.clear()
         with sharing_template_parses(), trusting_authored_templates():
-            trusted_crate = LibraryCrate.model_validate_json(encoded_crate)
+            trusted_crate = decode(encoded_crate)
         assert not parsed_sources
         assert trusted_crate == untrusted_crate == crate
