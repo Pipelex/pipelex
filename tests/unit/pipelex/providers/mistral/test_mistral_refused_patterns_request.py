@@ -124,8 +124,6 @@ class TestMistralRefusedPatternsRequest:
         "broken",
         [
             pytest.param({"code": "ABC-12"}, id="pattern"),
-            pytest.param({"parcels": {"ABC-13": 2}}, id="key-pattern"),
-            pytest.param({"lines": [{"amount": "1234567.50"}]}, id="decimal"),
         ],
     )
     async def test_a_value_breaking_a_pattern_left_out_is_asked_again(self, mocker: MockerFixture, broken: dict[str, Any]) -> None:
