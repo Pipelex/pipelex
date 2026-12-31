@@ -15,6 +15,7 @@ from pipelex.libraries.exceptions import CrateNormalizationError
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.pipe_controllers.batch.pipe_batch_blueprint import PipeBatchBlueprint
 from pipelex.pipe_controllers.condition.pipe_condition_blueprint import PipeConditionBlueprint
+from pipelex.pipe_controllers.condition.special_outcome import SpecialOutcome
 from pipelex.pipe_controllers.parallel.pipe_parallel_blueprint import PipeParallelBlueprint
 from pipelex.pipe_controllers.sequence.pipe_sequence_blueprint import PipeSequenceBlueprint
 from pipelex.pipe_controllers.sub_pipe_blueprint import SubPipeBlueprint
@@ -119,6 +120,14 @@ def _cross_domain_crate() -> LibraryCrate:
                 expression="format",
                 outcomes={"markdown": "present_as_markdown"},
                 default_outcome="render_html",
+            ),
+            "orchestrator.route_to_special": PipeConditionBlueprint(
+                description="Route to the special outcomes",
+                inputs={"data": "Text"},
+                output="Text",
+                expression="format",
+                outcomes={"stop": SpecialOutcome.FAIL},
+                default_outcome=SpecialOutcome.CONTINUE,
             ),
             "orchestrator.batch_all": PipeBatchBlueprint(
                 description="Present every document",
@@ -230,6 +239,18 @@ class TestCrateNormalization:
         assert category.description == "A category label"
         assert category.structure is None
 
+    def test_in_body_concept_ref_of_the_domain_is_qualified(self):
+        """A bare same-domain concept ref in a structure becomes fully qualified."""
+        result = normalize_crate(_authored_crate(), mthds_version=MTHDS_TEST_VERSION)
+        weighted = result.concepts["scoring.WeightedScore"]
+        assert _structure_field(weighted, "label").concept_ref == "scoring.Category"
+
+    def test_pipe_outputs_are_qualified_with_multiplicity_preserved(self):
+        """Pipe output concept refs qualify; multiplicity markers survive the rewrite."""
+        result = normalize_crate(_authored_crate(), mthds_version=MTHDS_TEST_VERSION)
+        assert result.pipes["scoring.compute_score"].output == "scoring.WeightedScore"
+        assert result.pipes["scoring.list_scores"].output == "scoring.WeightedScore[]"
+
     def test_a_native_list_input_is_qualified_with_its_multiplicity(self):
         result = normalize_crate(_authored_crate(), mthds_version=MTHDS_TEST_VERSION)
         assert result.pipes["scoring.list_scores"].inputs == {"docs": "native.Text[]"}
@@ -297,6 +318,24 @@ class TestCrateNormalization:
 
         # The sibling's own pipes are untouched: qualification is per declaring pipe, not global.
         assert "presentation.present_as_markdown" in result.pipes
+
+    def test_own_domain_ref_resolves(self):
+        """Resolution row `own-only`: a bare ref to a pipe the owner domain declares still resolves,
+        and the resulting crate is closed over it.
+        """
+        result = normalize_crate(_authored_crate(), mthds_version=MTHDS_TEST_VERSION)
+        pipeline = result.pipes["scoring.pipeline"]
+        assert isinstance(pipeline, PipeSequenceBlueprint)
+        assert pipeline.pipe_steps[0].pipe == "scoring.compute_score"
+        assert "scoring.compute_score" in result.pipes
+
+    def test_special_outcomes_are_left_alone(self):
+        """`fail` / `continue` are outcomes, not pipe refs — they must survive un-qualified."""
+        result = normalize_crate(_cross_domain_crate(), mthds_version=MTHDS_TEST_VERSION)
+        condition = result.pipes["orchestrator.route_to_special"]
+        assert isinstance(condition, PipeConditionBlueprint)
+        assert condition.outcomes == {"stop": SpecialOutcome.FAIL}
+        assert condition.default_outcome == SpecialOutcome.CONTINUE
 
     def test_bare_pipe_ref_matching_nothing_is_qualified_not_raised(self):
         """Resolution row `nowhere`: the pass qualifies and moves on; it does not check existence.
@@ -426,6 +465,12 @@ class TestCrateNormalization:
             "kind": MethodCycleKind.REFINES,
             "cycle": ["cycle.A", "cycle.B", "cycle.C", "cycle.A"],
         }
+
+    def test_non_domain_qualified_key_raises(self):
+        """A crate key that is not domain-qualified is a contract violation, surfaced explicitly."""
+        crate = LibraryCrate(concepts={"BareConcept": "a concept with no domain in its key"})
+        with pytest.raises(CrateNormalizationError, match="not domain-qualified"):
+            normalize_crate(crate, mthds_version=MTHDS_TEST_VERSION)
 
 
 class TestNormalizedFingerprint:

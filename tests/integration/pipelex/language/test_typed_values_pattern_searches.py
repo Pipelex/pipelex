@@ -147,6 +147,10 @@ class TestTypedValuesPatternSearches:
             hydrate_working_memory({"root": root, "aliases": {}})
         assert tickets_clock.searched_texts == codes[:_BUDGETED_SEARCHES]
 
+    async def test_a_text_repeated_in_a_memory_is_searched_once(self, tickets_clock: SearchClock) -> None:
+        hydrate_working_memory({"root": {"tickets": _tickets_raw(codes=["abx"] * 50)}, "aliases": {}})
+        assert tickets_clock.searched_texts == ["abx"]
+
     async def test_typing_inside_work_that_has_a_budget_spends_that_one(self, tickets_clock: SearchClock) -> None:
         """No budget is opened for the memory, so its own limit does not apply, and the time comes off the budget around it."""
         codes = codes_ending_in_x(count=_BUDGETED_SEARCHES + 2)

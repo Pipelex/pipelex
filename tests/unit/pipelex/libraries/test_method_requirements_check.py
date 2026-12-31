@@ -176,6 +176,22 @@ class TestMethodRequirementsCheck:
         assert caller.params is not None
         assert caller.params.as_wire() == {"kind": "requirement", "name": "turbo", "reason": "no_matching_version"}
 
+    def test_where_host_paths_may_not_be_named_the_refusal_names_none(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        mocker.patch(
+            f"{_MODULE}.resolve_pipe_func_package_environment",
+            return_value=OfferedPackageEnvironment(offer=MethodRequirementsCases.sandbox_offer()),
+        )
+        _method(directory=tmp_path, requirements="pandas>=2.2\npandas>=3\npolars\n")
+
+        with pytest.raises(MethodRequirementsNotMetError) as exc_info:
+            ensure_method_requirements_met(trees=[list_method_tree(tmp_path)], names_host_paths=False)
+
+        message = exc_info.value.message
+        assert str(tmp_path) not in message
+        assert message.startswith(f"The method needs Python packages that {MethodRequirementsCases.SANDBOX_ENVIRONMENT} does not have")
+        assert "line 2 'pandas>=3' (pandas 2.2.3 is there); line 3 'polars' (polars is missing)" in message
+        assert [(item.source, item.line) for item in exc_info.value.blueprint_validation_errors] == [("requirements.txt", 2), ("requirements.txt", 3)]
+
     def test_each_tree_is_judged_once_against_the_environment_resolved_for_its_own_requirements(self, mocker: MockerFixture, tmp_path: Path) -> None:
         resolve = mocker.patch(
             f"{_MODULE}.resolve_pipe_func_package_environment",
@@ -330,6 +346,18 @@ class TestMethodRequirementsCheck:
 
         with pytest.raises(MethodRequirementsNotMetError, match=f"line 1 '{_ABSENT_PACKAGE}'"):
             ensure_served_method_requirements_met(library_dirs=[tmp_path])
+
+    def test_a_validation_reports_the_refusal_as_located_items(self, tmp_path: Path) -> None:
+        _method(directory=tmp_path, requirements=f"{_ABSENT_PACKAGE}\n")
+
+        with pytest.raises(ValidateBundleError) as exc_info, translate_to_validate_bundle_error():
+            ensure_served_method_requirements_met(library_dirs=[tmp_path])
+
+        (item,) = exc_info.value.validation_error_items()
+        assert item.category == ValidationErrorCategory.BLUEPRINT_VALIDATION
+        assert item.source == "requirements.txt"
+        assert item.line == 1
+        assert f"The requirement '{_ABSENT_PACKAGE}' is not met" in item.message
 
     @pytest.mark.parametrize(
         ("topic", "requirements", "expected_item"),
