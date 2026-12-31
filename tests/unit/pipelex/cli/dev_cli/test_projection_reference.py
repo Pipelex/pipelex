@@ -171,7 +171,10 @@ class TestPlaceholdersByKind:
     )
     def test_a_leaf_slot_takes_its_kind_s_placeholder(self, node: dict[str, Any], expected: Any):
         slot = {**node, "name": "slot", "required": True}
-        assert project_inputs_template(descriptor=_descriptor(slot), explicit=False)["slot"] == expected
+        projected = project_inputs_template(descriptor=_descriptor(slot), explicit=False)["slot"]
+        assert projected == expected
+        # `==` takes 0, 0.0 and False for one another, and the template's bytes do not.
+        assert type(projected) is type(expected)
 
     def test_an_enum_takes_its_first_choice_never_a_random_one(self):
         """The engine picks at random, which no committed template can carry."""
@@ -184,17 +187,12 @@ class TestPlaceholdersByKind:
 class TestOutOfMatrixNatives:
     """The natives the runtime's shaper cannot rebuild from a bare value keep their envelope."""
 
-    @pytest.mark.parametrize("native_ref", ["native.Page", "native.Html", "native.TextAndImages"])
+    @pytest.mark.parametrize("native_ref", ["native.Anything", "native.Composite", "native.Dynamic"])
     def test_an_out_of_matrix_native_keeps_its_envelope_in_the_compact_shape(self, native_ref: str):
-        slot = {
-            "kind": "object",
-            "name": "payload",
-            "concept_ref": native_ref,
-            "required": True,
-            "fields": [_text(name="inner")],
-        }
+        """The descriptor states these natives as `unknown`, so only their name earns them the envelope."""
+        slot = {"kind": "unknown", "name": "payload", "concept_ref": native_ref, "required": True}
         projected = project_inputs_template(descriptor=_descriptor(slot), explicit=False)["payload"]
-        assert projected == {"concept": native_ref, "content": {"inner": "inner_value"}}
+        assert projected == {"concept": native_ref, "content": {}}
 
     def test_a_concept_refining_an_out_of_matrix_native_keeps_it_too(self):
         """The identity is read off the whole chain, not off `concept_ref` alone."""
@@ -228,6 +226,7 @@ class TestOutOfMatrixNatives:
                 ],
                 {"choice": "choice_value", "confidence": 0.0},
             ),
+            ("native.TextAndImages", [_text(name="inner")], {"inner": "inner_value"}),
             (
                 "native.Rating",
                 [
@@ -240,7 +239,7 @@ class TestOutOfMatrixNatives:
         ],
     )
     def test_an_object_shaped_native_keeps_its_envelope(self, native_ref: str, fields: list[dict[str, Any]], expected_content: dict[str, Any]):
-        """These natives are objects in the descriptor, so they keep their envelope with no entry in the out-of-matrix set.
+        """These natives are objects in the descriptor, so they keep their envelope whether or not the out-of-matrix set names them.
 
         `native.Date` renders as an object once its optional `time` is included, and the shaper dispatches a native's bare
         value on its scalar kind, so the object form only survives a round trip inside its envelope. Unwrapping it would

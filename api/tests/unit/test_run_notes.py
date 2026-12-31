@@ -100,6 +100,8 @@ class TestRunNotes:
             pipe_output = _execute(mocker, view=ProblemView.OPERATOR, notes=_NOTES)
 
         assert {name: pipe_output[name] for name in _NOTE_FIELDS} == _NOTES
+        # A failed description never invalidates the run: beside its note the part itself is null, never an empty one.
+        assert pipe_output["pipe_io_artifacts"] is None
         assert _notes_records(caplog) == []
 
     def test_a_complete_result_carries_no_note(self, mocker: MockerFixture, caplog: pytest.LogCaptureFixture):

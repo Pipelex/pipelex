@@ -139,12 +139,6 @@ class NameResolver:
         self._shares: dict[RunKey | None, _RunShare] = {}
         self._lock = threading.Lock()
 
-    def threads_held(self, *, run: RunKey | None) -> int:
-        """How many threads the run holds: those given to its lookups whose resolution has not returned."""
-        with self._lock:
-            share = self._shares.get(run)
-            return share.threads_held if share is not None else 0
-
     def look_up(self, *, run: RunKey | None, host: str, port: int) -> Future[list[str]]:
         """Have ``host`` resolved for ``run``, on a thread of the pool once the run may hold one more.
 

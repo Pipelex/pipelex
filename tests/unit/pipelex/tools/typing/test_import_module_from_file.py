@@ -74,18 +74,16 @@ def test_function():
         assert module_name in sys.modules
         assert sys.modules[module_name] is module
 
-    def test_module_name_with_path_separators(self, tmp_path: Path):
-        """Test that module name is correctly formatted with path separators (should use file basename)."""
-        nested_dir = tmp_path / "nested" / "subdir"
-        nested_dir.mkdir(parents=True)
-        test_file_path = nested_dir / "test_module_nested.py"
-        test_file_path.write_text("""
-def test_function():
-    return "test_value"
-""")
-        module = import_module_from_file(test_file_path)
-        assert hasattr(module, "test_function")
-        assert module.test_function() == "test_value"
+    def test_two_files_of_one_name_in_two_folders_are_two_modules(self, tmp_path: Path) -> None:
+        """A module is named by its file's full path, so a second file of the same name is not answered with the first one's module."""
+        file_paths = [tmp_path / "nested" / folder / "same_name.py" for folder in ("first", "second")]
+        for file_path in file_paths:
+            file_path.parent.mkdir(parents=True)
+            file_path.write_text(f'FOLDER = "{file_path.parent.name}"\n', encoding="utf-8")
+
+        modules = [import_module_from_file(file_path) for file_path in file_paths]
+
+        assert [module.FOLDER for module in modules] == ["first", "second"]
 
     def test_a_module_and_the_ones_it_imports_from_its_folder_run_from_their_source(self, tmp_path: Path) -> None:
         """A helper module, a package's module and a module of a folder without `__init__.py`, each with a cached file of its own beside it."""

@@ -524,14 +524,18 @@ class TestHostedRun:
 
     @pytest.mark.asyncio
     async def test_a_bare_runner_runs_the_blocking_route(self, mocker: MockerFixture) -> None:
-        """A runner whose handshake names no run store is never started: it gets the blocking execute, as the SDK does."""
+        """A runner whose handshake names no run store is never started: it gets the blocking execute, as the SDK does, and no start is announced."""
         bare_version = '{"protocol_version":"0.1.0","implementation":"pipelex-api","implementation_version":"0.76.0"}'
         client = _mocked_client(mocker, version=bare_version)
         lift = mocker.patch(f"{HOSTED_RUN_MODULE}.results_from_execute", return_value=DONE)
+        on_started = mocker.Mock()
 
-        outcome = await run_hosted(client=client, request=HostedRunRequest(method_ref=DOCUMENT_METHOD_REF, pipe_code="extract"))
+        outcome = await run_hosted(
+            client=client, request=HostedRunRequest(method_ref=DOCUMENT_METHOD_REF, pipe_code="extract"), on_started=on_started
+        )
 
         client.start.assert_not_awaited()
+        on_started.assert_not_called()
         client.execute.assert_awaited_once_with(
             pipe_code="extract",
             contents=None,
@@ -576,17 +580,6 @@ class TestHostedRun:
         await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS), on_started=_on_started)
 
         assert announced == [RUN_ID]
-
-    @pytest.mark.asyncio
-    async def test_a_blocking_run_announces_no_start(self, mocker: MockerFixture) -> None:
-        bare_version = '{"protocol_version":"0.1.0","implementation":"pipelex-api","implementation_version":"0.76.0"}'
-        client = _mocked_client(mocker, version=bare_version)
-        mocker.patch(f"{HOSTED_RUN_MODULE}.results_from_execute", return_value=DONE)
-        on_started = mocker.Mock()
-
-        await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS), on_started=on_started)
-
-        on_started.assert_not_called()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

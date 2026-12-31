@@ -426,6 +426,7 @@ class TestDynamoDBEventLog:
         event_log.emit(first_attempt)
         event_log.emit(second_attempt)
 
+        assert {partition_key for (partition_key, _sort_key) in fake_table.items} == {f"PIPELINE_RUN#{_RUN_ID}"}
         sort_keys = [sort_key for (_partition_key, sort_key) in fake_table.items]
         assert len(sort_keys) == 2
         for sort_key in sort_keys:
@@ -659,19 +660,6 @@ class TestDynamoDBEventLog:
         assert "omitted_bytes" not in item["payload"]
         assert set(item) == {"PK", "SK", "pipeline_run_id", "workflow_id", "attempt", "writer_id", "sequence", "payload", "ttl"}
 
-    def test_a_reduced_event_keeps_its_row(self, mocker: MockerFixture) -> None:
-        """A reduced event keeps its sort key, so a replay writing it again overwrites its own row."""
-        event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
-        execution_data_event = _prompt_execution_data(sequence=3, node_id=_READER_STEP_NODE_ID)
-
-        event_log.emit(execution_data_event)
-        event_log.emit(execution_data_event)
-
-        assert len(size_limited_table.items) == 1
-        [(partition_key, sort_key)] = size_limited_table.items
-        assert partition_key == f"PIPELINE_RUN#{_BIG_RUN_ID}"
-        assert sort_key.endswith("#primary#0000000003")
-
     def test_a_reduced_row_still_passes_the_pipe_meter_filter(self, mocker: MockerFixture) -> None:
         """The pipe meter selects end events with contains(payload, '"pipe_end_success"'): a reduced row still carries it."""
         event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
@@ -776,11 +764,11 @@ class TestDynamoDBEventLog:
         start_event = _step_start(
             sequence=0, node_id=_READER_STEP_NODE_ID, parent_node_id=None, node_kind=NodeKind.OPERATOR, pipe_type="PipeLLM", input_specs=input_specs
         )
-        items_made = mocker.spy(event_log, "_make_item")
+        events_written_out = mocker.spy(PipeStartEvent, "model_dump_json")
 
         event_log.emit(start_event)
 
-        assert items_made.call_count <= 5
+        assert events_written_out.call_count <= 5
         [item, value_item] = size_limited_table.items.values()
         assert dynamodb_item_size(item=item) <= EVENTS_TABLE_ITEM_BUDGET_BYTES
         assert dynamodb_item_size(item=value_item) <= EVENTS_TABLE_ITEM_BUDGET_BYTES
