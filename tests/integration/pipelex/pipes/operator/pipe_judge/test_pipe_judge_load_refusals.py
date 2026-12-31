@@ -61,6 +61,11 @@ class TestPipeJudgeLoadRefusals:
         assert validation_item.message == item.detail
         assert "`choice_default` under `[judgment]`" in str(refusal.__cause__)
 
+    async def test_an_unknown_model_is_refused_on_its_field(self) -> None:
+        report = await _refusal_report(PipeJudgeLoadCases.bundle(step_fields='model = "jev-9.99.9"'))
+        assert "jev-9.99.9" in report
+        assert "model" in report
+
     async def test_a_model_the_deck_serves_only_as_an_llm_is_refused(self) -> None:
         """A handle names one model per model type: an LLM of that name is no judgment model, and the load says so."""
         served_models = get_model_deck().inference_models

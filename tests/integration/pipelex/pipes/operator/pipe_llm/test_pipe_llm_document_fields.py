@@ -91,6 +91,8 @@ class TestPipeLLMDocumentFields:
         ("prompt", "expected_text", "expected_documents"),
         [
             pytest.param("Form: $claim.form", "Form: [Document 2]", [_FORM], id="direct_field"),
+            pytest.param("Form: {{ claim.form }}", "Form: [Document 2]", [_FORM], id="direct_field_in_jinja2"),
+            pytest.param("Annexes: $claim.annexes", "Annexes: [Document 2]\n[Document 3]", [_FIRST_ANNEX, _SECOND_ANNEX], id="list_field"),
             pytest.param("{% with form = claim.form %}Form: {{ form }}{% endwith %}", "Form: [Document 2]", [_FORM], id="renamed_field"),
             pytest.param(
                 "$claim.title: $claim.form, titled {{ claim.form.title }}",
@@ -140,6 +142,8 @@ class TestPipeLLMDocumentFields:
         ("prompt", "expected_text"),
         [
             pytest.param("{% if claim.form %}The claim has a form{% endif %}", "The claim has a form", id="presence_check"),
+            pytest.param("{{ claim.annexes|length }} annexes", "2 annexes", id="count"),
+            pytest.param("{% for annex in claim.annexes %}{{ annex.url }} {% endfor %}", f"{_FIRST_ANNEX} {_SECOND_ANNEX}", id="loop_over_the_list"),
             pytest.param("$claim.form.url", _FORM, id="field_of_the_document"),
         ],
     )

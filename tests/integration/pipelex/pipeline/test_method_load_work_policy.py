@@ -335,6 +335,13 @@ class TestMethodResolutionWorkPolicy:
             library_manager.teardown(library_id=library_id)
         assert not policy.requests
 
+    def test_nothing_is_asked_from_workflow_code(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        resolve_crate_from_method_dir(method_dir=_write_method(directory=tmp_path, files={"main.mthds": _REFINING_BUNDLE}))
+        monkeypatch.setattr("pipelex.system.work_policy.get_workflow_execution", object)
+        with recording_work_policy(limits={WorkPlace.PIPE_FORMS: 1, WorkPlace.PIPE_IO_CONTRACTS: 1}) as policy:
+            build_pipe_io_artifacts(get_own_pipes())
+        assert not policy.requests
+
     def test_hint_warnings_state_their_messages_and_the_names_locating_them(self, tmp_path: Path) -> None:
         bundle = _REFINING_BUNDLE.replace('intent = "prose"', 'mood = "calm"')
         resolve_crate_from_method_dir(method_dir=_write_method(directory=tmp_path, files={"main.mthds": bundle}))

@@ -99,7 +99,7 @@ class TestPipeConditionNeededInputs:
 
         pipe_b_blueprint = PipeLLMBlueprint(
             description="Pipe B",
-            inputs={"other_doc": document_concept.concept_ref},
+            inputs={"other_doc": f"{document_concept.concept_ref}[]"},
             output=analysis_concept.concept_ref,
             prompt="Summarize: $other_doc",
         )
@@ -140,6 +140,9 @@ class TestPipeConditionNeededInputs:
         # Verify concept types for mapped pipe inputs
         assert needed_inputs.root["doc_input"].concept.code == document_concept.code
         assert needed_inputs.root["other_doc"].concept.code == document_concept.code
+
+        # A list input the condition does not declare stays a list
+        assert needed_inputs.root["other_doc"].multiplicity is True
 
         concept_library.teardown()
 

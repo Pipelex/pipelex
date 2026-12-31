@@ -98,6 +98,23 @@ steps = [
 ]
 """
 
+_DESCRIPTION_ONLY_BUNDLE = """domain = "depot_notices"
+description = "Bulletins posted at the depot"
+
+[concept.Bulletin]
+description = "A bulletin posted at the depot"
+
+[pipe.read_bulletin]
+type = "PipeSequence"
+description = "Binds the text inside a bulletin"
+inputs = { bulletin = "Bulletin" }
+output = "Text"
+steps = [
+  { from = "bulletin.text", result = "bulletin_text" },
+]
+"""
+
+
 _BATCHED_STEP_BUNDLE = """domain = "depot_batches"
 description = "Weighing a batch of parcels, then reading their weights"
 main_pipe = "read_weights"
@@ -440,6 +457,14 @@ class TestBindingTypedFlow:
         assert exc_info.value.error_type == PipeValidationErrorType.OPTIONAL_NOT_HANDLED
         assert "'slip.carrier_note'" in str(exc_info.value)
 
+    def test_a_description_only_concept_is_never_entered(self, load_empty_library: Callable[[], str]) -> None:
+        """A concept declared as a table with a description alone is refused as having no structure."""
+        with pytest.raises(PipeValidationError) as exc_info:
+            _load_sequence(mthds_content=_DESCRIPTION_ONLY_BUNDLE, library_id=load_empty_library(), pipe_code="read_bulletin")
+
+        assert exc_info.value.error_type == PipeValidationErrorType.BINDING_PATH_UNRESOLVED
+        assert "'bulletin' holds a 'depot_notices.Bulletin', which is declared with neither a structure nor refines" in str(exc_info.value)
+
     @pytest.mark.asyncio(loop_scope="class")
     @pytest.mark.parametrize(
         "step_count",
@@ -468,13 +493,45 @@ class TestBindingTypedFlow:
 
         assert [item.number for item in response.pipe_output.main_stuff_as_items(item_type=NumberContent)] == [2.5, 4]
 
-    def test_a_root_stored_under_different_concepts_is_refused_before_the_run(self, load_empty_library: Callable[[], str]) -> None:
+    @pytest.mark.parametrize(
+        ("replacements", "stored_specs"),
+        [
+            pytest.param(
+                {},
+                "outcome 'swap_for_crate' of pipe 'swap_record' as 'Crate'; outcome 'swap_for_parcel' of pipe 'swap_record' as 'Parcel'",
+                id="outcomes-storing-different-concepts",
+            ),
+            pytest.param(
+                {
+                    # A `continue` outcome stores nothing, so the condition may hold nothing and leaves the caller's record in place.
+                    'crate = "swap_for_crate"': 'crate = "continue"',
+                    'output = "Text"\nexpression': 'output = "Text?"\nexpression',
+                    'what replaced it"\ninputs = { amount = "Number", mode = "Text" }': (
+                        'what replaced it"\ninputs = { record = "Invoice", amount = "Number", mode = "Text" }'
+                    ),
+                },
+                (
+                    "the value it held before step 1 (pipe 'swap_record'), which the step leaves when it stores nothing, as 'Invoice'; "
+                    "step 1 (pipe 'swap_record'), when it stores a value, as 'Parcel'"
+                ),
+                id="an-outcome-storing-another-concept-than-the-one-continue-leaves",
+            ),
+        ],
+    )
+    def test_a_root_stored_under_different_concepts_is_refused_before_the_run(
+        self, load_empty_library: Callable[[], str], replacements: dict[str, str], stored_specs: str
+    ) -> None:
         """Regression: the flow could not type a root the outcomes of a condition store under different concepts, so its binding
         was derived when it ran and the sequence could return a concept other than the one it declares. The binding is refused
         before the run, naming each outcome and what it stores.
         """
+        mthds_content = _NESTED_WRITES_BUNDLE
+        for old_text, new_text in replacements.items():
+            assert old_text in mthds_content
+            mthds_content = mthds_content.replace(old_text, new_text)
+
         with pytest.raises(PipeValidationError) as exc_info:
-            _load_sequence(mthds_content=_NESTED_WRITES_BUNDLE, library_id=load_empty_library(), pipe_code="read_swapped_weight")
+            _load_sequence(mthds_content=mthds_content, library_id=load_empty_library(), pipe_code="read_swapped_weight")
 
         assert exc_info.value.error_type == PipeValidationErrorType.BINDING_PATH_UNRESOLVED
         assert exc_info.value.pipe_code == "read_swapped_weight"
@@ -483,7 +540,7 @@ class TestBindingTypedFlow:
         assert (
             "the concept of 'record' is not known before the run, because the outcomes that may store it store it under different concepts" in message
         )
-        assert "outcome 'swap_for_crate' of pipe 'swap_record' as 'Crate'; outcome 'swap_for_parcel' of pipe 'swap_record' as 'Parcel'" in message
+        assert stored_specs in message
         assert "Store 'record' under one concept in every outcome, or bind inside each outcome" in message
 
     @pytest.mark.asyncio(loop_scope="class")

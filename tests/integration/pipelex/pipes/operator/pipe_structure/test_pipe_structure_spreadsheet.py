@@ -299,6 +299,19 @@ class TestPipeStructureSpreadsheet:
         ]
 
     @pytest.mark.asyncio(loop_scope="class")
+    async def test_a_value_the_standard_refuses_names_the_row_and_the_field(self, job_metadata: JobMetadata) -> None:
+        csv_bytes = b'item,amount\nPaper,"1,5"\n'
+        document = DocumentContent(url=_data_url(data=csv_bytes, mime_type="text/csv"), mime_type="text/csv", filename="budget.csv")
+
+        with pytest.raises(PipeRouterError) as exc_info:
+            await _run(pipe=_structure_pipe(), document=document, job_metadata=job_metadata, pipe_run_mode=PipeRunMode.LIVE)
+
+        assert isinstance(exc_info.value.__cause__, CsvCoercionError)
+        message = str(exc_info.value.__cause__)
+        assert "data row 1 (row 2)" in message
+        assert "field amount" in message
+
+    @pytest.mark.asyncio(loop_scope="class")
     async def test_the_rows_of_one_table_share_one_pattern_search_budget(self, job_metadata: JobMetadata, mocker: MockerFixture) -> None:
         """A table whose cells are each slow to search is refused at the first row past the output's shared budget."""
         clock = SearchClock.install(mocker=mocker)
