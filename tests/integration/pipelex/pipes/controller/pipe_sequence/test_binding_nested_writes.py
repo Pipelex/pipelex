@@ -249,6 +249,8 @@ class NestedShape(NamedTuple):
     runs: list[tuple["PipelineInputs", float | None]]
     # Edits of the shared pipes this shape makes, each an old text and the new text replacing it.
     replacements: tuple[tuple[str, str], ...] = ()
+    # Whether the shape stores `record`, or leaves the one the sequence is given.
+    is_record_stored: bool = True
 
 
 # A parcel handed over as an input, weighing three kilograms.
@@ -352,6 +354,7 @@ _NESTED_SHAPES = [
             record_concept_ref=f"{_DOMAIN}.Parcel",
             is_maybe_absent=False,
             runs=[({"record": _A_PARCEL}, 3)],
+            is_record_stored=False,
         ),
         id="a-batched-step-whose-branches-store-nothing-in-the-caller",
     ),
@@ -373,10 +376,15 @@ class TestBindingNestedWrites:
 
         assert set(sequence.needed_inputs().root) == shape.needed_inputs
         typed_flow = sequence.build_typed_flow()
-        record_spec = typed_flow.final_slots["record"].stuff_spec
-        assert record_spec is not None
-        assert record_spec.concept.concept_ref == shape.record_concept_ref
+        assert ("record" in typed_flow.written_slots) is shape.is_record_stored
+        if shape.is_record_stored:
+            record_spec = typed_flow.written_slots["record"].stuff_spec
+            assert record_spec is not None
+            assert record_spec.concept.concept_ref == shape.record_concept_ref
         assert typed_flow.binding_specs[1].concept.concept_ref == "native.Number"
+        # A binding naming a field `record` lacks is refused with the concept the flow types `record` as there.
+        with pytest.raises(PipeValidationError, match=f"'record' holds a '{shape.record_concept_ref}', which has no field 'height'"):
+            _load_sequence(mthds_content=mthds_content.replace('"record.weight"', '"record.height"'), library_id=load_empty_library())
         assert (sequence.analyze_taint().output_taint is not None) is shape.is_maybe_absent
         if shape.is_maybe_absent:
             plain_output_content = mthds_content.replace('output = "Number?"', 'output = "Number"')

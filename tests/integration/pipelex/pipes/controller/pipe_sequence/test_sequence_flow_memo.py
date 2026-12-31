@@ -152,7 +152,7 @@ class TestSequenceFlowMemo:
         """The same sequence, held by two libraries whose pipe of one code stores different concepts, types its flow in each."""
         first_library_id = load_empty_library()
         read_weight = _sequence(pipes=_load_pipes(mthds_content=_WEIGHING_BUNDLE, library_id=first_library_id), pipe_code="read_weight")
-        parcel_spec = read_weight.build_typed_flow().final_slots["parcel"].stuff_spec
+        parcel_spec = read_weight.build_typed_flow().written_slots["parcel"].stuff_spec
         assert parcel_spec is not None
         assert parcel_spec.concept.concept_ref == "depot_weighing.Parcel"
 
@@ -162,13 +162,13 @@ class TestSequenceFlowMemo:
             _load_pipes(mthds_content=_OTHER_WEIGHING_BUNDLE, library_id=second_library_id)
             second_library.pipe_library.add_new_pipe(read_weight)
             with scoped_current_library(library_id=second_library_id):
-                invoice_spec = read_weight.build_typed_flow().final_slots["parcel"].stuff_spec
+                invoice_spec = read_weight.build_typed_flow().written_slots["parcel"].stuff_spec
         finally:
             library_manager.teardown(library_id=second_library_id)
 
         assert invoice_spec is not None
         assert invoice_spec.concept.concept_ref == "depot_weighing.Invoice"
-        parcel_spec_again = read_weight.build_typed_flow().final_slots["parcel"].stuff_spec
+        parcel_spec_again = read_weight.build_typed_flow().written_slots["parcel"].stuff_spec
         assert parcel_spec_again is not None
         assert parcel_spec_again.concept.concept_ref == "depot_weighing.Parcel"
 

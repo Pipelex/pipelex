@@ -265,7 +265,9 @@ class TestPipeFuncTransportedEntrypoint:
 
         with recording_work_policy(limits={WorkPlace.FUNCTION_RESPONSE_READ: nb_bytes}) as policy:
             assert read_pipe_func_raised_report(result_json=result_json) is not None
-        with recording_work_policy(limits={WorkPlace.FUNCTION_RESPONSE_READ: nb_bytes - 1}), pytest.raises(WorkRefusedError):
-            read_pipe_func_raised_report(result_json=result_json.encode("utf-8"))
+        # Bytes that are no JSON are reported as no report when they are asked about too late.
+        for refused_json in (result_json.encode("utf-8"), b"{" * nb_bytes):
+            with recording_work_policy(limits={WorkPlace.FUNCTION_RESPONSE_READ: nb_bytes - 1}), pytest.raises(WorkRefusedError):
+                read_pipe_func_raised_report(result_json=refused_json)
 
         assert policy.amounts_at(place=WorkPlace.FUNCTION_RESPONSE_READ, measure=WorkMeasure.BYTES) == [nb_bytes]
