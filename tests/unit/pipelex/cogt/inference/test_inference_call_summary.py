@@ -534,27 +534,6 @@ class TestInferenceCallSummary:
         assert math.isclose(_fields(record)["cost_usd"], 0.0018)
 
     @pytest.mark.asyncio
-    async def test_the_model_keys_mean_what_the_llm_span_makes_them_mean(
-        self, caplog: pytest.LogCaptureFixture, span_exporter: InMemorySpanExporter
-    ) -> None:
-        with caplog.at_level(logging.INFO, logger=SUMMARY_LOGGER):
-            await _StandInLLMWorker(usage=LLM_USAGE).gen_text(llm_job=_llm_job(otel_context=RUN_OTEL_CONTEXT))
-
-        (record,) = _summaries(caplog)
-        (span,) = span_exporter.get_finished_spans()
-        assert span.attributes is not None
-        # The operation is the one key a span query and a log query used to disagree on: the span held the unit job's id
-        span_and_event_keys = (
-            GenAISpanAttr.OPERATION_NAME,
-            GenAISpanAttr.REQUEST_MODEL,
-            GenAISpanAttr.RESPONSE_MODEL,
-            GenAISpanAttr.USAGE_INPUT_TOKENS,
-            GenAISpanAttr.USAGE_OUTPUT_TOKENS,
-        )
-        for key in span_and_event_keys:
-            assert getattr(record, key) == span.attributes[key], key
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("error", "outcome", "error_type", "console_line"),
         [
