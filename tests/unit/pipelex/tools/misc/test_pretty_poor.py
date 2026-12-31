@@ -115,7 +115,7 @@ class TestPrettyPoor:
         NumberContent(number=3).pretty_print_content(title="Number")
 
         output = remove_ansi_escape_codes(capsys.readouterr().err)
-        assert "3" in output
+        assert "│ 3 " in output
         assert "object at 0x" not in output
 
     @pytest.mark.parametrize("held_in", ["itself", "list", "beside_a_decimal_and_a_set"])
