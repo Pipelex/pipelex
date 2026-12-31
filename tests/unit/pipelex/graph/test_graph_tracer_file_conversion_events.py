@@ -17,7 +17,7 @@ _PIPELINE_RUN_ID = "run_file_conversion_001"
 _GRAPH_ID = "graph-file-conversion"
 _T0 = datetime(2026, 11, 10, 9, 0, 0, tzinfo=UTC)
 _MADE_PDF = ReadablePdf(
-    pdf_uri="pipelex-storage://run/assets/report.docx.pdf",
+    pdf_uri="pipelex-storage://run/assets/report--docx--printed-pages.pdf",
     origin=PdfOrigin.MADE,
     converter_name="gotenberg",
     converter_version="gotenberg-8.40.0",
