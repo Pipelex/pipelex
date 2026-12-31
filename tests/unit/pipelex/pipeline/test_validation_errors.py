@@ -26,6 +26,7 @@ from pipelex.libraries.exceptions import LibraryLoadingError
 from pipelex.pipeline import validation_errors
 from pipelex.pipeline.exceptions import TreePythonSyntaxError, ValidateBundleError
 from pipelex.pipeline.validation_errors import ConceptSuggestions, build_validation_error_items, warning_problem_items
+from pipelex.suggested_fix import SetKeyOp
 from pipelex.validation_error_types import HintLintErrorType, PipeFactoryErrorType, PipeValidationErrorType, TemplateCheckErrorType
 
 
@@ -89,6 +90,7 @@ class TestBuildValidationErrorItems:
     def test_blueprint_item_carries_source_and_identity(self) -> None:
         """Blueprint errors now surface ``source`` and ``concept_code`` (dropped by the old extractor)."""
         blueprint_item = _build_items(_all_category_error())[0]
+        assert blueprint_item.category == ValidationErrorCategory.BLUEPRINT_VALIDATION
         assert blueprint_item.source == "sibling.mthds"
         assert blueprint_item.concept_code == "Customer"
         assert blueprint_item.pipe_code == "pipe_a"
@@ -112,6 +114,7 @@ class TestBuildValidationErrorItems:
     def test_pipe_validation_item_carries_source_field_name_and_field_path(self) -> None:
         """Pipe/concept-validation errors surface ``source`` and ``field_name`` alongside ``field_path``."""
         pipe_item = _build_items(_all_category_error())[2]
+        assert pipe_item.category == ValidationErrorCategory.PIPE_VALIDATION
         assert pipe_item.source == "main.mthds"
         assert pipe_item.field_name == "inputs"
         assert pipe_item.field_path == "pipe_c.inputs.y"
@@ -257,6 +260,29 @@ class TestBuildValidationErrorItems:
         assert problem_items is not None
         assert len(problem_items) == len(builder_dicts)
         assert [item.location.pipe if item.location else None for item in problem_items] == [item.get("pipe_code") for item in builder_dicts]
+
+    def test_enriched_pipe_validation_error_rides_a_suggested_fix(self) -> None:
+        """An enriched output-mismatch error data yields an item carrying the planner's suggested_fix."""
+        items = build_validation_error_items(
+            blueprint_errors=[],
+            factory_errors=[],
+            pipe_validation_errors=[
+                PipesAndConceptValidationErrorData(
+                    error_type=PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY,
+                    domain_code="testapp",
+                    source="main.mthds",
+                    pipe_code="list_ideas",
+                    message="output mismatch",
+                    field_path="",
+                    expected_output_ref="Idea[]",
+                ),
+            ],
+        )
+        assert len(items) == 1
+        suggested_fix = items[0].suggested_fix
+        assert suggested_fix is not None
+        assert suggested_fix.fix_code == "match-sequence-output"
+        assert suggested_fix.ops == [SetKeyOp(table_path=["pipe", "list_ideas"], key="output", value="Idea[]")]
 
     def test_non_fixable_blueprint_error_has_no_suggested_fix(self) -> None:
         """An un-enriched INVALID_PIPE_CODE_SYNTAX (no ``stripped_pipe_code``) keeps ``suggested_fix`` unset."""

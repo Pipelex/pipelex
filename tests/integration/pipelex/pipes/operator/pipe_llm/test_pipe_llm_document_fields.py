@@ -93,6 +93,7 @@ class TestPipeLLMDocumentFields:
             pytest.param("Form: $claim.form", "Form: [Document 2]", [_FORM], id="direct_field"),
             pytest.param("Form: {{ claim.form }}", "Form: [Document 2]", [_FORM], id="direct_field_in_jinja2"),
             pytest.param("Annexes: $claim.annexes", "Annexes: [Document 2]\n[Document 3]", [_FIRST_ANNEX, _SECOND_ANNEX], id="list_field"),
+            pytest.param("Report: $claim.inspection.report", "Report: [Document 2]", [_REPORT], id="two_levels_down"),
             pytest.param("{% with form = claim.form %}Form: {{ form }}{% endwith %}", "Form: [Document 2]", [_FORM], id="renamed_field"),
             pytest.param(
                 "$claim.title: $claim.form, titled {{ claim.form.title }}",

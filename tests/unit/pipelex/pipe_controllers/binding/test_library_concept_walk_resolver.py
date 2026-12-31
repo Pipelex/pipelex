@@ -232,6 +232,12 @@ class TestLibraryConceptWalkResolver:
         assert walkable_field.is_list is is_list
         assert walkable_field.may_hold_nothing is may_hold_nothing
 
+    def test_a_path_through_class_backed_concepts_derives(self, resolver: LibraryConceptWalkResolver) -> None:
+        derivation = derive_binding(path="vessel.ports_of_call.name", root=BindingRoot(concept_ref="harbour.Vessel"), resolver=resolver)
+
+        assert derivation.concept_ref == "native.Text"
+        assert derivation.multiplicity is True
+
     def test_a_field_whose_class_maps_to_no_concept_is_refused(self, resolver: LibraryConceptWalkResolver) -> None:
         with pytest.raises(BindingPathUnresolvedError, match="_OrphanRecord"):
             derive_binding(path="vessel.stowaway", root=BindingRoot(concept_ref="harbour.Vessel"), resolver=resolver)

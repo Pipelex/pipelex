@@ -272,9 +272,10 @@ class TestNeededInputsWalkBudget:
         assert len(absence.chain) == len(set(absence.chain))
         assert _step_count() < 100 * depth
 
-    def test_a_long_chain_of_sequences_loads(self, load_empty_library: Callable[[], str]) -> None:
+    @pytest.mark.parametrize("make_outline", [single_sequence_outline, sequence_outline])
+    def test_a_long_chain_of_sequences_loads(self, load_empty_library: Callable[[], str], make_outline: MakeOutline) -> None:
         """Walking one level takes two calls of the interpreter's stack, so a chain this long stays within the stack's limit."""
         depth = 420
-        pipes = _load(library_id=load_empty_library(), mthds_content=sequence_outline(depth=depth, has_loop=False))
+        pipes = _load(library_id=load_empty_library(), mthds_content=make_outline(depth=depth, has_loop=False))
 
         assert len(pipes) == depth + 1

@@ -78,3 +78,9 @@ class TestValidationDeadline:
             await validate_bundles_in_process(mthds_contents=[_outline_bundle(depth=1)], graph_pipe_code="invented_outline.level_1")
 
         assert _deadline_item_params(exc_info.value) == [{"limit": 0.5}]
+
+    async def test_a_validation_within_its_deadline_is_valid(self) -> None:
+        """The same kind of method, small enough, validates within the default deadline."""
+        report = await validate_bundles_in_process(mthds_contents=[_outline_bundle(depth=3)])
+
+        assert report.is_runnable

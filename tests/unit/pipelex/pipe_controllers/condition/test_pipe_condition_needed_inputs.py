@@ -191,6 +191,78 @@ class TestPipeConditionOutputValidation:
     2. If mapped pipes have different output concepts, PipeCondition's output MUST be Dynamic.
     """
 
+    def test_validate_output_all_pipes_same_output_must_match(self, load_empty_library: Callable[[], None]):
+        """Test that validation passes when all mapped pipes have the same output and PipeCondition matches it.
+
+        Special outcomes do not influence the output validation - only actual pipes matter.
+        """
+        load_empty_library()
+        domain_code = "test_domain"
+        concept_library = get_concept_library()
+        pipe_library = get_pipe_library()
+
+        # Create concepts
+        input_concept = ConceptFactory.make_from_blueprint(
+            domain_code=domain_code,
+            concept_code="Input",
+            blueprint_or_string_description=ConceptBlueprint(description="Input"),
+        )
+        output_concept = ConceptFactory.make_from_blueprint(
+            domain_code=domain_code,
+            concept_code="SharedOutput",
+            blueprint_or_string_description=ConceptBlueprint(description="Shared output"),
+        )
+        concept_library.add_concepts(concepts=[input_concept, output_concept])
+
+        # Create two pipes with the SAME output concept
+        pipe_a = PipeFactory[PipeLLM].make_from_blueprint(
+            domain_code=domain_code,
+            pipe_code="pipe_a",
+            blueprint=PipeLLMBlueprint(
+                description="Pipe A",
+                inputs={"input_a": input_concept.concept_ref},
+                output=output_concept.concept_ref,
+                prompt="Process A: $input_a",
+            ),
+            concept_codes_from_the_same_domain=[input_concept.code, output_concept.code],
+        )
+        pipe_library.add_new_pipe(pipe=pipe_a)
+
+        pipe_b = PipeFactory[PipeLLM].make_from_blueprint(
+            domain_code=domain_code,
+            pipe_code="pipe_b",
+            blueprint=PipeLLMBlueprint(
+                description="Pipe B",
+                inputs={"input_b": input_concept.concept_ref},
+                output=output_concept.concept_ref,
+                prompt="Process B: $input_b",
+            ),
+            concept_codes_from_the_same_domain=[input_concept.code, output_concept.code],
+        )
+        pipe_library.add_new_pipe(pipe=pipe_b)
+
+        # Create PipeCondition with the SAME output as mapped pipes
+        # Special outcome (CONTINUE) does not affect the output validation
+        pipe_condition_blueprint = PipeConditionBlueprint(
+            description="Condition with matching outputs",
+            inputs={"selector": "native.Text"},
+            output=f"{output_concept.concept_ref}?",
+            expression="selector",
+            outcomes={"a": "test_domain.pipe_a", "b": "test_domain.pipe_b"},
+            default_outcome=SpecialOutcome.CONTINUE,
+        )
+
+        pipe_condition = PipeFactory[PipeCondition].make_from_blueprint(
+            domain_code=domain_code,
+            pipe_code="test_condition",
+            blueprint=pipe_condition_blueprint,
+        )
+
+        # Should not raise - outputs match (special outcomes don't affect validation)
+        pipe_condition.validate_output_with_library()
+
+        concept_library.teardown()
+
     def test_validate_output_all_pipes_same_output_dynamic_not_allowed(self, load_empty_library: Callable[[], None]):
         """Test that using Dynamic output when all mapped pipes have the same output raises an error."""
         load_empty_library()
@@ -259,6 +331,134 @@ class TestPipeConditionOutputValidation:
             pipe_condition.validate_output_with_library()
 
         assert "same output" in str(exc_info.value).lower() or output_concept.concept_ref in str(exc_info.value)
+
+        concept_library.teardown()
+
+    def test_validate_output_all_pipes_same_output_anything_is_accepted(self, load_empty_library: Callable[[], None]):
+        """Test that Anything is accepted as the output of a condition whose only mapped pipe gives a concept."""
+        load_empty_library()
+        domain_code = "test_domain"
+        concept_library = get_concept_library()
+        pipe_library = get_pipe_library()
+
+        # Create concepts
+        input_concept = ConceptFactory.make_from_blueprint(
+            domain_code=domain_code,
+            concept_code="Input",
+            blueprint_or_string_description=ConceptBlueprint(description="Input"),
+        )
+        output_concept = ConceptFactory.make_from_blueprint(
+            domain_code=domain_code,
+            concept_code="SharedOutput",
+            blueprint_or_string_description=ConceptBlueprint(description="Shared output"),
+        )
+        concept_library.add_concepts(concepts=[input_concept, output_concept])
+
+        # Create one pipe with specific output
+        pipe_a = PipeFactory[PipeLLM].make_from_blueprint(
+            domain_code=domain_code,
+            pipe_code="pipe_a",
+            blueprint=PipeLLMBlueprint(
+                description="Pipe A",
+                inputs={"input_a": input_concept.concept_ref},
+                output=output_concept.concept_ref,
+                prompt="Process A: $input_a",
+            ),
+            concept_codes_from_the_same_domain=[input_concept.code, output_concept.code],
+        )
+        pipe_library.add_new_pipe(pipe=pipe_a)
+
+        # Create PipeCondition with Anything output
+        pipe_condition_blueprint = PipeConditionBlueprint(
+            description="Condition with Anything output over one concept",
+            inputs={"selector": "native.Text"},
+            output=f"{NativeConceptCode.ANYTHING.concept_ref}?",
+            expression="selector",
+            outcomes={"a": "test_domain.pipe_a"},
+            default_outcome=SpecialOutcome.CONTINUE,
+        )
+
+        pipe_condition = PipeFactory[PipeCondition].make_from_blueprint(
+            domain_code=domain_code,
+            pipe_code="test_condition",
+            blueprint=pipe_condition_blueprint,
+        )
+
+        # Should not raise - Anything takes any outcome
+        pipe_condition.validate_output_with_library()
+
+        concept_library.teardown()
+
+    def test_validate_output_different_outputs_requires_dynamic(self, load_empty_library: Callable[[], None]):
+        """Test that when pipes have different outputs, PipeCondition MUST use Dynamic."""
+        load_empty_library()
+        domain_code = "test_domain"
+        concept_library = get_concept_library()
+        pipe_library = get_pipe_library()
+
+        # Create concepts
+        input_concept = ConceptFactory.make_from_blueprint(
+            domain_code=domain_code,
+            concept_code="Input",
+            blueprint_or_string_description=ConceptBlueprint(description="Input"),
+        )
+        output_a = ConceptFactory.make_from_blueprint(
+            domain_code=domain_code,
+            concept_code="OutputA",
+            blueprint_or_string_description=ConceptBlueprint(description="Output A"),
+        )
+        output_b = ConceptFactory.make_from_blueprint(
+            domain_code=domain_code,
+            concept_code="OutputB",
+            blueprint_or_string_description=ConceptBlueprint(description="Output B"),
+        )
+        concept_library.add_concepts(concepts=[input_concept, output_a, output_b])
+
+        # Create two pipes with DIFFERENT output concepts
+        pipe_a = PipeFactory[PipeLLM].make_from_blueprint(
+            domain_code=domain_code,
+            pipe_code="pipe_a",
+            blueprint=PipeLLMBlueprint(
+                description="Pipe A",
+                inputs={"input_a": input_concept.concept_ref},
+                output=output_a.concept_ref,
+                prompt="Process A: $input_a",
+            ),
+            concept_codes_from_the_same_domain=[input_concept.code, output_a.code, output_b.code],
+        )
+        pipe_library.add_new_pipe(pipe=pipe_a)
+
+        pipe_b = PipeFactory[PipeLLM].make_from_blueprint(
+            domain_code=domain_code,
+            pipe_code="pipe_b",
+            blueprint=PipeLLMBlueprint(
+                description="Pipe B",
+                inputs={"input_b": input_concept.concept_ref},
+                output=output_b.concept_ref,
+                prompt="Process B: $input_b",
+            ),
+            concept_codes_from_the_same_domain=[input_concept.code, output_a.code, output_b.code],
+        )
+        pipe_library.add_new_pipe(pipe=pipe_b)
+
+        # Create PipeCondition with Dynamic output - REQUIRED when pipes have different outputs
+        pipe_condition_blueprint = PipeConditionBlueprint(
+            description="Condition with Dynamic output",
+            inputs={"selector": "native.Text"},
+            output=f"{NativeConceptCode.ANYTHING.concept_ref}?",
+            expression="selector",
+            outcomes={"a": "test_domain.pipe_a", "b": "test_domain.pipe_b"},
+            default_outcome=SpecialOutcome.CONTINUE,
+        )
+
+        pipe_condition = PipeFactory[PipeCondition].make_from_blueprint(
+            domain_code=domain_code,
+            pipe_code="test_condition",
+            blueprint=pipe_condition_blueprint,
+        )
+
+        # Should not raise - Dynamic is correct for different outputs
+        pipe_condition.validate_output_with_library()
 
         concept_library.teardown()
 
@@ -381,6 +581,69 @@ class TestPipeConditionSpecialOutcomes:
         assert isinstance(needed_inputs, InputStuffSpecs)
         assert variable_name in needed_inputs.root
         assert len(needed_inputs.root) == 1
+
+    def test_needed_inputs_with_mixed_pipe_and_fail(self, load_empty_library: Callable[[], None]):
+        """Test needed_inputs when some outcomes are pipes and some are FAIL."""
+        load_empty_library()
+        domain_code = "test_domain"
+        concept_library = get_concept_library()
+        pipe_library = get_pipe_library()
+
+        # Create concepts
+        input_concept = ConceptFactory.make_from_blueprint(
+            domain_code=domain_code,
+            concept_code="Input",
+            blueprint_or_string_description=ConceptBlueprint(description="Input"),
+        )
+        output_concept = ConceptFactory.make_from_blueprint(
+            domain_code=domain_code,
+            concept_code="Output",
+            blueprint_or_string_description=ConceptBlueprint(description="Output"),
+        )
+        concept_library.add_concepts(concepts=[input_concept, output_concept])
+
+        # Create a pipe for one of the outcomes
+        pipe_a = PipeFactory[PipeLLM].make_from_blueprint(
+            domain_code=domain_code,
+            pipe_code="success_pipe",
+            blueprint=PipeLLMBlueprint(
+                description="Success pipe",
+                inputs={"data": input_concept.concept_ref},
+                output=output_concept.concept_ref,
+                prompt="Process: $data",
+            ),
+            concept_codes_from_the_same_domain=[input_concept.code, output_concept.code],
+        )
+        pipe_library.add_new_pipe(pipe=pipe_a)
+
+        # Create PipeCondition with mixed outcomes: one pipe, one FAIL
+        # Special outcomes don't affect output validation - only actual pipes matter
+        pipe_condition_blueprint = PipeConditionBlueprint(
+            description="Condition with mixed pipe and FAIL",
+            inputs={"status": "native.Text"},
+            output=output_concept.concept_ref,
+            expression="status",
+            outcomes={
+                "success": "test_domain.success_pipe",  # Actual pipe
+                "error": SpecialOutcome.FAIL,  # Special outcome
+            },
+            default_outcome=SpecialOutcome.FAIL,
+        )
+
+        pipe_condition = PipeFactory[PipeCondition].make_from_blueprint(
+            domain_code=domain_code,
+            pipe_code="test_condition",
+            blueprint=pipe_condition_blueprint,
+        )
+
+        # Get needed inputs
+        needed_inputs = pipe_condition.needed_inputs()
+
+        # Should contain expression variable AND inputs from the actual pipe
+        assert "status" in needed_inputs.root  # From expression
+        assert "data" in needed_inputs.root  # From success_pipe
+
+        concept_library.teardown()
 
     def test_validate_output_with_only_special_outcomes(self, load_empty_library: Callable[[], None]):
         """Test that output validation passes when all outcomes are special (CONTINUE/FAIL)."""
