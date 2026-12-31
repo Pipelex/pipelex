@@ -310,6 +310,14 @@ class TestTemplateReadsAndSizes:
                 assert text_length <= repr_size(held, limit=10**12) < 10 * text_length
                 assert repr_size(held, limit=10**12, is_ascii=True) >= len(ascii(held))
 
+    @pytest.mark.parametrize("name", ["libellé_détaillé" * 20, "説明" * 100])
+    def test_the_accented_names_of_a_model_are_estimated_as_they_are_escaped(self, name: str) -> None:
+        fields: dict[str, Any] = {name: (int, 1)}
+        record_class: Any = create_model(f"Record_{name}", __base__=StructuredContent, **fields)
+        record: Any = record_class()
+        assert data_text_bound(record, limit=10**12) >= len(record.rendered_json())
+        assert repr_size([record], limit=10**12, is_ascii=True) >= len(ascii([record]))
+
     def test_the_escapes_of_a_held_text_are_estimated(self) -> None:
         held = [_PlainText(text="l'été\n" * 200)]
         assert repr_size(held, limit=10**12) >= len(repr(held))

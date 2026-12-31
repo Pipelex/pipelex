@@ -647,6 +647,13 @@ def _repr_leaf_size(value: Any, *, limit: int, is_ascii: bool) -> int:
 _UNNAMED_CONTAINER_TYPES: Final[frozenset[type]] = frozenset({list, tuple, dict, set, frozenset, Namespace, *_DICT_VIEW_TYPES})
 
 
+def _names_length(*, names: str) -> int:
+    """At most the length of `names`, written one after the other, where a letter outside ASCII may be written as its
+    escape, as JSON and `ascii` write it.
+    """
+    return len(names) if names.isascii() else json_string_length(names)
+
+
 def _container_names_size(*, value: object) -> int:
     """The length of the names a container's printed form writes: its class's, and those of a named tuple's fields."""
     kind = type(value)
@@ -654,7 +661,7 @@ def _container_names_size(*, value: object) -> int:
         return 0
     field_names: tuple[str, ...] = getattr(kind, "_fields", ()) if isinstance(value, tuple) else ()
     # A subclass of a list or of a dict may print its name around its brackets, and what it was made with.
-    return len(kind.__name__) + ELEMENT_UNITS + sum(map(len, field_names)) + 3 * len(field_names)
+    return _names_length(names=kind.__name__ + "".join(field_names)) + ELEMENT_UNITS + 3 * len(field_names)
 
 
 def _model_names_size(*, model: BaseModel) -> int:
@@ -662,9 +669,9 @@ def _model_names_size(*, model: BaseModel) -> int:
     name and its alias is written. The names of its extra fields are counted with their values (`_model_parts`).
     """
     kind = type(model)
-    size = len(kind.__name__) + sum(map(len, vars(model)))
+    size = _names_length(names=kind.__name__ + "".join(vars(model)))
     if kind.model_config.get("serialize_by_alias"):
-        size += sum(len(field.serialization_alias or "") for field in kind.model_fields.values())
+        size += _names_length(names="".join(field.serialization_alias or "" for field in kind.model_fields.values()))
     return size
 
 
