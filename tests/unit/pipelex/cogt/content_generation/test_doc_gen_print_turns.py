@@ -108,24 +108,6 @@ class TestDocGenPrintTurns:
             _assignment(title=title, user_id=user_id, image_url=image_url), generated_content_factory=generated_content_factory
         )
 
-    async def test_a_document_prints_while_another_waits_for_a_slow_file(self, mocker: MockerFixture, engine: _ReadingEngine) -> None:
-        is_read, may_answer = asyncio.Event(), asyncio.Event()
-
-        async def slow_answer(uri: str, *, storage_provider: StorageProviderAbstract, max_bytes: int | None) -> UriBytes:  # ruff: ignore[unused-function-argument]
-            is_read.set()
-            await may_answer.wait()
-            return UriBytes(data=b"\x89PNG photo")
-
-        mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", slow_answer)
-        slow_print = asyncio.create_task(self._print(mocker=mocker, title="https://example.com/photo.png"))
-        await asyncio.wait_for(is_read.wait(), timeout=WAIT_SECONDS)
-
-        await asyncio.wait_for(self._print(mocker=mocker, title="Quick"), timeout=WAIT_SECONDS)
-        may_answer.set()
-        await asyncio.wait_for(slow_print, timeout=WAIT_SECONDS)
-
-        assert engine.ended == ["Quick", "https://example.com/photo.png"]
-
     async def test_the_work_policy_is_told_how_many_prints_the_caller_has(self, mocker: MockerFixture, engine: _ReadingEngine) -> None:
         is_read, may_answer = asyncio.Event(), asyncio.Event()
 

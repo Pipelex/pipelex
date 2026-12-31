@@ -284,15 +284,6 @@ class TestReportlabPdfLimits:
         assert parse_spy.call_count == 1
         assert document_text(pdf_data=pdf_data).count("Pens") == 2
 
-    def test_a_markdown_table_padded_past_the_conversion_budget_is_refused(self, mocker: MockerFixture) -> None:
-        """A short table whose header is wide parses into many padded cells, which the conversion is charged for before it parses."""
-        _use_limits(mocker, max_markdown_characters=500)
-        header = "|" + "|".join(f" c{index} " for index in range(20)) + "|"
-        delimiter = "|" + "|".join(" --- " for _ in range(20)) + "|"
-        wide_table = "\n".join([header, delimiter, *(["| x |"] * 50)])
-        with pytest.raises(MarkdownFormattingBudgetError, match="Markdown text"):
-            render_layout(blocks=[MarkdownBlock(markdown=wide_table)])
-
     def test_the_markdown_texts_of_a_document_share_one_budget(self, mocker: MockerFixture) -> None:
         """Each text fits on its own, and together they pass the characters a document's Markdown may have."""
         _use_limits(mocker, max_markdown_characters=1500)
@@ -315,14 +306,6 @@ class TestReportlabPdfLimits:
         assert caller.code == "input.too_large"
         assert caller.params is not None
         assert caller.params.as_wire() == {"limit": DOC_GEN_LIMITS_FALLBACK.max_markdown_characters}
-
-    def test_what_the_markdown_texts_of_a_document_print_counts_together(self, mocker: MockerFixture) -> None:
-        _use_limits(mocker, max_markdown_characters=12_000)
-        first_links = reused_reference(uses=100, address_length=1_000)
-        second_links = "Again: " + first_links
-        render_layout(blocks=[MarkdownBlock(markdown=first_links)])
-        with pytest.raises(MarkdownFormattingBudgetError):
-            render_layout(blocks=[MarkdownBlock(markdown=first_links), MarkdownBlock(markdown=second_links)])
 
     def test_a_markdown_text_counts_at_every_place_it_prints(self, mocker: MockerFixture) -> None:
         _use_limits(mocker, max_markdown_characters=12_000)

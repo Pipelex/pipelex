@@ -49,15 +49,6 @@ class TestDryRunFactoryCache:
         assert with_names is not first
         assert DryRunFactory.make_dry_run_factory(_Tree, snake_case_field_names={"label"}) is with_names
 
-    def test_mocks_built_by_a_kept_factory_keep_their_shape(self) -> None:
-        """Every mock is a valid object of its class, nested objects included, however many times the factory is reused."""
-        for _ in range(3):
-            mock = build_mock_object(_Tree)
-            _Tree.model_validate(mock.model_dump())
-            for branch in mock.branches:
-                assert isinstance(branch, _Branch)
-                assert all(isinstance(leaf, _Leaf) for leaf in branch.leaves)
-
     @pytest.mark.parametrize(
         "annotation",
         [

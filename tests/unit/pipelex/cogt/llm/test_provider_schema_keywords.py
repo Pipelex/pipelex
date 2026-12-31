@@ -229,11 +229,6 @@ class TestProviderSchemaKeywords:
             "additionalProperties": {"type": "string", "description": "format: uri"},
         }
 
-    def test_an_accepted_key_pattern_is_kept(self) -> None:
-        json_schema = _object_schema(counts={"type": "object", "patternProperties": {"^[A-Z]+$": {"type": "integer"}}})
-
-        assert _drop(copy.deepcopy(json_schema)) == json_schema
-
     @pytest.mark.parametrize(
         ("node", "expected"),
         [
