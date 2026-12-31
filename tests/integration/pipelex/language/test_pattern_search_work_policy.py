@@ -13,7 +13,6 @@ from pipelex.cogt.content_generation.schema_to_model_factory import SchemaToMode
 from pipelex.core.concepts.contract_fact_projection import constrained_annotation
 from pipelex.errors.problem import ProblemView
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager
 from pipelex.language.contract_facts import (
     ContractFactKey,
     FactSiteType,
@@ -29,7 +28,6 @@ from tests.helpers.pattern_search_clock import SearchClock
 from tests.helpers.recording_work_policy import REFUSAL, RecordingWorkPolicy, recording_work_policy
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
     from pathlib import Path
 
     from pytest_mock import MockerFixture
@@ -75,16 +73,6 @@ async def _refusal_of_run(*, inputs: dict[str, Any]) -> PipelexProblem:
     with pytest.raises(PipelexError) as exc_info:
         await runner.execute(mthds_contents=[_NOTES_MTHDS], inputs={**_INPUTS, **inputs})
     return exc_info.value.to_problem(view=ProblemView.CALLER)
-
-
-@pytest.fixture
-def restored_library() -> Generator[None, None, None]:
-    """Tear down the library a validation leaves open."""
-    yield
-    library_id = get_current_library_id_or_none()
-    if library_id is not None:
-        get_library_manager().teardown(library_id=library_id)
-        clear_current_library()
 
 
 class TestPatternSearchWorkPolicy:
@@ -182,7 +170,7 @@ class TestPatternSearchWorkPolicy:
         assert process_policy.requests == []
 
     @pytest.mark.asyncio(loop_scope="function")
-    @pytest.mark.usefixtures("restored_library")
+    @pytest.mark.usefixtures("restore_current_library")
     @pytest.mark.parametrize(
         ("inputs", "refused_input", "field"),
         [
@@ -211,7 +199,7 @@ class TestPatternSearchWorkPolicy:
         assert _PAST not in problem.model_dump_json()
 
     @pytest.mark.asyncio(loop_scope="function")
-    @pytest.mark.usefixtures("restored_library")
+    @pytest.mark.usefixtures("restore_current_library")
     async def test_a_row_of_a_table_is_refused_in_the_words_of_the_policy(self, tmp_path: Path) -> None:
         table_path = tmp_path / "notes.csv"
         table_path.write_text(f"word\nabc\n{_PAST}\n", encoding="utf-8")
@@ -224,7 +212,7 @@ class TestPatternSearchWorkPolicy:
         assert [(item.code, item.location) for item in problem.errors] == [(PipelexErrorCode.DEPLOYMENT_WORK_REFUSED, ProblemLocation(field="word"))]
 
     @pytest.mark.asyncio(loop_scope="function")
-    @pytest.mark.usefixtures("restored_library")
+    @pytest.mark.usefixtures("restore_current_library")
     @pytest.mark.parametrize("inputs", [{"plain": "ABC"}, {"note": {"word": "ABC"}}, {"notes": [{"word": "ABC"}]}])
     async def test_any_other_broken_constraint_names_the_input_and_the_field_alone(self, inputs: dict[str, Any]) -> None:
         """The reason of any other break may hold the pattern or the text, so the caller's problem lists nothing of it."""
@@ -235,7 +223,7 @@ class TestPatternSearchWorkPolicy:
         assert "ABC" not in problem.model_dump_json()
 
     @pytest.mark.asyncio(loop_scope="function")
-    @pytest.mark.usefixtures("restored_library")
+    @pytest.mark.usefixtures("restore_current_library")
     async def test_an_input_without_a_pattern_is_never_refused(self) -> None:
         runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)
         with recording_work_policy(limits=_LIMITS, limited_measure=WorkMeasure.CHARACTERS):
