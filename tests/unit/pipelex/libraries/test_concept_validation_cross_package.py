@@ -71,3 +71,37 @@ class TestConceptValidationCrossPackageLibrary:
 
         with pytest.raises(LibraryError, match="was not found in dependency"):
             library.validate_concept_library_with_libraries()
+
+    def test_validate_concept_library_passes_with_loaded_dependency(self):
+        """validate_concept_library_with_libraries passes when target exists in child library."""
+        library = LibraryFactory.make_empty()
+        child = _make_child_library()
+        target_concept = _make_stub_concept(code="WeightedScore", domain_code="scoring")
+        child.concept_library.add_new_concept(target_concept)
+        library.dependency_libraries["scoring_dep"] = child
+
+        # Add concept with cross-package refines
+        concept = _make_stub_concept(
+            code="RefinedScore",
+            domain_code="my_domain",
+            refines="scoring_dep->scoring.WeightedScore",
+        )
+        library.concept_library.add_new_concept(concept)
+
+        # Should not raise
+        library.validate_concept_library_with_libraries()
+
+    def test_validate_concept_library_skips_unloaded_dependency(self):
+        """An unloaded dependency is let through here: a crate carries none, and a load that resolves them refuses it earlier."""
+        library = LibraryFactory.make_empty()
+        # No child library registered for "unknown_dep"
+
+        concept = _make_stub_concept(
+            code="RefinedScore",
+            domain_code="my_domain",
+            refines="unknown_dep->scoring.WeightedScore",
+        )
+        library.concept_library.add_new_concept(concept)
+
+        # Should not raise
+        library.validate_concept_library_with_libraries()
