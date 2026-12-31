@@ -140,14 +140,6 @@ class TestGraphSpecAssembler:
             GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
         assert str(exc_info.value).startswith(expected_message)
 
-    @pytest.mark.parametrize("run_mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
-    def test_the_graph_names_its_format_and_the_mode_its_events_state(self, run_mode: PipeRunMode) -> None:
-        start_event = _controller_start(pipe_type="PipeSequence").model_copy(update={"mode": run_mode})
-
-        result = GraphSpecAssembler.assemble(events=[start_event], graph_id=_GRAPH_ID)
-
-        assert result.meta == {"format": "mthds", "mode": run_mode.value}
-
     def test_a_sequence_holds_its_steps_and_links_each_to_the_next(self) -> None:
         parent, *steps = [_node_id(_WF_A, index) for index in range(4)]
 

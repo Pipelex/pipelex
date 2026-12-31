@@ -240,6 +240,17 @@ class TestTemplateReadsAndSizes:
         for conversion in conversions:
             conversion.assert_not_called()
 
+    @pytest.mark.parametrize("template_source", _CONVERTING_TEMPLATES)
+    def test_short_parts_shared_at_many_levels_are_refused_before_they_are_converted(self, template_source: str, mocker: MockerFixture) -> None:
+        conversions = [
+            mocker.patch.object(StructuredContent, method_name, side_effect=AssertionError("converted"))
+            for method_name in ("rendered_plain", "rendered_markdown", "render_with_images")
+        ]
+        with pytest.raises(RenderBudgetExceededError):
+            _render_async(template_source=template_source, value=_shared_parts(levels=12), budget=RenderBudget(total=64 * 1024))
+        for conversion in conversions:
+            conversion.assert_not_called()
+
     def test_the_estimate_is_of_the_order_of_the_text(self) -> None:
         value = _shared_parts(levels=6)
         text_length = len(str(value))

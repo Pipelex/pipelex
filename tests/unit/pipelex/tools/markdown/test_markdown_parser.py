@@ -185,6 +185,10 @@ class TestMarkdownParser:
             cells = sum(1 for token in parser.parse(document) if token.type in {"th_open", "td_open"})
             assert table_cells_bound(markdown_text=document) >= cells, repr(document)
 
+    def test_a_reused_reference_is_counted_at_every_use(self) -> None:
+        document = "[a][r] " * 1000 + "\n\n[r]: /" + "y" * 10_000
+        assert html_length_bound(tokens=get_markdown_parser().parse(document)) >= 1000 * 10_000
+
     def test_a_table_with_outer_pipes_counts_its_own_columns(self) -> None:
         document = "| a | b |\n|---|---|\n" + "| x | y |\n" * 99
         assert table_lines_bound(markdown_text=document) == 2 * 100

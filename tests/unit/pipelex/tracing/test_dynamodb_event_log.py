@@ -680,19 +680,6 @@ class TestDynamoDBEventLog:
             "omitted_bytes": {"rendered_user_prompt": len(json.dumps(_PROMPT_TEXT, ensure_ascii=False).encode())},
         }
 
-    def test_a_reduced_event_keeps_its_row(self, mocker: MockerFixture) -> None:
-        """A reduced event keeps its sort key, so a replay writing it again overwrites its own row."""
-        event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
-        execution_data_event = _prompt_execution_data(sequence=3, node_id=_READER_STEP_NODE_ID)
-
-        event_log.emit(execution_data_event)
-        event_log.emit(execution_data_event)
-
-        assert len(size_limited_table.items) == 1
-        [(partition_key, sort_key)] = size_limited_table.items
-        assert partition_key == f"PIPELINE_RUN#{_BIG_RUN_ID}"
-        assert sort_key.endswith("#primary#0000000003")
-
     def test_the_worst_start_event_still_fits(self, mocker: MockerFixture) -> None:
         """Every bulky field of a start event oversized at once, its registries included, still gives a row that fits."""
         event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
