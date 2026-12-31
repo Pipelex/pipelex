@@ -435,13 +435,17 @@ class TestPrintTurns:
     def test_a_caller_leaves_one_turn_to_another_and_no_more(self) -> None:
         turns = PrintTurns(max_working=4)
         all_at_work = threading.Barrier(5)
+        all_asked = threading.Barrier(4)
         may_end = threading.Event()
 
         def print_holding(caller_id: str) -> bool:
             with turns.asked_for(caller_id=caller_id) as turn, turns.working(turn=turn):
                 all_at_work.wait(WAIT_SECONDS)
                 assert may_end.wait(WAIT_SECONDS)
-                return turns.is_owed_to_another(turn=turn)
+                is_owed = turns.is_owed_to_another(turn=turn)
+                # A turn given up before the others have asked would let bob's print start, and nothing would wait any more.
+                all_asked.wait(WAIT_SECONDS)
+                return is_owed
 
         def print_starting() -> None:
             with turns.asked_for(caller_id="bob") as turn, turns.working(turn=turn):
