@@ -39,28 +39,27 @@ def _serve_from(*, mocker: MockerFixture, response: httpx.Response) -> None:
 class TestLoadBytesAndMimeTypeFromAnyUri:
     """The loader returns a file's bytes with the media type its source gives it, and never guesses one."""
 
-    async def test_an_https_url_returns_the_type_the_response_declares(self, mocker: MockerFixture) -> None:
-        """A URL with no extension still says what it serves: the response's `Content-Type`, bare and lowercased."""
-        _serve_from(mocker=mocker, response=served_response(content=CSS_BYTES, headers={"Content-Type": "Text/CSS; charset=utf-8"}))
+    @pytest.mark.parametrize(
+        ("content_type", "expected_mime_type"),
+        [
+            ("Text/CSS; charset=utf-8", "text/css"),
+            ("application/octet-stream", "application/octet-stream"),
+            (None, None),
+        ],
+    )
+    async def test_an_https_url_returns_the_type_the_response_declares(
+        self, mocker: MockerFixture, content_type: str | None, expected_mime_type: str | None
+    ) -> None:
+        """A URL with no extension still says what it serves: the response's `Content-Type`, bare and lowercased.
+
+        A generic type says nothing, but deciding so is the engine's call: the loader reports it unchanged.
+        """
+        headers = {"Content-Type": content_type} if content_type else None
+        _serve_from(mocker=mocker, response=served_response(content=CSS_BYTES, headers=headers))
 
         loaded = await load_bytes_and_mime_type_from_any_uri(STYLESHEET_URL)
 
-        assert loaded == UriBytes(data=CSS_BYTES, mime_type="text/css")
-
-    async def test_an_https_url_whose_response_declares_no_type_returns_none(self, mocker: MockerFixture) -> None:
-        _serve_from(mocker=mocker, response=served_response(content=CSS_BYTES))
-
-        loaded = await load_bytes_and_mime_type_from_any_uri(STYLESHEET_URL)
-
-        assert loaded == UriBytes(data=CSS_BYTES, mime_type=None)
-
-    async def test_a_declared_octet_stream_is_returned_as_declared(self, mocker: MockerFixture) -> None:
-        """A generic type says nothing, but deciding so is the engine's call: the loader reports it unchanged."""
-        _serve_from(mocker=mocker, response=served_response(content=CSS_BYTES, headers={"Content-Type": "application/octet-stream"}))
-
-        loaded = await load_bytes_and_mime_type_from_any_uri(STYLESHEET_URL)
-
-        assert loaded.mime_type == "application/octet-stream"
+        assert loaded == UriBytes(data=CSS_BYTES, mime_type=expected_mime_type)
 
     @pytest.mark.parametrize(
         ("declared_type", "expected_mime_type"),

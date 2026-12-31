@@ -57,8 +57,10 @@ class TestJSONContentEdgeCases:
                 },
             },
             {"numbers": list(range(100))},
+            {"user": {"name": "John", "age": 30}, "active": True},
+            {},
         ],
-        ids=["special characters", "numbers", "booleans and null", "deep nesting", "large array"],
+        ids=["special characters", "numbers", "booleans and null", "deep nesting", "large array", "nested object", "empty object"],
     )
     async def test_json_roundtrips_through_rendered_plain(self, json_obj: dict[str, Any]):
         """The plain rendering parses back to the same JSON, types included (`true` is never `1`)."""
