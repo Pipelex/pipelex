@@ -100,14 +100,14 @@ class TestConceptStructureBlueprintConceptType:
                 concept_ref="my_domain.SubDomain.Concept",
             )
 
-    def test_malformed_item_concept_ref_rejected(self):
+    @pytest.mark.parametrize("malformed_ref", ["lib->other->scoring.WeightedScore", "my lib->scoring.WeightedScore", "scoring.WeightedScore\n"])
+    def test_malformed_concept_ref_rejected(self, malformed_ref: str):
         """The ref of a list's items is held to the same format as the ref of a single concept."""
         with pytest.raises(ValidationError, match="must be a valid concept ref"):
+            ConceptStructureBlueprint(description="The score", type=ConceptStructureBlueprintFieldType.CONCEPT, concept_ref=malformed_ref)
+        with pytest.raises(ValidationError, match="must be a valid concept ref"):
             ConceptStructureBlueprint(
-                description="The scores",
-                type=ConceptStructureBlueprintFieldType.LIST,
-                item_type="concept",
-                item_concept_ref="lib->other->scoring.WeightedScore",
+                description="The scores", type=ConceptStructureBlueprintFieldType.LIST, item_type="concept", item_concept_ref=malformed_ref
             )
 
     def test_list_of_concepts_can_be_optional(self):

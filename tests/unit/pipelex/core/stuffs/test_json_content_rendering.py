@@ -19,6 +19,12 @@ def remove_ansi_escape_codes(text: str) -> str:
 class TestJSONContentRendering:
     """Test JSONContent rendering methods."""
 
+    # rendered_plain() tests
+
+    async def test_rendered_plain_empty(self):
+        """An empty object renders as `{}`, with nothing between the braces."""
+        assert await JSONContent(json_obj={}).rendered_plain_async() == "{}"
+
     # rendered_json() tests
 
     async def test_rendered_json_matches_plain(self):

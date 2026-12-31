@@ -116,9 +116,11 @@ class _EvictingRequest:
 
 
 class TestMethodCloneCache:
-    def test_a_bare_reference_resolves_to_the_default_branch_head(self, origin: tuple[str, Path]):
+    @pytest.mark.parametrize("ref", [_REF, _BARE_REF], ids=["annotated-tag", "default-branch"])
+    def test_a_reference_resolves_to_its_commit(self, origin: tuple[str, Path], ref: MethodRef):
+        """An annotated tag gives the commit it points at, not the tag object's own SHA, and a bare reference the head of the default branch."""
         clone_url, repo = origin
-        assert resolve_remote_commit_sha(ref=_BARE_REF, clone_url=clone_url) == _git("rev-parse", "HEAD", cwd=repo)
+        assert resolve_remote_commit_sha(ref=ref, clone_url=clone_url) == _git("rev-parse", "HEAD", cwd=repo)
 
     def test_branch_names_are_refused_as_tags(self, origin: tuple[str, Path]):
         clone_url, _ = origin
@@ -275,6 +277,26 @@ class TestMethodCloneCache:
         assert not first.clone_dir.exists(), "once nothing reads a clone, the bounds evict it"
         assert evicting.package is not None
         assert evicting.package.clone_dir.is_dir()
+
+    def test_a_request_does_not_wait_on_another_requests_reads(self, origin: tuple[str, Path], tmp_path: Path):
+        """A cache hit is served while another request is still reading a different package out of the cache."""
+        clone_url, repo = origin
+        cache = MethodCloneCache(root_dir=tmp_path / "cache")
+        second_ref = _tag_a_new_version(repo=repo, tag="v0.2.0")
+        with cache.pinned_package(ref=second_ref, clone_url=clone_url):
+            pass
+        served = threading.Event()
+
+        def _read_the_second_package() -> None:
+            with cache.pinned_package(ref=second_ref, clone_url=clone_url) as package:
+                (package.package_dir / "documents.mthds").read_text(encoding="utf-8")
+                served.set()
+
+        with cache.pinned_package(ref=_REF, clone_url=clone_url):
+            other_request = threading.Thread(target=_read_the_second_package, daemon=True)
+            other_request.start()
+            assert served.wait(timeout=_JOIN_TIMEOUT_SECONDS), "a request waited on another request's reads"
+        other_request.join(timeout=_JOIN_TIMEOUT_SECONDS)
 
     def test_a_pin_whose_holder_ended_does_not_keep_its_clone(self, origin: tuple[str, Path], tmp_path: Path, mocker: MockerFixture):
         """A pin left by a process that ended without releasing it is free, so the bounds evict its clone."""

@@ -106,6 +106,13 @@ class TestPublishWorkflowBranches:
         assert (tmp_path / "output").read_text(encoding="utf-8").splitlines() == [f"sha={RELEASE_SHA}", "push_latest=false"]
 
     @needs_jq
+    def test_the_image_of_a_stable_version_on_a_pre_release_branch_can_be_retried_from_main(self, tmp_path: Path) -> None:
+        """The branch is found by its name alone, however it spells the candidate and whatever the version."""
+        result = _run_step(workflow=DOCKER_HUB_WORKFLOW, started_from="main", commit_branch="pre-release/v1.2.3-rc.1", tmp_path=tmp_path)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert f"{RELEASE_SHA} is on pre-release/v1.2.3-rc.1" in result.stdout
+
+    @needs_jq
     def test_the_image_of_a_commit_on_no_release_branch_is_refused(self, tmp_path: Path) -> None:
         result = _run_step(workflow=DOCKER_HUB_WORKFLOW, started_from="main", commit_branch="pre-release/v1.2.3/notes", tmp_path=tmp_path)
         assert result.returncode == 1

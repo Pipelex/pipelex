@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from kajson import kajson
@@ -9,7 +9,9 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.stuffs.composite_content import CompositeContent
+from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.markdown_content import MarkdownContent
+from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
@@ -63,6 +65,11 @@ class TestCompositeContent:
         assert dump["short_summary"]["text"] == "short"
         assert dump["detailed_summary"]["text"] == "long and detailed"
 
+    def test_model_validate_preserves_unknown_fields(self):
+        """The whole point of Composite: unknown fields must NOT be silently dropped."""
+        composite = CompositeContent.model_validate({"alpha": {"text": "a"}, "beta": {"text": "b"}})
+        assert composite.smart_dump() == {"alpha": {"text": "a"}, "beta": {"text": "b"}}
+
     @pytest.mark.parametrize(
         ("components"),
         [case[1] for case in CompositeContentCases.COMPONENTS_WITH_MARKER_NAMES],
@@ -100,6 +107,29 @@ class TestCompositeContent:
         assert hydrated_content.components == components
         for component_name, component in components.items():
             assert type(hydrated_content.components[component_name]) is type(component)
+
+    def test_transport_round_trip_preserves_component_types(self):
+        """The transport dump, hydrated as it is, gives back typed components, a list built for one class of items included."""
+        composite = CompositeContent.model_validate(
+            {
+                "summary": TextContent(text="overall summary"),
+                "score": NumberContent(number=42),
+                "highlights": ListContent[TextContent](items=[TextContent(text="first"), TextContent(text="second")]),
+            }
+        )
+        concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.COMPOSITE)
+        stuff = StuffFactory.make_stuff(concept=concept, content=composite, name="combo")
+
+        hydrated_memory = hydrate_working_memory(WorkingMemoryFactory.make_from_single_stuff(stuff).dump_for_transport())
+
+        hydrated_content = hydrated_memory.get_stuff("combo").content
+        assert isinstance(hydrated_content, CompositeContent)
+        assert hydrated_content.smart_dump() == composite.smart_dump()
+        components = hydrated_content.components
+        assert [type(component) for component in components.values()] == [TextContent, NumberContent, ListContent]
+        highlights = cast("ListContent[TextContent]", components["highlights"])
+        assert [type(item) for item in highlights.items] == [TextContent, TextContent]
+        assert [item.text for item in highlights.items] == ["first", "second"]
 
     def test_rendered_markdown_surfaces_named_sub_contents(self):
         composite = CompositeContent.model_validate(

@@ -174,10 +174,21 @@ class TestNeededInputsWalkBudget:
             step_counts.add(_step_count())
         assert len(step_counts) == 1
 
-    @pytest.mark.parametrize("make_outline", _LOOPING_OUTLINES)
-    def test_a_run_of_a_validated_method_takes_no_step(self, load_empty_library: Callable[[], str], make_outline: MakeOutline) -> None:
+    @pytest.mark.parametrize(
+        "mthds_content",
+        [
+            pytest.param(sequence_outline(depth=6, has_loop=True), id="sequences"),
+            pytest.param(single_sequence_outline(depth=6, has_loop=True), id="single_sequences"),
+            pytest.param(parallel_outline(depth=6, has_loop=True), id="parallels"),
+            pytest.param(condition_outline(depth=6, has_loop=True), id="conditions"),
+            pytest.param(conditions_only_outline(depth=6, has_loop=True), id="conditions_only"),
+            # A run asks such a parallel which of its branches may give nothing, which the load worked out though nothing stores them.
+            pytest.param(one_note_parallel(depth=4), id="parallel_keeping_its_results"),
+        ],
+    )
+    def test_a_run_of_a_validated_method_takes_no_step(self, load_empty_library: Callable[[], str], mthds_content: str) -> None:
         """A library kept for many runs reads what its load worked out, so it never comes closer to the budget."""
-        pipes = _load(library_id=load_empty_library(), mthds_content=make_outline(depth=6, has_loop=True))
+        pipes = _load(library_id=load_empty_library(), mthds_content=mthds_content)
         nb_steps = _step_count()
 
         for _ in range(3):
@@ -260,15 +271,6 @@ class TestNeededInputsWalkBudget:
         assert absence.chain
         assert len(absence.chain) == len(set(absence.chain))
         assert _step_count() < 100 * depth
-
-    def test_a_run_of_a_parallel_keeping_its_results_takes_no_step(self, load_empty_library: Callable[[], str]) -> None:
-        """A run asks such a parallel which of its branches may give nothing, which the load worked out though nothing stores them."""
-        pipes = {pipe.code: pipe for pipe in _load(library_id=load_empty_library(), mthds_content=one_note_parallel(depth=4))}
-        nb_steps = _step_count()
-
-        _ask_everything(pipes=[pipes["ask_twice"]])
-
-        assert _step_count() == nb_steps
 
     @pytest.mark.parametrize("make_outline", [single_sequence_outline, sequence_outline])
     def test_a_long_chain_of_sequences_loads(self, load_empty_library: Callable[[], str], make_outline: MakeOutline) -> None:
