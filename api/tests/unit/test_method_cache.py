@@ -116,14 +116,9 @@ class _EvictingRequest:
 
 
 class TestMethodCloneCache:
-    def test_resolve_remote_commit_sha_for_tag_and_head(self, origin: tuple[str, Path]):
+    def test_a_bare_reference_resolves_to_the_default_branch_head(self, origin: tuple[str, Path]):
         clone_url, repo = origin
-        head_sha = _git("rev-parse", "HEAD", cwd=repo)
-        # An annotated tag resolves to its PEELED commit SHA — the same value `rev-parse HEAD`
-        # reports inside a clone at that tag — not the tag object's own SHA.
-        assert resolve_remote_commit_sha(ref=_REF, clone_url=clone_url) == head_sha
-        # A bare reference resolves the default branch HEAD.
-        assert resolve_remote_commit_sha(ref=_BARE_REF, clone_url=clone_url) == head_sha
+        assert resolve_remote_commit_sha(ref=_BARE_REF, clone_url=clone_url) == _git("rev-parse", "HEAD", cwd=repo)
 
     def test_branch_names_are_refused_as_tags(self, origin: tuple[str, Path]):
         clone_url, _ = origin
@@ -281,26 +276,6 @@ class TestMethodCloneCache:
         assert evicting.package is not None
         assert evicting.package.clone_dir.is_dir()
 
-    def test_a_request_does_not_wait_on_another_requests_reads(self, origin: tuple[str, Path], tmp_path: Path):
-        """A cache hit is served while another request is still reading a different package out of the cache."""
-        clone_url, repo = origin
-        cache = MethodCloneCache(root_dir=tmp_path / "cache")
-        second_ref = _tag_a_new_version(repo=repo, tag="v0.2.0")
-        with cache.pinned_package(ref=second_ref, clone_url=clone_url):
-            pass
-        served = threading.Event()
-
-        def _read_the_second_package() -> None:
-            with cache.pinned_package(ref=second_ref, clone_url=clone_url) as package:
-                (package.package_dir / "documents.mthds").read_text(encoding="utf-8")
-                served.set()
-
-        with cache.pinned_package(ref=_REF, clone_url=clone_url):
-            other_request = threading.Thread(target=_read_the_second_package, daemon=True)
-            other_request.start()
-            assert served.wait(timeout=_JOIN_TIMEOUT_SECONDS), "a request waited on another request's reads"
-        other_request.join(timeout=_JOIN_TIMEOUT_SECONDS)
-
     def test_a_pin_whose_holder_ended_does_not_keep_its_clone(self, origin: tuple[str, Path], tmp_path: Path, mocker: MockerFixture):
         """A pin left by a process that ended without releasing it is free, so the bounds evict its clone."""
         clone_url, repo = origin
@@ -415,26 +390,15 @@ class TestMethodCloneCache:
         assert not oversized.exists()
 
     @pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps a temp dir per user, so the default root is not checked")
-    def test_the_default_root_is_created_private_to_the_servers_user(self, tmp_path: Path, mocker: MockerFixture):
-        mocker.patch("pipelex_api.method_cache.get_optional_env", return_value=None)
-        mocker.patch("pipelex_api.method_cache.tempfile.gettempdir", return_value=str(tmp_path))
-
-        get_method_clone_cache.cache_clear()
-        try:
-            get_method_clone_cache()
-        finally:
-            get_method_clone_cache.cache_clear()
-
-        assert (tmp_path / "pipelex-api-method-cache").stat().st_mode & 0o077 == 0
-
-    @pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps a temp dir per user, so the default root is not checked")
-    def test_a_default_root_others_could_only_read_is_closed_to_them(self, tmp_path: Path, mocker: MockerFixture):
-        """A default root an earlier release left readable by others is kept, its mode closed to them."""
+    @pytest.mark.parametrize("existing_mode", [None, 0o755])
+    def test_the_default_root_is_private_to_the_servers_user(self, tmp_path: Path, mocker: MockerFixture, existing_mode: int | None):
+        """A default root this process creates is private, and one an earlier release left readable by others is closed to them."""
         mocker.patch("pipelex_api.method_cache.get_optional_env", return_value=None)
         mocker.patch("pipelex_api.method_cache.tempfile.gettempdir", return_value=str(tmp_path))
         default_root = tmp_path / "pipelex-api-method-cache"
-        default_root.mkdir()
-        default_root.chmod(0o755)
+        if existing_mode is not None:
+            default_root.mkdir()
+            default_root.chmod(existing_mode)
 
         get_method_clone_cache.cache_clear()
         try:

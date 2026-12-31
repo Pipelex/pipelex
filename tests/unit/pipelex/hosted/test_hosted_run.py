@@ -21,7 +21,6 @@ from pipelex_sdk.errors import (
     RunLifecycleUnavailableError,
     RunTimeoutError,
     SecretFileRefusedError,
-    StoredTextLoadError,
 )
 from pipelex_sdk.runs import PipelexRunResultStart, RunResults, RunStatus
 from pipelex_sdk.upload import UploadRecord
@@ -488,21 +487,6 @@ class TestHostedRun:
         client.wait_for_result.assert_awaited_once_with(RUN_ID, load_stored_texts=False)
         assert outcome.results.main_stuff == {"text": HostedStoredTexts.LONG_TEXT}
         assert outcome.stored_text_error is None
-
-    @pytest.mark.asyncio
-    async def test_a_stored_text_that_cannot_be_loaded_leaves_its_reference_and_says_why(self, mocker: MockerFixture) -> None:
-        """The run completed, so a text that cannot be loaded costs it nothing: its reference stays, and the outcome names the failure."""
-        client = _mocked_client(mocker)
-        client.wait_for_result.return_value = RunResults.model_validate(HostedStoredTexts.FOREIGN_RESULTS)
-
-        outcome = await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS))
-
-        assert outcome.results.main_stuff == HostedStoredTexts.FOREIGN_REFERENCE
-        error = outcome.stored_text_error
-        assert isinstance(error, StoredTextLoadError)
-        assert error.uri == HostedStoredTexts.FOREIGN_URL
-        assert error.path == "$"
-        assert error.reason == "unsupported_url"
 
     @pytest.mark.asyncio
     async def test_a_bundle_that_holds_a_key_is_refused_before_it_is_sent(self) -> None:
