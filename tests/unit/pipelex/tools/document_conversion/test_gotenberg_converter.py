@@ -170,6 +170,16 @@ class TestGotenbergConverter:
         assert problem.diagnostics is not None
         assert problem.diagnostics.params == {"component": "runtime.document_conversion"}
 
+    @pytest.mark.parametrize("status", [400, 422, 429, 500, 504])
+    async def test_the_pdf_is_the_one_answered_after_a_failure_naming_no_version(self, status: int) -> None:
+        gotenberg = _ScriptedGotenberg(answers=[_status(status), _pdf()])
+        converter = _make_converter(gotenberg=gotenberg)
+
+        converted = await converter.convert_to_pdf(data=SOURCE_BYTES, format_key="docx")
+
+        assert converted.pdf_bytes == PDF_BYTES
+        assert len(gotenberg.convert_requests) == 2
+
     @pytest.mark.parametrize("status", [400, 422, 500, 504])
     async def test_a_second_unreadable_answer_is_the_file_unreadable(self, status: int) -> None:
         gotenberg = _ScriptedGotenberg(answers=[_status(status), _status(status)])

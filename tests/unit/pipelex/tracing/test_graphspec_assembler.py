@@ -12,6 +12,7 @@ from pipelex.tracing.graphspec_assembler import GraphSpecAssembler
 from pipelex.tracing.trace_events import (
     ConditionResolvedEvent,
     EdgeEvent,
+    ParallelCombineEvent,
     PipeEndSkippedEvent,
     PipeEndSuccessEvent,
     PipeStartEvent,
@@ -61,6 +62,51 @@ def _io_spec(name: str, digest: str) -> IOSpec:
     return IOSpec(name=name, digest=digest)
 
 
+def _child_events(*, index: int, parent: str, input_digest: str | None, output_digest: str) -> list[TraceEvent]:
+    """The step of number `index`: its start, the edge from its parent, and its end."""
+    node_id = _node_id(_WF_A, index)
+    return [
+        PipeStartEvent(
+            pipe_ref=None,
+            **_base(_WF_A, 3 * index),
+            node_id=node_id,
+            parent_node_id=parent,
+            pipe_code=f"step_{index}",
+            pipe_type="PipeLLM",
+            node_kind=NodeKind.OPERATOR,
+            input_specs=[_io_spec("input_text", input_digest)] if input_digest else [],
+        ),
+        EdgeEvent(
+            **_base(_WF_A, 3 * index + 1),
+            edge_id=_edge_id(_WF_A, index),
+            source_node_id=parent,
+            target_node_id=node_id,
+            edge_kind=EdgeKind.CONTAINS,
+        ),
+        PipeEndSuccessEvent(
+            pipe_code=f"step_{index}",
+            pipe_ref=None,
+            pipe_type="PipeLLM",
+            **_base(_WF_A, 3 * index + 2),
+            node_id=node_id,
+            ended_at=_time_at(3 * index + 2),
+            output_spec=_io_spec("output_text", output_digest),
+        ),
+    ]
+
+
+def _controller_start(*, pipe_type: str) -> PipeStartEvent:
+    return PipeStartEvent(
+        pipe_ref=None, **_base(_WF_A, 0), node_id=_node_id(_WF_A, 0), pipe_code="controller", pipe_type=pipe_type, node_kind=NodeKind.CONTROLLER
+    )
+
+
+def _controller_end(*, pipe_type: str) -> PipeEndSuccessEvent:
+    return PipeEndSuccessEvent(
+        pipe_code="controller", pipe_ref=None, pipe_type=pipe_type, **_base(_WF_A, 20), node_id=_node_id(_WF_A, 0), ended_at=_time_at(20)
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -93,6 +139,49 @@ class TestGraphSpecAssembler:
         with pytest.raises(TraceEventModeError) as exc_info:
             GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
         assert str(exc_info.value).startswith(expected_message)
+
+    def test_a_sequence_holds_its_steps_and_links_each_to_the_next(self) -> None:
+        parent, *steps = [_node_id(_WF_A, index) for index in range(4)]
+
+        result = GraphSpecAssembler.assemble(
+            events=[
+                _controller_start(pipe_type="PipeSequence"),
+                *_child_events(index=1, parent=parent, input_digest=None, output_digest="digest_a"),
+                *_child_events(index=2, parent=parent, input_digest="digest_a", output_digest="digest_b"),
+                *_child_events(index=3, parent=parent, input_digest="digest_b", output_digest="digest_c"),
+                _controller_end(pipe_type="PipeSequence"),
+            ],
+            graph_id=_GRAPH_ID,
+        )
+
+        assert {node.node_id: node.status for node in result.nodes} == dict.fromkeys([parent, *steps], NodeStatus.SUCCEEDED)
+        assert sorted((edge.kind, edge.source, edge.target) for edge in result.edges) == sorted(
+            [*((EdgeKind.CONTAINS, parent, step) for step in steps), (EdgeKind.DATA, steps[0], steps[1]), (EdgeKind.DATA, steps[1], steps[2])]
+        )
+
+    def test_each_branch_of_a_parallel_is_linked_to_its_controller(self) -> None:
+        controller, *branches = [_node_id(_WF_A, index) for index in range(3)]
+        digests = ["digest_branch_1", "digest_branch_2"]
+
+        result = GraphSpecAssembler.assemble(
+            events=[
+                _controller_start(pipe_type="PipeParallel"),
+                *_child_events(index=1, parent=controller, input_digest=None, output_digest=digests[0]),
+                *_child_events(index=2, parent=controller, input_digest=None, output_digest=digests[1]),
+                ParallelCombineEvent(
+                    **_base(_WF_A, 9),
+                    combined_stuff_code="digest_combined",
+                    branch_stuff_codes=digests,
+                    parallel_controller_node_id=controller,
+                    branch_producer_node_ids=list(zip(digests, branches, strict=True)),
+                ),
+                _controller_end(pipe_type="PipeParallel"),
+            ],
+            graph_id=_GRAPH_ID,
+        )
+
+        combine_edges = [edge for edge in result.edges if edge.kind == EdgeKind.PARALLEL_COMBINE]
+        assert sorted((edge.source, edge.target) for edge in combine_edges) == [(branch, controller) for branch in branches]
 
     def test_registry_source_payloads_survive_assembly(self) -> None:
         """PipeStartEvent and PipeEndSuccessEvent registry payloads are copied unchanged."""

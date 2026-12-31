@@ -660,6 +660,50 @@ class TestDynamoDBEventLog:
         assert "omitted_bytes" not in item["payload"]
         assert set(item) == {"PK", "SK", "pipeline_run_id", "workflow_id", "attempt", "writer_id", "sequence", "payload", "ttl"}
 
+    def test_an_execution_data_event_with_an_oversized_prompt_is_written_with_the_prompt_left_out(self, mocker: MockerFixture) -> None:
+        """A rendered prompt of about 2 MB is left out and marked with its size, and the small values stay."""
+        event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
+        execution_data_event = _prompt_execution_data(sequence=0, node_id=_READER_STEP_NODE_ID)
+        assert len(_PROMPT_TEXT.encode()) > 1_900_000
+
+        event_log.emit(execution_data_event)
+
+        assert len(size_limited_table.items) == 1
+        [read_back] = event_log.read_events(_BIG_RUN_ID)
+        assert isinstance(read_back, ExecutionDataEvent)
+        assert read_back.execution_data == {
+            "resolved_model": "claude-5-sonnet",
+            "resolved_model_for_object": "claude-5-sonnet",
+            "is_multiple_output": False,
+            "rendered_system_prompt": "Tu es un assistant qui relève les prix.",
+            "structuring_path": None,
+            "omitted_bytes": {"rendered_user_prompt": len(json.dumps(_PROMPT_TEXT, ensure_ascii=False).encode())},
+        }
+
+    def test_the_worst_start_event_still_fits(self, mocker: MockerFixture) -> None:
+        """Every bulky field of a start event oversized at once, its registries included, still gives a row that fits."""
+        event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
+        start_event = _step_start(
+            sequence=0,
+            node_id=_READER_STEP_NODE_ID,
+            parent_node_id=None,
+            node_kind=NodeKind.OPERATOR,
+            pipe_type="PipeLLM",
+            input_specs=[_page_spec(index=index) for index in range(8)],
+            pipe_data={"domain_code": "prix", "code": "lire_prix_publics", "prompt": _PROMPT_TEXT},
+            concept_data=[{"domain_code": "prix", "code": f"Page{index}", "description": _PAGE_TEXT} for index in range(3)],
+        )
+
+        event_log.emit(start_event)
+
+        assert all(_dynamodb_item_bytes(item) <= _DYNAMODB_MAX_ITEM_BYTES for item in size_limited_table.items.values())
+        [read_back, *value_events] = event_log.read_events(_BIG_RUN_ID)
+        assert all(isinstance(event, StuffDataEvent) for event in value_events)
+        assert isinstance(read_back, PipeStartEvent)
+        assert read_back.node_id == start_event.node_id
+        assert all(spec.data is None and "data_omitted_bytes" in spec.extra for spec in read_back.input_specs)
+        assert [spec.digest for spec in read_back.input_specs] == [spec.digest for spec in start_event.input_specs]
+
     def test_a_reduced_row_still_passes_the_pipe_meter_filter(self, mocker: MockerFixture) -> None:
         """The pipe meter selects end events with contains(payload, '"pipe_end_success"'): a reduced row still carries it."""
         event_log, size_limited_table = self._make_event_log_with_size_limited_table(mocker)
@@ -765,10 +809,12 @@ class TestDynamoDBEventLog:
             sequence=0, node_id=_READER_STEP_NODE_ID, parent_node_id=None, node_kind=NodeKind.OPERATOR, pipe_type="PipeLLM", input_specs=input_specs
         )
         events_written_out = mocker.spy(PipeStartEvent, "model_dump_json")
+        items_made = mocker.spy(event_log, "_make_item")
 
         event_log.emit(start_event)
 
         assert events_written_out.call_count <= 5
+        assert items_made.call_count <= 5
         [item, value_item] = size_limited_table.items.values()
         assert dynamodb_item_size(item=item) <= EVENTS_TABLE_ITEM_BUDGET_BYTES
         assert dynamodb_item_size(item=value_item) <= EVENTS_TABLE_ITEM_BUDGET_BYTES

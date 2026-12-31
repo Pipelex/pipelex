@@ -15,8 +15,10 @@ import sys
 from typing import Any
 
 from google.cloud.logging_v2.handlers.transports.base import Transport
+from opentelemetry.sdk.trace import TracerProvider
 from typing_extensions import override
 
+from pipelex.system.telemetry.current_span import PIPELEX_SPAN_ID_KEY, PIPELEX_TRACE_ID_KEY, pipelex_span_active
 from pipelex.tools.log.gcp_log_sink import EXCEPTION_KEY, GcpLogHandler
 from pipelex.tools.log.json_log_sink import JsonLogFormatter
 from pipelex.tools.log.log_fields import attach_log_record_extra
@@ -99,6 +101,13 @@ class TestTheGcpAndJsonPayloadsAgree:
 
         assert "ValueError: kaput" in gcp_payload[EXCEPTION_KEY]
         assert gcp_payload[EXCEPTION_KEY] == json_payload[EXCEPTION_KEY]
+
+    def test_the_held_pipelex_span_is_spelled_the_same_way_by_both_sinks(self) -> None:
+        with pipelex_span_active(span=TracerProvider().get_tracer(__name__).start_span("pipe")):
+            json_payload, gcp_payload = self._both_payloads(self._record())
+
+        for key in (PIPELEX_TRACE_ID_KEY, PIPELEX_SPAN_ID_KEY):
+            assert gcp_payload[key] == json_payload[key]
 
     def test_an_exception_asked_for_outside_an_except_block_lands_under_both_sinks(self) -> None:
         """``logging.error(msg, exc_info=True)`` called with nothing in flight builds this triple, and a foreign library does it."""

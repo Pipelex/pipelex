@@ -228,7 +228,7 @@ class TestNameResolutionShare:
 
         assert await patient_request == [PUBLIC_IP]
         assert await asyncio.gather(*requests_before) == [[PUBLIC_IP]] * nb_names_before
-        assert stubbed_resolver.hosts_asked.count(host) == 1
+        assert sorted(stubbed_resolver.hosts_asked) == sorted([*_slow_hosts(count=nb_names_before), host])
 
     async def test_a_lookup_every_request_gave_up_on_is_not_joined(self, stubbed_resolver: _StubbedResolver) -> None:
         """A retry of a name given up on starts a lookup of its own rather than wait on the one still held."""

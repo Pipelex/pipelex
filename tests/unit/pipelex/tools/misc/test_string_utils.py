@@ -13,6 +13,7 @@ from pipelex.tools.misc.string_utils import (
     pascal_case_to_kebab,
     pascal_case_to_sentence,
     pascal_case_to_snake_case,
+    pluralize,
     snake_to_capitalize_first_letter,
     snake_to_pascal_case,
 )
@@ -250,6 +251,14 @@ def test_get_root_from_dotted_path(dotted_path: str, expected: str) -> None:
 )
 def test_find_private_path_segment(path: str, expected: str | None) -> None:
     assert find_private_path_segment(path=path) == expected
+
+
+@pytest.mark.parametrize(
+    ("count", "singular", "plural", "expected"),
+    [(3, "entry", "entries", "entries"), (2, "is", "are", "are")],
+)
+def test_pluralize_takes_the_plural_it_is_given(count: int, singular: str, plural: str, expected: str) -> None:
+    assert pluralize(count=count, singular=singular, plural=plural) == expected
 
 
 @pytest.mark.parametrize(
