@@ -14,6 +14,7 @@ from pipelex.providers.google.google_json_schema import (
     JsonSchemaPlacement,
     holds_mapping,
     placed_json_schema,
+    placeholder_schema_class,
     rewrite_ignored_keywords,
 )
 
@@ -192,6 +193,9 @@ class TestGoogleJsonSchema:
             "anyOf": [{"$ref": "#/$defs/_Pet"}],
             "description": "required, never left out",
         }
+
+    def test_the_class_handed_to_instructor_states_a_placeholder(self) -> None:
+        assert placeholder_schema_class(schema=_Tree).model_json_schema() == {"title": "_Tree", "type": "object", "properties": {}}
 
     def test_a_property_or_a_default_named_as_a_keyword_is_no_mapping(self) -> None:
         json_schema = {

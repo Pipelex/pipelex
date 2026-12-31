@@ -59,6 +59,7 @@ class TestExtractHuggingFaceMetadata:
     def test_html_body_falls_back_to_raw_string(self) -> None:
         exc = _make_hf_http_error(502, body_text="<html>bad gateway</html>")
         metadata = extract_huggingface_metadata(exc)
+        assert metadata.sdk_exception_type == "HfHubHTTPError"
         assert metadata.status_code == 502
         assert metadata.provider_error_code is None
         assert isinstance(metadata.body, str)
