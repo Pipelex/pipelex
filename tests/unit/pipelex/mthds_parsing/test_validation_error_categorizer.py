@@ -126,16 +126,28 @@ class TestBlueprintValidationErrorCategorizer:
         typo_error = next(error for error in exc_info.value.validation_errors if error.error_type is None)
         assert typo_error.field_path == "pipe.run_seq.steps.0.reslt"
 
-    @pytest.mark.parametrize("misspelled_key", ["prompt-template", "str"])
-    def test_a_misspelled_key_is_named_whatever_it_looks_like(self, misspelled_key: str) -> None:
+    @pytest.mark.parametrize(
+        ("inputs", "misspelled_line", "field_path"),
+        [
+            pytest.param('{ notes = "Text" }', 'str = "Summarize these notes"', "pipe.summarize_notes.str", id="the misspelled key itself"),
+            pytest.param(
+                '{ notes = "Text", my-notes = { concept = "Text", typo = 1 } }',
+                "",
+                "pipe.summarize_notes.inputs.my-notes.typo",
+                id="a key on the way to it",
+            ),
+        ],
+    )
+    def test_a_misspelled_key_is_named_whatever_it_looks_like(self, inputs: str, misspelled_line: str, field_path: str) -> None:
         """A key the author wrote stays in the field path even when it looks like one of pydantic's own elements."""
-        mthds_content = _TYPO_BESIDE_UNDECLARED_VARIABLE_MTHDS.replace("promtp = ", f"{misspelled_key} = ")
+        mthds_content = _TYPO_BESIDE_UNDECLARED_VARIABLE_MTHDS.replace('{ notes = "Text" }', inputs, 1)
+        mthds_content = mthds_content.replace('promtp = "Summarize these notes"', misspelled_line)
         with pytest.raises(MthdsParserError) as exc_info:
             MthdsParser.make_pipelex_bundle_blueprint(mthds_content=mthds_content, mthds_source="notes.mthds")
 
         typo_error = next(error for error in exc_info.value.validation_errors if error.error_type is None)
-        assert typo_error.field_path == f"pipe.summarize_notes.{misspelled_key}"
-        assert typo_error.message == f"Validation error at 'pipe.summarize_notes.{misspelled_key}': Extra inputs are not permitted"
+        assert typo_error.field_path == field_path
+        assert typo_error.message == f"Validation error at '{field_path}': Extra inputs are not permitted"
 
     def test_a_domain_that_is_not_a_string_locates_nothing(self) -> None:
         """The raw dict holds what the author wrote: a `domain = 123` is an error, never a locator."""

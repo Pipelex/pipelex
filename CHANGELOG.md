@@ -6,6 +6,10 @@
 
 - **`| with_images` accepts an input holding its images in a list or at any depth**: `{{ gallery|with_images }}` is accepted and sends the images when the structure of `gallery` holds a list of images, a list of structures holding some, or a structure holding some further down, where the method was refused with "the type has no nested images". An input whose structure holds no image is still refused, and so is a `Dynamic` or `Anything` one. A structure read this way is held to `max_nested_image_paths` like any other.
 
+### Removed
+
+- **`NameResolver.threads_held()` (Breaking)**: the resolver of outbound host names no longer reports how many threads a run holds. Nothing in Pipelex read it, and the share of the threads each run may hold is unchanged.
+
 ## [v0.154.0] - 2026-12-31
 
 ### Fixed

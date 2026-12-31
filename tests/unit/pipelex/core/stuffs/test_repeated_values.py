@@ -81,12 +81,20 @@ class TestRepeatedValues:
 
         assert twice.characters == len("a_component_with_a_long_name") + _TEXT_NAMES + len("x")
 
-    @pytest.mark.parametrize("number", [0, 7, -12, 10**100, 10**4000 - 1])
-    def test_an_integer_held_many_times_repeats_its_digits(self, number: int) -> None:
+    @pytest.mark.parametrize(
+        ("number", "digits"),
+        [
+            pytest.param(0, 1, id="zero"),
+            pytest.param(7, 1, id="one-digit"),
+            pytest.param(-12, 2, id="negative"),
+            pytest.param(10**100, 101, id="long"),
+            pytest.param(10**5000 - 1, 5000, id="longer-than-python-writes"),
+        ],
+    )
+    def test_an_integer_held_many_times_repeats_its_digits(self, number: int, digits: int) -> None:
         shared = [number]
         repeats = measure_repeats(value=[shared] * 3)
 
-        digits = len(str(abs(number))) if number.bit_length() < 10_000 else 4000
         assert 2 * digits <= repeats.characters <= 2 * (digits + 1)
 
     def test_a_text_held_in_several_fields_repeats_its_characters(self) -> None:

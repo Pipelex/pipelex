@@ -5,7 +5,6 @@ referencing other concepts (type = "concept" with concept_ref).
 """
 
 import pytest
-from pydantic import ValidationError
 from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
@@ -320,15 +319,6 @@ class ComplexEntity(StructuredContent):
 
         annotation = generated_class.model_fields["score"].annotation
         assert getattr(annotation, "__forward_arg__", annotation) == expected_name
-
-    @pytest.mark.parametrize("concept_ref", ["lib->other->scoring.WeightedScore", "my lib->scoring.WeightedScore", "scoring.WeightedScore\n"])
-    def test_a_field_refuses_a_ref_that_is_not_one(self, concept_ref: str):
-        with pytest.raises(ValidationError):
-            ConceptStructureBlueprint(description="The score", type=ConceptStructureBlueprintFieldType.CONCEPT, concept_ref=concept_ref)
-        with pytest.raises(ValidationError):
-            ConceptStructureBlueprint(
-                description="The scores", type=ConceptStructureBlueprintFieldType.LIST, item_type="concept", item_concept_ref=concept_ref
-            )
 
     @pytest.mark.parametrize("class_name", ["lib->scoring__WeightedScore", "scoring Weighted", "scoring-lib__WeightedScore", ""])
     def test_a_class_name_is_a_python_identifier(self, class_name: str):

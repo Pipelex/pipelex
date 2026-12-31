@@ -489,7 +489,8 @@ class TestPdfReadingProcess:
 
         assert nb_pages == 2
         [process] = processes
-        assert process.wait_for_exit() != 0
+        # Closed only by `end`, once the process is stopped: `wait_for_exit` would stop one left behind, and hide it.
+        assert process.from_child.closed
 
     async def test_an_answer_this_process_has_no_room_for_says_that_memory_ran_out(self, monkeypatch: pytest.MonkeyPatch):
         def read_all_but_text(*, stream: IO[bytes]) -> Frame:

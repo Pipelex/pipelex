@@ -107,13 +107,17 @@ class TestTheGcpAndJsonPayloadsAgree:
         assert gcp_payload[EXCEPTION_KEY] == json_payload[EXCEPTION_KEY]
 
     def test_a_value_json_refuses_costs_only_itself_under_both_sinks(self) -> None:
-        """Each sink writes the refused value as its ``repr`` and keeps the type of every value beside it."""
-        json_payload, gcp_payload = self._both_payloads(self._record(fields={"payload": {(1, 2): "tuple-key"}, "count": 7, "ok": True}))
+        """Each sink writes the refused value as its ``repr``, keeps the type of every value beside it, and escapes in one of
+        them a character UTF-8 cannot encode.
+        """
+        fields = {"payload": {(1, 2): "tuple-key"}, "count": 7, "ok": True, "note": "cut \ud83d"}
+        json_payload, gcp_payload = self._both_payloads(self._record(fields=fields))
 
         for payload in (json_payload, gcp_payload):
             assert payload["payload"] == repr({(1, 2): "tuple-key"})
             assert payload["count"] == 7
             assert payload["ok"] is True
+            assert payload["note"] == r"cut \ud83d"
 
     def test_a_character_utf_8_cannot_encode_is_written_as_its_escape_under_both_sinks(self) -> None:
         """Half of an emoji's UTF-16 pair, as a text cut in the middle of one holds, in every place a record carries text."""
@@ -138,13 +142,6 @@ class TestTheGcpAndJsonPayloadsAgree:
             assert payload[r"key \ud83d"] == 1
             assert payload["nested"] == {r"inner \ud83d": [r"item \ud83d"]}
             assert payload["whole"] == "é 😀"
-
-    def test_a_value_json_refuses_beside_one_utf_8_cannot_encode_costs_neither(self) -> None:
-        json_payload, gcp_payload = self._both_payloads(self._record(fields={"payload": {(1, 2): "tuple-key"}, "note": "cut \ud83d"}))
-
-        for payload in (json_payload, gcp_payload):
-            assert payload["payload"] == repr({(1, 2): "tuple-key"})
-            assert payload["note"] == r"cut \ud83d"
 
     def test_a_label_holding_a_character_utf_8_cannot_encode_is_written_as_its_escape(self) -> None:
         transport = CapturingTransport()

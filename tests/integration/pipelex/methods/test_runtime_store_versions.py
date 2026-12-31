@@ -168,7 +168,10 @@ class TestRuntimeStoreVersions:
         _make_checks_due(store_root)
         for _load in range(3):
             assert _run(pinned) == "# one"
-        assert remote.check_mock.call_count == 2
+        # Only the check of a copy already held gives up early.
+        timeouts = [call.kwargs["timeout_seconds"] for call in remote.check_mock.call_args_list]
+        assert timeouts == [LS_REMOTE_TIMEOUT_SECONDS, pytest.approx(TAG_CHECK_TIMEOUT_SECONDS, abs=1)]  # pyright: ignore[reportUnknownMemberType]
+        assert TAG_CHECK_TIMEOUT_SECONDS < LS_REMOTE_TIMEOUT_SECONDS
         assert remote.clone_mock.call_count == 1
 
     def test_a_tag_moved_upstream_runs_its_new_commit_once_checked(self, store_root: Path, remote: _Remote) -> None:
@@ -213,16 +216,6 @@ class TestRuntimeStoreVersions:
         assert remote.check_mock.call_count == 2
         with pytest.raises(MethodDependencyFetchError, match="could not reach the repository"):
             _run(f"{FULL_ADDRESS}@v2.0.0")
-
-    def test_only_the_check_of_a_copy_held_gives_up_early(self, store_root: Path, remote: _Remote) -> None:
-        pinned = f"{FULL_ADDRESS}@v1.0.0"
-        _run(pinned)
-        _make_checks_due(store_root)
-        _run(pinned)
-
-        timeouts = [call.kwargs["timeout_seconds"] for call in remote.check_mock.call_args_list]
-        assert timeouts == [LS_REMOTE_TIMEOUT_SECONDS, pytest.approx(TAG_CHECK_TIMEOUT_SECONDS, abs=1)]  # pyright: ignore[reportUnknownMemberType]
-        assert TAG_CHECK_TIMEOUT_SECONDS < LS_REMOTE_TIMEOUT_SECONDS
 
     def test_a_check_that_fails_runs_what_another_load_learnt_meanwhile(self, store_root: Path, remote: _Remote) -> None:
         """While this load's check fails, another load finds that the tag moved: this one runs the new commit too, not the old one."""
