@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- **A step reading a Word, Excel or PowerPoint file as its PDF works on the hosted platform again**: the PDF made of the file was kept at `<source key>.pdf`, such as `report.docx.pdf`, a name with two dots that the inference gateway refuses, so the step failed with `input.file_unreadable`. It is now kept at `<source stem>--<source extension>--printed-pages.pdf`, or `<storage scope>/<sha256>--<format>--printed-pages.pdf` for a source outside storage. A PDF kept under the old name is no longer found, so its file is converted once more the next time a step needs it.
 - **docs.pipelex.com serves the current release again**: it had stayed at 0.140.0 since that release, because the site had grown past what GitHub Pages publishes.
 - **`| with_images` accepts an input holding its images in a list or at any depth**: `{{ gallery|with_images }}` is accepted and sends the images when the structure of `gallery` holds a list of images, a list of structures holding some, or a structure holding some further down, where the method was refused with "the type has no nested images". An input whose structure holds no image is still refused, and so is a `Dynamic` or `Anything` one. A structure read this way is held to `max_nested_image_paths` like any other.
 

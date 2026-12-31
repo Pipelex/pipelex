@@ -53,7 +53,7 @@ OTHER_PDF_BYTES = Path("tests/data/documents/solar_system.pdf").read_bytes()
 UNOPENABLE_PDF_BYTES = b"%PDF-1.7 truncated"
 DOCX_BYTES = Path("tests/data/documents/CV-ELIAS-THORNE.docx").read_bytes()
 SOURCE_URI = "pipelex-storage://org/method/run/assets/report.DOCX"
-BESIDE_KEY = "org/method/run/assets/report.docx.pdf"
+BESIDE_KEY = "org/method/run/assets/report--docx--printed-pages.pdf"
 STORAGE_SCOPE = "org/method/run"
 CONVERTER_VERSION = "gotenberg-8.40.0"
 
@@ -131,7 +131,7 @@ def _let_a_concurrent_writer_win(*, mocker: MockerFixture, data: bytes, export_o
     mocker.patch.object(InMemoryStorageProvider, "store_if_absent", autospec=True, side_effect=_store_after_the_winner)
 
 
-SCOPED_KEY = f"{STORAGE_SCOPE}/{hashlib.sha256(DOCX_BYTES).hexdigest()}.docx.pdf"
+SCOPED_KEY = f"{STORAGE_SCOPE}/{hashlib.sha256(DOCX_BYTES).hexdigest()}--docx--printed-pages.pdf"
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -223,7 +223,7 @@ class TestDocumentConversionGenerate:
         readable_pdf = await readable_pdf_of_document(conversion_assignment=_assignment())
 
         assert readable_pdf.origin == PdfOrigin.MADE
-        assert readable_pdf.pdf_uri == f"pipelex-storage://{STORAGE_SCOPE}/{hashlib.sha256(DOCX_BYTES).hexdigest()}.docx.pdf"
+        assert readable_pdf.pdf_uri == f"pipelex-storage://{STORAGE_SCOPE}/{hashlib.sha256(DOCX_BYTES).hexdigest()}--docx--printed-pages.pdf"
         assert storage.root[BESIDE_KEY] == b"%PDF-something else"
 
     async def test_a_concurrent_writer_winning_the_key_is_what_the_step_reads_and_the_trace_describes(self, mocker: MockerFixture):
@@ -294,7 +294,7 @@ class TestDocumentConversionGenerate:
         first = await readable_pdf_of_document(conversion_assignment=_assignment(source_uri=data_url, input_name=None))
         second = await readable_pdf_of_document(conversion_assignment=_assignment(source_uri=data_url, input_name=None))
 
-        assert first.pdf_uri == f"pipelex-storage://{STORAGE_SCOPE}/{hashlib.sha256(DOCX_BYTES).hexdigest()}.docx.pdf"
+        assert first.pdf_uri == f"pipelex-storage://{STORAGE_SCOPE}/{hashlib.sha256(DOCX_BYTES).hexdigest()}--docx--printed-pages.pdf"
         assert (first.origin, second.origin) == (PdfOrigin.MADE, PdfOrigin.KEPT)
         assert second.pdf_uri == first.pdf_uri
         assert second.converter_version == CONVERTER_VERSION
