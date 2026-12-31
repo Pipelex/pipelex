@@ -8,7 +8,8 @@ developer's machine and the tests, and is no isolation boundary. Which one a pro
 
 A PDF made here is a printed-pages export, LibreOffice's default: a workbook prints as it would on paper, a hidden
 sheet left out. The platform's preview worker makes the same export and stamps its PDFs with the metadata below, so a
-PDF made for a preview and one made for a run are one object, kept beside its source at `<source key>.pdf`.
+PDF made for a preview and one made for a run are one object, kept beside its source
+(`readable_pdf` says where).
 
 The names here are the runtime's, never the MTHDS standard's: the standard says only that a `Document` may be a PDF
 or an Office file.
