@@ -354,6 +354,7 @@ class TestStructuredGenerationSpentReasks:
 
         reporting_delegate.report_inference_job.assert_called_once_with(inference_job=llm_job)
         assert llm_job.job_metadata.completed_at is not None
+        assert llm_job.job_report.attempt_count == _MAX_ATTEMPTS
         tokens_usage = llm_job.job_report.llm_tokens_usage
         assert tokens_usage is not None
         assert tokens_usage.nb_tokens_by_category[TokenCategory.INPUT] == _SPENT_INPUT_TOKENS

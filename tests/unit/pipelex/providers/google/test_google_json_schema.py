@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 import pytest
 from google.genai import types as genai_types
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from pipelex.providers.google.google_json_schema import (
     JsonSchemaPlacement,
@@ -196,6 +196,13 @@ class TestGoogleJsonSchema:
 
     def test_the_class_handed_to_instructor_states_a_placeholder(self) -> None:
         assert placeholder_schema_class(schema=_Tree).model_json_schema() == {"title": "_Tree", "type": "object", "properties": {}}
+
+    def test_the_placeholder_class_validates_an_answer_as_the_callers(self) -> None:
+        placeholder_class = placeholder_schema_class(schema=_Tree)
+
+        assert isinstance(placeholder_class.model_validate({"label": "root", "children": []}), _Tree)
+        with pytest.raises(ValidationError):
+            placeholder_class.model_validate({"label": "root"})
 
     def test_a_property_or_a_default_named_as_a_keyword_is_no_mapping(self) -> None:
         json_schema = {

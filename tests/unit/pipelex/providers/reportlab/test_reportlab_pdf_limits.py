@@ -300,6 +300,15 @@ class TestReportlabPdfLimits:
         assert parse_spy.call_count == 1
         assert document_text(pdf_data=pdf_data).count("Pens") == 2
 
+    def test_a_markdown_table_padded_past_the_conversion_budget_is_refused(self, mocker: MockerFixture) -> None:
+        """A short table whose header is wide parses into many padded cells, which the conversion is charged for before it parses."""
+        _use_limits(mocker, max_markdown_characters=500)
+        header = "|" + "|".join(f" c{index} " for index in range(20)) + "|"
+        delimiter = "|" + "|".join(" --- " for _ in range(20)) + "|"
+        wide_table = "\n".join([header, delimiter, *(["| x |"] * 50)])
+        with pytest.raises(MarkdownFormattingBudgetError, match="Markdown text"):
+            render_layout(blocks=[MarkdownBlock(markdown=wide_table)])
+
     def test_the_markdown_texts_of_a_document_share_one_budget(self, mocker: MockerFixture) -> None:
         """Each text fits on its own, and together they pass the characters a document's Markdown may have."""
         _use_limits(mocker, max_markdown_characters=1500)

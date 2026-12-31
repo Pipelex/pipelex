@@ -295,6 +295,11 @@ class TestMockNumbersAndDates:
             assert type(value) is annotation
             assert value in allowed
 
+    def test_a_multiple_is_still_honoured(self) -> None:
+        for value in _built_values(annotation=Annotated[int, Field(ge=10, multiple_of=5)]):
+            assert value >= 10
+            assert value % 5 == 0
+
     def test_numbers_and_dates_increase_in_declaration_order(self) -> None:
         """Every number, date and datetime of a mock is greater than the one before it, nested structures included."""
         for _ in separate_mock_scopes(count=_BUILDS):

@@ -270,6 +270,14 @@ class TestTypesafeEvidence:
                 id="too_tall",
             ),
             pytest.param(
+                encode_test_image(width=100, height=400),
+                (
+                    f"The model '{MODEL_NAME}' reads images of {TYPESAFE_IMAGE_MIN_SIDE_PX} to {TYPESAFE_IMAGE_MAX_SIDE_PX} pixels a side, "
+                    "and the image of the input 'photo' is 100×400 pixels."
+                ),
+                id="too_narrow",
+            ),
+            pytest.param(
                 encode_test_image(width=400, height=300, image_format="WEBP"),
                 f"The model '{MODEL_NAME}' cannot take the file of the input 'photo', whose format is 'webp'.",
                 id="webp",

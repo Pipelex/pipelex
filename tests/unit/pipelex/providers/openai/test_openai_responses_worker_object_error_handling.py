@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 from pipelex.cogt.exceptions import InferenceErrorCategory, LLMCompletionError, LLMModelNotFoundError
 from pipelex.cogt.inference.error_classification import UserActionKind
-from pipelex.providers.openai.openai_responses_llm_worker import OpenAIResponsesLLMWorker
+from pipelex.providers.openai.openai_responses_llm_worker import OpenAIResponsesLLMWorker, make_responses_instructor
 from tests.helpers.instructor_test_utils import DummySchema, make_llm_job, wrap_in_instructor_retry
 
 
@@ -174,6 +174,15 @@ class TestOpenAIResponsesWorkerObjectErrorHandling:
                 id="content_policy",
             ),
             pytest.param(
+                _make_openai_bad_request_error("Invalid parameter: temperature must be between 0 and 2"),
+                InferenceErrorCategory.UNKNOWN,
+                UserActionKind.CONTACT_SUPPORT,
+                None,
+                400,
+                "BadRequestError",
+                id="unexplained_refusal",
+            ),
+            pytest.param(
                 _make_openai_auth_error("Invalid API key"),
                 InferenceErrorCategory.CONFIGURATION,
                 UserActionKind.CHECK_CREDENTIALS,
@@ -273,3 +282,32 @@ class TestOpenAIResponsesWorkerObjectErrorHandling:
 
         assert exc_info.value.error_category is expected_category
         assert exc_info.value.__cause__ is sdk_exc
+
+    async def test_real_instructor_transport_error_is_unwrapped(self, mocker: MockerFixture) -> None:
+        """End-to-end: drive the real instructor library with an SDK transport exception, through the Responses adapter, and verify
+        that instructor, confined to schema re-ask, does not retry it: it raises an ``InstructorRetryException``
+        from it after the one attempt, which the worker unwraps to classify the SDK exception as TRANSIENT.
+        """
+        import instructor  # ruff: ignore[import-outside-top-level]  # imported here to mirror runtime usage
+
+        worker = _make_worker(mocker)
+
+        openai_client = openai.AsyncOpenAI(api_key="fake")
+        sdk_exc = _make_openai_rate_limit_error("Rate limit exceeded — please retry")
+        openai_client.responses.create = mocker.AsyncMock(side_effect=sdk_exc)  # type: ignore[method-assign]
+        worker.instructor_for_objects = make_responses_instructor(sdk_client=openai_client, mode=instructor.Mode.RESPONSES_TOOLS)
+
+        with pytest.raises(LLMCompletionError) as exc_info:
+            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
+        assert exc_info.value.user_action is not None
+        assert exc_info.value.user_action.kind is UserActionKind.WAIT_AND_RETRY
+        metadata = exc_info.value.provider_metadata
+        assert metadata is not None
+        assert metadata.provider == "openai"
+        assert metadata.status_code == 429
+        # instructor raises its InstructorRetryException from the SDK exception, which it did not retry
+        wrapper_exc = exc_info.value.__cause__
+        assert wrapper_exc is not None
+        assert wrapper_exc.__cause__ is sdk_exc

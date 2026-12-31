@@ -318,6 +318,8 @@ class TestStructuredStop:
             assert error.truncation_limit == (CompletionTruncationLimit.MAX_TOKENS if is_output_limit else CompletionTruncationLimit.CONTEXT_WINDOW)
             assert error.max_tokens == _MAX_TOKENS
             assert error.output_tokens == _OUTPUT_TOKENS
+            assert f"finished the structured output of pipe '{STOP_TEST_PIPE_CODE}'" in error.message
+            assert "so the structured output is incomplete" in error.message
         if stop.is_read_by_instructor:
             assert isinstance(error.__cause__, IncompleteOutputException)
 

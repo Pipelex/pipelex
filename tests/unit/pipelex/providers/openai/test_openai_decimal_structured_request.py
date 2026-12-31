@@ -62,6 +62,7 @@ _VALID: dict[str, Any] = {
 _REFUSED_VALUES = [
     # Seven digits before the decimal point, which the nested field's own limit refuses
     pytest.param(_VALID | {"lines": [{"amount": "1234567.50"}]}, id="over-the-limit"),
+    pytest.param(_VALID | {"code": "ABC-12"}, id="breaking-the-pattern"),
 ]
 
 

@@ -109,6 +109,8 @@ class TestGoogleFieldDescriptions:
     @pytest.mark.parametrize(
         ("reference", "definitions"),
         [
+            pytest.param("https://example.com/book.json", {}, id="url"),
+            pytest.param("#/definitions/Book", {}, id="definitions-under-another-keyword"),
             pytest.param("#/properties/other", {}, id="pointer-elsewhere"),
             pytest.param("Book", {"Book": {"type": "string"}}, id="name-alone"),
             pytest.param("#/$defs/Book/properties/title", {"Book": {"type": "object"}}, id="pointer-into-a-definition"),

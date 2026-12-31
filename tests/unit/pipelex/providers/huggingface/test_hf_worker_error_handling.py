@@ -10,6 +10,7 @@ from huggingface_hub.errors import HfHubHTTPError, InferenceTimeoutError
 
 from pipelex.cogt.exceptions import ImgGenGenerationError, ImgGenModelNotFoundError, InferenceErrorCategory
 from pipelex.cogt.inference.error_classification import UserActionKind
+from pipelex.errors.problem import ProblemView
 from pipelex.providers.huggingface.huggingface_img_gen_worker import HuggingFaceImgGenWorker
 from tests.unit.pipelex.providers.huggingface.cases import HuggingFaceErrorHandlingCases
 
@@ -99,6 +100,29 @@ class TestHuggingFaceWorkerErrorHandling:
         assert exc_info.value.provider_metadata is not None
         assert exc_info.value.provider_metadata.provider == "huggingface"
         assert exc_info.value.provider_metadata.status_code == status_code
+
+    @pytest.mark.builds_problems_without_required_params(
+        reason="calls the worker below its public method, whose enrichment names the model and the provider"
+    )
+    async def test_the_problem_of_a_refused_credential_is_not_retryable(self, mocker: MockerFixture) -> None:
+        """The problem takes the retry verdict of the code the worker gives the error."""
+        worker = _make_hf_img_gen_worker(mocker)
+        sdk_exc = _make_hf_http_error(401, "Invalid token")
+        worker.hf_async_client.text_to_image.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+
+        mocker.patch(
+            "pipelex.providers.huggingface.huggingface_img_gen_worker.ImgGenArgsFactory.make_args_for_model",
+            new_callable=mocker.AsyncMock,
+            return_value={"prompt": "test", "model": "test-model-id"},
+        )
+
+        with pytest.raises(ImgGenGenerationError) as exc_info:
+            await worker._generate_single_image(img_gen_job=_make_img_gen_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        problem = exc_info.value.to_problem(view=ProblemView.OPERATOR)
+        assert problem.is_retryable is False
+        assert problem.diagnostics is not None
+        assert problem.diagnostics.error_class == "ImgGenGenerationError"
 
     async def test_not_found_404_raises_img_gen_model_not_found_error(self, mocker: MockerFixture) -> None:
         """A 404 specializes to ImgGenModelNotFoundError (CONFIGURATION, CHANGE_MODEL)."""
