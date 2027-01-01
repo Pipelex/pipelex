@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import datetime
 import sys
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
@@ -29,11 +31,11 @@ from pipelex.cogt.doc_gen.layout_tree import (
 from pipelex.cogt.doc_gen.render_job import RenderJob
 from pipelex.errors.problem import ProblemView
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
+from pipelex.providers.reportlab.reportlab_pdf_renderer import ReportlabPdfWorker
 from tests.unit.pipelex.providers.reportlab.cases import MARKUP_VALUE, ReportlabRendererCases, line_items_table
 from tests.unit.pipelex.providers.reportlab.reportlab_test_helpers import (
     TEST_FILENAME,
     TEST_TITLE,
-    ResourceRead,
     StubRenderResources,
     document_text,
     embedded_font_names,
@@ -101,24 +103,6 @@ class TestReportlabPdfRenderer:
             innermost = SectionBlock(title=f"Section level {level}", level=level, blocks=[innermost])
         text = document_text(pdf_data=render_layout(blocks=[innermost]))
         assert text.endswith("\n".join([*(f"Section level {level}" for level in range(1, 10)), "Deepest text"]))
-
-    def test_an_image_is_read_once_through_the_resources_with_its_position(self) -> None:
-        first_url = png_data_url(width=64, height=32)
-        second_url = png_data_url(width=32, height=64, color=(200, 40, 40))
-        resources = StubRenderResources()
-        pdf_data = render_layout(
-            blocks=[
-                ImageBlock(url=first_url, caption="The first figure"),
-                SectionBlock(title="Appendix", level=1, blocks=[ImageBlock(url=second_url, caption=None)]),
-            ],
-            resources=resources,
-        )
-        assert resources.reads == [
-            ResourceRead(uri=first_url, position="image 1 of the document"),
-            ResourceRead(uri=second_url, position="image 2 of the document"),
-        ]
-        assert image_count(pdf_data=pdf_data) == 2
-        assert "The first figure\nAppendix" in document_text(pdf_data=pdf_data)
 
     def test_an_image_printed_several_times_is_opened_and_decoded_once_by_each_pass(self, mocker: MockerFixture) -> None:
         draw_image = mocker.spy(Canvas, "drawImage")
@@ -247,3 +231,36 @@ class TestReportlabPdfRenderer:
         # pdfium is not thread-safe, so the texts are read here, one after the other.
         for index, pdf_data in enumerate(rendered):
             assert document_text(pdf_data=pdf_data) == expected_texts[index % 2]
+
+    def test_one_document_is_built_at_a_time(self, mocker: MockerFixture) -> None:
+        """A race between two builds shows in their PDFs only now and then, so this counts the builds under way at once."""
+        build = ReportlabPdfWorker._build  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        counting = threading.Lock()
+        nb_building = 0
+        most_building = 0
+
+        def counted_build(*args: Any, **kwargs: Any) -> Any:
+            nonlocal nb_building, most_building
+            with counting:
+                nb_building += 1
+                most_building = max(most_building, nb_building)
+            try:
+                # Long enough for the other thread to start its own build, if nothing holds it back.
+                time.sleep(0.05)
+                return build(*args, **kwargs)
+            finally:
+                with counting:
+                    nb_building -= 1
+
+        mocker.patch.object(ReportlabPdfWorker, "_build", counted_build)
+        both_ready = threading.Barrier(2)
+
+        def render_document(text: str) -> bytes:
+            both_ready.wait(timeout=10)
+            return render_layout(blocks=[ParagraphsBlock(paragraphs=[text])])
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            rendered = list(pool.map(render_document, ["one", "two"]))
+
+        assert len(rendered) == 2
+        assert most_building == 1

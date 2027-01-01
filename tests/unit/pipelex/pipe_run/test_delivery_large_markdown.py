@@ -12,6 +12,7 @@ from pipelex.core.stuffs.output_html import UNFORMATTED_OUTPUT_NOTICE, render_ou
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.pipe_run.delivery_executor import DeliveryExecutor
+from pipelex.tools.markdown.markdown_parser import get_markdown_parser
 from tests.helpers.markdown_documents import long_report, reused_reference, wide_tables
 
 _RESULT_FILES = {"main_stuff.json", "main_stuff.md", "main_stuff.html", "main_stuff_viewer.html"}
@@ -80,6 +81,7 @@ class TestDeliveryLargeMarkdown:
         files = await _delivered_files(mocker=mocker, content=MarkdownContent(text=report))
         assert files.keys() == _RESULT_FILES
         assert files["main_stuff.html"].startswith("<h2>Results of period 1</h2>")
+        assert files["main_stuff.html"] == get_markdown_parser().render(report)
         assert UNFORMATTED_OUTPUT_NOTICE not in files["main_stuff_viewer.html"]
 
     async def test_the_plain_text_of_an_output_is_escaped(self) -> None:

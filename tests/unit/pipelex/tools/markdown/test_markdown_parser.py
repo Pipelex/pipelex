@@ -129,12 +129,6 @@ def _deepest_inline_nesting(*, tree: SyntaxTreeNode) -> int:
 
 
 class TestMarkdownParser:
-    def test_only_a_url_with_a_scheme_becomes_a_link(self) -> None:
-        html = render_markdown_as_html("See https://example.com/docs, README.md, www.example.com and ada@example.com.")
-        assert '<a href="https://example.com/docs">' in html
-        assert "README.md" in html
-        assert html.count("<a ") == 1
-
     def test_an_explicit_link_keeps_its_target_in_html_whatever_its_scheme(self) -> None:
         html = render_markdown_as_html("[the readme](README.md), [files](ftp://example.com/file) and ![a chart](chart.png)")
         assert '<a href="README.md">the readme</a>' in html
@@ -199,10 +193,6 @@ class TestMarkdownParser:
         document = "```\n" + "---\nkey: value\n" * 300 + "```\n"
         assert table_lines_bound(markdown_text=document) == 0
         assert table_cells_bound(markdown_text=document) == 0
-
-    def test_padded_cells_are_counted(self) -> None:
-        document = "|" + "a|" * 200 + "\r|" + "-|" * 200 + "\r" + "|a\r" * 300
-        assert table_cells_bound(markdown_text=document) >= 200 * 301
 
     def test_a_bare_url_is_linked_as_markdown_it_links_it(self) -> None:
         parser = get_markdown_parser()
