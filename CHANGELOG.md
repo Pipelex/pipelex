@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **GPT Image 2.6 on Azure OpenAI**: `azure_openai` declares `gpt-image-2.6-sunburst` and `gpt-image-2.6-flare`, at $8 in and $30 out per million tokens, from text or from text and images. Like the other GPT Image models on Azure, they return PNG or JPEG and refuse WebP when the pipe is validated.
+
 ### Changed
 
 - **An image or a document printed in a loop is sent (Breaking)**: `{% for claim in claims %}{{ claim.form }}{% endfor %}`, over a list of structures or over a list held in a field, wrote the address of each file as text, and the model answered without seeing the files. Each file the loop prints is now sent, and its number, such as `[Document 1]`, is printed in its place. This holds for PipeLLM, PipeJudge and PipeImgGen. A prompt that wants the address prints it by name, `{{ claim.form.url }}`. A document the loop skips never fails the step, even one that cannot be converted to PDF. A PipeJudge question that prints a file in a loop is now refused when the method loads, as one that prints a file directly is.
