@@ -375,7 +375,7 @@ PluginErrorCodeNotRegisteredError | pipelex.plugin.broken
 PluginLayerViolationError | pipelex.plugin.broken
 PluginModelDeclarationError | pipelex.config.invalid
 ProcessOutOfMemoryError | pipelex.deployment.work_out_of_memory
-PromptContentError | one of runtime.unexpected, method.wiring_invalid
+PromptContentError | one of runtime.unexpected, method.wiring_invalid, method.template_private_name
 PromptDocumentFactoryError | runtime.unexpected
 PromptDocumentFormatError | input.file_type_unsupported
 PromptImageFactoryError | runtime.unexpected
@@ -481,6 +481,7 @@ UnknownPipeFuncExecutionModeError | pipelex.plugin.not_found
 UnknownSecretsMethodError | pipelex.plugin.not_found
 UnknownStorageMethodError | pipelex.plugin.not_found
 UnknownVarPrefixError | pipelex.config.invalid
+UnsendablePromptDocumentError | runtime.unexpected
 UnsupportedImageMimeTypeError | one of input.file_type_unsupported, provider.response_invalid
 UnsupportedSchemaError | runtime.unexpected
 UriContentTooLargeError | input.too_large

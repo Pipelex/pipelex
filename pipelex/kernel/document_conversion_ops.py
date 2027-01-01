@@ -30,25 +30,44 @@ the model and the existing refusals stand. A dry run converts nothing, and a doc
 model as before.
 """
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from enum import StrEnum
 from typing import NamedTuple
 
+from mthds.protocol.problem.registry import CoreCode
+
 from pipelex import log
+from pipelex.base_exceptions import PipelexError
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.document.prompt_document import PromptDocument, PromptDocumentBase64, PromptDocumentBinary, PromptDocumentUri
 from pipelex.cogt.extract.extract_input import ExtractInput
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.models.model_reference_specs import resolve_model_specs
+from pipelex.errors.problem import PipelexProblem, ProblemView, make_location, merge_locations
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
 from pipelex.runtime_hub import get_content_generator, get_optional_document_converter
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.system.trace_context import TraceContext
 from pipelex.tools.document_conversion.document_converter_protocol import is_convertible_format_key
 from pipelex.tools.document_conversion.readable_pdf import ReadablePdf
+from pipelex.tools.log.error_fields import ERROR_CODE_FIELD
 from pipelex.tools.misc.filetype_utils import PDF_FORMAT_KEY, format_key_from_mime_type
 
 PDF_MIME_TYPE = "application/pdf"
+
+# What can be wrong with a file itself. Any other failure, a refusal made for security or a converter that is busy among them,
+# says nothing about the file, so it stops the step at once.
+_FILE_FAULT_CODES: frozenset[str] = frozenset(
+    {
+        CoreCode.INPUT_FILE_UNREADABLE,
+        CoreCode.INPUT_FILE_TYPE_UNSUPPORTED,
+        CoreCode.INPUT_TOO_LARGE,
+        CoreCode.INPUT_REFERENCE_NOT_FOUND,
+        CoreCode.INPUT_URL_UNREACHABLE,
+        PipelexErrorCode.STORAGE_NOT_FOUND,
+    }
+)
 
 
 class DocumentReading(StrEnum):
@@ -273,6 +292,57 @@ async def readable_prompt_documents(
             )
             readable_documents.append(PromptDocumentUri(uri=readable_pdf.pdf_uri, mime_type=PDF_MIME_TYPE, input_name=input_name))
         return readable_documents
+
+
+class ReadableUnnumberedDocuments(NamedTuple):
+    """The documents a loop may print, as the step's model reads them, and the problem of each that could not be made readable."""
+
+    documents: dict[str, PromptDocument]
+    problems: dict[str, PipelexProblem]
+
+
+async def readable_unnumbered_documents(
+    *,
+    documents: Mapping[str, PromptDocument],
+    model_reference: str,
+    model_type: ModelType,
+    job_metadata: JobMetadata,
+    cogt_run_params: CogtRunParams,
+) -> ReadableUnnumberedDocuments:
+    """The documents a prompt may print in a loop, keyed by their place, each replaced by its PDF where the step reads the PDF.
+
+    Which of them the prompt prints is known only once it renders, so a fault of one file is answered as its problem, for the
+    render to raise if it prints that file. The problem, unlike the error, crosses to a leaf that runs elsewhere, and a host
+    runtime's error carries the same one.
+
+    Raises:
+        PipelexError: A conversion failed for a reason that is not the file's own, such as a converter that is unreachable.
+    """
+    with job_metadata.log_context():
+        readable: dict[str, PromptDocument] = {}
+        problems: dict[str, PipelexProblem] = {}
+        for document_path, document in documents.items():
+            try:
+                [readable[document_path]] = await readable_prompt_documents(
+                    documents=[document],
+                    model_reference=model_reference,
+                    model_type=model_type,
+                    job_metadata=job_metadata,
+                    cogt_run_params=cogt_run_params,
+                )
+            except PipelexError as exc:
+                problem = exc.to_problem(view=ProblemView.OPERATOR)
+                if problem.code not in _FILE_FAULT_CODES:
+                    raise
+                document_location = make_location(input_name=document_path)
+                if document_location is not None:
+                    problem = problem.model_copy(update={"location": merge_locations(base=problem.location, override=document_location)})
+                problems[document_path] = problem
+                log.warning(
+                    "A document a prompt may print in a loop could not be converted",
+                    fields={"pipe_code": job_metadata.pipe_code, "input_path": document_path, ERROR_CODE_FIELD: problem.code},
+                )
+        return ReadableUnnumberedDocuments(documents=readable, problems=problems)
 
 
 async def read_document_as_pdf(

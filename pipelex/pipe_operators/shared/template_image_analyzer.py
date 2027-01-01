@@ -6,19 +6,20 @@ should be extracted at runtime.
 
 A dotted reference (`$page.page_view`) is followed through the concept's structure to the field it names, a single
 image or a list of them. As for a document, it references an image only where the template prints the field: asking
-whether the field is there, counting it, looping over it or making another value of it sends no image.
+whether the field is there, counting it, looping over it or making another value of it sends no image. An image printed
+through a loop variable is referenced by the path crossing the list, `claims[].photo` (`template_item_files.py`).
 """
 
 from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.core.concepts.concept import Concept
-from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.image_field_search import NestedImageSearch, is_list_of_contents_type, structure_class_of, types_reached
-from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_required_concept
+from pipelex.interpreter_hub import get_concept_library, get_native_concept
 from pipelex.kernel.prompt_references import ImageReference, ImageReferenceKind
 from pipelex.pipe_operators.shared.exceptions import WithImagesFilterError
+from pipelex.pipe_operators.shared.template_item_files import find_item_file_paths, resolve_input_concept
 from pipelex.pipe_operators.shared.template_printed_paths import find_printed_dotted_paths
 from pipelex.tools.jinja2.jinja2_models import Jinja2FilterName
 from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_variable_references
@@ -89,7 +90,7 @@ class TemplateImageAnalyzer:
             has_multiplicity = parsed_input.multiplicity is not None and parsed_input.multiplicity is not False
 
             # Resolve the concept for this variable
-            concept = cls._resolve_concept(input_spec, domain_code=domain_code)
+            concept = resolve_input_concept(concept_spec=input_spec, domain_code=domain_code)
 
             # Determine what type the variable path resolves to
             # For nested paths like "doc.cover", we need to traverse the structure
@@ -156,28 +157,17 @@ class TemplateImageAnalyzer:
             # If the variable has nested images but no | with_images filter,
             # we don't include them (text-only rendering)
 
+        image_references.extend(
+            ImageReference(variable_path=item_path, kind=ImageReferenceKind.DIRECT_LIST if is_list else ImageReferenceKind.DIRECT)
+            for item_path, is_list in find_item_file_paths(
+                template_source=template_source,
+                input_specs=input_specs,
+                domain_code=domain_code,
+                template_category=template_category,
+                content_class=ImageContent,
+            )
+        )
         return image_references
-
-    @classmethod
-    def _resolve_concept(cls, concept_ref_or_code: str, *, domain_code: str) -> Concept:
-        """Resolve a concept reference to a Concept object.
-
-        Handles multiplicity brackets like Image[] or Text[3] by stripping them.
-        """
-        # Strip multiplicity brackets (e.g., "Image[]" -> "Image")
-        parsed = parse_concept_with_multiplicity(concept_ref_or_code)
-        clean_concept_ref = parsed.concept_ref_or_code
-
-        domain_and_code = ConceptFactory.make_domain_and_concept_code_from_concept_ref_or_code(
-            domain_code=domain_code,
-            concept_ref_or_code=clean_concept_ref,
-        )
-        return get_required_concept(
-            concept_ref=ConceptFactory.make_concept_ref_with_domain(
-                domain_code=domain_and_code.domain_code,
-                concept_code=domain_and_code.concept_code,
-            ),
-        )
 
     @classmethod
     def _resolve_variable_type(

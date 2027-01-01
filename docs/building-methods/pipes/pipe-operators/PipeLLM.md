@@ -85,7 +85,7 @@ An input name is always a plain name: a key such as `"page.page_view" = "Image"`
 
 A field holding a list of images is read the same way: `$page.text_and_images.images` sends every image of the list and prints their numbers, `[Image 1], [Image 2]`.
 
-An image field follows the rules of a [document field](#documents-inside-a-structured-input). It is sent where the prompt prints the field itself: a check that it is there, a count, or a loop that reads only captions sends nothing. A field that holds no image sends nothing either, so guard an optional one: `{% if page.page_view %}$page.page_view{% endif %}`.
+An image field follows the rules of a [document field](#documents-inside-a-structured-input). It is sent where the prompt prints the field itself: a check that it is there, a count, or a loop that reads only captions sends nothing. A field that holds no image sends nothing either, so guard an optional one: `{% if page.page_view %}$page.page_view{% endif %}`. An image printed in a loop over a list is sent too: see [Files printed in a loop](#files-printed-in-a-loop).
 
 ### Pages and Structures Holding Images
 
@@ -256,11 +256,40 @@ A document field is sent where the prompt prints the field itself. These reads p
 - a field of the document, such as `$claim.form.title`, which is text;
 - a check that the field is there (`{% if claim.annexes %}`), a comparison or a count (`{{ claim.annexes|length }}`);
 - a filter that makes another value of the field, such as `{{ claim.annexes|map(attribute="title")|join(", ") }}`, or one item taken out of a list (`{{ claim.annexes[0] }}`);
-- a loop over a list field, whose body reads each document as text: `{% for annex in claim.annexes %}{{ annex.title }}: {{ annex.url }}{% endfor %}` lists the annexes, while `$claim.annexes` sends every one of them. In a prompt that also prints the list, a loop that prints the item itself prints the number it is sent under, such as `[Document 2]`.
+- a loop over a list field, whose body reads texts of each document: `{% for annex in claim.annexes %}{{ annex.title }}: {{ annex.url }}{% endfor %}` lists the annexes, while `$claim.annexes` sends every one of them.
 
-A field that holds no document sends nothing either, so guard an optional field with an `{% if %}` as above to leave the words around it out. The template's other conditions do not decide what is sent: a document field printed under one, as in `{% if claim.summary %}$claim.form{% endif %}`, is sent whatever the condition gives, as a `Document` input is.
+A field that holds no document sends nothing either, so guard an optional field with an `{% if %}` as above to leave the words around it out. Outside a [loop](#files-printed-in-a-loop), the template's other conditions do not decide what is sent: a document field printed under one, as in `{% if claim.summary %}$claim.form{% endif %}`, is sent whatever the condition gives, as a `Document` input is.
 
 **The sources of a search are printed, never sent.** The `sources` of a `SearchResult` cite the web pages a [`PipeSearch`](PipeSearch.md) found, and no model reads a web page as a file, so `$search.sources` writes them as text. This holds for a `SearchResult` held in a field of a structure (`$report.search.sources`) and for a concept refining it. Loop over the sources to choose how each is written: `{% for source in search.sources %}{{ source.title }}: {{ source.url }}{% endfor %}`.
+
+### Files printed in a loop
+
+A prompt can take files from the items of a list, by looping over it and printing the file:
+
+```toml
+[pipe.compare_claims]
+type = "PipeLLM"
+description = "Compare several claims, each with its files"
+inputs = { claims = "Claim[]" }
+output = "Text"
+prompt = """
+Compare these claims.
+
+{% for claim in claims %}
+## {{ claim.summary }}
+Form: {{ claim.form }}
+{% for annex in claim.annexes %}
+- Annex: {{ annex }}
+{% endfor %}
+{% endfor %}
+"""
+```
+
+Each file is sent, and its number is printed where the loop prints it, so the model knows which claim it belongs to. Images follow the same rule, and `$claim.form`, `@claim.form` and `{{ claim.form }}` all work in the loop.
+
+**Only the files the loop prints are sent.** A loop that keeps some items (`{% for claim in claims if claim.is_open %}`), or prints a file under a condition, sends those files alone, and they are numbered in the order they are printed, after the files the prompt reads directly. A file printed twice is sent once, under one number. A document the loop skips cannot fail the step either: when it is damaged, has no address or cannot be converted to PDF, the step fails only if the prompt prints it. Formatting or capturing a file counts as printing it, whatever is done with the result: `{% if claim.form|format %}`, `{% set note %}{{ claim.form }}{% endset %}`. Test the field itself, `{% if claim.form %}`, and print it where it belongs.
+
+**Loop over the input or the field itself.** Pipelex works out which files a prompt reads when the method loads, by following the loop to its list. It does not follow a loop over something made from the list, such as `claims|sort(attribute="summary")`, `claims[:3]` or a name given by `{% set %}`, nor over a list with a fallback, `claim.annexes or []` or `claim.annexes|default([])`, nor an item picked by its position, `claims[0].form`: the file is then written as text and is not sent. Filter with the `if` of the loop instead, and put a loop over a list that may be absent inside a condition: `{% if claim.annexes %}{% for annex in claim.annexes %}{{ annex }}{% endfor %}{% endif %}`. When another loop of the same prompt does read that field, `{{ claims[0].form }}` prints the number of the file and sends it, as printing it in the loop would. To give each item a model call of its own, use a [`PipeBatch`](../pipe-controllers/PipeBatch.md).
 
 ### Lists with missing items
 
@@ -307,7 +336,7 @@ What to do depends on what the input holds:
 | a list of images, or a list of documents | declare it `Image[]` or `Document[]`, or a list of a concept refining one |
 | a list mixing files with other values | give the files an input of their own, declared `Image[]` or `Document[]` |
 | a structure whose field holds the file, or a list of files | declare it as the concept of that structure, and print the field itself (`$claim.form`) |
-| a list of structures, each holding a file | run a pipe on each item, with a [`PipeBatch`](../pipe-controllers/PipeBatch.md), its input declared as the concept of one item |
+| a list of structures, each holding a file | declare it as a list of the concept of that structure, and [print the field in a loop](#files-printed-in-a-loop) |
 
 Only a prompt that prints the file is refused. These reads work whatever the input holds:
 

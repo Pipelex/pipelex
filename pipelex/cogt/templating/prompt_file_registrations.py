@@ -16,7 +16,17 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pipelex.cogt.document.prompt_document import PromptDocument
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.native_content import native_content_of
+from pipelex.errors.problem import PipelexProblem
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
+
+
+class ItemFiles(BaseModel):
+    """A path crossing a list, `claims[].form`, whose files the leaf finds in its own memory and numbers as they are printed."""
+
+    model_config = ConfigDict(frozen=True)
+
+    path: str
+    is_list: bool = Field(description="Whether each value at the path is a list of files, rather than one file.")
 
 
 class PromptFileRegistrations(BaseModel):
@@ -32,6 +42,12 @@ class PromptFileRegistrations(BaseModel):
         list_document_paths: The variable paths of the document lists the prompt references.
         missing_item_reasons: Why each missing item of a referenced list is missing, keyed by its place as the items are,
             `album[2]`: the list's token prints it there.
+        item_images: The paths of the images the templates read from the items of a list.
+        item_documents: The paths of the documents they read so.
+        unnumbered_documents: The documents at those paths, keyed by their place, `claims[2].form`. Each takes a number if a
+            template prints it, and is not sent otherwise.
+        unsendable_documents: Why each document at those paths that cannot be sent cannot, keyed by its place: it has no
+            address, or it could not be converted. The loop may skip it, so the render fails only if a template prints it.
         dynamic_input_names: The inputs declared `Dynamic`, whose files no reference names and the render refuses to print.
         referenced_file_count: How many files the references name, one counted at each reference: the maps above hold a path
             once, even when both the system prompt and the prompt reference it.
@@ -45,6 +61,10 @@ class PromptFileRegistrations(BaseModel):
     documents: dict[str, PromptDocument] = Field(default_factory=dict)
     list_document_paths: list[str] = Field(default_factory=list)
     missing_item_reasons: dict[str, str] = Field(default_factory=dict)
+    item_images: list[ItemFiles] = Field(default_factory=empty_list_factory_of(ItemFiles))
+    item_documents: list[ItemFiles] = Field(default_factory=empty_list_factory_of(ItemFiles))
+    unnumbered_documents: dict[str, PromptDocument] = Field(default_factory=dict)
+    unsendable_documents: dict[str, PipelexProblem] = Field(default_factory=dict)
     dynamic_input_names: list[str] = Field(default_factory=list)
     referenced_file_count: int = 0
 
@@ -55,7 +75,7 @@ class PromptFileRegistrations(BaseModel):
         return [native_content_of(content=image, native_class=ImageContent) for image in images]
 
     def with_documents(self, *, documents: list[PromptDocument]) -> "PromptFileRegistrations":
-        """The same registrations with each document replaced by the one at its position, such as its readable PDF.
+        """The same registrations with each numbered document replaced by the one at its position, such as its readable PDF.
 
         Raises:
             ValueError: The number of documents given is not the number registered.
@@ -64,3 +84,14 @@ class PromptFileRegistrations(BaseModel):
             msg = f"Replacing {len(self.documents)} registered prompt documents needs as many documents, got {len(documents)}."
             raise ValueError(msg)
         return self.model_copy(update={"documents": dict(zip(self.documents, documents, strict=True))})
+
+    def with_unnumbered_documents(self, *, documents: dict[str, PromptDocument], problems: dict[str, PipelexProblem]) -> "PromptFileRegistrations":
+        """The same registrations with the unnumbered documents replaced, by path, and those that failed given their problem.
+
+        Raises:
+            ValueError: The paths given are not those of the unnumbered documents, each once.
+        """
+        if sorted([*documents, *problems]) != sorted(self.unnumbered_documents):
+            msg = "Replacing the unnumbered prompt documents needs one document or one problem for each of their paths."
+            raise ValueError(msg)
+        return self.model_copy(update={"unnumbered_documents": dict(documents), "unsendable_documents": {**self.unsendable_documents, **problems}})

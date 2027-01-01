@@ -44,6 +44,7 @@ from pipelex.pipe_operators.pipe_operator import PipeOperator
 from pipelex.pipe_operators.shared.schema_mismatch_params import filling_schema_mismatch_params
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.tools.jinja2.item_paths import split_path_segments
 from pipelex.tools.jinja2.jinja2_required_variables import parse_jinja2_read_paths
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
@@ -215,7 +216,7 @@ class PipeJudge(PipeOperator[PipeJudgeOutput]):
             )
             # The code names the step's input, the root of the path the question reads, and the concept it declares.
             # No `expected` is given: no concept of an input lets a question present a file, which the code cannot yet say.
-            input_name = get_root_from_dotted_path(question_file_paths[0])
+            input_name = split_path_segments(path=question_file_paths[0])[0]
             input_params: dict[str, str] = {"input": input_name}
             declared_spec = self.inputs.root.get(input_name)
             if declared_spec is not None:

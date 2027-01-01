@@ -42,16 +42,16 @@ class LLMPromptBlueprint(BaseModel):
     def required_variables(self) -> set[str]:
         required_variables: set[str] = set()
         if self.user_image_references:
-            image_ref_root_names = [get_root_from_dotted_path(ref.variable_path) for ref in self.user_image_references]
+            image_ref_root_names = [ref.root_name for ref in self.user_image_references]
             required_variables.update(image_ref_root_names)
         if self.user_document_references:
-            doc_ref_root_names = [get_root_from_dotted_path(ref.variable_path) for ref in self.user_document_references]
+            doc_ref_root_names = [ref.root_name for ref in self.user_document_references]
             required_variables.update(doc_ref_root_names)
         if self.system_image_references:
-            system_image_ref_root_names = [get_root_from_dotted_path(ref.variable_path) for ref in self.system_image_references]
+            system_image_ref_root_names = [ref.root_name for ref in self.system_image_references]
             required_variables.update(system_image_ref_root_names)
         if self.system_document_references:
-            system_doc_ref_root_names = [get_root_from_dotted_path(ref.variable_path) for ref in self.system_document_references]
+            system_doc_ref_root_names = [ref.root_name for ref in self.system_document_references]
             required_variables.update(system_doc_ref_root_names)
 
         required_variables.update(get_root_from_dotted_path(path) for path in self.template_read_paths)

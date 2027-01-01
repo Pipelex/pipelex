@@ -37,7 +37,7 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
-from pipelex.kernel.document_conversion_ops import readable_prompt_documents
+from pipelex.kernel.document_conversion_ops import readable_prompt_documents, readable_unnumbered_documents
 from pipelex.kernel.llm_prompt_content import LlmPromptContent, prepare_llm_prompt
 from pipelex.kernel.llm_results import LlmObjectResult, LlmTextResult, StructuringPath
 from pipelex.kernel.memory_ops import store_result
@@ -419,17 +419,28 @@ async def _with_readable_documents(
     """The prompt with each Office file a model that may serve it cannot read replaced by the file's PDF.
 
     Every document keeps its place and its token; only what the model input carries changes, never the working memory.
-    It runs before the prompt is handed to its leaf, since the conversion is a leaf of its own.
+    It runs before the prompt is handed to its leaf, since the conversion is a leaf of its own. A document read in a loop is
+    converted too, though the loop may skip it, so one that fails stops the step only when the leaf prints it.
     """
     with job_metadata.log_context():
-        registered_documents = list(unrendered_prompt.files.documents.values())
-        if not registered_documents:
+        files = unrendered_prompt.files
+        if not files.documents and not files.unnumbered_documents:
             return unrendered_prompt
         readable_documents = await readable_prompt_documents(
-            documents=registered_documents,
+            documents=list(files.documents.values()),
             model_reference=llm_setting.model,
             model_type=ModelType.LLM,
             job_metadata=job_metadata,
             cogt_run_params=cogt_run_params,
         )
-        return unrendered_prompt.model_copy(update={"files": unrendered_prompt.files.with_documents(documents=readable_documents)})
+        readable_unnumbered = await readable_unnumbered_documents(
+            documents=files.unnumbered_documents,
+            model_reference=llm_setting.model,
+            model_type=ModelType.LLM,
+            job_metadata=job_metadata,
+            cogt_run_params=cogt_run_params,
+        )
+        readable_files = files.with_documents(documents=readable_documents).with_unnumbered_documents(
+            documents=readable_unnumbered.documents, problems=readable_unnumbered.problems
+        )
+        return unrendered_prompt.model_copy(update={"files": readable_files})

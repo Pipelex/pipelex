@@ -27,6 +27,7 @@ from pipelex.core.stuffs.exceptions import NestedImagePathLimitError
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_content import StuffContent
+from pipelex.tools.jinja2.item_paths import LIST_ITEM_SEGMENT
 
 
 def get_max_nested_image_paths() -> int:
@@ -251,28 +252,33 @@ def structure_class_of(*, member_type: Any) -> type[StuffContent] | None:
 def types_reached(*, content_class: type[StuffContent], field_names: list[str]) -> list[Any]:
     """The types the field at the end of `field_names` may hold, following each field through the structures it nests.
 
-    A union field is followed through each of its members, and a path stops at a list or an image, whose image fields a
-    template reads as a whole: no path continues past one. The image and document analyzers of a template both follow a
+    A union field is followed through each of its members. A path crosses a list only by the segment standing for one of its
+    items, `[]`, and stops at an image, whose fields a template reads as text. The image and document analyzers of a template both follow a
     dotted reference through here, so they agree on the field it names.
     """
     current_classes: list[type[StuffContent]] = [content_class]
     reached_types: list[Any] = []
-    for index_field, field_name in enumerate(field_names):
-        is_last_field = index_field == len(field_names) - 1
-        next_classes: list[type[StuffContent]] = []
-        for current_class in current_classes:
-            field_info = current_class.model_fields.get(field_name)
-            if field_info is None:
-                continue
-            for member_type in field_member_types(field_type=field_info.annotation):
-                if is_last_field:
-                    reached_types.append(member_type)
-                    continue
-                nested_class = structure_class_of(member_type=member_type)
-                if nested_class is not None:
-                    next_classes.append(nested_class)
-        current_classes = next_classes
+    for field_name in field_names:
+        if field_name == LIST_ITEM_SEGMENT:
+            held_types = [item_type for list_type in reached_types for item_type in _list_item_types(list_type=list_type)]
+        else:
+            held_types = [
+                current_class.model_fields[field_name].annotation for current_class in current_classes if field_name in current_class.model_fields
+            ]
+        reached_types = [member_type for held_type in held_types for member_type in field_member_types(field_type=held_type)]
+        current_classes = [
+            nested_class for reached_type in reached_types if (nested_class := structure_class_of(member_type=reached_type)) is not None
+        ]
     return reached_types
+
+
+def _list_item_types(*, list_type: Any) -> tuple[Any, ...]:
+    """The types a list type's items may have, nothing for a type that is no list."""
+    if typing.get_origin(list_type) in {list, tuple}:
+        return typing.get_args(list_type)
+    if isinstance(list_type, type) and issubclass(list_type, ListContent):
+        return list_content_item_types(list_content_type=cast("type[Any]", list_type))
+    return ()
 
 
 def list_content_item_types(*, list_content_type: type[Any]) -> tuple[Any, ...]:
@@ -288,13 +294,7 @@ def is_list_of_contents_type(*, field_type: Any, content_class: type[StuffConten
 
     A list whose items are structures holding such contents is not one: it is a list of structures.
     """
-    if typing.get_origin(field_type) in {list, tuple}:
-        item_types = typing.get_args(field_type)
-    elif isinstance(field_type, type) and issubclass(field_type, ListContent):
-        item_types = list_content_item_types(list_content_type=cast("type[Any]", field_type))
-    else:
-        return False
-    member_types = [member_type for item_type in item_types for member_type in field_member_types(field_type=item_type)]
+    member_types = [member_type for item_type in _list_item_types(list_type=field_type) for member_type in field_member_types(field_type=item_type)]
     return any(isinstance(member_type, type) and issubclass(member_type, content_class) for member_type in member_types)
 
 
