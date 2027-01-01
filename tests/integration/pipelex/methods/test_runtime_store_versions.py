@@ -150,15 +150,6 @@ class TestRuntimeStoreVersions:
         assert len(_copies(store_root)) == 3
         assert remote.clone_mock.call_count == 3
 
-    def test_an_unpinned_reference_keeps_the_first_copy_fetched(self, store_root: Path, remote: _Remote) -> None:
-        assert _run() == "# main"
-        remote.commit("# main, later")
-        _make_checks_due(store_root)
-
-        assert _run() == "# main"
-        assert remote.clone_mock.call_count == 1
-        remote.check_mock.assert_not_called()
-
     def test_a_tag_is_checked_with_its_repository_once_in_a_while(self, store_root: Path, remote: _Remote) -> None:
         pinned = f"{FULL_ADDRESS}@v1.0.0"
         for _load in range(3):
@@ -472,18 +463,6 @@ class TestRuntimeStoreVersions:
         assert _run(pinned) == "# one"
         assert remote.clone_mock.call_count == 2
 
-    def test_a_copy_the_bound_removed_is_fetched_again(self, store_root: Path, remote: _Remote, mocker: MockerFixture) -> None:
-        """Each version is a copy the bound on the store counts: the least recently used leaves, its record with it."""
-        mocker.patch("pipelex.methods.fetched_copies.MAX_KEPT_FETCHED_PACKAGES", 1)
-        mocker.patch("pipelex.methods.fetched_copies.RECENT_USE_SECONDS", 0)
-        assert _run(f"{FULL_ADDRESS}@v1.0.0") == "# one"
-        assert _run(f"{FULL_ADDRESS}@v2.0.0") == "# two"
-
-        assert len(_copies(store_root)) == 1
-        assert len(list((store_root / ".references").iterdir())) == 1
-        assert _run(f"{FULL_ADDRESS}@v1.0.0") == "# one"
-        assert remote.clone_mock.call_count == 3
-
     def test_the_records_of_many_tags_are_bounded(self, store_root: Path, remote: _Remote, mocker: MockerFixture) -> None:
         """Tags of one commit share its copy, so the bound on the copies does not bound their records, which have their own."""
         mocker.patch("pipelex.methods.fetched_references.MAX_KEPT_FETCHED_PACKAGES", 1)
@@ -506,16 +485,22 @@ class TestRuntimeStoreVersions:
             remote.tag(f"tag-{tag_index}")
             assert _run(f"{FULL_ADDRESS}@tag-{tag_index}") == "# main"
         remote.commit("# main, later")
+        _make_checks_due(store_root)
 
         assert _run() == "# main"
         assert remote.clone_mock.call_count == 1
+        # One check for each tag, and none for the reference pinning none.
+        assert remote.check_mock.call_count == 6
         assert len(list((store_root / ".references").iterdir())) == 5
 
         mocker.patch("pipelex.methods.fetched_copies.MAX_KEPT_FETCHED_PACKAGES", 1)
         mocker.patch("pipelex.methods.fetched_copies.RECENT_USE_SECONDS", 0)
         assert _run(f"{FULL_ADDRESS}@v1.0.0") == "# one"
+        assert len(_copies(store_root)) == 1
         assert len(list((store_root / ".references").iterdir())) == 1
         assert _run() == "# main, later"
+        assert _run(f"{FULL_ADDRESS}@v1.0.0") == "# one"
+        assert remote.clone_mock.call_count == 4
 
     @pytest.mark.usefixtures("store_root")
     def test_the_persons_copy_answers_only_the_tag_it_is_at(self, tmp_path: Path, remote: _Remote) -> None:

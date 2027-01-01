@@ -378,6 +378,8 @@ class TestRuntimeStore:
         resolved_first = resolve_address_based_method(full_address=first.full_address)
         resolved_second = resolve_address_based_method(full_address=second.full_address)
 
+        assert runtime_methods_store() == runtime_store
+        assert stat.S_IMODE(runtime_store.stat().st_mode) == 0o700, "only its user can enter the store"
         assert resolved_first.path.parent == runtime_store.resolve()
         assert resolved_second.path.parent == runtime_store.resolve()
         assert resolved_first.path != resolved_second.path
@@ -389,16 +391,6 @@ class TestRuntimeStore:
         assert resolve_address_based_method(full_address=first.full_address).path == resolved_first.path
         assert resolve_address_based_method(full_address=second.full_address).path == resolved_second.path
         assert fetch_mock.call_count == 2
-
-    def test_the_store_is_kept_in_the_users_cache_directory(self, runtime_store: Path, tmp_path: Path, mocker: MockerFixture) -> None:
-        """The store lives under `$XDG_CACHE_HOME`, apart from the configuration directory, and only its user can enter it."""
-        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=_make_fetched(_make_package_dir(tmp_path)))
-
-        resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
-
-        assert runtime_methods_store() == runtime_store
-        assert resolved.path.parent == runtime_store.resolve()
-        assert stat.S_IMODE(runtime_store.stat().st_mode) == 0o700
 
     @pytest.mark.usefixtures("runtime_store")
     def test_the_store_falls_back_to_the_cache_in_the_home_directory(self, tmp_path: Path, mocker: MockerFixture) -> None:
