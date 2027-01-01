@@ -18,6 +18,11 @@ class TestTemplatePrintedPaths:
             ),
             pytest.param("{% set a = b %}{% set b = a %}{% set b = report.cover %}{{ a }}", {"report.cover"}, id="names-given-to-each-other"),
             pytest.param("{% set first = report.cover %}{% set second = report.back %}{{ second }}", {"report.back"}, id="a-name-never-printed"),
+            pytest.param("{% for x in xs %}{% set t = report.cover %}{% endfor %}{{ t }}", set[str](), id="a-name-set-in-a-loop-ends-with-it"),
+            pytest.param("{% with t = report.cover %}{% endwith %}{{ t }}", set[str](), id="a-name-given-by-a-with-ends-with-it"),
+            pytest.param("{% macro show(t) %}{% endmacro %}{{ show(report.cover) }}{{ t }}", set[str](), id="an-argument-ends-with-its-macro"),
+            pytest.param("{% if x %}{% set t = report.cover %}{% endif %}{{ t }}", {"report.cover"}, id="a-name-set-under-a-condition-stays"),
+            pytest.param("{% set t = report.cover %}{% for x in xs %}{{ t }}{% endfor %}", {"report.cover"}, id="a-loop-reads-the-names-around-it"),
         ],
     )
     def test_a_path_is_printed_directly_or_through_the_names_the_template_gives_it(self, template_source: str, expected: set[str]) -> None:

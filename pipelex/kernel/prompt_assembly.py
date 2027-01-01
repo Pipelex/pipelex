@@ -53,7 +53,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Self, TypeVar, cast
 
 from mthds.protocol.problem.registry import CoreCode
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from pipelex.cogt.document.prompt_document import PromptDocument
 from pipelex.cogt.document.prompt_document_factory import PromptDocumentFactory
@@ -82,12 +82,14 @@ from pipelex.tools.misc.context_provider_abstract import ContextProviderAbstract
 from pipelex.tools.misc.dict_utils import substitute_nested_in_context
 from pipelex.tools.misc.exceptions import ContextProviderError
 from pipelex.tools.misc.filetype_utils import UNKNOWN_FILE_TYPE
+from pipelex.tools.misc.string_utils import find_private_path_segment
 from pipelex.tools.templating.templating_style import TemplatingStyle
 
 _ItemT = TypeVar("_ItemT")
 
 # Why a document with no address cannot be sent, the `reason` of `input.file_unreadable`.
 _NO_ADDRESS_REASON = "no_address"
+_ADDRESS_TOO_LONG_REASON = "address_too_long"
 
 
 class UserPromptContent(BaseModel):
@@ -435,16 +437,16 @@ class PromptFiles:
             for _, documents_by_path in _files_of_items(item_files=item_documents, content_class=DocumentContent, context_provider=context_provider):
                 for document_path, document_content in documents_by_path.items():
                     if not document_content.url:
-                        self._unsendable_documents[document_path] = make_problem(
-                            code=CoreCode.INPUT_FILE_UNREADABLE,
-                            view=ProblemView.OPERATOR,
-                            params={"input": document_path, "file_type": UNKNOWN_FILE_TYPE, "reason": _NO_ADDRESS_REASON},
-                            location=make_location(input_name=document_path),
-                        )
+                        self._unsendable_documents[document_path] = _address_problem(document_path=document_path, reason=_NO_ADDRESS_REASON)
                     elif document_path not in self._documents and document_path not in self._unnumbered_documents:
-                        self._unnumbered_documents[document_path] = PromptDocumentFactory.make_prompt_document(
-                            uri=document_content.url, mime_type=document_content.mime_type, input_name=document_path
-                        )
+                        try:
+                            self._unnumbered_documents[document_path] = PromptDocumentFactory.make_prompt_document(
+                                uri=document_content.url, mime_type=document_content.mime_type, input_name=document_path
+                            )
+                        except ValidationError:
+                            # A prompt document refuses an address for its length alone. The error quotes the address, which is
+                            # the run's data, so it is not carried along
+                            self._unsendable_documents[document_path] = _address_problem(document_path=document_path, reason=_ADDRESS_TOO_LONG_REASON)
         if self._unnumbered_documents:
             self._count_referenced_files(added=len(self._unnumbered_documents))
 
@@ -759,12 +761,26 @@ def _files_of_items(
     return found
 
 
+def _address_problem(*, document_path: str, reason: str) -> PipelexProblem:
+    """What is wrong with a document whose address cannot be sent, naming the item that holds it."""
+    return make_problem(
+        code=CoreCode.INPUT_FILE_UNREADABLE,
+        view=ProblemView.OPERATOR,
+        params={"input": document_path, "file_type": UNKNOWN_FILE_TYPE, "reason": reason},
+        location=make_location(input_name=document_path),
+    )
+
+
 def _values_at(*, path: str, context_provider: ContextProviderAbstract) -> list[tuple[str, Any]]:
     """The values at a path crossing a list, each with its place, `claims[2].form` for the second value of `claims[].form`.
 
     Raises:
-        PromptContentError: The input the path starts from is not in the context.
+        PromptContentError: The input the path starts from is not in the context, or the path reads a private field.
     """
+    # The path is walked with `getattr`, which follows any name: refuse the private ones
+    if private_segment := find_private_path_segment(path=path):
+        msg = f"The file reference '{path}' reads '{private_segment}', which starts with an underscore: a path reads public fields only"
+        raise PromptContentError(msg).with_error_code(CoreCode.METHOD_TEMPLATE_PRIVATE_NAME)
     root_name, *segments = split_path_segments(path=path)
     try:
         if segments[0] == LIST_ITEM_SEGMENT:

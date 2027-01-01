@@ -375,7 +375,7 @@ PluginErrorCodeNotRegisteredError | pipelex.plugin.broken
 PluginLayerViolationError | pipelex.plugin.broken
 PluginModelDeclarationError | pipelex.config.invalid
 ProcessOutOfMemoryError | pipelex.deployment.work_out_of_memory
-PromptContentError | one of runtime.unexpected, method.wiring_invalid
+PromptContentError | one of runtime.unexpected, method.wiring_invalid, method.template_private_name
 PromptDocumentFactoryError | runtime.unexpected
 PromptDocumentFormatError | input.file_type_unsupported
 PromptImageFactoryError | runtime.unexpected

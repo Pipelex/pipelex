@@ -23,15 +23,17 @@ from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
 from pipelex.interpreter_hub import get_concept_library, get_library_manager, get_native_concept, get_required_concept, get_required_pipe
-from pipelex.kernel.exceptions import UnsendablePromptDocumentError
+from pipelex.kernel.exceptions import PromptContentError, UnsendablePromptDocumentError
 from pipelex.kernel.prompt_assembly import PromptFiles, UserPromptContent, assemble_user_prompt
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
 from pipelex.kernel.templating_style_ops import resolve_templating_style
 from pipelex.mthds_parsing.parser import MthdsParser
+from pipelex.pipe_operators.img_gen.pipe_img_gen import PipeImgGen
 from pipelex.pipe_operators.llm.pipe_llm import PipeLLM
 from pipelex.pipe_operators.shared.template_file_references import analyze_template_file_references
 from pipelex.runtime_hub import get_class_registry
 from pipelex.tools.jinja2.template_category import TemplateCategory
+from pipelex.tools.misc.http_utils import URL_MAX_LENGTH
 
 _BUNDLE = """
 domain = "invented_claims"
@@ -285,12 +287,21 @@ class TestFilesReadInLoops:
         ]
         assert [image.input_name for image in llm_prompt.user_images or [] if isinstance(image, PromptImageUri)] == ["files[2].photo"]
 
-    async def test_a_document_without_an_address_fails_the_prompt_only_when_printed(self, load_empty_library: Callable[[], str]) -> None:
-        files = [_claim("a") | {"form": {"url": ""}}, _claim("b")]
+    @pytest.mark.parametrize(
+        ("address", "reason"),
+        [
+            pytest.param("", "no_address", id="none"),
+            pytest.param("https://example.com/a.pdf?signature=" + "x" * URL_MAX_LENGTH, "address_too_long", id="too long"),
+        ],
+    )
+    async def test_a_document_whose_address_cannot_be_sent_fails_the_prompt_only_when_printed(
+        self, load_empty_library: Callable[[], str], address: str, reason: str
+    ) -> None:
+        files = [_claim("a") | {"form": {"url": address}}, _claim("b")]
 
         guarded = await _prompt(
             library_id=load_empty_library(),
-            prompt="{% for c in files %}{% if c.form.url %}{{ c.form }}{% endif %}{% endfor %}",
+            prompt="{% for c in files %}{% if loop.last %}{{ c.form }}{% endif %}{% endfor %}",
             files=files,
             input_spec="Claim[]",
         )
@@ -300,6 +311,8 @@ class TestFilesReadInLoops:
         with pytest.raises(UnsendablePromptDocumentError) as exc_info:
             await _prompt(library_id=load_empty_library(), prompt="{% for c in files %}{{ c.form }}{% endfor %}", files=files, input_spec="Claim[]")
         problem = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert problem.params is not None
+        assert problem.params.model_dump()["reason"] == reason
         assert problem.code == CoreCode.INPUT_FILE_UNREADABLE
         assert problem.location is not None
         assert problem.location.input == "files[1].form"
@@ -314,6 +327,13 @@ description = "Invented proofs"
 [concept.ProofBySeveralFiles]
 description = "A proof"
 structure = "ProofBySeveralFiles"
+
+[pipe.draw_proofs]
+type = "PipeImgGen"
+description = "Draws from the views"
+inputs = { proofs = "ProofBySeveralFiles[]" }
+output = "Image"
+prompt = "{% for p in proofs %}{{ p.view }};{% endfor %}"
 """
         blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=source, mthds_source="proofs.mthds")
         get_library_manager().load_from_blueprints(library_id=library_id, blueprints=[blueprint])
@@ -348,6 +368,30 @@ structure = "ProofBySeveralFiles"
         assert assembled.text == "[Document 1] [Image 1];[Document 2]\n[Document 3] [Image 2], [Image 3];"
         assert _names_of(documents=assembled.documents) == ["a.pdf", "b-1.pdf", "b-2.pdf"]
         assert len(assembled.images) == 3
+
+        pipe = get_required_pipe("invented_proofs.draw_proofs")
+        assert isinstance(pipe, PipeImgGen)
+        kinds = [(reference.variable_path, reference.kind) for reference in pipe.img_gen_prompt_blueprint.image_references or []]
+        assert kinds == [("proofs[].view", ImageReferenceKind.DIRECT), ("proofs[].view", ImageReferenceKind.DIRECT_LIST)]
+
+    async def test_a_path_crossing_a_list_reads_public_fields_only(self, load_empty_library: Callable[[], str]) -> None:
+        load_empty_library()
+        memory = WorkingMemoryFactory.make_from_single_stuff(
+            stuff=StuffFactory.make_stuff(
+                concept=get_native_concept(native_concept=NativeConceptCode.ANYTHING),
+                content=ListContent[TextContent](items=[TextContent(text="a")]),
+                name="claims",
+            )
+        )
+
+        with pytest.raises(PromptContentError) as exc_info:
+            PromptFiles.make_from_references(
+                context_provider=memory,
+                image_references=[],
+                document_references=[DocumentReference(variable_path="claims[]._form", kind=DocumentReferenceKind.DIRECT)],
+            )
+
+        assert exc_info.value.to_problem(view=ProblemView.OPERATOR).code == CoreCode.METHOD_TEMPLATE_PRIVATE_NAME
 
     async def test_the_leaf_sends_the_prepared_document_of_the_items_it_prints(self, load_empty_library: Callable[[], str]) -> None:
         """The operator prepares every document a loop may print, and the leaf, given them as JSON, sends those it does."""
