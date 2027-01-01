@@ -168,6 +168,7 @@ class TestFindSheetRange:
         [
             pytest.param({"A6": "Late"}, "Expenses!A6", "below the blank row 5", id="a-row-after-a-blank-row"),
             pytest.param({"B9": "Checked by Ana"}, "Expenses!B9", "below the blank row 5", id="a-note-below"),
+            pytest.param({"A3": None, "B3": None}, "Expenses!A4", "below the blank row 3", id="a-blank-row-inside-the-data"),
             pytest.param({"C3": "aside"}, "Expenses!C3", "in the column just right of the columns", id="a-value-beside-a-data-row"),
             pytest.param({"D1": "second", "E1": "block"}, "Expenses!D1", "a second block of columns", id="a-second-header-block"),
         ],
@@ -182,14 +183,6 @@ class TestFindSheetRange:
         assert expected_finding in refusal.message
         assert expected_cell in refusal.message
         assert "turn the range into an Excel Table" in refusal.message
-
-    def test_a_blank_row_inside_the_data_is_refused_naming_the_row_after_it(self) -> None:
-        cells = {**PLAIN_CELLS, "A3": None, "B3": None}
-
-        refusal = _refusal(cells)
-
-        assert refusal.cell == "Expenses!A4"
-        assert "below the blank row 3" in refusal.message
 
     def test_a_value_left_of_the_columns_is_a_column_with_no_header(self) -> None:
         cells = {"B1": "item", "C1": "amount", "B2": "Paper", "C2": 2, "A2": "aside"}
