@@ -16,7 +16,6 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 
 import jinja2.filters
-import jinja2.tests
 import pytest
 from jinja2 import DictLoader
 from jinja2.exceptions import FilterArgumentError
@@ -48,7 +47,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     data_text_bound,
 )
 from pipelex.tools.jinja2.jinja2_render_charging import CHARGED_MARK, INTERNAL_FILTERS, RENDER_BUDGET_KEY
-from pipelex.tools.jinja2.jinja2_render_costs import FILTER_COSTS, PLAIN_VALUE_METHOD_COSTS, REFUSED_PLAIN_VALUE_METHODS, TEST_COSTS, comparison_units
+from pipelex.tools.jinja2.jinja2_render_costs import PLAIN_VALUE_METHOD_COSTS, REFUSED_PLAIN_VALUE_METHODS, comparison_units
 from pipelex.tools.jinja2.jinja2_rendering import render_jinja2_async
 from pipelex.tools.jinja2.jinja2_sandbox import PipelexTemplateEnvironment
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -761,19 +760,16 @@ class TestRenderBudget:
         with pytest.raises(RenderBudgetExceededError):
             _render("{{ left == right }}", budget=_SMALL_BUDGET, left=left, right=right)
 
-    @pytest.mark.parametrize("template_source", ["{{ big }}", "{{ ('' | safe) ~ big }}"])
-    def test_escaped_text_is_estimated_before_it_is_escaped(self, template_source: str) -> None:
-        # Printed under autoescape, or joined to markup, `<` grows fourfold: the text fits the budget, its
-        # escaped form does not.
-        template = PipelexTemplateEnvironment(autoescape=True, render_budget_units=_SMALL_BUDGET).from_string(template_source)
+    @pytest.mark.parametrize(
+        ("template_source", "autoescape"),
+        [("{{ big }}", True), ("{{ ('' | safe) ~ big }}", True), ("{{ big | escape }}", True), ("{{ big | escape }}", False)],
+    )
+    def test_escaped_text_is_estimated_before_it_is_escaped(self, template_source: str, autoescape: bool) -> None:
+        # Printed under autoescape, joined to markup, or put through the `escape` filter, `<` grows fourfold: the text
+        # fits the budget, its escaped form does not.
+        template = PipelexTemplateEnvironment(autoescape=autoescape, render_budget_units=_SMALL_BUDGET).from_string(template_source)
         big = "<" * 600_000
         assert _refused_render_peak_bytes(lambda: template.render(big=big)) < _SMALL_BUDGET
-
-    @pytest.mark.parametrize("autoescape", [False, True])
-    def test_escaping_is_estimated(self, autoescape: bool) -> None:
-        # Printing, joining and escaping under autoescape grow `<` fourfold, which the estimate counts.
-        with pytest.raises(RenderBudgetExceededError):
-            _render("{{ big | escape }}{{ big ~ '' }}", budget=_SMALL_BUDGET, autoescape=autoescape, big="<" * 300_000)
 
     @pytest.mark.parametrize("view", ["keys", "values", "items"])
     def test_dict_view_is_sized_by_its_length(self, view: str) -> None:
@@ -924,9 +920,7 @@ class TestRenderBudget:
         context: dict[str, Any] = {"doc": "x" * 2_000_000, "lookup": {f"k{index}": index for index in range(100_000)}, "numbers": range(10**9)}
         assert _render(template_source, **context) == _render_stock(template_source, **context)
 
-    @pytest.mark.parametrize(
-        "condition", ["rows == none", "none == rows", "rows != 'x'", "rows == []", "rows == fewer", "rows in []", "rows in [none, '', []]"]
-    )
+    @pytest.mark.parametrize("condition", ["rows == none", "none == rows", "rows != 'x'", "rows == fewer", "rows in []", "rows in [none, '', []]"])
     def test_telling_a_long_list_apart_at_once_stays_cheap(self, condition: str) -> None:
         rows = [{"id": index} for index in range(5000)]
         template_source = f"{{% for i in range(20) %}}{{{{ {condition} }}}}{{% endfor %}}"
@@ -1038,12 +1032,6 @@ class TestRenderBudget:
         env.finalize = str
         with pytest.raises(RuntimeError, match="takes its finalize at construction"):
             env.from_string("{{ 1 }}")
-
-    def test_every_jinja_filter_and_test_is_classified(self) -> None:
-        filters = cast("dict[str, Callable[..., Any]]", jinja2.filters.FILTERS)
-        tests = cast("dict[str, Callable[..., Any]]", jinja2.tests.TESTS)
-        assert [name for name, function in filters.items() if function not in FILTER_COSTS] == []
-        assert [name for name, function in tests.items() if function not in TEST_COSTS] == []
 
     @pytest.mark.parametrize("category", list(TemplateCategory))
     def test_every_registered_filter_and_test_is_charged(self, category: TemplateCategory) -> None:

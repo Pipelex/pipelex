@@ -33,7 +33,6 @@ from tests.unit.pipelex.providers.reportlab.cases import MARKUP_VALUE, Reportlab
 from tests.unit.pipelex.providers.reportlab.reportlab_test_helpers import (
     TEST_FILENAME,
     TEST_TITLE,
-    ResourceRead,
     StubRenderResources,
     document_text,
     embedded_font_names,
@@ -101,24 +100,6 @@ class TestReportlabPdfRenderer:
             innermost = SectionBlock(title=f"Section level {level}", level=level, blocks=[innermost])
         text = document_text(pdf_data=render_layout(blocks=[innermost]))
         assert text.endswith("\n".join([*(f"Section level {level}" for level in range(1, 10)), "Deepest text"]))
-
-    def test_an_image_is_read_once_through_the_resources_with_its_position(self) -> None:
-        first_url = png_data_url(width=64, height=32)
-        second_url = png_data_url(width=32, height=64, color=(200, 40, 40))
-        resources = StubRenderResources()
-        pdf_data = render_layout(
-            blocks=[
-                ImageBlock(url=first_url, caption="The first figure"),
-                SectionBlock(title="Appendix", level=1, blocks=[ImageBlock(url=second_url, caption=None)]),
-            ],
-            resources=resources,
-        )
-        assert resources.reads == [
-            ResourceRead(uri=first_url, position="image 1 of the document"),
-            ResourceRead(uri=second_url, position="image 2 of the document"),
-        ]
-        assert image_count(pdf_data=pdf_data) == 2
-        assert "The first figure\nAppendix" in document_text(pdf_data=pdf_data)
 
     def test_an_image_printed_several_times_is_opened_and_decoded_once_by_each_pass(self, mocker: MockerFixture) -> None:
         draw_image = mocker.spy(Canvas, "drawImage")

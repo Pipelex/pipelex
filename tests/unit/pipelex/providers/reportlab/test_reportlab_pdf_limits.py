@@ -91,16 +91,21 @@ def _printed_image_boxes(*, pdf_data: bytes) -> list[tuple[float, float, float, 
 class TestReportlabPdfLimits:
     def test_an_image_printed_twice_is_read_once(self) -> None:
         chart_url = png_data_url(width=64, height=32)
+        photo_url = png_data_url(width=32, height=64, color=(200, 40, 40))
         resources = StubRenderResources()
         pdf_data = render_layout(
             blocks=[
                 ImageBlock(url=chart_url, caption="Chart"),
-                SectionBlock(title="Again", level=1, blocks=[ImageBlock(url=chart_url, caption=None)]),
+                SectionBlock(title="Again", level=1, blocks=[ImageBlock(url=chart_url, caption=None), ImageBlock(url=photo_url, caption=None)]),
             ],
             resources=resources,
         )
-        assert resources.reads == [ResourceRead(uri=chart_url, position="image 1 of the document")]
-        assert image_count(pdf_data=pdf_data) == 2
+        assert resources.reads == [
+            ResourceRead(uri=chart_url, position="image 1 of the document"),
+            ResourceRead(uri=photo_url, position="image 3 of the document"),
+        ]
+        assert image_count(pdf_data=pdf_data) == 3
+        assert "Chart\nAgain" in document_text(pdf_data=pdf_data)
 
     def test_an_image_with_more_pixels_than_allowed_is_refused_before_it_is_decoded(self, mocker: MockerFixture) -> None:
         _use_limits(mocker, max_image_pixels=1_000_000)
