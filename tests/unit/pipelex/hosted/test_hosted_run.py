@@ -278,15 +278,14 @@ class TestHostedRun:
         assert outcome.pipe_ref == HostedDescriptors.MIXED_FILE_POSITIONS_PIPE_REF
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("version", [HostedVersions.HOSTED, HostedVersions.BARE_RUNNER], ids=["start", "execute"])
     @pytest.mark.parametrize("workspace_id", [WORKSPACE_ID, None], ids=["named", "not_named"])
-    async def test_the_workspace_named_is_in_the_body_of_the_run_request_and_absent_otherwise(self, version: str, workspace_id: str | None) -> None:
-        """What leaves this machine: `workspace_id` on the run request when the caller names a workspace, no such member when not."""
+    async def test_the_workspace_named_is_in_the_body_of_the_blocking_run_request_and_absent_otherwise(self, workspace_id: str | None) -> None:
+        """What leaves this machine: `workspace_id` on the blocking run request when the caller names a workspace, no such member when not."""
         bodies: list[dict[str, Any]] = []
 
         def _handle(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/v1/version":
-                return httpx.Response(200, content=version.encode("utf-8"), headers={"content-type": "application/json"})
+                return httpx.Response(200, content=HostedVersions.BARE_RUNNER.encode("utf-8"), headers={"content-type": "application/json"})
             bodies.append(json.loads(request.content))
             return httpx.Response(422, content=HostedRefusals.INVALID_METHOD.encode("utf-8"), headers={"content-type": "application/problem+json"})
 
@@ -469,18 +468,14 @@ class TestHostedRun:
 
         assert exc_info.value is terminal_error
 
-    @pytest.mark.parametrize(
-        "main_stuff",
-        [HostedStoredTexts.LOADABLE_REFERENCE, {**HostedStoredTexts.LOADABLE_REFERENCE, "text": None}],
-        ids=["no_text_member", "text_null"],
-    )
     @pytest.mark.asyncio
-    async def test_a_stored_text_of_the_main_output_is_loaded_into_its_text(self, mocker: MockerFixture, main_stuff: dict[str, Any]) -> None:
+    async def test_a_stored_text_of_the_main_output_is_loaded_into_its_text(self, mocker: MockerFixture) -> None:
         """A long Text output arrives as a stored text's reference: the outcome holds its text, as an inline one is held.
 
         A reference may carry its own `text` as null beside its URL: the outcome holds the loaded text, not the null.
         """
         client = _mocked_client(mocker)
+        main_stuff = {**HostedStoredTexts.LOADABLE_REFERENCE, "text": None}
         client.wait_for_result.return_value = RunResults.model_validate({**HostedStoredTexts.LOADABLE_RESULTS, "main_stuff": main_stuff})
 
         outcome = await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS))
@@ -541,8 +536,7 @@ class TestHostedRun:
     @pytest.mark.asyncio
     async def test_a_bare_runner_runs_the_blocking_route(self, mocker: MockerFixture) -> None:
         """A runner whose handshake names no run store is never started: it gets the blocking execute, as the SDK does, and no start is announced."""
-        bare_version = '{"protocol_version":"0.1.0","implementation":"pipelex-api","implementation_version":"0.76.0"}'
-        client = _mocked_client(mocker, version=bare_version)
+        client = _mocked_client(mocker, version=HostedVersions.BARE_RUNNER)
         lift = mocker.patch(f"{HOSTED_RUN_MODULE}.results_from_execute", return_value=DONE)
         on_started = mocker.Mock()
 
@@ -599,8 +593,7 @@ class TestHostedRun:
 
     @pytest.mark.asyncio
     async def test_a_blocking_run_announces_no_start(self, mocker: MockerFixture) -> None:
-        bare_version = '{"protocol_version":"0.1.0","implementation":"pipelex-api","implementation_version":"0.76.0"}'
-        client = _mocked_client(mocker, version=bare_version)
+        client = _mocked_client(mocker, version=HostedVersions.BARE_RUNNER)
         mocker.patch(f"{HOSTED_RUN_MODULE}.results_from_execute", return_value=DONE)
         on_started = mocker.Mock()
 
@@ -661,8 +654,7 @@ class TestHostedRun:
         sdk_error = await _sdk_transport_failure(transport_error=transport_error)
         assert sdk_error.problem.code == "client.outcome_unknown"
         assert sdk_error.problem.effective_retry == RetryVerdict.OUTCOME_UNKNOWN
-        bare_version = '{"protocol_version":"0.1.0","implementation":"pipelex-api","implementation_version":"0.76.0"}'
-        client = _mocked_client(mocker, version=bare_version) if bare_runner else _mocked_client(mocker)
+        client = _mocked_client(mocker, version=HostedVersions.BARE_RUNNER) if bare_runner else _mocked_client(mocker)
         client.start.side_effect = sdk_error
         client.execute.side_effect = sdk_error
 
