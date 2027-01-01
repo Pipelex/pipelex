@@ -31,6 +31,7 @@ from pipelex.cli.commands.run.bundle_cmd import run_bundle_cmd
 from pipelex.cli.commands.run.method_cmd import run_method_cmd
 from pipelex.cli.commands.run.pipe_cmd import run_pipe_cmd
 from pipelex.core.pipes.pipe_io_artifacts import render_pipe_io_artifact_files
+from pipelex.errors.problem import UNKNOWN_CODE_ITEM_DETAIL
 from pipelex.hosted.client_factory import PIPELEX_API_KEY_ENV_KEY, PIPELEX_BASE_URL_ENV_KEY
 from pipelex.hosted.error_rendering import HOSTED_MISSING_KEY_NEXT_STEP, HOSTED_WORKSPACE_NOT_FOUND_NEXT_STEP
 from pipelex.hosted.exceptions import HostedMethodInvalidError, HostedRunPollingError
@@ -409,7 +410,9 @@ class TestRunHostedCli:
         run_folder = output_dir / "summarize_output_01"
         assert (run_folder / "main_stuff.md").read_text(encoding="utf-8") == HostedStoredTexts.LONG_TEXT
         assert json.loads((run_folder / "main_stuff.json").read_text(encoding="utf-8")) == {"text": HostedStoredTexts.LONG_TEXT}
-        assert "Hosted run completed successfully" in output.getvalue()
+        printed = output.getvalue()
+        assert f"Run {HostedStoredTexts.RUN_ID} started on the hosted API" in printed
+        assert "Hosted run completed successfully" in printed
 
     def test_a_stored_text_that_cannot_be_loaded_is_saved_as_its_reference_and_reported(
         self, mocker: MockerFixture, bundle_dir: Path, tmp_path: Path
@@ -517,6 +520,11 @@ class TestRunHostedCli:
                 ApiUnreachableError("Could not reach Pipelex API at https://api.pipelex.com (ConnectError)", api_url="https://api.pipelex.com"),
                 [_row(label="Code", value="client.unreachable (domain runtime, retry yes)"), re.escape(PIPELEX_BASE_URL_ENV_KEY)],
             ),
+            # The run named no workspace, so the refusal is reported as the hosted API words it.
+            (
+                _refused_start(status=404, body=HostedRefusals.WORKSPACE_NOT_FOUND),
+                [_row(label="Next step", value="Name a member that exists, then send the request again.")],
+            ),
             # A code this client's registry does not hold: the item is printed as the runner wrote it, never as the generic sentence.
             (
                 HostedMethodInvalidError(
@@ -535,6 +543,7 @@ class TestRunHostedCli:
             "timeout",
             "no_main_stuff",
             "unreachable",
+            "no_workspace_named",
             "newer_item_code",
         ],
     )
@@ -558,6 +567,7 @@ class TestRunHostedCli:
         for expected_line in expected_lines:
             assert re.search(expected_line, printed), expected_line
             assert not re.search(expected_line, output.getvalue())
+        assert UNKNOWN_CODE_ITEM_DETAIL not in printed
 
     def test_a_refused_request_that_carried_no_key_is_a_missing_credential(
         self, mocker: MockerFixture, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch

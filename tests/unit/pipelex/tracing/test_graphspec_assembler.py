@@ -321,6 +321,77 @@ class TestGraphSpecAssembler:
         assert data_edges[0].source == producer_node
         assert data_edges[0].target == consumer_node
 
+    def test_condition_selected_outcome(self) -> None:
+        """The SELECTED_OUTCOME edge is derived from the condition's resolution and the start of the pipe it chose.
+
+        The chosen pipe starts in another workflow than the condition, whose events sort first, as a dispatched sub-pipe
+        does in a distributed run; an edge event of the same kind a tracer drew is regenerated, never duplicated.
+        """
+        condition = _node_id(_WF_B, 0)
+        outcome = _node_id(_WF_A, 0)
+
+        events = [
+            PipeStartEvent(
+                pipe_ref=None,
+                **_base(_WF_A, 0),
+                node_id=outcome,
+                parent_node_id=condition,
+                pipe_code="branch_true",
+                pipe_type="PipeLLM",
+                node_kind=NodeKind.OPERATOR,
+            ),
+            EdgeEvent(
+                **_base(_WF_A, 1),
+                edge_id=_edge_id(_WF_A, 0),
+                source_node_id=condition,
+                target_node_id=outcome,
+                edge_kind=EdgeKind.CONTAINS,
+            ),
+            PipeEndSuccessEvent(
+                pipe_code="test_pipe",
+                pipe_ref=None,
+                pipe_type="PipeFunc",
+                **_base(_WF_A, 2),
+                node_id=outcome,
+                ended_at=_time_at(4),
+            ),
+            PipeStartEvent(
+                pipe_ref=None,
+                **_base(_WF_B, 0),
+                node_id=condition,
+                pipe_code="check",
+                pipe_type="PipeCondition",
+                node_kind=NodeKind.CONTROLLER,
+            ),
+            ConditionResolvedEvent(
+                **_base(_WF_B, 1),
+                node_id=condition,
+                rendered_value="true",
+                selected_outcome="true",
+            ),
+            EdgeEvent(
+                **_base(_WF_B, 2),
+                edge_id=_edge_id(_WF_B, 0),
+                source_node_id=condition,
+                target_node_id=outcome,
+                edge_kind=EdgeKind.SELECTED_OUTCOME,
+                label="true",
+            ),
+            PipeEndSuccessEvent(
+                pipe_code="test_pipe",
+                pipe_ref=None,
+                pipe_type="PipeFunc",
+                **_base(_WF_B, 3),
+                node_id=condition,
+                ended_at=_time_at(5),
+            ),
+        ]
+
+        result = GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
+
+        selected_edges = [edge for edge in result.edges if edge.kind == EdgeKind.SELECTED_OUTCOME]
+        assert [(edge.source, edge.target, edge.label) for edge in selected_edges] == [(condition, outcome, "true")]
+
     def test_a_resolution_of_a_condition_absent_from_the_graph_draws_no_edge(self) -> None:
         """A resolution whose condition node no event started draws no SELECTED_OUTCOME edge from a node the graph lacks."""
         absent_condition = _node_id(_WF_B, 0)
