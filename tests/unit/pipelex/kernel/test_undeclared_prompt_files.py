@@ -110,7 +110,7 @@ class TestUndeclaredPromptFiles:
                 _PAGES,
                 NativeConceptCode.PAGE,
                 "at 'evidence[1].page_view'",
-                "run a pipe on each item of 'evidence', declared as `native.Page`.",
+                "declare 'evidence' as `native.Page[]`, a list of the concept its items hold,",
                 id="field_of_a_list_item",
             ),
             pytest.param(

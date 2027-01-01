@@ -218,13 +218,13 @@ class TestDocumentConversionGenerate:
         converter = _StubConverter()
         storage = _wire(mocker=mocker, converter=converter)
         await _store_source(storage=storage)
-        await storage.store(data=b"%PDF-something else", key=BESIDE_KEY)
+        await storage.store(data=OTHER_PDF_BYTES, key=BESIDE_KEY)
 
         readable_pdf = await readable_pdf_of_document(conversion_assignment=_assignment())
 
         assert readable_pdf.origin == PdfOrigin.MADE
         assert readable_pdf.pdf_uri == f"pipelex-storage://{STORAGE_SCOPE}/{hashlib.sha256(DOCX_BYTES).hexdigest()}--docx--printed-pages.pdf"
-        assert storage.root[BESIDE_KEY] == b"%PDF-something else"
+        assert storage.root[BESIDE_KEY] == OTHER_PDF_BYTES
 
     async def test_a_concurrent_writer_winning_the_key_is_what_the_step_reads_and_the_trace_describes(self, mocker: MockerFixture):
         converter = _StubConverter()

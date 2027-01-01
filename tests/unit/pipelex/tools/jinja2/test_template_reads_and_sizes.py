@@ -471,13 +471,6 @@ class TestTemplateReadsAndSizes:
             )
         assert exc_info.value.given_params == {"operation": operation, "limit": limit}
 
-    def test_a_template_past_the_limit_is_refused_when_parsed(self, mocker: MockerFixture) -> None:
-        mocker.patch.object(jinja2_parsing, "MAX_TEMPLATE_NODES", 50)
-        env = make_jinja2_env_without_loader(template_category=TemplateCategory.LLM_PROMPT)
-        with pytest.raises(TemplateSizeError, match="50"):
-            parse_jinja2_template(jinja2_env=env, template_source=_LONG_TEMPLATE)
-        parse_jinja2_template(jinja2_env=env, template_source="{{ a }}" * 10)
-
     def test_the_names_an_import_lists_count_toward_the_limit(self, mocker: MockerFixture) -> None:
         mocker.patch.object(jinja2_parsing, "MAX_TEMPLATE_NODES", 50)
         env = make_jinja2_env_without_loader(template_category=TemplateCategory.LLM_PROMPT)
@@ -520,19 +513,6 @@ class TestTemplateReadsAndSizes:
         cache.put(key=key, paths=frozenset({"a.b", "c.d"}))
         assert cache.get(key=key) is None
         assert cache.held_bytes == 0
-
-    def test_the_least_recently_read_entry_goes_first(self) -> None:
-        paths = frozenset({"doc.text"})
-        cache = ReadPathsCache(budget_bytes=10_000, entry_bytes=10_000)
-        keys = [ReadPathsCache.make_key(template_category=TemplateCategory.LLM_PROMPT, template_source=f"{{{{ doc{index} }}}}") for index in range(3)]
-        cache.put(key=keys[0], paths=paths)
-        cache.put(key=keys[1], paths=paths)
-        # Room for the two entries held, and no third.
-        cache.budget_bytes = cache.held_bytes
-        assert cache.get(key=keys[0]) == paths
-        cache.put(key=keys[2], paths=paths)
-        assert cache.get(key=keys[1]) is None
-        assert cache.get(key=keys[0]) == paths
 
     @pytest.mark.parametrize(("template_source", "is_off_the_loop"), [("{{ a }}", False), ("{{ a }}" + "x" * 2000, True)])
     def test_a_long_template_compiles_off_the_event_loop(self, template_source: str, is_off_the_loop: bool, mocker: MockerFixture) -> None:

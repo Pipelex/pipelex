@@ -1,10 +1,10 @@
 contract = "logging-docs"
-digest = "sha256:1fae6637fbcf9a43a6951c38496a2e5baf5fdd85c5181db5384cf8084822b649"
+digest = "sha256:5080529b86a5bd103751226adc70e0700e71b0801f258fc23b43ff86f1cd47ce"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-28T00:35:41Z"
-rationale = "real-catch: a refused input with very many different errors now has the first 1,000 written and the rest counted, which docs/tools/logging.md now says of a logged ValidationError; log-sink-plugins.md restates none of it"
+reviewed_at = "2026-12-31T17:40:06Z"
+rationale = "clean-pass: the change adds a protocol a structure's text rendering asks of the files and pages it holds; no log path calls serialize_model, so the console's field rules and both pages are unchanged"
 
 [trigger_files]
 "pipelex/tools/log/console_fields.py" = "blob:10c4516405dfdfe889590ef0d8e1914f56600a2f"
 "pipelex/tools/log/error_fields.py" = "blob:76a1e4c88aa57427a11e7550c1144644494d56f3"
-"pipelex/tools/typing/pydantic_utils.py" = "blob:eb9b50fa8c093463541a9f530387121b221f4528"
+"pipelex/tools/typing/pydantic_utils.py" = "blob:be9a7e905933454a8f9476342c9ad24b175fb7fe"

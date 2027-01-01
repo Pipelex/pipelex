@@ -15,7 +15,7 @@ from pipelex.pipe_operators.shared.template_file_references import analyze_templ
 from pipelex.tools.jinja2.template_category import TemplateCategory
 
 if TYPE_CHECKING:
-    from pipelex.kernel.prompt_references import ImageReference
+    from pipelex.kernel.prompt_references import ImageReference, ImageReferenceKind
 
 
 class PipeImgGenFactory(PipeFactoryProtocol[PipeImgGenBlueprint, PipeImgGen]):
@@ -68,7 +68,8 @@ class PipeImgGenFactory(PipeFactoryProtocol[PipeImgGenBlueprint, PipeImgGen]):
             # Template analyzers read the slot grammar only, so they get the concept-spec projection.
             blueprint_input_specs = blueprint.inputs_concept_specs or {}
             all_image_refs: list[ImageReference] = []
-            seen_paths: set[str] = set()
+            # A field that holds one image or a list of them has a reference of each kind at the same path
+            seen_references: set[tuple[str, ImageReferenceKind]] = set()
             for template_source in (blueprint.prompt, blueprint.negative_prompt):
                 if not template_source:
                     continue
@@ -79,9 +80,9 @@ class PipeImgGenFactory(PipeFactoryProtocol[PipeImgGenBlueprint, PipeImgGen]):
                     template_category=TemplateCategory.IMG_GEN_PROMPT,
                 )
                 for ref in prompt_files.image_references:
-                    if ref.variable_path not in seen_paths:
+                    if (ref.variable_path, ref.kind) not in seen_references:
                         all_image_refs.append(ref)
-                        seen_paths.add(ref.variable_path)
+                        seen_references.add((ref.variable_path, ref.kind))
 
             image_references = all_image_refs or None
 

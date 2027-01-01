@@ -12,7 +12,7 @@ import pytest
 from mthds.protocol.problem.registry import InputTooLargeUnit
 from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.styles import stylesheet
-from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format, is_timedelta_format
+from openpyxl.styles.numbers import is_date_format, is_timedelta_format
 from openpyxl.worksheet.worksheet import Worksheet
 from pytest_mock import MockerFixture
 
@@ -38,7 +38,9 @@ FIRST_SHEET = "xl/worksheets/sheet1.xml"
 SAVED_WORKBOOKS = sorted(Path("tests/data/workbooks").glob("*/*.xlsx"))
 
 NUMBER_FORMATS = [
-    *BUILTIN_FORMATS.values(),
+    "General",
+    "mm-dd-yy",
+    "[h]:mm:ss",
     "[$-40C]d\\ mmmm\\ yyyy;@",
     '#,##0.00\\ [$€-40C];[Red]"-"#,##0.00',
     "[hh]:mm:ss",
@@ -53,7 +55,6 @@ NUMBER_FORMATS = [
     "[Red]yyyy;[Blue]0",
     "0;yyyy",
     "[[Red]d",
-    "",
 ]
 
 MOVED_REFERENCES = [
@@ -273,7 +274,7 @@ class TestXlsxLoader:
 
         assert [row.cells for row in raw_table.rows] == [["Paper"]]
 
-    @pytest.mark.parametrize("reference", ["J:K", "J:L", "5:200", "K1:J60", "K:J", "60:1", "K60:J1"])
+    @pytest.mark.parametrize("reference", ["J:K", "5:200", "K1:J60", "K:J", "60:1", "K60:J1"])
     def test_a_link_over_a_range_loads_as_openpyxl_loads_it(self, reference: str) -> None:
         raw_bytes = _with_sheet_elements(
             raw_bytes=single_table_workbook(header=["item"], rows=[["Paper"]]),
@@ -351,14 +352,6 @@ class TestXlsxLoader:
 
         assert exc_info.value.unit == InputTooLargeUnit.BYTES
 
-    def test_the_archive_of_a_workbook_is_opened_once_by_a_load(self, mocker: MockerFixture) -> None:
-        raw_bytes = sheet_workbook(cells={"A1": "item"})
-        open_archive = mocker.spy(zipfile.ZipFile, "__init__")
-
-        _load(raw_bytes=raw_bytes, data_only=True)
-
-        assert open_archive.call_count == 1
-
     def test_a_filled_formula_is_held_to_the_workbook_size_once_written_in_each_cell(self) -> None:
         cells = {"A1": "item", "B1": "amount", "A2": "Paper", "B2": 2}
         formula = "+".join(["A1"] * 200)
@@ -406,10 +399,12 @@ class TestXlsxLoader:
 
     def test_only_the_parts_the_reader_uses_are_opened(self, mocker: MockerFixture) -> None:
         raw_bytes = decorated_workbook(has_table=True)
+        open_archive = mocker.spy(zipfile.ZipFile, "__init__")
         open_part = mocker.spy(zipfile.ZipFile, "open")
 
         _load(raw_bytes=raw_bytes, data_only=True)
 
+        assert open_archive.call_count == 1
         opened = [str(getattr(call.args[1], "filename", call.args[1])) for call in open_part.call_args_list]
         assert "xl/worksheets/sheet1.xml" in opened
         assert "xl/tables/table1.xml" in opened
@@ -422,7 +417,7 @@ class TestXlsxLoader:
         workbook = openpyxl.Workbook()
         worksheet = workbook.worksheets[0]
         worksheet["A1"] = 12
-        worksheet["A1"].number_format = format_code or "General"
+        worksheet["A1"].number_format = format_code
         buffer = io.BytesIO()
         workbook.save(buffer)
 

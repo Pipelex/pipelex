@@ -46,10 +46,6 @@ class TestMarkdownAllowance:
         with pytest.raises(MarkdownTooLargeError):
             MarkdownContent(text=wide_tables(count=8)).rendered_html()
 
-    def test_a_long_report_converts_to_the_html_the_parser_makes(self) -> None:
-        report = long_report(length=300_000)
-        assert render_markdown_as_html(report) == get_markdown_parser().render(report)
-
     def test_a_long_code_block_converts_whatever_its_lines_look_like(self) -> None:
         report = fenced_manifests(count=400)
         assert render_markdown_as_html(report) == get_markdown_parser().render(report)

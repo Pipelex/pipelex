@@ -33,7 +33,7 @@ from pipelex.cli.commands.run.pipe_cmd import run_pipe_cmd
 from pipelex.core.pipes.pipe_io_artifacts import render_pipe_io_artifact_files
 from pipelex.errors.problem import UNKNOWN_CODE_ITEM_DETAIL
 from pipelex.hosted.client_factory import PIPELEX_API_KEY_ENV_KEY, PIPELEX_BASE_URL_ENV_KEY
-from pipelex.hosted.error_rendering import HOSTED_MISSING_KEY_NEXT_STEP, HOSTED_WORKSPACE_NOT_FOUND_NEXT_STEP, describe_hosted_error
+from pipelex.hosted.error_rendering import HOSTED_MISSING_KEY_NEXT_STEP, HOSTED_WORKSPACE_NOT_FOUND_NEXT_STEP
 from pipelex.hosted.exceptions import HostedMethodInvalidError, HostedRunPollingError
 from pipelex.hosted.hosted_run import HostedRunOutcome, HostedRunRequest
 from pipelex.hosted.run_config import RunExecution
@@ -329,17 +329,6 @@ class TestRunHostedCli:
         assert request.pipe_code == "summarize"
         assert request.contents == {"bundle.mthds": BUNDLE.encode(), "lib.mthds": LIBRARY_BUNDLE.encode()}
 
-    def test_a_hosted_failure_exits_with_its_next_step(self, mocker: MockerFixture, bundle_dir: Path) -> None:
-        unreachable = ApiUnreachableError("Could not reach Pipelex API at https://api.pipelex.com (ConnectError)", api_url="https://api.pipelex.com")
-        mocker.patch(f"{RUN_HOSTED_MODULE}.run_hosted", new=mocker.AsyncMock(side_effect=unreachable))
-        print_failure = mocker.patch(f"{RUN_HOSTED_MODULE}._print_hosted_failure")
-
-        with pytest.raises(typer.Exit) as exc_info:
-            run_bundle_cmd(path=str(bundle_dir), hosted=True)
-
-        assert exc_info.value.exit_code == 1
-        print_failure.assert_called_once_with(error=unreachable, credential_sent=True, workspace_id=None)
-
     def test_a_bundle_file_without_a_library_sends_pipelexpath(
         self, monkeypatch: pytest.MonkeyPatch, run_hosted: AsyncMock, bundle_dir: Path, tmp_path: Path
     ) -> None:
@@ -421,7 +410,9 @@ class TestRunHostedCli:
         run_folder = output_dir / "summarize_output_01"
         assert (run_folder / "main_stuff.md").read_text(encoding="utf-8") == HostedStoredTexts.LONG_TEXT
         assert json.loads((run_folder / "main_stuff.json").read_text(encoding="utf-8")) == {"text": HostedStoredTexts.LONG_TEXT}
-        assert "Hosted run completed successfully" in output.getvalue()
+        printed = output.getvalue()
+        assert f"Run {HostedStoredTexts.RUN_ID} started on the hosted API" in printed
+        assert "Hosted run completed successfully" in printed
 
     def test_a_stored_text_that_cannot_be_loaded_is_saved_as_its_reference_and_reported(
         self, mocker: MockerFixture, bundle_dir: Path, tmp_path: Path
@@ -525,8 +516,36 @@ class TestRunHostedCli:
                 [_row(label="Run", value="run_7"), _row(label="Code", value="client.follow_failed (domain runtime, retry outcome_unknown)")],
             ),
             (MissingMainStuffError("Completed run 'run_7' returned no main stuff", run_id="run_7"), [_row(label="Run", value="run_7")]),
+            (
+                ApiUnreachableError("Could not reach Pipelex API at https://api.pipelex.com (ConnectError)", api_url="https://api.pipelex.com"),
+                [_row(label="Code", value="client.unreachable (domain runtime, retry yes)"), re.escape(PIPELEX_BASE_URL_ENV_KEY)],
+            ),
+            # The run named no workspace, so the refusal is reported as the hosted API words it.
+            (
+                _refused_start(status=404, body=HostedRefusals.WORKSPACE_NOT_FOUND),
+                [_row(label="Next step", value="Name a member that exists, then send the request again.")],
+            ),
+            # A code this client's registry does not hold: the item is printed as the runner wrote it, never as the generic sentence.
+            (
+                HostedMethodInvalidError(
+                    "The hosted API cannot load the method: Bundle does not load", errors=read_problem_items([PipeIoItems.NEWER_CODE])
+                ),
+                [re.escape(f"- method.construct_unsupported_here: {PipeIoItems.NEWER_CODE['detail']} (pipe 'summarize', file 'main.mthds')")],
+            ),
         ],
-        ids=["method_invalid", "rate_limited", "bare_unauthorized", "run_failed", "pipe_io_invalid", "polling", "timeout", "no_main_stuff"],
+        ids=[
+            "method_invalid",
+            "rate_limited",
+            "bare_unauthorized",
+            "run_failed",
+            "pipe_io_invalid",
+            "polling",
+            "timeout",
+            "no_main_stuff",
+            "unreachable",
+            "no_workspace_named",
+            "newer_item_code",
+        ],
     )
     def test_a_hosted_failure_prints_its_problem_its_items_and_its_run(
         self, mocker: MockerFixture, bundle_dir: Path, error: Exception, expected_lines: list[str]
@@ -540,34 +559,15 @@ class TestRunHostedCli:
         mocker.patch(f"{RUN_HOSTED_MODULE}.get_error_console", return_value=Console(file=failure_output, width=250))
         mocker.patch(f"{RUN_HOSTED_MODULE}.run_hosted", new=mocker.AsyncMock(side_effect=error))
 
-        with pytest.raises(typer.Exit):
+        with pytest.raises(typer.Exit) as exc_info:
             run_bundle_cmd(path=str(bundle_dir), hosted=True)
 
+        assert exc_info.value.exit_code == 1
         printed = failure_output.getvalue()
         for expected_line in expected_lines:
             assert re.search(expected_line, printed), expected_line
             assert not re.search(expected_line, output.getvalue())
-
-    def test_an_item_of_a_code_newer_than_this_client_keeps_the_runner_s_sentence(self, mocker: MockerFixture, bundle_dir: Path) -> None:
-        """An item of pipe-io's verdict under a code this client's registry does not hold is printed as the runner wrote
-        it, never as the generic sentence, and the problem both CLIs share keeps its parameters.
-        """
-        refused = HostedMethodInvalidError(
-            "The hosted API cannot load the method: Bundle does not load", errors=read_problem_items([PipeIoItems.NEWER_CODE])
-        )
-        failure_output = io.StringIO()
-        mocker.patch(f"{RUN_HOSTED_MODULE}.get_console", return_value=Console(file=io.StringIO(), width=250))
-        mocker.patch(f"{RUN_HOSTED_MODULE}.get_error_console", return_value=Console(file=failure_output, width=1000))
-        mocker.patch(f"{RUN_HOSTED_MODULE}.run_hosted", new=mocker.AsyncMock(side_effect=refused))
-
-        with pytest.raises(typer.Exit):
-            run_bundle_cmd(path=str(bundle_dir), hosted=True)
-
-        printed = failure_output.getvalue()
-        assert f"- method.construct_unsupported_here: {PipeIoItems.NEWER_CODE['detail']} (pipe 'summarize', file 'main.mthds')" in printed
         assert UNKNOWN_CODE_ITEM_DETAIL not in printed
-        shared = describe_hosted_error(error=refused, credential_sent=True).problem
-        assert [item.as_wire() for item in shared.errors or []] == [PipeIoItems.NEWER_CODE]
 
     def test_a_refused_request_that_carried_no_key_is_a_missing_credential(
         self, mocker: MockerFixture, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
@@ -587,21 +587,6 @@ class TestRunHostedCli:
         printed = failure_output.getvalue()
         assert re.search(_row(label="Code", value="auth.missing_credential (domain account, retry no)"), printed)
         assert re.search(_row(label="Next step", value=HOSTED_MISSING_KEY_NEXT_STEP), printed)
-
-    def test_an_acknowledged_start_is_announced_with_its_run_id(self, mocker: MockerFixture, bundle_dir: Path, tmp_path: Path) -> None:
-        output = io.StringIO()
-        mocker.patch(f"{RUN_HOSTED_MODULE}.get_console", return_value=Console(file=output, width=250))
-        outcome = HostedRunOutcome(results=RunResults.model_validate(HOSTED_RESULTS))
-
-        def _started(**kwargs: Any) -> HostedRunOutcome:
-            kwargs["on_started"](pipeline_run_id="run_42")
-            return outcome
-
-        mocker.patch(f"{RUN_HOSTED_MODULE}.run_hosted", new=mocker.AsyncMock(side_effect=_started))
-
-        run_bundle_cmd(path=str(bundle_dir), hosted=True, output_dir=str(tmp_path / "results"), no_pretty_print=True)
-
-        assert "Run run_42 started on the hosted API" in output.getvalue()
 
     @pytest.mark.parametrize("interruption", [KeyboardInterrupt(), asyncio.CancelledError()])
     def test_an_interrupted_run_names_the_run_that_keeps_going_and_exits_130(

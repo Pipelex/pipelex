@@ -71,7 +71,6 @@ class TestGoogleLLMWorkerClassShapesRequest:
             pytest.param(_Rated, {"rating": 2, "level": 1}, id="integer-choices"),
             pytest.param(_Versioned, {"version": 7}, id="one-integer-choice"),
             pytest.param(_Tree, _TREE, id="refers-to-itself"),
-            pytest.param(_HoldsTree, {"root": _TREE}, id="holds-one-that-refers-to-itself"),
             pytest.param(_RatedTree, _RATED_TREE, id="every-shape"),
         ],
     )

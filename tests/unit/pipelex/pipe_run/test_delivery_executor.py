@@ -543,31 +543,22 @@ class TestDeliveryExecutor:
         assert "THE METHOD TEXT" in page
         assert "THE METHOD TEXT" not in files["graphspec.json"].data.decode("utf-8")
 
-    async def test_generate_result_files_omits_the_companions_without_artifacts(self, mocker: MockerFixture) -> None:
-        mock_output = _make_output_mock(mocker)
-        mock_output.working_memory_raw = None
-        mock_output.working_memory.smart_dump.return_value = {"root": {}, "aliases": {}}
-        mock_output.working_memory.resolve_main_stuff.return_value = _make_main_stuff()
-        mock_output.graph_spec = _make_graph_spec()
-
-        files = await DeliveryExecutor().generate_result_files(mock_output, read_scope=None)
-
-        assert "graphspec.json" in files
-        for file_name in _COMPANION_FILE_NAMES:
-            assert file_name not in files
-
-    async def test_generate_result_files_omits_the_companions_without_a_graph(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        ("has_graph", "has_artifacts"),
+        [pytest.param(True, False, id="without_artifacts"), pytest.param(False, True, id="without_a_graph")],
+    )
+    async def test_generate_result_files_omits_the_companions(self, mocker: MockerFixture, has_graph: bool, has_artifacts: bool) -> None:
         """The companions describe a graphspec: no graphspec, no companions, whatever the output carries."""
         mock_output = _make_output_mock(mocker)
         mock_output.working_memory_raw = None
         mock_output.working_memory.smart_dump.return_value = {"root": {}, "aliases": {}}
         mock_output.working_memory.resolve_main_stuff.return_value = _make_main_stuff()
-        mock_output.graph_spec = None
-        mock_output.pipe_io_artifacts = make_pipe_io_artifacts()
+        mock_output.graph_spec = _make_graph_spec() if has_graph else None
+        mock_output.pipe_io_artifacts = make_pipe_io_artifacts() if has_artifacts else None
 
         files = await DeliveryExecutor().generate_result_files(mock_output, read_scope=None)
 
-        assert "graphspec.json" not in files
+        assert ("graphspec.json" in files) is has_graph
         for file_name in _COMPANION_FILE_NAMES:
             assert file_name not in files
 

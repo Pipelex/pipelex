@@ -557,12 +557,6 @@ class TestToleratedFailure:
         assert graph_spec is not None
         assert [node.skip_reason for node in graph_spec.nodes if node.pipe_code == skipped_pipe] == [report.reason]
 
-    async def test_a_forced_reader_fails_the_run(self):
-        with pytest.raises(PipelineExecutionError) as exc_info:
-            await _execute(_FORCED)
-
-        assert exc_info.value.to_problem(view=ProblemView.CALLER).code == CoreCode.PIPE_FORCED_INPUT_ABSENT
-
     async def test_a_controller_tolerates_the_failure_of_a_step_and_stops_there(self):
         response = await _execute(_TOLERANT_SEQUENCE)
 
@@ -614,9 +608,10 @@ class TestToleratedFailure:
     async def test_a_run_that_fails_after_tolerating_a_failure_keeps_its_stack_traces(self, mocker: MockerFixture):
         event_log = InMemoryEventLog()
         emit = mocker.spy(event_log, "emit")
-        with scoped_event_log(event_log), pytest.raises(PipelineExecutionError):
+        with scoped_event_log(event_log), pytest.raises(PipelineExecutionError) as exc_info:
             await _execute(_FORCED)
 
+        assert exc_info.value.to_problem(view=ProblemView.CALLER).code == CoreCode.PIPE_FORCED_INPUT_ABSENT
         run_id = emit.call_args.args[0].pipeline_run_id
         graph_spec = GraphSpecAssembler.assemble(events=event_log.read_events(run_id), graph_id=run_id)
         stacks = {node.pipe_code: node.error_stack for node in graph_spec.nodes if node.status == NodeStatus.FAILED}

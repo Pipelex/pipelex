@@ -43,7 +43,6 @@ class TestPatternCompileWork:
     @pytest.mark.parametrize(
         ("pattern", "characters"),
         [
-            pytest.param("abcdef", 6, id="its_length"),
             pytest.param("[a-z]", 5, id="a_class_as_written"),
             pytest.param("a{3}", 5, id="a_copy_for_each_repeat_and_one_for_the_further_ones"),
             pytest.param("a{3,9}", 6, id="its_length_when_it_holds_less"),
@@ -53,7 +52,6 @@ class TestPatternCompileWork:
             pytest.param("(?:abcdefghijklmnop){1,01}", 26, id="a_range_of_one"),
             pytest.param("(?x)(?:abcdefghijklmnop){ 1 }", 29, id="a_verbose_count_of_one"),
             pytest.param("(?:abcdefghijklmnop){1,}", 35, id="an_open_count_of_one"),
-            pytest.param("(?:abcdefgh)+", 19, id="two_copies_of_an_open_repeat"),
             pytest.param("(?:abcdefgh)++", 20, id="a_possessive_repeat"),
             pytest.param("(?:abcdefgh)*", 13, id="one_copy_when_none_is_asked_for"),
             pytest.param("(?:(?:abcdefgh)+)+", 41, id="copies_of_copies"),

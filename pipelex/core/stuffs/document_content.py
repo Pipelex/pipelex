@@ -1,8 +1,9 @@
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from pydantic import Field, model_validator
 from typing_extensions import override
 
+from pipelex.core.stuffs.held_file_form import make_held_file_form
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.tools.jinja2.jinja2_rendering import render_jinja2_sync
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -90,6 +91,10 @@ class DocumentContent(StuffContent):
         if self.snippet:
             result += f"\n  {self.snippet}"
         return result
+
+    def rendered_held_form(self) -> dict[str, Any]:
+        """The fields the file has, without its public link: what a structure holding it writes (`HeldFormRenderable`)."""
+        return make_held_file_form(content=self)
 
     @override
     def rendered_pretty(self, *, title: str | None = None, depth: int = 0) -> "PrettyPrintable":

@@ -17,7 +17,6 @@ from pipelex.kernel.prompt_references import DocumentReference, ImageReference
 from pipelex.pipe_operators.shared.template_document_analyzer import TemplateDocumentAnalyzer
 from pipelex.pipe_operators.shared.template_image_analyzer import TemplateImageAnalyzer
 from pipelex.tools.jinja2.template_category import TemplateCategory
-from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 
 
 class TemplateFileReferences(BaseModel):
@@ -58,14 +57,12 @@ def analyze_template_file_references(
     )
     return TemplateFileReferences(
         image_references=[
-            image_reference.model_copy(
-                update={"is_optional": _is_root_input_optional(variable_path=image_reference.variable_path, input_specs=input_specs)}
-            )
+            image_reference.model_copy(update={"is_optional": _is_root_input_optional(root_name=image_reference.root_name, input_specs=input_specs)})
             for image_reference in image_references
         ],
         document_references=[
             document_reference.model_copy(
-                update={"is_optional": _is_root_input_optional(variable_path=document_reference.variable_path, input_specs=input_specs)}
+                update={"is_optional": _is_root_input_optional(root_name=document_reference.root_name, input_specs=input_specs)}
             )
             for document_reference in document_references
         ],
@@ -88,7 +85,6 @@ def find_dynamic_input_names(*, input_specs: dict[str, str], domain_code: str) -
     return dynamic_input_names
 
 
-def _is_root_input_optional(*, variable_path: str, input_specs: dict[str, str]) -> bool:
+def _is_root_input_optional(*, root_name: str, input_specs: dict[str, str]) -> bool:
     # The analyzers only return references whose root is a declared input.
-    input_spec = input_specs[get_root_from_dotted_path(variable_path)]
-    return parse_concept_with_multiplicity(input_spec).presence.is_optional
+    return parse_concept_with_multiplicity(input_specs[root_name]).presence.is_optional

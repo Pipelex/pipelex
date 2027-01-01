@@ -55,12 +55,14 @@ class TestJsonLogSink:
     def test_fields_context_and_data_ride_flat_beside_the_fixed_keys(self, json_log: tuple[Log, io.StringIO]) -> None:
         fresh, buffer = json_log
         with fresh.context(request_id="r1", pipeline_run_id="p1"):
-            fresh.info("scanned", fields={"files": 7, "ratio": 0.5, "ok": True, "tags": ["a", "b"]})
+            fresh.info("scanned", fields={"files": 7, "ratio": 0.5, "duration_ms": 1250.0, "ok": True, "tags": ["a", "b"]})
             fresh.info({"key": "value", "nested": {"flag": True}}, title="Config")
 
         scanned, structured = _own_lines(buffer)
         assert scanned["files"] == 7
         assert scanned["ratio"] == 0.5
+        # A whole float keeps its decimal point, so the field has one type on every line.
+        assert isinstance(scanned["duration_ms"], float)
         assert scanned["ok"] is True
         assert scanned["tags"] == ["a", "b"]
         assert scanned["request_id"] == "r1"

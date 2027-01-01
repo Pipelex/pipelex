@@ -1,8 +1,9 @@
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from pydantic import Field, model_validator
 from typing_extensions import override
 
+from pipelex.core.stuffs.held_file_form import make_held_file_form
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.tools.jinja2.image_registry import ImageRegistry
 from pipelex.tools.jinja2.jinja2_rendering import render_jinja2_sync
@@ -80,6 +81,10 @@ class ImageContent(StuffContent):
     @override
     def rendered_markdown(self, *, level: int = 1, is_pretty: bool = False) -> str:
         return f"![{self.url[:100]}]({self.url})"
+
+    def rendered_held_form(self) -> dict[str, Any]:
+        """The fields the file has, without its public link: what a structure holding it writes (`HeldFormRenderable`)."""
+        return make_held_file_form(content=self)
 
     def render_with_images(
         self,

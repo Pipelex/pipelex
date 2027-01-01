@@ -68,6 +68,25 @@ All images in the list are included. The `$photos` (or `@photos`) reference rend
 [Image 3]
 ```
 
+### Images Read Through a Field
+
+A dotted path is followed through the structure of the input to the field it names. `$page.page_view` reaches one image, a DIRECT reference, and `$page.text_and_images.images` reaches a list of them, a DIRECT_LIST reference. Two rules, which a document field follows too, apply to a field and not to an input that is itself an image:
+
+- **The field is sent only where the template prints it.** Asking whether it is there (`{% if page.page_view %}`), counting a list or looping over it for its captions makes no reference (`template_printed_paths.py`).
+- **A field that holds no image in a run takes no number and sends nothing**, so a guard around an optional field decides what the prompt says.
+
+### Images Read in a Loop
+
+`{% for page in pages %}{{ page.page_view }}{% endfor %}` prints an image of each item of `pages`. The analysis binds the loop variable to an item of the list it iterates, so the reference it makes has a path crossing the list, `pages[].page_view` (`template_item_files.py`). A document is referenced the same way.
+
+A loop may skip items, so which files are sent is known only once it has run. The files at such a path therefore take no number in advance: `PromptFiles` finds them in the value when the prompt is rendered, and gives each its number the first time a template prints it, after every image read directly. An image never printed is never sent. Each file is named after the item it came from, `pages[2].page_view`, in an error about it.
+
+The documents at such a path are also found before the prompt is handed to its leaf, since an Office file may have to be converted to PDF first. They travel as `unnumbered_documents` in the `PromptFileRegistrations`. All of them are prepared, whatever the loop then prints. One that cannot be sent, because it has no address, or one too long, or its conversion failed for a fault of the file, does not stop the step there: its problem travels beside it as `unsendable_documents`, and the render raises it, as an `UnsendablePromptDocumentError`, only when a template prints that document. A failure that is not the file's own, such as a converter that cannot be reached or a read refused for security, stops the step at once.
+
+### Lists of Structures Printed Whole
+
+A field holding a list of structures, themselves holding images, is no list of images: it is written as text, and `| with_images` sends its images.
+
 ### NESTED References
 
 When a struct contains images but isn't itself an image type, you must explicitly request image extraction:
@@ -79,6 +98,15 @@ prompt = "{{ page | with_images }}"
 ```
 
 Without `| with_images`, only the text representation is sent. With it, nested images are extracted and included.
+
+The text representation says little of the images:
+
+- **A `Page` or a `TextAndImages` is written as its text.** Its images and its page view leave no trace in the prompt.
+- **An image, a document or a recording held in a field of another structure is written as the fields it has**: its `url`, its caption or title, its MIME type. Its `public_url` is left out, since it may be a signed link, which is a credential that expires and is often longer than the text around it. Its empty fields are left out too. The bytes of a `data:` URL are replaced by a description.
+
+The same text is written in the `main_stuff.md` of a run's output. A template that asks for another format by name, with `format("json")` or `format("html")`, still writes the `public_url`, and so does one that reads the field itself.
+
+In the code, a content says what it is written as inside another one with `rendered_held_form()` (the `HeldFormRenderable` protocol in `pipelex/tools/typing/pydantic_utils.py`).
 
 The structure may hold its images in a field, in a list, in a list of structures or in a structure nested at any depth. The filter is refused when the method loads if the structure holds no image anywhere, if the input is itself an `Image` (write `$image` or `@image`), or if the input is `Dynamic` or `Anything`, since nothing says what those hold.
 
@@ -156,10 +184,10 @@ page_view: [Image 2]
 
 | Structure | Without Filter | With Filter |
 |-----------|---------------|-------------|
-| `Page` | Text only | Text + images |
+| `Page` | The page's text only | Text + images |
 | `Document` | Text only | Refused: a `Document` holds no image field |
 | `list[Article]` | Text only | Text + all nested images |
-| Custom struct with images | Text only | Text + images |
+| Custom struct with images | Its fields, each image as its address and caption | Text + images |
 
 ---
 

@@ -18,16 +18,23 @@ load-bearing. Every template's references are registered before any template ren
 the caller lists them, and the templates render in that same order, so the nested images a
 `with_images` filter registers while rendering come after every direct one.
 
-**References come in three shapes.** A direct reference names one file (`photo`), a list reference
-names a list of them (`album`, whose token is every item's token joined), and a dotted reference
-reaches a file through a structure (`page.page_view`). A direct image or document is substituted as a
-template parameter; a dotted image cannot be, since it lives inside an immutable artefact, so the
-registry's `finalize` hook turns it into its token as Jinja2 prints it. A document reached by a dotted
-path (`claim.form`, or the list `claim.annexes`) is printed as its token the same way, through the
-render's `DocumentTokens`. A list that is an input itself stays in the context too, since a template may loop over its files,
-as a `FileListArtefact`, whose text is the list's token. A field that holds no document in this run, being optional in its
-structure or typed by a union whose other member it holds, is no file: it takes no number, and the template
-prints it as it prints any other value.
+**References come in three shapes.** A direct reference names one file (`photo`), a list reference names a list
+of them (`album`, whose token is every item's token joined), and a dotted reference reaches a file through a
+structure (`page.page_view`). A direct image or document is substituted as a template parameter; a dotted image
+cannot be, since it lives inside an immutable artefact, so the registry's `finalize` hook turns it into its
+token as Jinja2 prints it. A document reached by a dotted path (`claim.form`, or the list `claim.annexes`) is
+printed as its token the same way, through the render's `DocumentTokens`, and so is a list of images reached by
+one (`page.text_and_images.images`). A list that is an input itself stays in the context too, since a template
+may loop over its files, as a `FileListArtefact`, whose text is the list's token. A field that holds no image or
+document in this run, being optional in its structure or typed by a union whose other member it holds, is no
+file: it takes no number, and the template prints it as it prints any other value.
+
+**A file read from an item of a list is numbered when it is printed.** A template may read a file through a loop variable
+(`{% for claim in claims %}{{ claim.form }}`), and a loop may skip items, so which files are sent is known only once it has
+run. Its reference names a path crossing the list, `claims[].form`. Registering finds the documents at that path, since an
+operator may have to convert them, and gives them no number. Rendering finds the files again in its own memory, by the same
+path, and numbers each the first time a template prints it, after every direct file. One never printed is never sent, and
+what is wrong with it, an address it lacks or a conversion that failed, fails the render only if a template prints it.
 
 **A file no reference names is refused, never printed.** An input declared `Dynamic` may hold an image or a document in a
 run, and nothing declared it, so no reference was made for it. A template printing it would write its URL as text, so the
@@ -46,13 +53,13 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Self, TypeVar, cast
 
 from mthds.protocol.problem.registry import CoreCode
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from pipelex.cogt.document.prompt_document import PromptDocument
 from pipelex.cogt.document.prompt_document_factory import PromptDocumentFactory
 from pipelex.cogt.image.prompt_image import PromptImage
 from pipelex.cogt.image.prompt_image_factory import PromptImageFactory
-from pipelex.cogt.templating.prompt_file_registrations import PromptFileRegistrations
+from pipelex.cogt.templating.prompt_file_registrations import ItemFiles, PromptFileRegistrations
 from pipelex.cogt.templating.template_blueprint import TemplateBlueprint
 from pipelex.cogt.templating.template_rendering import render_template
 from pipelex.core.stuffs.document_content import DocumentContent
@@ -60,22 +67,29 @@ from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_artefact import StuffArtefact
-from pipelex.kernel.exceptions import PromptContentError
+from pipelex.errors.problem import PipelexProblem, ProblemView, make_location, make_problem
+from pipelex.kernel.exceptions import PromptContentError, UnsendablePromptDocumentError
 from pipelex.kernel.file_list_artefact import FileListArtefact
 from pipelex.kernel.prompt_references import DocumentReference, DocumentReferenceKind, ImageReference, ImageReferenceKind
 from pipelex.kernel.undeclared_prompt_files import PresentedFiles, UndeclaredFileGuard
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 from pipelex.tools.jinja2.document_tokens import DocumentTokens
 from pipelex.tools.jinja2.image_registry import ImageRegistry
+from pipelex.tools.jinja2.item_paths import LIST_ITEM_SEGMENT, split_path_segments
 from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
 from pipelex.tools.jinja2.template_owner import TemplateOwner
 from pipelex.tools.misc.context_provider_abstract import ContextProviderAbstract
 from pipelex.tools.misc.dict_utils import substitute_nested_in_context
 from pipelex.tools.misc.exceptions import ContextProviderError
-from pipelex.tools.misc.string_utils import get_root_from_dotted_path
+from pipelex.tools.misc.filetype_utils import UNKNOWN_FILE_TYPE
+from pipelex.tools.misc.string_utils import find_private_path_segment
 from pipelex.tools.templating.templating_style import TemplatingStyle
 
 _ItemT = TypeVar("_ItemT")
+
+# Why a document with no address cannot be sent, the `reason` of `input.file_unreadable`.
+_NO_ADDRESS_REASON = "no_address"
+_ADDRESS_TOO_LONG_REASON = "address_too_long"
 
 
 class UserPromptContent(BaseModel):
@@ -150,6 +164,13 @@ class PromptFiles:
         # order their references were registered, which is the order their tokens number them.
         self._documents: dict[str, PromptDocument] = {}
         self._list_document_paths: list[str] = []
+        # The paths of the files read from the items of a list, numbered as they are printed, and the documents found there,
+        # keyed by their place, `claims[2].form`.
+        self._item_images: list[ItemFiles] = []
+        self._item_documents: list[ItemFiles] = []
+        self._unnumbered_documents: dict[str, PromptDocument] = {}
+        # Why each document found there that cannot be sent cannot, raised if a template prints it.
+        self._unsendable_documents: dict[str, PipelexProblem] = {}
         # Why each missing item of a referenced list is missing, keyed by its place as the items are, `album[2]`.
         self._missing_item_reasons: dict[str, str] = {}
         # What the prompt references, counted for the work policy: its files, and how many distinct images they registered.
@@ -179,9 +200,12 @@ class PromptFiles:
         """
         prompt_files = cls(dynamic_input_names=dynamic_input_names, presented_files=presented_files)
         for image_reference in image_references:
-            if _is_absent_optional(
-                variable_path=image_reference.variable_path, is_optional=image_reference.is_optional, context_provider=context_provider
-            ):
+            if _is_absent_optional(root_name=image_reference.root_name, is_optional=image_reference.is_optional, context_provider=context_provider):
+                continue
+            if image_reference.is_read_from_items:
+                item_images = ItemFiles(path=image_reference.variable_path, is_list=image_reference.kind == ImageReferenceKind.DIRECT_LIST)
+                if item_images not in prompt_files._item_images:
+                    prompt_files._item_images.append(item_images)
                 continue
             match image_reference.kind:
                 case ImageReferenceKind.DIRECT:
@@ -196,8 +220,15 @@ class PromptFiles:
         prompt_files._referenced_image_count = prompt_files._image_registry.image_count
         for document_reference in document_references:
             if _is_absent_optional(
-                variable_path=document_reference.variable_path, is_optional=document_reference.is_optional, context_provider=context_provider
+                root_name=document_reference.root_name, is_optional=document_reference.is_optional, context_provider=context_provider
             ):
+                continue
+            if document_reference.is_read_from_items:
+                item_documents = ItemFiles(
+                    path=document_reference.variable_path, is_list=document_reference.kind == DocumentReferenceKind.DIRECT_LIST
+                )
+                if item_documents not in prompt_files._item_documents:
+                    prompt_files._item_documents.append(item_documents)
                 continue
             match document_reference.kind:
                 case DocumentReferenceKind.DIRECT:
@@ -205,6 +236,7 @@ class PromptFiles:
                 case DocumentReferenceKind.DIRECT_LIST:
                     prompt_files._register_direct_list_documents(document_reference=document_reference, context_provider=context_provider)
                     prompt_files._list_document_paths.append(document_reference.variable_path)
+        prompt_files._register_item_documents(context_provider=context_provider)
         return prompt_files
 
     @classmethod
@@ -228,6 +260,10 @@ class PromptFiles:
         prompt_files._documents = dict(registrations.documents)
         prompt_files._list_document_paths = list(registrations.list_document_paths)
         prompt_files._missing_item_reasons = dict(registrations.missing_item_reasons)
+        prompt_files._item_images = list(registrations.item_images)
+        prompt_files._item_documents = list(registrations.item_documents)
+        prompt_files._unnumbered_documents = dict(registrations.unnumbered_documents)
+        prompt_files._unsendable_documents = dict(registrations.unsendable_documents)
         return prompt_files
 
     def to_registrations(self) -> PromptFileRegistrations:
@@ -243,6 +279,10 @@ class PromptFiles:
             documents=dict(self._documents),
             list_document_paths=list(self._list_document_paths),
             missing_item_reasons=dict(self._missing_item_reasons),
+            item_images=list(self._item_images),
+            item_documents=list(self._item_documents),
+            unnumbered_documents=dict(self._unnumbered_documents),
+            unsendable_documents=dict(self._unsendable_documents),
             dynamic_input_names=list(self._dynamic_input_names),
             referenced_file_count=self._referenced_file_count,
         )
@@ -304,12 +344,15 @@ class PromptFiles:
         return file_lists
 
     def _tokens_of_held_values(self, *, context_provider: ContextProviderAbstract, file_lists: list[tuple[FileListArtefact, str]]) -> DocumentTokens:
-        """The tokens of the values the context keeps: the referenced lists, the documents in them, and those read through a dotted
-        path, each found by the value itself.
+        """The tokens of the values the context keeps: the referenced lists, the documents in them, and the documents and the lists
+        read through a dotted path, each found by the value itself. An image is found by the registry instead.
         """
         document_tokens = DocumentTokens()
         for file_list, list_token in file_lists:
             document_tokens.add(value=file_list, token=list_token)
+        for list_path, list_token in self._image_list_tokens().items():
+            if "." in list_path:
+                document_tokens.add(value=context_provider.get_typed_object_or_attribute(name=list_path, accept_list=True), token=list_token)
         tokens_by_path = self._document_tokens_by_path()
         for list_path in self._list_document_paths:
             if list_path not in tokens_by_path:
@@ -327,7 +370,85 @@ class PromptFiles:
         for document_path in self._documents:
             if "." in document_path and "[" not in document_path:
                 document_tokens.add(value=context_provider.get_typed_object_or_attribute(name=document_path), token=tokens_by_path[document_path])
+        for item_images in self._item_images:
+            self._number_when_printed(
+                item_files=item_images,
+                content_class=ImageContent,
+                separator=", ",
+                context_provider=context_provider,
+                document_tokens=document_tokens,
+            )
+        for item_documents in self._item_documents:
+            self._number_when_printed(
+                item_files=item_documents,
+                content_class=DocumentContent,
+                separator="\n",
+                context_provider=context_provider,
+                document_tokens=document_tokens,
+            )
         return document_tokens
+
+    def _number_when_printed(
+        self,
+        *,
+        item_files: ItemFiles,
+        content_class: type[ImageContent | DocumentContent],
+        separator: str,
+        context_provider: ContextProviderAbstract,
+        document_tokens: DocumentTokens,
+    ) -> None:
+        """Have each value at a path crossing a list, a file or a list of them, take its token when a template prints it."""
+
+        def add(*, value: Any, files_by_path: dict[str, Any]) -> None:
+            document_tokens.add_when_printed(
+                value=value,
+                make_token=lambda: separator.join(
+                    self._number_item_file(file_path=file_path, file_content=file_content) for file_path, file_content in files_by_path.items()
+                ),
+            )
+
+        for value, files_by_path in _files_of_items(item_files=item_files, content_class=content_class, context_provider=context_provider):
+            add(value=value, files_by_path=files_by_path)
+
+    def _number_item_file(self, *, file_path: str, file_content: ImageContent | DocumentContent) -> str:
+        """The token of a file read from an item, numbered after the last one of its kind unless it has its number.
+
+        Raises:
+            UnsendablePromptDocumentError: The document cannot be sent.
+        """
+        if isinstance(file_content, ImageContent):
+            registry_index = self._image_registry.register_image(file_content)
+            self._image_registry_indices.setdefault(file_path, registry_index)
+            return _image_token(registry_index=registry_index)
+        if file_path in self._unsendable_documents:
+            problem = self._unsendable_documents[file_path]
+            msg = f"The prompt prints the document '{file_path}', which cannot be sent: {problem.detail}"
+            raise UnsendablePromptDocumentError(msg, problem=problem)
+        if file_path not in self._documents:
+            self._documents[file_path] = self._unnumbered_documents.pop(file_path)
+        return f"[Document {list(self._documents).index(file_path) + 1}]"
+
+    def _register_item_documents(self, *, context_provider: ContextProviderAbstract) -> None:
+        """Find the documents at the paths crossing a list, which take no number yet. One a direct reference names keeps its own.
+
+        Every one of them counts for the work policy, printed or not, since each may have to be converted before the render.
+        """
+        for item_documents in self._item_documents:
+            for _, documents_by_path in _files_of_items(item_files=item_documents, content_class=DocumentContent, context_provider=context_provider):
+                for document_path, document_content in documents_by_path.items():
+                    if not document_content.url:
+                        self._unsendable_documents[document_path] = _address_problem(document_path=document_path, reason=_NO_ADDRESS_REASON)
+                    elif document_path not in self._documents and document_path not in self._unnumbered_documents:
+                        try:
+                            self._unnumbered_documents[document_path] = PromptDocumentFactory.make_prompt_document(
+                                uri=document_content.url, mime_type=document_content.mime_type, input_name=document_path
+                            )
+                        except ValidationError:
+                            # A prompt document refuses an address for its length alone. The error quotes the address, which is
+                            # the run's data, so it is not carried along
+                            self._unsendable_documents[document_path] = _address_problem(document_path=document_path, reason=_ADDRESS_TOO_LONG_REASON)
+        if self._unnumbered_documents:
+            self._count_referenced_files(added=len(self._unnumbered_documents))
 
     async def render(
         self,
@@ -348,6 +469,7 @@ class PromptFiles:
 
         Raises:
             UndeclaredPromptFileError: when the template prints a file an input declared `Dynamic` holds.
+            UnsendablePromptDocumentError: when the template prints, in a loop, a document that cannot be sent.
         """
         effective_style = template_blueprint.templating_style or templating_style
 
@@ -411,7 +533,7 @@ class PromptFiles:
         ]
 
     def prompt_documents(self) -> list[PromptDocument]:
-        """Every referenced document in the order its token numbers it."""
+        """Every document the prompt sends, in the order its token numbers it: one a loop did not print is left out."""
         return list(self._documents.values())
 
     def _count_referenced_files(self, *, added: int) -> None:
@@ -425,6 +547,10 @@ class PromptFiles:
 
     def _register_direct_image(self, *, image_reference: ImageReference, context_provider: ContextProviderAbstract) -> None:
         try:
+            if _is_field_without_file(
+                variable_path=image_reference.variable_path, content_class=ImageContent, is_list=False, context_provider=context_provider
+            ):
+                return
             image_content = context_provider.get_typed_object_or_attribute(
                 name=image_reference.variable_path,
                 wanted_type=ImageContent,
@@ -440,14 +566,23 @@ class PromptFiles:
         self._image_registry_indices[image_reference.variable_path] = self._image_registry.register_image(image_content)
 
     def _register_direct_list_images(self, *, image_reference: ImageReference, context_provider: ContextProviderAbstract) -> None:
+        is_field = "." in image_reference.variable_path
         try:
+            if _is_field_without_file(
+                variable_path=image_reference.variable_path, content_class=ImageContent, is_list=True, context_provider=context_provider
+            ):
+                return
             image_items = _slots_when_some_are_missing(name=image_reference.variable_path, context_provider=context_provider)
             if image_items is None:
                 image_items = context_provider.get_typed_object_or_attribute(
                     name=image_reference.variable_path,
-                    wanted_type=ImageContent,
+                    # A field is checked against the type given as a whole, so a list held in one is asked for untyped: its items are
+                    # checked below.
+                    wanted_type=None if is_field else ImageContent,
                     accept_list=True,
                 )
+            if is_field:
+                image_items = _items_of_list(list_value=image_items)
         except ContextProviderError as exc:
             msg = f"Could not find image list '{image_reference.variable_path}' in context: {exc}"
             raise PromptContentError(msg).with_error_code(CoreCode.RUNTIME_UNEXPECTED) from exc
@@ -471,7 +606,9 @@ class PromptFiles:
 
     def _register_direct_document(self, *, document_reference: DocumentReference, context_provider: ContextProviderAbstract) -> None:
         try:
-            if _is_field_without_document(document_reference=document_reference, context_provider=context_provider):
+            if _is_field_without_file(
+                variable_path=document_reference.variable_path, content_class=DocumentContent, is_list=False, context_provider=context_provider
+            ):
                 return
             document_content = context_provider.get_typed_object_or_attribute(
                 name=document_reference.variable_path,
@@ -494,7 +631,9 @@ class PromptFiles:
     def _register_direct_list_documents(self, *, document_reference: DocumentReference, context_provider: ContextProviderAbstract) -> None:
         is_field = "." in document_reference.variable_path
         try:
-            if _is_field_without_document(document_reference=document_reference, context_provider=context_provider):
+            if _is_field_without_file(
+                variable_path=document_reference.variable_path, content_class=DocumentContent, is_list=True, context_provider=context_provider
+            ):
                 return
             document_items = _slots_when_some_are_missing(name=document_reference.variable_path, context_provider=context_provider)
             if document_items is None:
@@ -572,14 +711,16 @@ def _items_of_list(*, list_value: Any) -> Any:
     return cast("ListContent[Any]", list_value).values if isinstance(list_value, ListContent) else list_value
 
 
-def _is_field_without_document(*, document_reference: DocumentReference, context_provider: ContextProviderAbstract) -> bool:
-    """Whether a dotted reference reads a field that holds no document of its kind in this run, which the template then prints as any other value.
+def _is_field_without_file(
+    *, variable_path: str, content_class: type[ImageContent | DocumentContent], is_list: bool, context_provider: ContextProviderAbstract
+) -> bool:
+    """Whether a dotted reference reads a field that holds no file of its kind in this run, which the template then prints as any other value.
 
     A structure's fields may be optional, so the field, or a structure on the way to it, may hold nothing; and a field
-    typed by a union (`DocumentContent | TextContent`) may hold the member that is no document, or, on the way to it,
+    typed by a union (`DocumentContent | TextContent`) may hold the member that is no file, or, on the way to it,
     the member that has no such field.
     """
-    segments = document_reference.variable_path.split(".")
+    segments = variable_path.split(".")
     if len(segments) == 1:
         return False
     field_value: Any = None
@@ -589,19 +730,86 @@ def _is_field_without_document(*, document_reference: DocumentReference, context
         field_value = context_provider.get_typed_object_or_attribute(name=".".join(segments[:depth]), accept_list=True)
         if field_value is None:
             return True
-    match document_reference.kind:
-        case DocumentReferenceKind.DIRECT:
-            return not isinstance(field_value, DocumentContent)
-        case DocumentReferenceKind.DIRECT_LIST:
-            document_items = _items_of_list(list_value=field_value)
-            if not isinstance(document_items, (list, tuple)):
-                return True
-            return not all(isinstance(document_item, DocumentContent) for document_item in cast("list[Any] | tuple[Any, ...]", document_items))
+    if not is_list:
+        return not isinstance(field_value, content_class)
+    file_items = _items_of_list(list_value=field_value)
+    if not isinstance(file_items, (list, tuple)):
+        return True
+    return not all(isinstance(file_item, content_class) for file_item in cast("list[Any] | tuple[Any, ...]", file_items))
 
 
-def _is_absent_optional(*, variable_path: str, is_optional: bool, context_provider: ContextProviderAbstract) -> bool:
+def _files_of_items(
+    *, item_files: ItemFiles, content_class: type[ImageContent | DocumentContent], context_provider: ContextProviderAbstract
+) -> list[tuple[Any, dict[str, Any]]]:
+    """Each value a path crossing a list reaches, a file of the kind or a list of them, with its files keyed by their place.
+
+    A missing item, a field holding nothing and the member of a union that is no such file reach none, and the template prints
+    them as any other value. A list's items are keyed as a template looping over it reaches them, `claims[2].annexes[1]`.
+    """
+    found: list[tuple[Any, dict[str, Any]]] = []
+    for value_path, value in _values_at(path=item_files.path, context_provider=context_provider):
+        if not item_files.is_list:
+            if isinstance(value, content_class):
+                found.append((value, {value_path: value}))
+            continue
+        held_items = _items_of_list(list_value=value)
+        if not isinstance(held_items, (list, tuple)):
+            continue
+        file_items = cast("list[Any] | tuple[Any, ...]", held_items)
+        if all(isinstance(file_item, content_class) for file_item in file_items):
+            found.append((value, {f"{value_path}[{position}]": file_item for position, file_item in enumerate(file_items, start=1)}))
+    return found
+
+
+def _address_problem(*, document_path: str, reason: str) -> PipelexProblem:
+    """What is wrong with a document whose address cannot be sent, naming the item that holds it."""
+    return make_problem(
+        code=CoreCode.INPUT_FILE_UNREADABLE,
+        view=ProblemView.OPERATOR,
+        params={"input": document_path, "file_type": UNKNOWN_FILE_TYPE, "reason": reason},
+        location=make_location(input_name=document_path),
+    )
+
+
+def _values_at(*, path: str, context_provider: ContextProviderAbstract) -> list[tuple[str, Any]]:
+    """The values at a path crossing a list, each with its place, `claims[2].form` for the second value of `claims[].form`.
+
+    Raises:
+        PromptContentError: The input the path starts from is not in the context, or the path reads a private field.
+    """
+    # The path is walked with `getattr`, which follows any name: refuse the private ones
+    if private_segment := find_private_path_segment(path=path):
+        msg = f"The file reference '{path}' reads '{private_segment}', which starts with an underscore: a path reads public fields only"
+        raise PromptContentError(msg).with_error_code(CoreCode.METHOD_TEMPLATE_PRIVATE_NAME)
+    root_name, *segments = split_path_segments(path=path)
+    try:
+        if segments[0] == LIST_ITEM_SEGMENT:
+            # Every slot counts, a missing item's included, so an item's place is the one the caller gave it
+            slots = _slots_of_list_input(name=root_name, context_provider=context_provider)
+            held_values = [(f"{root_name}[{position}]", slot) for position, slot in enumerate(slots, start=1)]
+            segments = segments[1:]
+        else:
+            held_values = [(root_name, context_provider.get_typed_object_or_attribute(name=root_name))]
+    except ContextProviderError as exc:
+        msg = f"Could not find '{root_name}', whose items the prompt reads files from, in context: {exc}"
+        raise PromptContentError(msg).with_error_code(CoreCode.RUNTIME_UNEXPECTED) from exc
+    for segment in segments:
+        next_values: list[tuple[str, Any]] = []
+        for value_path, value in held_values:
+            if segment != LIST_ITEM_SEGMENT:
+                next_values.append((f"{value_path}.{segment}", getattr(value, segment, None)))
+                continue
+            held_items = _items_of_list(list_value=value)
+            if isinstance(held_items, (list, tuple)):
+                list_items = cast("list[Any] | tuple[Any, ...]", held_items)
+                next_values.extend((f"{value_path}[{position}]", list_item) for position, list_item in enumerate(list_items, start=1))
+        held_values = next_values
+    return held_values
+
+
+def _is_absent_optional(*, root_name: str, is_optional: bool, context_provider: ContextProviderAbstract) -> bool:
     """Whether a reference reads an optional input the run was not given, which the prompt then leaves out.
 
     Only the root input's absence counts: a dotted path into a structure that is present resolves as usual.
     """
-    return is_optional and not context_provider.is_variable_present(name=get_root_from_dotted_path(variable_path))
+    return is_optional and not context_provider.is_variable_present(name=root_name)

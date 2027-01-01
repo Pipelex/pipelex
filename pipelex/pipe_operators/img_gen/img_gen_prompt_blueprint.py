@@ -59,7 +59,7 @@ class ImgGenPromptBlueprint(BaseModel):
         required_variables: set[str] = set()
 
         if self.image_references:
-            image_ref_root_names = [get_root_from_dotted_path(ref.variable_path) for ref in self.image_references]
+            image_ref_root_names = [ref.root_name for ref in self.image_references]
             required_variables.update(image_ref_root_names)
 
         if self.prompt_blueprint:

@@ -7,6 +7,7 @@ from typing_extensions import override
 from pipelex.base_exceptions import PipelexConfigError, PipelexError
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.errors.error_code_declaration import ErrorCodeSet
+from pipelex.errors.problem import PipelexProblem
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
 
@@ -14,11 +15,30 @@ class PromptContentError(PipelexError):
     """A prompt's image or document reference could not be resolved out of working memory.
 
     ``runtime.unexpected`` when the reference names nothing the context holds, which load-time validation and the
-    entry checks guarantee against, and ``method.wiring_invalid``, chosen by its raise site, when the wired value is
-    not the content type the prompt reads.
+    entry checks guarantee against, and, chosen by its raise site, ``method.wiring_invalid`` when the wired value is
+    not the content type the prompt reads and ``method.template_private_name`` when the reference reads a private field.
     """
 
-    error_code = ErrorCodeSet(default=CoreCode.RUNTIME_UNEXPECTED, others=(CoreCode.METHOD_WIRING_INVALID,))
+    error_code = ErrorCodeSet(default=CoreCode.RUNTIME_UNEXPECTED, others=(CoreCode.METHOD_WIRING_INVALID, CoreCode.METHOD_TEMPLATE_PRIVATE_NAME))
+
+
+class UnsendablePromptDocumentError(PipelexError):
+    """A prompt prints, in a loop, a document that cannot be sent: it has no address or one too long, or it could not be converted.
+
+    A loop may skip items, so what is wrong with one of their documents is kept until a template prints that document,
+    and raised then. The error stands for the failure that was kept: it carries its problem, and its own class's code is
+    never the one reported (``PipelexError.recovered_problem``).
+    """
+
+    error_code = CoreCode.RUNTIME_UNEXPECTED
+
+    def __init__(self, message: str, *, problem: PipelexProblem):
+        super().__init__(message)
+        self.problem = problem
+
+    @override
+    def recovered_problem(self) -> PipelexProblem | None:
+        return self.problem
 
 
 class UndeclaredPromptFileError(PipelexError):

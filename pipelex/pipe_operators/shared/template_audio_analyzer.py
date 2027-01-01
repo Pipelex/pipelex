@@ -38,18 +38,18 @@ from pydantic import BaseModel
 from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.core.concepts.annotation_shapes import list_item_annotation, strip_optional
 from pipelex.core.concepts.concept import Concept
-from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
-from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_content import StuffContent
-from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_required_concept
+from pipelex.interpreter_hub import get_concept_library, get_native_concept
 from pipelex.pipe_operators.shared.exceptions import TemplateReadsUnspokenFileError
+from pipelex.pipe_operators.shared.template_item_files import resolve_input_concept
 from pipelex.tools.jinja2.exceptions import Jinja2DetectVariablesError, Jinja2StuffError
+from pipelex.tools.jinja2.item_paths import LIST_ITEM_SEGMENT
 from pipelex.tools.jinja2.jinja2_environment import make_jinja2_env_without_loader
 from pipelex.tools.jinja2.jinja2_parsing import read_jinja2_template
-from pipelex.tools.jinja2.jinja2_scopes import LIST_ITEM_SEGMENT, ScopeBindings, attribute_chain, resolve_bound_path, walk_template_reads
+from pipelex.tools.jinja2.jinja2_scopes import ScopeBindings, attribute_chain, resolve_bound_path, walk_template_reads
 from pipelex.tools.jinja2.template_category import TemplateCategory
 
 
@@ -133,7 +133,7 @@ def find_file_variable_paths(
         path = resolve_bound_path(name=name, attributes=segments, bindings=bindings)
         if path is None or path[0] not in input_specs:
             return True
-        root_concept = _resolve_concept(concept_spec=input_specs[path[0]], domain_code=domain_code)
+        root_concept = resolve_input_concept(concept_spec=input_specs[path[0]], domain_code=domain_code)
         reaches_file = _path_reaches_file(
             segments=path[1:], root_concept=root_concept, native_concept_code=native_concept_code, content_class=content_class
         )
@@ -292,20 +292,6 @@ def refuse_file_reads(
                 template_field=template_field,
                 finding=describe_finding(variable_path=file_paths[0]),
             )
-
-
-def _resolve_concept(*, concept_spec: str, domain_code: str) -> Concept:
-    parsed_spec = parse_concept_with_multiplicity(concept_spec)
-    domain_and_code = ConceptFactory.make_domain_and_concept_code_from_concept_ref_or_code(
-        domain_code=domain_code,
-        concept_ref_or_code=parsed_spec.concept_ref_or_code,
-    )
-    return get_required_concept(
-        concept_ref=ConceptFactory.make_concept_ref_with_domain(
-            domain_code=domain_and_code.domain_code,
-            concept_code=domain_and_code.concept_code,
-        ),
-    )
 
 
 def _path_reaches_file(
