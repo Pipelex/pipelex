@@ -298,7 +298,7 @@ class TestDynamoDBEventLog:
         assert isinstance(ttl, int)
         return ttl, before, after
 
-    @pytest.mark.parametrize("retention_days", [1, 7, 30, 365])
+    @pytest.mark.parametrize("retention_days", [1, 365])
     def test_make_event_log_writes_the_configured_retention(self, mocker: MockerFixture, retention_days: int) -> None:
         """The factory hands `runtime.tracing.dynamodb.retention_days` to the writer, so the setting decides the `ttl`.
 

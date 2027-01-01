@@ -167,26 +167,21 @@ class TestRunCoreExecution:
         assert not (output_dirs[0] / "main_stuff_viewer.html").exists()
 
     @pytest.mark.usefixtures("config_mock")
-    def test_happy_path_prints_recap(self, mocker: MockerFixture, console: Console) -> None:
-        """A successful run prints the completion recap and passes the pipe code to the runner."""
+    @pytest.mark.parametrize(
+        ("dry_run", "expected_recap"),
+        [(False, "Pipeline execution completed successfully"), (True, "Dry run completed successfully")],
+        ids=["live", "dry"],
+    )
+    def test_happy_path_prints_recap(self, mocker: MockerFixture, console: Console, dry_run: bool, expected_recap: str) -> None:
+        """A successful run prints the completion recap, which says whether the run was live or dry."""
         pipe_output = self._make_pipe_output(mocker)
         self._mock_runner(mocker, pipe_output)
 
-        _run_async(_call_execute_run())
+        _run_async(_call_execute_run(dry_run=dry_run))
 
         output = console.export_text()
-        assert "Pipeline execution completed successfully" in output
+        assert expected_recap in output
         assert "Output saved to" not in output
-
-    @pytest.mark.usefixtures("config_mock")
-    def test_dry_run_recap(self, mocker: MockerFixture, console: Console) -> None:
-        """A dry run prints the dry-run recap."""
-        pipe_output = self._make_pipe_output(mocker)
-        self._mock_runner(mocker, pipe_output)
-
-        _run_async(_call_execute_run(dry_run=True))
-
-        assert "Dry run completed successfully" in console.export_text()
 
     @pytest.mark.usefixtures("config_mock", "console")
     def test_bundle_main_pipe_used_when_no_pipe_code(self, mocker: MockerFixture, tmp_path: Path) -> None:
@@ -241,30 +236,24 @@ class TestRunCoreExecution:
         assert runner_class_mock.call_args.kwargs["inputs_base_dir"] is None
 
     @pytest.mark.usefixtures("config_mock", "console")
-    def test_file_inputs_loaded_and_resolved(self, mocker: MockerFixture, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("file_name", "content", "loaded_inputs"),
+        [
+            ("inputs.json", '{"topic": "dogs"}', {"topic": "dogs"}),
+            (
+                "inputs.toml",
+                '[report]\nconcept = "Text"\ncontent = """\nLine one.\nLine two.\n"""\n',
+                {"report": {"concept": "Text", "content": "Line one.\nLine two.\n"}},
+            ),
+        ],
+        ids=["json", "toml"],
+    )
+    def test_file_inputs_loaded_and_resolved(
+        self, mocker: MockerFixture, tmp_path: Path, file_name: str, content: str, loaded_inputs: dict[str, Any]
+    ) -> None:
         """File inputs are loaded and run through the path resolver, and the runner gets the file's directory as their base."""
-        inputs_file = tmp_path / "inputs.json"
-        inputs_file.write_text(json.dumps({"topic": "dogs"}), encoding="utf-8")
-        resolver_mock = mocker.patch(
-            "pipelex.cli.commands.run._run_core.resolve_inputs_paths",
-            return_value={"topic": "dogs", "resolved": True},
-        )
-        pipe_output = self._make_pipe_output(mocker)
-        runner_class_mock = self._mock_runner(mocker, pipe_output)
-
-        _run_async(_call_execute_run(inputs=str(inputs_file)))
-
-        resolver_mock.assert_called_once_with({"topic": "dogs"}, base_dir=tmp_path.resolve())
-        execute_kwargs = runner_class_mock.return_value.execute.call_args.kwargs
-        assert execute_kwargs["inputs"] == {"topic": "dogs", "resolved": True}
-        assert runner_class_mock.call_args.kwargs["inputs_base_dir"] == tmp_path.resolve()
-
-    @pytest.mark.usefixtures("config_mock", "console")
-    def test_toml_file_inputs_loaded_and_resolved(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        """A .toml inputs file is loaded through the TOML parser and run through the path resolver."""
-        inputs_file = tmp_path / "inputs.toml"
-        inputs_file.write_text('[report]\nconcept = "Text"\ncontent = """\nLine one.\nLine two.\n"""\n', encoding="utf-8")
-        loaded_inputs = {"report": {"concept": "Text", "content": "Line one.\nLine two.\n"}}
+        inputs_file = tmp_path / file_name
+        inputs_file.write_text(content, encoding="utf-8")
         resolver_mock = mocker.patch(
             "pipelex.cli.commands.run._run_core.resolve_inputs_paths",
             return_value={**loaded_inputs, "resolved": True},
@@ -277,6 +266,7 @@ class TestRunCoreExecution:
         resolver_mock.assert_called_once_with(loaded_inputs, base_dir=tmp_path.resolve())
         execute_kwargs = runner_class_mock.return_value.execute.call_args.kwargs
         assert execute_kwargs["inputs"] == {**loaded_inputs, "resolved": True}
+        assert runner_class_mock.call_args.kwargs["inputs_base_dir"] == tmp_path.resolve()
 
     @pytest.mark.usefixtures("console")
     @pytest.mark.parametrize(
