@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **GPT Image 2.6 on Azure OpenAI**: `azure_openai` declares `gpt-image-2.6-sunburst` and `gpt-image-2.6-flare`, at $8 in and $30 out per million tokens, from text or from text and images. Like the other GPT Image models on Azure, they return PNG or JPEG and refuse WebP when the pipe is validated.
+
 ## [v0.156.0] - 2027-01-01
 
 ### Changed
