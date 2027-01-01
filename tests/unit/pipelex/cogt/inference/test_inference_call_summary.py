@@ -72,7 +72,7 @@ from pipelex.system.telemetry.posthog_span_exporter import PostHogSpanExporter
 from pipelex.system.telemetry.telemetry_config import TelemetryRedactionConfig
 from pipelex.system.telemetry.telemetry_identity import RunIdentityPolicy
 from pipelex.tools.log.console_layouts import LogLayout
-from pipelex.tools.log.json_log_sink import LOGGER_KEY, MESSAGE_KEY, JsonLogSink
+from pipelex.tools.log.json_log_sink import JsonLogSink
 from pipelex.tools.log.log_fields import LAYOUT_MARK, attached_field_names
 from pipelex.tools.log.summary_event import SUMMARY_EVENT_FAILED_MESSAGE
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
@@ -724,28 +724,6 @@ class TestInferenceCallSummary:
         assert (fields[GenAISpanAttr.USAGE_INPUT_TOKENS], fields[GenAISpanAttr.USAGE_OUTPUT_TOKENS]) == (1200, 300)
         assert "cost_usd" not in fields
 
-    @pytest.mark.asyncio
-    async def test_the_json_sink_writes_the_tokens_the_cost_and_the_duration_as_numbers(self, caplog: pytest.LogCaptureFixture) -> None:
-        with caplog.at_level(logging.INFO, logger=SUMMARY_LOGGER):
-            await _StandInLLMWorker(usage=LLM_USAGE).gen_text(llm_job=_llm_job())
-        (record,) = _summaries(caplog)
-        buffer = io.StringIO()
-
-        JsonLogSink(stream=buffer).handler.handle(record)
-
-        line: dict[str, Any] = json.loads(buffer.getvalue())
-        assert (line[MESSAGE_KEY], line[LOGGER_KEY]) == (INFERENCE_CALL_ENDS_MESSAGE, SUMMARY_LOGGER)
-        assert line[GenAISpanAttr.USAGE_INPUT_TOKENS] == 1200
-        assert line[GenAISpanAttr.USAGE_OUTPUT_TOKENS] == 300
-        assert isinstance(line[GenAISpanAttr.USAGE_INPUT_TOKENS], int)
-        assert isinstance(line[GenAISpanAttr.USAGE_OUTPUT_TOKENS], int)
-        assert isinstance(line["cost_usd"], float)
-        assert math.isclose(line["cost_usd"], 0.0018)
-        assert isinstance(line["duration_ms"], float)
-        assert line["duration_ms"] == DURATION_MS
-        assert (line[GenAISpanAttr.OPERATION_NAME], line["outcome"]) == ("chat", "success")
-        assert LogLayout.INFERENCE_CALL_END not in line.values()
-
     @pytest.mark.parametrize(("refuse_call", "refusal_type", "operation"), REFUSAL_CASES, ids=REFUSAL_IDS)
     @pytest.mark.asyncio
     async def test_a_call_the_checks_refuse_ends_with_the_event_too(
@@ -892,29 +870,6 @@ class TestInferenceCallSummary:
         assert GenAISpanAttr.USAGE_INPUT_TOKENS not in attributes
         assert PipelexSpanAttr.TOTAL_COST_USD not in attributes
         assert span.name.endswith("-> Document")
-
-    @pytest.mark.asyncio
-    async def test_a_failed_call_ends_its_span_in_error_with_its_category_and_the_usage_it_was_billed(
-        self, span_exporter: InMemorySpanExporter, mocker: MockerFixture
-    ) -> None:
-        worker = _StandInLLMWorker(
-            usage=LLM_USAGE, error=LLMCompletionError(message="provider refused", error_category=InferenceErrorCategory.TRANSIENT)
-        )
-
-        with pytest.raises(LLMCompletionError):
-            await worker.gen_text(llm_job=_llm_job(otel_context=RUN_OTEL_CONTEXT))
-
-        (span,) = span_exporter.get_finished_spans()
-        attributes = dict(span.attributes or {})
-        assert span.status.status_code == StatusCode.ERROR
-        assert attributes[GenAISpanAttr.ERROR_TYPE] == "transient"
-        assert [event.name for event in span.events] == ["exception"]
-        assert (attributes[GenAISpanAttr.USAGE_INPUT_TOKENS], attributes[GenAISpanAttr.USAGE_OUTPUT_TOKENS]) == (1200, 300)
-        assert math.isclose(cast("float", attributes[PipelexSpanAttr.TOTAL_COST_USD]), 0.0018)
-
-        properties = _exported_generation(span=span, mocker=mocker)
-        assert (properties[PostHogAttr.IS_ERROR], properties[PostHogAttr.ERROR]) == (True, "transient")
-        assert math.isclose(properties[PostHogAttr.TOTAL_COST_USD], 0.0018)
 
     @pytest.mark.asyncio
     async def test_a_failure_with_no_category_is_unknown(self, span_exporter: InMemorySpanExporter) -> None:

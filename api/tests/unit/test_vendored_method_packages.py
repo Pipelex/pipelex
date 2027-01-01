@@ -305,13 +305,18 @@ class TestVendoredMethodPackages:
         assert problem["params"] == {"reason": "manifest_missing", "path": ".mthds/methods/unfinished/METHODS.toml"}, problem
 
     @pytest.mark.parametrize("route", ["/v1/pipe-io", "/v1/resolve", "/v1/codegen"])
-    def test_a_crate_route_resolves_the_dependency_a_method_ref_ships(
-        self, mocker: MockerFixture, tmp_path: Path, install_method_package: Callable[..., Path], route: str
+    @pytest.mark.parametrize("source", ["method_ref", "files"])
+    def test_a_crate_route_resolves_a_dependency_shipped_with_the_method(
+        self, mocker: MockerFixture, tmp_path: Path, install_method_package: Callable[..., Path], source: str, route: str
     ):
-        """The crate routes read a fetched package's tree with the packages it ships, as `/v1/validate` and a run do."""
-        install_method_package(files={"smoke.mthds": UNRESOLVED_PACKAGE_MTHDS, **_package_vendoring_files()})
+        """The packages a fetched `method_ref` package ships answer the call, and so do those sent in `dependencies` beside a tree."""
+        body: dict[str, Any]
+        if source == "method_ref":
+            install_method_package(files={"smoke.mthds": UNRESOLVED_PACKAGE_MTHDS, **_package_vendoring_files()})
+            body = {"method_ref": _METHOD_REF}
+        else:
+            body = _tree_body(VENDORED_PROBE_FILES)
         client = _build_client(mocker, tmp_path=tmp_path)
-        body: dict[str, Any] = {"method_ref": _METHOD_REF}
         if route == "/v1/codegen":
             body |= {"kind": "types", "target": "ts-zod"}
 
@@ -319,20 +324,6 @@ class TestVendoredMethodPackages:
 
         assert response.status_code == 200, response.text
         assert response.json()["is_valid"] is True, response.text
-
-    @pytest.mark.parametrize("route", ["/v1/pipe-io", "/v1/resolve", "/v1/codegen"])
-    def test_a_crate_route_resolves_a_dependency_sent_beside_the_tree(self, mocker: MockerFixture, tmp_path: Path, route: str):
-        """A dependency sent in `dependencies` answers the call."""
-        client = _build_client(mocker, tmp_path=tmp_path)
-        body = _tree_body(VENDORED_PROBE_FILES)
-        if route == "/v1/codegen":
-            body |= {"kind": "types", "target": "ts-zod"}
-
-        response = client.post(route, json=body)
-
-        assert response.status_code == 200, response.text
-        verdict = response.json()
-        assert verdict["is_valid"] is True, response.text
 
     @pytest.mark.parametrize("route", ["/v1/pipe-io", "/v1/resolve", "/v1/codegen"])
     def test_a_crate_route_never_looks_up_or_fetches_a_dependency_nothing_shipped(self, mocker: MockerFixture, tmp_path: Path, route: str):

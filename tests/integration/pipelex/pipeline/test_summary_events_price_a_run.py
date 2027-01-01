@@ -112,6 +112,11 @@ class TestSummaryEventsPriceARun:
 
         lines: list[dict[str, Any]] = [json.loads(line) for line in buffer.getvalue().splitlines() if line]
         calls = [line for line in lines if line[MESSAGE_KEY] == INFERENCE_CALL_ENDS_MESSAGE]
+        for call in calls:
+            assert isinstance(call[GenAISpanAttr.USAGE_INPUT_TOKENS], int)
+            assert isinstance(call[GenAISpanAttr.USAGE_OUTPUT_TOKENS], int)
+            assert isinstance(call["cost_usd"], float)
+            assert isinstance(call["duration_ms"], float)
         groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         for call in calls:
             groups[call[GenAISpanAttr.OPERATION_NAME], call["model_handle"]].append(call)
