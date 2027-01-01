@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import tracemalloc
-from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 
@@ -35,6 +34,7 @@ from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
 from pipelex.pipe_run.result_line import as_template_value
+from pipelex.tools.jinja2 import jinja2_sandbox
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateBudgetError
 from pipelex.tools.jinja2.jinja2_environment import make_jinja2_env_without_loader
 from pipelex.tools.jinja2.jinja2_filters import markdown_to_html
@@ -1066,20 +1066,4 @@ class TestRenderBudget:
         assert instance_methods <= allowed | refused, sorted(instance_methods - allowed - refused)
 
     def test_plain_types_cover_the_sandbox(self) -> None:
-        assert set(PLAIN_VALUE_METHOD_COSTS) == {
-            str,
-            Markup,
-            int,
-            bool,
-            float,
-            Decimal,
-            date,
-            datetime,
-            time,
-            timedelta,
-            list,
-            tuple,
-            dict,
-            set,
-            frozenset,
-        }
+        assert set(PLAIN_VALUE_METHOD_COSTS) == set(jinja2_sandbox._PLAIN_VALUE_TYPES)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]

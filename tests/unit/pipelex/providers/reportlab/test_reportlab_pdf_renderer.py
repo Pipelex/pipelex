@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import datetime
 import sys
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +31,7 @@ from pipelex.cogt.doc_gen.layout_tree import (
 from pipelex.cogt.doc_gen.render_job import RenderJob
 from pipelex.errors.problem import ProblemView
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
+from pipelex.providers.reportlab.reportlab_pdf_renderer import ReportlabPdfWorker
 from tests.unit.pipelex.providers.reportlab.cases import MARKUP_VALUE, ReportlabRendererCases, line_items_table
 from tests.unit.pipelex.providers.reportlab.reportlab_test_helpers import (
     TEST_FILENAME,
@@ -228,3 +231,36 @@ class TestReportlabPdfRenderer:
         # pdfium is not thread-safe, so the texts are read here, one after the other.
         for index, pdf_data in enumerate(rendered):
             assert document_text(pdf_data=pdf_data) == expected_texts[index % 2]
+
+    def test_one_document_is_built_at_a_time(self, mocker: MockerFixture) -> None:
+        """A race between two builds shows in their PDFs only now and then, so this counts the builds under way at once."""
+        build = ReportlabPdfWorker._build  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        counting = threading.Lock()
+        nb_building = 0
+        most_building = 0
+
+        def counted_build(*args: Any, **kwargs: Any) -> Any:
+            nonlocal nb_building, most_building
+            with counting:
+                nb_building += 1
+                most_building = max(most_building, nb_building)
+            try:
+                # Long enough for the other thread to start its own build, if nothing holds it back.
+                time.sleep(0.05)
+                return build(*args, **kwargs)
+            finally:
+                with counting:
+                    nb_building -= 1
+
+        mocker.patch.object(ReportlabPdfWorker, "_build", counted_build)
+        both_ready = threading.Barrier(2)
+
+        def render_document(text: str) -> bytes:
+            both_ready.wait(timeout=10)
+            return render_layout(blocks=[ParagraphsBlock(paragraphs=[text])])
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            rendered = list(pool.map(render_document, ["one", "two"]))
+
+        assert len(rendered) == 2
+        assert most_building == 1

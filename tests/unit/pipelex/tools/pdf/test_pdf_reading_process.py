@@ -277,6 +277,8 @@ class TestPdfReadingProcess:
 
     async def test_a_document_whose_page_view_is_being_stored_holds_up_no_other(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(renderer_module, "_PAGE_TURNS", ReadingTurns(max_turns=1))
+        # Longer than the other document waits, so that closing this one is not what lets it be read.
+        monkeypatch.setattr(renderer_module, "_LONGEST_STORING_SECONDS_KEPT_OPEN", 60)
         pdf = blank_pages_pdf(page_sizes=[(20, 20)] * 2)
 
         async def read_another(_encoded: object) -> int:
@@ -591,7 +593,8 @@ class TestPdfReadingProcess:
 
         opened, loaded, left = held
         assert loaded - opened > 10 * _MEGABYTE
-        assert left - opened < (loaded - opened) / 2
+        # A tenth, since the page's memory freed but kept by the process is well below half of what it took.
+        assert left - opened < (loaded - opened) / 10
 
     async def test_nothing_here_keeps_the_pixels_of_a_page_its_reader_is_done_with(self):
         session = PdfSession()

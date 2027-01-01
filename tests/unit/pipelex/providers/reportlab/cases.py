@@ -47,7 +47,7 @@ class ReportlabRendererCases:
                     title="T",
                     path="t",
                     columns=[LayoutColumn(key="name", label="Name"), LayoutColumn(key="notes", label="Notes")],
-                    rows=[{"name": MARKUP_VALUE, "notes": "word " * 200}],
+                    rows=[{"name": "x", "notes": f"{MARKUP_VALUE} " + "word " * 200}],
                 )
             ],
         ),
