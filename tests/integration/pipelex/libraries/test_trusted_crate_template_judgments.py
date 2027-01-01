@@ -7,6 +7,7 @@ import pytest
 from kajson import kajson
 from kajson.class_registry import ClassRegistry
 from kajson.kajson_manager import KajsonManager
+from pydantic import ValidationError
 from pytest_mock import MockerFixture
 
 from pipelex.interpreter_hub import clear_current_library, get_library_manager, set_current_library
@@ -21,6 +22,7 @@ from pipelex.tools.jinja2.jinja2_parsing import sharing_template_parses, trustin
 DESCRIBE_SYSTEM_PROMPT = "You describe the photos of the report {{ report.title }}."
 DESCRIBE_PROMPT = "Describe the photo $photo of the report $report.title, whose body reads: $report.body"
 RENDER_TEMPLATE = "<h1>{{ report.title }}</h1>{% if note %}<p>{{ note }}</p>{% endif %}<div>{{ report.body }}</div>"
+UNGUARDED_RENDER_TEMPLATE = "<h1>{{ report.title }}</h1><p>{{ note }}</p><div>{{ report.body }}</div>"
 
 
 def _mthds(*, render_template: str) -> str:
@@ -131,6 +133,29 @@ class TestTrustedCrateTemplateJudgments:
         assert isinstance(render_pipe, PipeCompose)
         assert render_pipe.template is not None
         assert render_pipe.template.strip() == RENDER_TEMPLATE
+
+    def test_only_an_untrusted_load_refuses_an_unguarded_optional(self) -> None:
+        """The guard-lint refuses a template its untrusted load reads an optional input in unguarded; a trusted load takes it."""
+        crate = _make_crate(render_template=UNGUARDED_RENDER_TEMPLATE)
+        library_manager = get_library_manager()
+        opened_library_ids: list[str] = []
+        try:
+            untrusted_library_id = "unguarded-untrusted"
+            _open_workflow_library(library_id=untrusted_library_id)
+            opened_library_ids.append(untrusted_library_id)
+            # The pipe's model validator raises the lint's refusal, which pydantic reports as its own validation error.
+            with pytest.raises(ValidationError, match="uses the optional input 'note' unguarded"):
+                library_manager.load_from_crate(library_id=untrusted_library_id, crate=crate)
+
+            trusted_library_id = "unguarded-trusted"
+            _open_workflow_library(library_id=trusted_library_id)
+            opened_library_ids.append(trusted_library_id)
+            trusted_pipes = library_manager.load_from_crate(library_id=trusted_library_id, crate=crate, is_crate_prevalidated=True)
+            assert "trusted_templates.render" in {pipe.pipe_ref for pipe in trusted_pipes}
+        finally:
+            clear_current_library()
+            for library_id in opened_library_ids:
+                library_manager.teardown(library_id=library_id)
 
     @pytest.mark.parametrize(
         ("encode", "decode"),

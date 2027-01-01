@@ -463,6 +463,18 @@ class TestRuntimeStoreVersions:
         assert _run(pinned) == "# one"
         assert remote.clone_mock.call_count == 2
 
+    def test_the_records_of_many_tags_are_bounded(self, store_root: Path, remote: _Remote, mocker: MockerFixture) -> None:
+        """Tags of one commit share its copy, so the bound on the copies does not bound their records, which have their own."""
+        mocker.patch("pipelex.methods.fetched_references.MAX_KEPT_FETCHED_PACKAGES", 1)
+        tags = [f"tag-{tag_index}" for tag_index in range(6)]
+        for tag in tags:
+            remote.tag(tag)
+            assert _run(f"{FULL_ADDRESS}@{tag}") == "# main"
+
+        assert len(list((store_root / ".references").iterdir())) == 4
+        assert remote.clone_mock.call_count == 1
+        bound_references(store_root=store_root / "no-such-store")
+
     def test_an_unpinned_reference_keeps_its_first_copy_while_the_store_holds_it(
         self, store_root: Path, remote: _Remote, mocker: MockerFixture
     ) -> None:
@@ -489,7 +501,6 @@ class TestRuntimeStoreVersions:
         assert _run() == "# main, later"
         assert _run(f"{FULL_ADDRESS}@v1.0.0") == "# one"
         assert remote.clone_mock.call_count == 4
-        bound_references(store_root=store_root / "no-such-store")
 
     @pytest.mark.usefixtures("store_root")
     def test_the_persons_copy_answers_only_the_tag_it_is_at(self, tmp_path: Path, remote: _Remote) -> None:

@@ -219,6 +219,7 @@ class TestResolveAddressBasedMethod:
         ("reference", "expected_tag", "manifest", "expected_display_name"),
         [
             pytest.param(f"{FULL_ADDRESS}@v0.1.0", "v0.1.0", MANIFEST_WITH_DISPLAY_NAME, "Scoring Engine", id="display name declared"),
+            pytest.param(f"{FULL_ADDRESS}@v0.1.0", "v0.1.0", MANIFEST, None, id="display name not declared"),
             pytest.param(FULL_ADDRESS, None, MANIFEST, None, id="fetched by its bare address"),
         ],
     )
