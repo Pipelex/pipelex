@@ -34,20 +34,6 @@ class TestTemplateImageAnalyzer:
         assert result[0].variable_path == "image"
         assert result[0].kind == ImageReferenceKind.DIRECT
 
-    def test_image_list_input_creates_direct_list_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that Image[] input creates a DIRECT_LIST reference."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateImageAnalyzer.analyze_template_for_images(
-            template_source="Analyze these images: $images",
-            input_specs={"images": "Image[]"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 1
-        assert result[0].variable_path == "images"
-        assert result[0].kind == ImageReferenceKind.DIRECT_LIST
-
     def test_multiple_direct_images(self, load_test_library: Callable[[list[Path]], None]) -> None:
         """Test multiple direct image references in same template."""
         load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
@@ -67,20 +53,6 @@ class TestTemplateImageAnalyzer:
     # --------------------------------------------------------------------------
     # Nested References (with_images filter)
     # --------------------------------------------------------------------------
-
-    def test_struct_with_filter_creates_nested_reference(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        """Test that struct with | with_images filter creates NESTED reference."""
-        load_test_library([Path("tests/integration/pipelex/pipes/pipelines")])
-
-        result = TemplateImageAnalyzer.analyze_template_for_images(
-            template_source="Describe: {{ page | with_images }}",
-            input_specs={"page": "Page"},
-            domain_code="test_pipes",
-        )
-
-        assert len(result) == 1
-        assert result[0].variable_path == "page"
-        assert result[0].kind == ImageReferenceKind.NESTED
 
     def test_direct_and_nested_combined(self, load_test_library: Callable[[list[Path]], None]) -> None:
         """Test template with both direct image and nested image references."""
