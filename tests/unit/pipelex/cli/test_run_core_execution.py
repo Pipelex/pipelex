@@ -8,6 +8,7 @@ behavior of the inner except blocks is covered by test_traceback_flag_run_core.p
 from __future__ import annotations
 
 import asyncio
+import csv
 import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -216,12 +217,13 @@ class TestRunCoreExecution:
 
         assert exc_info.value.exit_code == 1
 
-    def test_no_pipe_code_and_no_bundle_exits(self) -> None:
+    def test_no_pipe_code_and_no_bundle_exits(self, capsys: pytest.CaptureFixture[str]) -> None:
         """Neither a pipe code nor a bundle is an immediate error."""
         with pytest.raises(typer.Exit) as exc_info:
             _run_async(_call_execute_run(pipe_code=None, bundle_path=None))
 
         assert exc_info.value.exit_code == 1
+        assert "no pipe code specified" in capsys.readouterr().err
 
     @pytest.mark.usefixtures("config_mock", "console")
     def test_inline_json_inputs_passed_to_runner(self, mocker: MockerFixture) -> None:
@@ -429,13 +431,27 @@ class TestRunCoreExecution:
         assert json.loads(explicit_path.read_text(encoding="utf-8")) == {"stuff": "dump"}
         assert f"working_memory: {explicit_path}" in console.export_text()
 
-    @pytest.mark.parametrize("save_csv", ["   ", "out.xlsx"], ids=["empty-path", "unsupported-suffix"])
-    def test_a_bad_save_csv_path_fails_fast(self, save_csv: str) -> None:
+    @pytest.mark.usefixtures("config_mock", "console")
+    @pytest.mark.parametrize(
+        ("save_csv", "expected_message"),
+        [("   ", "an empty output path was given"), ("out.xlsx", "Writing Excel files (.xlsx) is not supported")],
+        ids=["empty-path", "unsupported-suffix"],
+    )
+    def test_a_bad_save_csv_path_fails_fast(
+        self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str], save_csv: str, expected_message: str
+    ) -> None:
         """An empty --save-csv path, or one with an unsupported table suffix, fails before anything runs."""
+        # An output that is no list is refused after the run with exit 1 too, so the exit code alone does not tell the two apart.
+        main_stuff = mocker.MagicMock()
+        main_stuff.content = TextContent(text="not a list")
+        runner_class_mock = self._mock_runner(mocker, self._make_pipe_output(mocker, main_stuff=main_stuff))
+
         with pytest.raises(typer.Exit) as exc_info:
             _run_async(_call_execute_run(save_csv=save_csv))
 
         assert exc_info.value.exit_code == 1
+        runner_class_mock.assert_not_called()
+        assert expected_message in capsys.readouterr().err
 
     @pytest.mark.usefixtures("config_mock", "console")
     def test_save_csv_non_list_output_exits(self, mocker: MockerFixture, tmp_path: Path) -> None:
@@ -461,16 +477,14 @@ class TestRunCoreExecution:
         # owned the generated structure class is already torn down by the time this step runs. Point
         # the name lookup at a different class so a regression to it fails here rather than silently.
         self._mock_structure_class(mocker, resolves_to=NumberContent)
-        mocker.patch("pipelex.cli.commands.run._run_core.flat_field_names", return_value=["text"])
-        csv_codec_mock = mocker.patch("pipelex.cli.commands.run._run_core.csv_from_list_content")
         csv_target = tmp_path / "reports" / "out.csv"
 
         _run_async(_call_execute_run(save_csv=str(csv_target)))
 
-        csv_codec_mock.assert_called_once()
-        assert csv_codec_mock.call_args.kwargs["path"] == csv_target
-        assert csv_codec_mock.call_args.kwargs["row_model"] is TextContent
-        assert csv_target.parent.is_dir()
+        with csv_target.open(encoding="utf-8", newline="") as csv_file:
+            reader = csv.DictReader(csv_file)
+            assert reader.fieldnames == list(TextContent.model_fields)
+            assert [row["text"] for row in reader] == ["row one"]
         assert f"CSV saved to {csv_target}" in console.export_text()
 
     @pytest.mark.usefixtures("config_mock", "console")

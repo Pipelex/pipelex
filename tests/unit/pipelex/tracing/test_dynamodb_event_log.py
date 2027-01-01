@@ -756,6 +756,8 @@ class TestDynamoDBEventLog:
         reader_usage = _node_by_id(graph_spec, node_id=_READER_STEP_NODE_ID).usage
         assert reader_usage is not None
         assert reader_usage.inference_calls == 1
+        # Every page's value reaches the graph, whichever of the step's value rows it was written in.
+        assert graph_spec.stuff_data == {spec.digest: spec.data for spec in (_page_spec(index=index) for index in range(5))}
         sequence_usage = _node_by_id(graph_spec, node_id=_SEQUENCE_NODE_ID).usage
         assert sequence_usage is not None
         assert sequence_usage.subtree_cost is not None

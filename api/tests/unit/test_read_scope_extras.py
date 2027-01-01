@@ -23,7 +23,7 @@ from pipelex_api.exception_handlers import register_exception_handlers
 from pipelex_api.routes import router as api_router
 from pipelex_api.security import RequestUser
 from tests.unit._constants import VALID_MTHDS
-from tests.unit._problems import assert_problem
+from tests.unit._problems import assert_problem, problem_items_fields
 from tests.unit._recording_orchestrator import RecordingOrchestrator
 
 _PIPELINE_NS = "pipelex_api.routes.pipelex.pipeline"
@@ -94,9 +94,12 @@ class TestReadScopeRefusals:
     def test_malformed_read_scope_is_refused_at_the_wire(self, mocker: MockerFixture, route: str, bad_scope: str) -> None:
         client, orchestrator = _build_client(mocker)
 
-        response = client.post(route, json=_run_body(read_scope=bad_scope))
+        # The second malformed field shows which layer refuses: the wire names both, while the later check of the two
+        # scopes, which refuses these values too, names the read scope alone.
+        response = client.post(route, json=_run_body(read_scope=bad_scope, analytics_groups={"Organization": "org_acme"}))
 
-        assert_problem(response, status=422, code="request.invalid", field="read_scope")
+        body = assert_problem(response, status=422, code="request.invalid")
+        assert sorted(problem_items_fields(body)) == ["analytics_groups", "read_scope"]
         assert orchestrator.run_metadatas == []
 
     @pytest.mark.parametrize("storage_scope", ["org_other/mt_1/run_7", DRY_RUN_STORAGE_SCOPE])

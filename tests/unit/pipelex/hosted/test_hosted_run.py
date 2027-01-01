@@ -536,8 +536,7 @@ class TestHostedRun:
     @pytest.mark.asyncio
     async def test_a_bare_runner_runs_the_blocking_route(self, mocker: MockerFixture) -> None:
         """A runner whose handshake names no run store is never started: it gets the blocking execute, as the SDK does, and no start is announced."""
-        bare_version = '{"protocol_version":"0.1.0","implementation":"pipelex-api","implementation_version":"0.76.0"}'
-        client = _mocked_client(mocker, version=bare_version)
+        client = _mocked_client(mocker, version=HostedVersions.BARE_RUNNER)
         lift = mocker.patch(f"{HOSTED_RUN_MODULE}.results_from_execute", return_value=DONE)
         on_started = mocker.Mock()
 
@@ -594,8 +593,7 @@ class TestHostedRun:
 
     @pytest.mark.asyncio
     async def test_a_blocking_run_announces_no_start(self, mocker: MockerFixture) -> None:
-        bare_version = '{"protocol_version":"0.1.0","implementation":"pipelex-api","implementation_version":"0.76.0"}'
-        client = _mocked_client(mocker, version=bare_version)
+        client = _mocked_client(mocker, version=HostedVersions.BARE_RUNNER)
         mocker.patch(f"{HOSTED_RUN_MODULE}.results_from_execute", return_value=DONE)
         on_started = mocker.Mock()
 
@@ -656,8 +654,7 @@ class TestHostedRun:
         sdk_error = await _sdk_transport_failure(transport_error=transport_error)
         assert sdk_error.problem.code == "client.outcome_unknown"
         assert sdk_error.problem.effective_retry == RetryVerdict.OUTCOME_UNKNOWN
-        bare_version = '{"protocol_version":"0.1.0","implementation":"pipelex-api","implementation_version":"0.76.0"}'
-        client = _mocked_client(mocker, version=bare_version) if bare_runner else _mocked_client(mocker)
+        client = _mocked_client(mocker, version=HostedVersions.BARE_RUNNER) if bare_runner else _mocked_client(mocker)
         client.start.side_effect = sdk_error
         client.execute.side_effect = sdk_error
 
