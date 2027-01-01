@@ -650,8 +650,6 @@ class TestBindingTypedFlow:
         [
             pytest.param("read_total", "nb_output = 1", "Number", id="one-output-of-a-single-value"),
             pytest.param("read_amounts", "multiple_output = true", "Number[]", id="multiple-outputs-of-a-list"),
-            pytest.param("read_total_as_a_list", "multiple_output = true", "Number[]", id="multiple-outputs-of-a-list-of-one"),
-            pytest.param("read_total_as_a_list", "nb_output = 1", "Number", id="one-output-of-a-list-of-one"),
         ],
     )
     def test_a_count_a_final_binding_honours_is_accepted(

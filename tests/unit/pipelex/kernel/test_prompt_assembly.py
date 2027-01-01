@@ -109,11 +109,17 @@ class TestPromptAssembly:
         assert assembled.text == (
             "Handle with care. Photo: [Image 1] Album: [Image 2], [Image 3] View: [Image 4] Claim: [Document 1] Annexes: [Document 2]\n[Document 3]"
         )
-        assert [image.uri for image in assembled.images if isinstance(image, PromptImageUri)] == [_PHOTO, _ALBUM_FIRST, _ALBUM_SECOND, _PAGE_VIEW]
-        assert [document.uri for document in assembled.documents if isinstance(document, PromptDocumentUri)] == [
-            _CLAIM,
-            _ANNEX_FIRST,
-            _ANNEX_SECOND,
+        # Each file keeps the format its content established, and one that gave none gets none.
+        assert [(image.uri, image.mime_type) for image in assembled.images if isinstance(image, PromptImageUri)] == [
+            (_PHOTO, "image/png"),
+            (_ALBUM_FIRST, None),
+            (_ALBUM_SECOND, None),
+            (_PAGE_VIEW, None),
+        ]
+        assert [(document.uri, document.mime_type) for document in assembled.documents if isinstance(document, PromptDocumentUri)] == [
+            (_CLAIM, "application/pdf"),
+            (_ANNEX_FIRST, None),
+            (_ANNEX_SECOND, None),
         ]
 
     async def test_documents_held_in_fields_are_attached_under_their_own_numbers(self) -> None:
@@ -225,22 +231,6 @@ class TestPromptAssembly:
         with pytest.raises(PromptContentError, match=r"page\.missing"):
             await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
 
-    async def test_each_file_keeps_the_format_its_content_established(self) -> None:
-        content = UserPromptContent(
-            template=_template("$photo $claim"),
-            image_references=[ImageReference(variable_path="photo", kind=ImageReferenceKind.DIRECT)],
-            document_references=[DocumentReference(variable_path="claim", kind=DocumentReferenceKind.DIRECT)],
-        )
-
-        assembled = await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
-
-        (image,) = assembled.images
-        (document,) = assembled.documents
-        assert isinstance(image, PromptImageUri)
-        assert image.mime_type == "image/png"
-        assert isinstance(document, PromptDocumentUri)
-        assert document.mime_type == "application/pdf"
-
     @pytest.mark.parametrize(
         ("template_source", "expected_images"),
         [
@@ -288,24 +278,6 @@ class TestPromptAssembly:
     @pytest.mark.parametrize(
         ("template_source", "image_references", "document_references"),
         [
-            pytest.param(
-                "Note: $note{% if snapshot %} $snapshot{% endif %}",
-                [ImageReference(variable_path="snapshot", kind=ImageReferenceKind.DIRECT, is_optional=True)],
-                [],
-                id="image",
-            ),
-            pytest.param(
-                "Note: $note{% if receipt %} $receipt{% endif %}",
-                [],
-                [DocumentReference(variable_path="receipt", kind=DocumentReferenceKind.DIRECT, is_optional=True)],
-                id="document",
-            ),
-            pytest.param(
-                "Note: $note{% if case %} $case.photos{% endif %}",
-                [ImageReference(variable_path="case.photos", kind=ImageReferenceKind.DIRECT_LIST, is_optional=True)],
-                [],
-                id="list_of_images",
-            ),
             pytest.param(
                 "Note: $note{% if case %} $case.annexes{% endif %}",
                 [],

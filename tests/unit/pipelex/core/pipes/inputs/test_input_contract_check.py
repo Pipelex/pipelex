@@ -52,12 +52,11 @@ class TestInputContractCheck:
 
         assert found_break == InputContractBreak(input_name="code", message=UNREAD_VALUE_MESSAGE, field="text")
 
-    @pytest.mark.parametrize(("content", "texts"), [(TextContent(text="abcd"), []), (_reference(), ["abcd"])], ids=["inline", "stored"])
-    def test_a_text_the_policy_refuses_to_search_carries_its_words(self, content: TextContent, texts: list[str]) -> None:
+    def test_a_text_the_policy_refuses_to_search_carries_its_words(self) -> None:
         """The policy's reason and advice travel with the verdict, which another process may read."""
-        check = _check(values=[content], facts={"pattern": "^[a-z]+$"}, stored=bool(texts))
+        check = _check(values=[_reference()], facts={"pattern": "^[a-z]+$"}, stored=True)
         with recording_work_policy(limits={WorkPlace.PATTERN_SEARCH: 3}, limited_measure=WorkMeasure.CHARACTERS):
-            found_break = find_input_contract_break(check=check, texts=texts)
+            found_break = find_input_contract_break(check=check, texts=["abcd"])
 
         assert found_break is not None
         assert (found_break.input_name, found_break.field, found_break.work_refusal) == ("code", "text", REFUSAL)

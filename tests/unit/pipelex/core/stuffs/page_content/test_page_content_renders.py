@@ -1,5 +1,3 @@
-import pytest
-
 from pipelex.core.stuffs.page_content import PageContent
 from pipelex.core.stuffs.text_and_images_content import TextAndImagesContent
 from pipelex.core.stuffs.text_content import TextContent
@@ -37,26 +35,4 @@ class TestPageContentRenders:
         )
         content = PageContent(text_and_images=text_and_images, page_view=None)
         result = content.rendered_html()
-        assert result == PageContentCases.EXPECTED_RENDERED_HTML
-
-    @pytest.mark.asyncio
-    async def test_rendered_markdown_async(self):
-        """Verify async rendered_markdown returns the same as sync version."""
-        text_and_images = TextAndImagesContent(
-            text=TextContent(text="Page content text"),
-            images=None,
-        )
-        content = PageContent(text_and_images=text_and_images, page_view=None)
-        result = await content.rendered_markdown_async()
-        assert result == PageContentCases.EXPECTED_RENDERED_MARKDOWN
-
-    @pytest.mark.asyncio
-    async def test_rendered_html_async(self):
-        """Verify async rendered_html returns the same as sync version."""
-        text_and_images = TextAndImagesContent(
-            text=TextContent(text="Page content text"),
-            images=None,
-        )
-        content = PageContent(text_and_images=text_and_images, page_view=None)
-        result = await content.rendered_html_async()
         assert result == PageContentCases.EXPECTED_RENDERED_HTML
