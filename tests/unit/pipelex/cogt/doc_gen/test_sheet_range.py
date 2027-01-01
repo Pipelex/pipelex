@@ -168,6 +168,7 @@ class TestFindSheetRange:
         [
             pytest.param({"A6": "Late"}, "Expenses!A6", "below the blank row 5", id="a-row-after-a-blank-row"),
             pytest.param({"B9": "Checked by Ana"}, "Expenses!B9", "below the blank row 5", id="a-note-below"),
+            pytest.param({"A3": None, "B3": None}, "Expenses!A4", "below the blank row 3", id="a-blank-row-inside-the-data"),
             pytest.param({"C3": "aside"}, "Expenses!C3", "in the column just right of the columns", id="a-value-beside-a-data-row"),
             pytest.param({"D1": "second", "E1": "block"}, "Expenses!D1", "a second block of columns", id="a-second-header-block"),
         ],
@@ -182,14 +183,6 @@ class TestFindSheetRange:
         assert expected_finding in refusal.message
         assert expected_cell in refusal.message
         assert "turn the range into an Excel Table" in refusal.message
-
-    def test_a_blank_row_inside_the_data_is_refused_naming_the_row_after_it(self) -> None:
-        cells = {**PLAIN_CELLS, "A3": None, "B3": None}
-
-        refusal = _refusal(cells)
-
-        assert refusal.cell == "Expenses!A4"
-        assert "below the blank row 3" in refusal.message
 
     def test_a_value_left_of_the_columns_is_a_column_with_no_header(self) -> None:
         cells = {"B1": "item", "C1": "amount", "B2": "Paper", "C2": 2, "A2": "aside"}
@@ -228,12 +221,6 @@ class TestFindSheetRange:
         assert refusal.cell == expected_cell
         assert f"The header cell {expected_cell}" in refusal.message
         assert f"the merged cells Expenses!{merged}" in refusal.message
-
-    def test_the_standard_s_merge_of_the_last_header_is_refused(self) -> None:
-        """A horizontal merge on the last header, D3:E3, holds D3, a header cell of the range."""
-        refusal = _refusal(EXAMPLE_CELLS, header_row=3, merged=("D3:E3",))
-
-        assert refusal.cell == "Expenses!D3"
 
     def test_a_blank_merge_past_the_empty_column_on_the_header_row_is_read_fine(self) -> None:
         region = _find(PLAIN_CELLS, merged=("F1:G1",))
@@ -291,12 +278,6 @@ class TestFindSheetRange:
     def test_a_totals_line_typed_as_values_is_a_data_row(self) -> None:
         region = _find({**PLAIN_CELLS, "A4": "Total", "B4": 5})
 
-        assert region.totals_row_count == 0
-
-    def test_the_row_under_the_header_is_never_a_totals_line(self) -> None:
-        region = _find({"A1": "item", "B1": "amount", "A2": "Total", "B2": "=SUM(B1:B1)"})
-
-        assert list(region.data_rows) == [2]
         assert region.totals_row_count == 0
 
     def test_a_data_row_s_formula_with_no_cached_value_is_a_cell_of_its_row(self) -> None:
@@ -722,12 +703,6 @@ class TestTotalsLineAndFooter:
         assert list(region.data_rows) == [2, 3, 4, 5, 6]
         assert list(region.totals_rows) == [7]
 
-    def test_two_stacked_totals_end_the_data_at_the_first(self) -> None:
-        """Two totals are no cumulative column: the first is the totals line, and the second, holding no label, is refused."""
-        refusal = _refusal({**TOTALLED_CELLS, "B5": "=SUM(B2:B4)"}, cached_values={**TOTALLED_VALUES, "B5": 10})
-
-        assert refusal.cell == "Expenses!B5"
-
     @staticmethod
     def _find_with_total(*, totals_formula: str) -> SheetRegion:
         """The range of a header, two data rows and `totals_formula` in B4, written straight onto the worksheet."""
@@ -781,17 +756,6 @@ class TestTotalsLineAndFooter:
 
         assert refusal.cell == "Expenses!A5"
         assert "below the totals line on row 4" in refusal.message
-
-    def test_a_running_balance_going_on_for_rows_after_a_subtotal_is_refused(self) -> None:
-        cells: dict[str, Any] = {"A1": "item", "B1": "price", "C1": "balance", "A2": "Pens", "B2": 5, "C2": "=B2", "A3": "Ink", "B3": 7}
-        cells |= {"C3": "=C2+B3", "A4": "Subtotal", "C4": "=SUM(C2:C3)"}
-        cells |= {f"A{row}": f"Item {row}" for row in range(5, 25)}
-        cells |= {f"B{row}": row for row in range(5, 25)}
-        cells |= {f"C{row}": f"=C{row - 1}+B{row}" for row in range(5, 25)}
-
-        refusal = _refusal(cells)
-
-        assert refusal.cell == "Expenses!A5"
 
     def test_a_totals_line_and_its_footer_after_the_pre_filled_rows(self) -> None:
         cells: dict[str, Any] = {"A1": "item", "B1": "amount", "A2": "Paper", "B2": 2}

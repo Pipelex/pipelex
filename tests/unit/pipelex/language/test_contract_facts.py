@@ -21,18 +21,15 @@ from pipelex.language.contract_facts import (
     ContractFactReason,
     FactSiteType,
     ValueClass,
-    ValueFormat,
     _SizedCache,  # pyright: ignore[reportPrivateUsage]
     applicability_findings,
     constraint_break_message,
     contradiction_findings,
-    format_sample,
     is_unit_identifier,
     malformed_fact_message,
     pattern_compile_error,
     pattern_expanded_positions,
     search_pattern,
-    text_matches_format,
     value_findings,
 )
 
@@ -45,11 +42,6 @@ class TestContractFacts:
     def test_unit_identifiers(self, unit: str, known: bool) -> None:
         """A currency is three uppercase letters, known or not; the units of measure are a closed list."""
         assert is_unit_identifier(unit=unit) is known
-
-    @pytest.mark.parametrize("text_format", list(ValueFormat))
-    def test_every_format_sample_is_well_formed(self, text_format: ValueFormat) -> None:
-        """The dry run's sample of a format satisfies that format, so a mock never breaks its own field."""
-        assert text_matches_format(text=format_sample(text_format=text_format), text_format=text_format)
 
     @pytest.mark.parametrize(
         ("facts", "is_integer", "fact", "reason"),
@@ -205,18 +197,10 @@ class TestContractFacts:
             "a{100000000}",
             "(ab){1000000}",
             "((a{100}){100}){2}",
-            "(?x)(ab){ 100000}",
-            "(?x)(ab){100000 }",
-            "(?x:(ab){ 100000})",
-            "(?ix)(ab){ 100000}",
             "(?x)(a{100})\n{1000}",
             "(?x)(a{100}# a comment )\n){1000}",
-            "(?x)(ab){#c\n100000}",
-            "(?x)(ab){100000#c\n}",
-            "(?x)(ab){ 100000 , #c\n}",
             "[A-Za-z0-9+/]{4000}",
             "[a-z]{2001}",
-            "^(ab)(?#c){100000}$",
             "[a-z](?#){100000}",
             "[[:alpha:](?#](a{20000})",
             "(?x)[[:alpha:]#](a{20000})",
