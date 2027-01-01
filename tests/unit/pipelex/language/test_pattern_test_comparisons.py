@@ -39,7 +39,7 @@ class TestPatternTestComparisons:
             pytest.param("[^xyz]", 4, id="a_negated_class"),
             pytest.param("[^-xyz]", 5, id="a_negated_class_listing_a_hyphen_first"),
             pytest.param("[xxx]", 3, id="a_character_listed_again"),
-            pytest.param("[]x]", 2, id="a_bracket_listed_first"),
+            pytest.param("[]xyz]", 4, id="a_bracket_listed_first"),
             pytest.param("[a-z]", 6, id="a_range"),
             pytest.param("[a-z-]", 7, id="a_hyphen_listed_last"),
             pytest.param(r"[\]\-x]", 3, id="escaped_characters"),
