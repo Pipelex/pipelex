@@ -27,7 +27,8 @@ class DocGenLimitsConfig(ConfigModel):
     the same size on the page, at a lower resolution. The bytes decoding and scaling an image take, counted in the
     bytes a pixel of its mode takes, are held from one budget the images of prints running at once share, what the
     largest ordinary image ``max_image_pixels`` admits takes, a square RGBA PNG: an image taking more decodes alone,
-    and one taking more than twice the budget is refused the same way. ``max_markdown_characters`` is about the most characters of
+    and one taking more than twice the budget is refused the same way. So is a document whose
+    images, as the PDF stores them, would take more than twice the budget to save. ``max_markdown_characters`` is about the most characters of
     Markdown the engine converts for one document, its texts taken together and each cell of their tables counted as
     a character; past it the print fails as ``input.too_large``.
 

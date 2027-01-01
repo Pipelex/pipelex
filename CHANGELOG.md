@@ -12,6 +12,8 @@
 ### Fixed
 
 - **A prompt reads a list of images, or an absent image, held in a field**: `$page.text_and_images.images` failed the step, and so did an optional image field holding nothing, even inside its own `{% if %}`. The list now sends each image and prints their numbers, and an empty field sends nothing. A field holding a list of structures that hold images failed too: it is now written as text, and `| with_images` sends its images.
+- **The built-in PDF engine prints a document with large images faster and in less memory**: it decodes each image once, where it decoded it again for the pass that counts the pages, and stores images as bytes instead of text, so the PDF is about a fifth smaller. Six 3000 by 3000 pictures that took 51 seconds to print take 6.
+- **A document whose images take too many bytes in the PDF is refused (Breaking)**: past about 180 MiB of stored images at the default limits, the built-in PDF engine fails the print as `pipelex.docgen.content_unprintable` with the reason `image_too_large`, naming the image that passed the limit. The limit follows `max_image_pixels` and `max_image_side_pixels`.
 
 ## [v0.155.0] - 2026-12-31
 

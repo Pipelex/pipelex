@@ -30,6 +30,10 @@ Markdown image is not read at all. It is the worker of the `reportlab-pdf` model
 its bundled fonts once per process (`pdf_elements`) and builds its styles once, and it keeps nothing of one render
 into the next, so renders on any thread do not meet.
 
+The pass that counts the pages draws no image, since the size each prints at is known, so an image is decoded and
+compressed into the document once. The bytes the document's images take in it are counted as they are embedded, and a
+document whose images take more than `_EmbeddedImages` allows is refused.
+
 Renders are built one at a time in a process (`_BUILD_LOCK`): ReportLab subsets a registered TrueType font through a
 cursor the font keeps on its file, so two documents saved at once corrupt each other's fonts. That costs no
 throughput, since a build is pure Python and would hold the interpreter lock anyway, and the images are read before
@@ -40,16 +44,19 @@ event loop before it hands the render to its thread, so the reads the engine mak
 import io
 import math
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from functools import cache
 from typing import Any, NamedTuple
 
 from markdown_it.tree import SyntaxTreeNode
 from PIL import Image as PilImage
+from reportlab import rl_config  # type: ignore[import-untyped]
 from reportlab.lib.pagesizes import A4  # type: ignore[import-untyped]
 from reportlab.lib.units import mm  # type: ignore[import-untyped]
 from reportlab.lib.utils import ImageReader  # type: ignore[import-untyped]
 from reportlab.pdfbase import pdfmetrics  # type: ignore[import-untyped]
+from reportlab.pdfbase.pdfdoc import PDFImageXObject  # type: ignore[import-untyped]
 from reportlab.platypus import BaseDocTemplate, Flowable, Frame, Image, KeepTogether, PageTemplate, Spacer  # type: ignore[import-untyped]
 from reportlab.platypus.doctemplate import LayoutError  # type: ignore[import-untyped]
 from typing_extensions import override
@@ -144,6 +151,9 @@ _SCALING_WEIGHT_BYTES = 8
 # An image whose decoding takes more than the process's budget for the images decoded at once decodes alone, up to
 # this many times the budget.
 _DECODE_ALONE_BUDGETS = 2
+# ReportLab saves a document by holding the bytes of its images this many times: as it made them, as the parts of the
+# file, and joined into the file.
+_SAVING_COPIES = 3
 _MARKDOWN_CONVERSION = "converting a Markdown text to print it"
 
 _BUILD_LOCK = threading.Lock()
@@ -182,18 +192,33 @@ class ReportlabPdfWorker(DocGenWorkerAbstract):
         images.preload(layout=layout)
         markdown = _ParsedMarkdown(limits=limits)
         markdown.preload(layout=layout)
-        with _BUILD_LOCK:
-            first_pass = self._build(job=job, layout=layout, images=images, markdown=markdown, page_count=None)
-            second_pass = self._build(job=job, layout=layout, images=images, markdown=markdown, page_count=first_pass.page_count)
-        return RenderedDocument(data=second_pass.data)
+        with _BUILD_LOCK, _binary_streams():
+            counting_pass = self._build(job=job, layout=layout, images=images, markdown=markdown, page_count=None, embedded_images=None)
+            page_count = counting_pass.page_count
+            # Released before the second pass makes the document again.
+            del counting_pass
+            embedded_images = _EmbeddedImages(limits=limits)
+            printing_pass = self._build(
+                job=job, layout=layout, images=images, markdown=markdown, page_count=page_count, embedded_images=embedded_images
+            )
+        return RenderedDocument(data=printing_pass.data)
 
     def _build(
-        self, *, job: RenderJob, layout: LayoutDocument, images: "_RenderImages", markdown: "_ParsedMarkdown", page_count: int | None
+        self,
+        *,
+        job: RenderJob,
+        layout: LayoutDocument,
+        images: "_RenderImages",
+        markdown: "_ParsedMarkdown",
+        page_count: int | None,
+        embedded_images: "_EmbeddedImages | None",
     ) -> "_BuiltPass":
         origins: dict[int, str] = {}
-        story = _LayoutWriter(styles=self._styles, images=images, markdown=markdown, origins=origins).document(layout=layout)
-        buffer = io.BytesIO()
-        doc_template = _PagedDocTemplate(buffer=buffer, title=job.title, page_count=page_count, origins=origins)
+        story = _LayoutWriter(styles=self._styles, images=images, markdown=markdown, origins=origins, embedded_images=embedded_images).document(
+            layout=layout
+        )
+        pdf_file = _PdfFile()
+        doc_template = _PagedDocTemplate(pdf_file=pdf_file, title=job.title, page_count=page_count, origins=origins)
         try:
             doc_template.build(story)
         except LayoutError as exc:
@@ -207,7 +232,7 @@ class ReportlabPdfWorker(DocGenWorkerAbstract):
                 .with_error_code(PipelexErrorCode.DOCGEN_CONTENT_UNPRINTABLE)
                 .with_params(reason="too_tall_for_page", element=where)
             ) from exc
-        return _BuiltPass(data=buffer.getvalue(), page_count=doc_template.page)
+        return _BuiltPass(data=pdf_file.data, page_count=doc_template.page)
 
 
 def _layout_of_pdf_job(*, job: RenderJob) -> LayoutDocument:
@@ -226,6 +251,35 @@ def _layout_of_pdf_job(*, job: RenderJob) -> LayoutDocument:
     if job.layout is None:
         raise DocGenRenderError(refusal)
     return job.layout
+
+
+@contextmanager
+def _binary_streams() -> Generator[None, None, None]:
+    """Have ReportLab store the streams of a PDF as bytes for the block, where it writes them as base-85 text by default.
+
+    The text is a quarter larger and slow to make. The setting is the process's, so this is entered with the build lock
+    held, and the setting a program embedding Pipelex chose is put back after the block.
+    """
+    use_base_85 = rl_config.useA85
+    rl_config.useA85 = 0
+    try:
+        yield
+    finally:
+        rl_config.useA85 = use_base_85
+
+
+class _PdfFile(io.BytesIO):
+    """The file a build pass writes its document to, which keeps the bytes ReportLab hands it without copying them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.data = b""
+
+    @override
+    def write(self, data: Any, /) -> int:
+        # ReportLab writes the whole document at once.
+        self.data = self.data + data if self.data else data
+        return len(data)
 
 
 class _BuiltPass(NamedTuple):
@@ -563,9 +617,9 @@ class _PagedDocTemplate(BaseDocTemplate):
     terms, the flowables the writer made, so a layout error can say which part of the document did not fit.
     """
 
-    def __init__(self, *, buffer: io.BytesIO, title: str, page_count: int | None, origins: dict[int, str]):
+    def __init__(self, *, pdf_file: _PdfFile, title: str, page_count: int | None, origins: dict[int, str]):
         super().__init__(  # pyright: ignore[reportUnknownMemberType] - the stubs leave BaseDocTemplate.__init__ partly untyped
-            buffer,
+            pdf_file,
             pagesize=A4,
             leftMargin=LEFT_MARGIN,
             rightMargin=RIGHT_MARGIN,
@@ -631,49 +685,95 @@ def _fit_line(*, text: str, font_name: str, font_size: float, max_width: float) 
     return line[:kept_length].rstrip() + ellipsis
 
 
-class _PrintedImage(Image):  # type: ignore[misc]
-    """An image of the document, decoded the first time its build pass draws it and drawn again from the document after that.
+class _EmbeddedImages:
+    """The images the document holds, each once whatever number of times it is printed, and the bytes they take in it.
 
-    ReportLab keeps one copy of an image printed several times, but finds out that it is the same one from its decoded
-    pixels, which it decodes and hashes at every place. `drawn_forms` holds the images the pass has drawn, by URL. The file
-    is not opened to lay the document out either, since the size to print at is given.
+    An image is embedded as its decoded pixels, compressed, unless it is a JPEG, so one that compresses badly, such as a
+    noisy picture, takes far more bytes in the document than in its file. Saving the document holds the images' bytes
+    `_SAVING_COPIES` times, so they are counted as each is embedded, and a document whose images would take more to save
+    than one image may take to decode is refused.
     """
 
-    def __init__(self, *, url: str, data: bytes, width: float, height: float, drawn_forms: dict[str, str]):
+    def __init__(self, *, limits: DocGenLimitsConfig):
+        self._max_bytes = _DECODE_ALONE_BUDGETS * _decode_memory_budget(limits=limits) // _SAVING_COPIES
+        self._nb_bytes = 0
+        # The name each image has in the document, by URL: two URLs whose images have the same pixels share one.
+        self._names: dict[str, str] = {}
+        self._counted_names: set[str] = set()
+
+    def name_of(self, *, url: str) -> str | None:
+        return self._names.get(url)
+
+    def add(self, *, url: str, name: str, nb_bytes: int, position: str) -> None:
+        """Keep the name of the image of `url`, and count its bytes unless an image with the same pixels was counted.
+
+        Raises:
+            DocGenRenderError: the document's images take more bytes than they may (`image_too_large`).
+        """
+        self._names[url] = name
+        if name in self._counted_names:
+            return
+        self._counted_names.add(name)
+        self._nb_bytes += nb_bytes
+        if self._nb_bytes > self._max_bytes:
+            detail = (
+                f"with it, the document's images would take more than the {_mebibytes(nb_bytes=self._max_bytes, rounding=math.floor)} MiB "
+                "they may take in the PDF"
+            )
+            raise image_too_large_error(position=position, detail=detail)
+
+
+class _PrintedImage(Image):  # type: ignore[misc]
+    """An image of the document, decoded the first time the document draws it and drawn again from the document after that.
+
+    ReportLab keeps one copy of an image printed several times, but finds out that it is the same one from its decoded
+    pixels, which it decodes and hashes at every place. `embedded_images` holds the images drawn already; it is None on
+    the pass that counts the pages, which takes the image's place on the page and draws nothing. The file is not opened
+    to lay the document out either, since the size to print at is given.
+    """
+
+    def __init__(self, *, url: str, data: bytes, width: float, height: float, position: str, embedded_images: _EmbeddedImages | None):
         # ReportLab opens the file as soon as it reads this attribute unset, which it does to lay the image out.
         self._img = None
         self._data = io.BytesIO(data)
         super().__init__(self._data, width=width, height=height, hAlign="CENTER")  # pyright: ignore[reportUnknownMemberType]
         self._url = url
-        self._drawn_forms = drawn_forms
+        self._position = position
+        self._embedded_images = embedded_images
 
     @override
     def draw(self) -> None:
+        if self._embedded_images is None:
+            return
         canvas: Any = self.canv
-        form_name = self._drawn_forms.get(self._url)
-        if form_name is None:
-            drawn: dict[str, str] = {"name": ""}
+        name = self._embedded_images.name_of(url=self._url)
+        if name is None:
+            # ReportLab fills these in: the image's name, and the objects its pixels and its transparency are stored as.
+            drawn: dict[str, Any] = {"name": "", "imgObj": None, "smask": None}
             canvas.drawImage(ImageReader(self._data), 0, 0, self.drawWidth, self.drawHeight, mask="auto", extraReturn=drawn)
-            self._drawn_forms[self._url] = drawn["name"]
+            stored = [drawn["imgObj"], drawn["smask"]]
+            nb_bytes = sum(len(image.streamContent) for image in stored if isinstance(image, PDFImageXObject))
+            self._embedded_images.add(url=self._url, name=drawn["name"], nb_bytes=nb_bytes, position=self._position)
             return
         canvas.saveState()
         canvas.translate(0, 0)
         canvas.scale(self.drawWidth, self.drawHeight)
-        canvas.doForm(form_name)
+        canvas.doForm(name)
         canvas.restoreState()
 
 
 class _LayoutWriter:
     """Writes one layout tree as the flowables of one build pass."""
 
-    def __init__(self, *, styles: PdfStyles, images: _RenderImages, markdown: _ParsedMarkdown, origins: dict[int, str]):
+    def __init__(
+        self, *, styles: PdfStyles, images: _RenderImages, markdown: _ParsedMarkdown, origins: dict[int, str], embedded_images: _EmbeddedImages | None
+    ):
         self._styles = styles
         self._images = images
         self._markdown = markdown
         self._origins = origins
         self._image_count = 0
-        # The images this pass has drawn, by URL: the name each has in the document.
-        self._drawn_forms: dict[str, str] = {}
+        self._embedded_images = embedded_images
 
     def document(self, *, layout: LayoutDocument) -> list[Flowable]:
         story: list[Flowable] = [FlowingParagraph(escape_text(text=layout.title), self._styles.title)]
@@ -775,7 +875,12 @@ class _LayoutWriter:
         natural_height = loaded.height_px * _IMAGE_POINTS_PER_PIXEL
         scale = min(1.0, FRAME_WIDTH / natural_width, _IMAGE_MAX_HEIGHT / natural_height)
         image = _PrintedImage(
-            url=block.url, data=loaded.data, width=natural_width * scale, height=natural_height * scale, drawn_forms=self._drawn_forms
+            url=block.url,
+            data=loaded.data,
+            width=natural_width * scale,
+            height=natural_height * scale,
+            position=f"image {number} of the document",
+            embedded_images=self._embedded_images,
         )
         members: list[Flowable] = [Spacer(1, _IMAGE_SPACE_BEFORE), image]
         if block.caption:

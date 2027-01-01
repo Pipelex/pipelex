@@ -12,6 +12,7 @@ from PIL import Image as PilImage
 from PIL import ImageChops, PngImagePlugin
 from PIL.PngImagePlugin import PngImageFile
 from pytest_mock import MockerFixture
+from reportlab import rl_config  # type: ignore[import-untyped]
 
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, MarkdownFormattingBudgetError
 from pipelex.cogt.doc_gen.layout_image_pixels import IMAGE_DECODE_MEMORY
@@ -298,6 +299,45 @@ class TestReportlabPdfLimits:
             render_layout(blocks=[ImageBlock(url=url, caption="Banner")])
             held_bytes[is_progressive] = held_spy.call_args_list[-1].kwargs["nb_bytes"]
         assert held_bytes[True] - held_bytes[False] == 800 * 400 * 3 * 2
+
+    def test_the_streams_of_a_document_are_bytes_and_the_setting_of_the_process_is_put_back(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(rl_config, "useA85", 1)
+        pdf_data = render_layout(blocks=[ImageBlock(url=png_data_url(width=64, height=32))])
+        assert b"ASCII85Decode" not in pdf_data
+        assert rl_config.useA85 == 1
+
+    @pytest.mark.parametrize(
+        ("mode", "stored_bytes_per_pixel"),
+        [
+            pytest.param("RGB", 3, id="opaque"),
+            pytest.param("RGBA", 4, id="transparent"),
+        ],
+    )
+    def test_a_document_whose_images_take_too_many_bytes_in_the_pdf_is_refused(
+        self, mocker: MockerFixture, mode: str, stored_bytes_per_pixel: int
+    ) -> None:
+        """Noise does not compress, so each image is stored in about the bytes of its pixels, its transparency included."""
+        side = 100
+        image_stored_bytes = side * side * stored_bytes_per_pixel
+        saving_budget = 2 * reportlab_pdf_renderer._decode_memory_budget(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+            limits=DOC_GEN_LIMITS_FALLBACK
+        )
+        # Room for two images and a half.
+        mocker.patch.object(reportlab_pdf_renderer, "_SAVING_COPIES", saving_budget // (image_stored_bytes * 5 // 2))
+        noise = random.Random(7)
+        urls: list[str] = []
+        for _ in range(3):
+            buffer = io.BytesIO()
+            PilImage.frombytes(mode, (side, side), noise.randbytes(side * side * len(mode))).save(buffer, "PNG")
+            urls.append("data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii"))
+
+        repeated = render_layout(blocks=[ImageBlock(url=url) for url in [*urls[:2], *urls[:2]]])
+        assert image_count(pdf_data=repeated) == 4
+        with pytest.raises(DocGenRenderError, match="image 3 of the document") as exc_info:
+            render_layout(blocks=[ImageBlock(url=url) for url in urls])
+        caller = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert caller.params is not None
+        assert caller.params.as_wire() == {"reason": "image_too_large", "element": "image 3 of the document"}
 
     def test_a_markdown_text_is_parsed_once_for_both_build_passes(self, mocker: MockerFixture) -> None:
         parse_spy = mocker.spy(MarkdownAllowance, "parse")
