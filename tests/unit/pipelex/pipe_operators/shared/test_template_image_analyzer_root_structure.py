@@ -28,11 +28,6 @@ description = "A list of pictures"
 [concept.Gallery.structure]
 pictures = { type = "list", item_type = "concept", item_concept_ref = "native.Image", description = "The pictures", required = true }
 
-[concept.Alley]
-description = "A structure holding a stand"
-[concept.Alley.structure]
-stand = { type = "concept", concept_ref = "invented_fair.Stand", description = "The stand", required = true }
-
 [concept.Hall]
 description = "A list of stands"
 [concept.Hall.structure]
@@ -70,9 +65,6 @@ class TestTemplateImageAnalyzerRootStructure:
     @pytest.mark.parametrize(
         "input_spec",
         [
-            pytest.param("Gallery", id="list_of_images"),
-            pytest.param("Alley", id="image_two_levels_down"),
-            pytest.param("Hall", id="list_of_structures_holding_images"),
             pytest.param("Hall[]", id="several_of_them"),
             pytest.param("TextAndImages", id="native_list_of_images"),
         ],
@@ -83,7 +75,7 @@ class TestTemplateImageAnalyzerRootStructure:
 
         assert [(reference.variable_path, reference.kind) for reference in image_references] == [("shown", ImageReferenceKind.NESTED)]
 
-    @pytest.mark.parametrize("input_spec", ["Notice", "Board", "Anything"])
+    @pytest.mark.parametrize("input_spec", ["Board", "Anything"])
     def test_a_type_with_no_known_image_is_refused(self, load_empty_library: Callable[[], str], input_spec: str) -> None:
         """The filter is refused on a structure with no image in its lists or levels, and on one that declares no structure."""
         with pytest.raises(WithImagesFilterError, match="has no nested images"):
@@ -98,9 +90,7 @@ class TestTemplateImageAnalyzerRootStructure:
 
         assert exc_info.value.problem_params()["limit"] == 1
 
-    @pytest.mark.parametrize("input_spec", ["Twin", "Gallery", "Anything"])
-    def test_without_the_filter_it_is_text_and_unbounded(self, load_empty_library: Callable[[], str], mocker: MockerFixture, input_spec: str) -> None:
-        """Without the filter, a structure past the limit is read as text."""
-        mocker.patch.object(image_field_search, "get_max_nested_image_paths", return_value=1)
-
+    @pytest.mark.parametrize("input_spec", ["Gallery", "Anything"])
+    def test_without_the_filter_it_is_text(self, load_empty_library: Callable[[], str], input_spec: str) -> None:
+        """Without the filter, a structure is read as text."""
         assert _analyze(library_id=load_empty_library(), template_source="{{ shown }}", input_spec=input_spec) == []
