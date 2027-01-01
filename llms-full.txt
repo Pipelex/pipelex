@@ -4397,6 +4397,8 @@ class PageContent(StructuredContent):
 - `text_and_images`: The extracted text and embedded images from the page
 - `page_view`: A screenshot or rendering of the entire page
 
+Written as text, in a prompt or in the `main_stuff.md` of a run's output, a page is its text alone. A prompt sends its images with [`| with_images`](../pipes/pipe-operators/PipeLLM.md#pages-and-structures-holding-images).
+
 **Use for:** Document pages extracted by `PipeExtract`, individual pages from multi-page documents.
 
 ### DynamicContent
@@ -8187,6 +8189,38 @@ In this example:
 
 An input name is always a plain name: a key such as `"page.page_view" = "Image"` is refused as `invalid_input_name`. When a pipe should receive only the field, under a name of its own, the calling sequence binds the field with a binding step, `{ from = "page.page_view", result = "page_view" }`, and the pipe declares `page_view = "Image"`.
 
+A field holding a list of images is read the same way: `$page.text_and_images.images` sends every image of the list and prints their numbers, `[Image 1], [Image 2]`.
+
+An image field follows the rules of a [document field](#documents-inside-a-structured-input). It is sent where the prompt prints the field itself: a check that it is there, a count, or a loop that reads only captions sends nothing. A field that holds no image sends nothing either, so guard an optional one: `{% if page.page_view %}$page.page_view{% endif %}`. An image printed in a loop over a list is sent too: see [Files printed in a loop](#files-printed-in-a-loop).
+
+### Pages and Structures Holding Images
+
+A `Page` printed whole, with `@page` or `$page`, is written as its text. Its images and its page view are neither sent nor mentioned, and a `Page[]` is written the same way, page after page. To send the images too, use the `with_images` filter:
+
+```toml
+[pipe.describe_page]
+type = "PipeLLM"
+description = "Describe a page and its pictures"
+inputs = { page = "Page" }
+output = "Text"
+prompt = """
+Describe this page and its pictures:
+
+{{ page | with_images }}
+"""
+```
+
+To give the model something about the images without sending them, such as their captions, loop over them:
+
+```jinja2
+$page
+{% for image in page.text_and_images.images %}
+- {{ image.caption }}: {{ image.url }}
+{% endfor %}
+```
+
+Any other structure printed whole is written field by field. An image, a document or a recording it holds is written as its address and what describes it, such as its caption or its title. Its `public_url`, which may be a signed link, is left out.
+
 ### Multiple Images
 
 You can include multiple images in a single prompt by listing them in the inputs:
@@ -8328,11 +8362,40 @@ A document field is sent where the prompt prints the field itself. These reads p
 - a field of the document, such as `$claim.form.title`, which is text;
 - a check that the field is there (`{% if claim.annexes %}`), a comparison or a count (`{{ claim.annexes|length }}`);
 - a filter that makes another value of the field, such as `{{ claim.annexes|map(attribute="title")|join(", ") }}`, or one item taken out of a list (`{{ claim.annexes[0] }}`);
-- a loop over a list field, whose body reads each document as text: `{% for annex in claim.annexes %}{{ annex.title }}: {{ annex.url }}{% endfor %}` lists the annexes, while `$claim.annexes` sends every one of them. In a prompt that also prints the list, a loop that prints the item itself prints the number it is sent under, such as `[Document 2]`.
+- a loop over a list field, whose body reads texts of each document: `{% for annex in claim.annexes %}{{ annex.title }}: {{ annex.url }}{% endfor %}` lists the annexes, while `$claim.annexes` sends every one of them.
 
-A field that holds no document sends nothing either, so guard an optional field with an `{% if %}` as above to leave the words around it out. The template's other conditions do not decide what is sent: a document field printed under one, as in `{% if claim.summary %}$claim.form{% endif %}`, is sent whatever the condition gives, as a `Document` input is.
+A field that holds no document sends nothing either, so guard an optional field with an `{% if %}` as above to leave the words around it out. Outside a [loop](#files-printed-in-a-loop), the template's other conditions do not decide what is sent: a document field printed under one, as in `{% if claim.summary %}$claim.form{% endif %}`, is sent whatever the condition gives, as a `Document` input is.
 
 **The sources of a search are printed, never sent.** The `sources` of a `SearchResult` cite the web pages a [`PipeSearch`](PipeSearch.md) found, and no model reads a web page as a file, so `$search.sources` writes them as text. This holds for a `SearchResult` held in a field of a structure (`$report.search.sources`) and for a concept refining it. Loop over the sources to choose how each is written: `{% for source in search.sources %}{{ source.title }}: {{ source.url }}{% endfor %}`.
+
+### Files printed in a loop
+
+A prompt can take files from the items of a list, by looping over it and printing the file:
+
+```toml
+[pipe.compare_claims]
+type = "PipeLLM"
+description = "Compare several claims, each with its files"
+inputs = { claims = "Claim[]" }
+output = "Text"
+prompt = """
+Compare these claims.
+
+{% for claim in claims %}
+## {{ claim.summary }}
+Form: {{ claim.form }}
+{% for annex in claim.annexes %}
+- Annex: {{ annex }}
+{% endfor %}
+{% endfor %}
+"""
+```
+
+Each file is sent, and its number is printed where the loop prints it, so the model knows which claim it belongs to. Images follow the same rule, and `$claim.form`, `@claim.form` and `{{ claim.form }}` all work in the loop.
+
+**Only the files the loop prints are sent.** A loop that keeps some items (`{% for claim in claims if claim.is_open %}`), or prints a file under a condition, sends those files alone, and they are numbered in the order they are printed, after the files the prompt reads directly. A file printed twice is sent once, under one number. A document the loop skips cannot fail the step either: when it is damaged, has no address or cannot be converted to PDF, the step fails only if the prompt prints it. Formatting or capturing a file counts as printing it, whatever is done with the result: `{% if claim.form|format %}`, `{% set note %}{{ claim.form }}{% endset %}`. Test the field itself, `{% if claim.form %}`, and print it where it belongs.
+
+**Loop over the input or the field itself.** Pipelex works out which files a prompt reads when the method loads, by following the loop to its list. It does not follow a loop over something made from the list, such as `claims|sort(attribute="summary")`, `claims[:3]` or a name given by `{% set %}`, nor over a list with a fallback, `claim.annexes or []` or `claim.annexes|default([])`, nor an item picked by its position, `claims[0].form`: the file is then written as text and is not sent. Filter with the `if` of the loop instead, and put a loop over a list that may be absent inside a condition: `{% if claim.annexes %}{% for annex in claim.annexes %}{{ annex }}{% endfor %}{% endif %}`. When another loop of the same prompt does read that field, `{{ claims[0].form }}` prints the number of the file and sends it, as printing it in the loop would. To give each item a model call of its own, use a [`PipeBatch`](../pipe-controllers/PipeBatch.md).
 
 ### Lists with missing items
 
@@ -8379,7 +8442,7 @@ What to do depends on what the input holds:
 | a list of images, or a list of documents | declare it `Image[]` or `Document[]`, or a list of a concept refining one |
 | a list mixing files with other values | give the files an input of their own, declared `Image[]` or `Document[]` |
 | a structure whose field holds the file, or a list of files | declare it as the concept of that structure, and print the field itself (`$claim.form`) |
-| a list of structures, each holding a file | run a pipe on each item, with a [`PipeBatch`](../pipe-controllers/PipeBatch.md), its input declared as the concept of one item |
+| a list of structures, each holding a file | declare it as a list of the concept of that structure, and [print the field in a loop](#files-printed-in-a-loop) |
 
 Only a prompt that prints the file is refused. These reads work whatever the input holds:
 
@@ -9212,7 +9275,7 @@ prompt = "Combine the styles of these reference images into a single coherent sc
 model = "$gen-image"
 ```
 
-Image references also work through a dotted path to a nested image field (e.g. `$page.page_view` when the pipe declares `page = "Page"`), and through any of the `$var`, `@var`, or `{{ var }}` syntaxes. The image is detected from the concept the path reaches, so only the root is declared: an input name is a plain name, and a key such as `"page.page_view" = "Image"` is refused as `invalid_input_name`.
+Image references also work through a dotted path to a nested image field or list of images (e.g. `$page.page_view` or `$page.text_and_images.images` when the pipe declares `page = "Page"`), in a loop over a list (`{% for page in pages %}{{ page.page_view }}{% endfor %}`, which [sends the images it prints](PipeLLM.md#files-printed-in-a-loop)), and through any of the `$var`, `@var`, or `{{ var }}` syntaxes. The image is detected from the concept the path reaches, so only the root is declared: an input name is a plain name, and a key such as `"page.page_view" = "Image"` is refused as `invalid_input_name`.
 
 ### Inputs and outputs
 
@@ -9389,7 +9452,7 @@ The output must be that native or a concept refining it, and `Dynamic` is neithe
 
 **The question is plain text.** `question` is a template as well, with the same shorthand, but it presents no file: it suits the instruction itself and a short parameter such as `"Is the message about $topic?"`. The evidence belongs in the prompt, and a question that reads an `Image` or a `Document` is refused when the method loads, since only the prompt presents files.
 
-**Images and documents are sent as files.** An `Image` or a `Document` the prompt reads, a single value or a list, an input or a document held in a field of one (`$claim.form`), reaches the model as a file rather than as text, and a numbered token such as `[Image 1]` marks the place in the rendered prompt where the prompt reads it. The sources of a `SearchResult` cite web pages and are written as text instead, as in a [`PipeLLM`](PipeLLM.md#documents-inside-a-structured-input)'s prompt. Whether a model reads files is stated in its model configuration, and a `PipeJudge` whose prompt reads an image or a document is refused when the method loads if its model does not read that kind of file, with a message naming the variable and what the model reads. An input declared `Dynamic` names no kind of value, so the prompt renders it as text, and a run whose `Dynamic` input holds an image or a document that the prompt or a question prints is refused before the model is called, with a message saying what to declare the input as (see [Files held by a Dynamic input](PipeLLM.md#files-held-by-a-dynamic-input)). A document given to the run in a format the model does not read is refused when the run starts, before any step spends anything. TypeSafe's models read text and images but no document: a document is turned into text with a [`PipeExtract`](PipeExtract.md) step first, and a prompt that presents an image names either a Jev version, `@default-judgment` included, within [the limits TypeSafe sets on images](#images-on-typesafe), or `@default-judgment-vision`, the deck's alias for a judgment model that reads images (see [the judgment model](#the-judgment-model)).
+**Images and documents are sent as files.** An `Image` or a `Document` the prompt reads, a single value or a list, an input, a file held in a field of one (`$claim.form`) or a file [printed in a loop](PipeLLM.md#files-printed-in-a-loop) over a list, reaches the model as a file rather than as text, and a numbered token such as `[Image 1]` marks the place in the rendered prompt where the prompt reads it. The sources of a `SearchResult` cite web pages and are written as text instead, as in a [`PipeLLM`](PipeLLM.md#documents-inside-a-structured-input)'s prompt. Whether a model reads files is stated in its model configuration, and a `PipeJudge` whose prompt reads an image or a document is refused when the method loads if its model does not read that kind of file, with a message naming the variable and what the model reads. An input declared `Dynamic` names no kind of value, so the prompt renders it as text, and a run whose `Dynamic` input holds an image or a document that the prompt or a question prints is refused before the model is called, with a message saying what to declare the input as (see [Files held by a Dynamic input](PipeLLM.md#files-held-by-a-dynamic-input)). A document given to the run in a format the model does not read is refused when the run starts, before any step spends anything, except one the prompt prints in a loop: the loop decides which files are sent, so it is checked when the judgment runs. TypeSafe's models read text and images but no document: a document is turned into text with a [`PipeExtract`](PipeExtract.md) step first, and a prompt that presents an image names either a Jev version, `@default-judgment` included, within [the limits TypeSafe sets on images](#images-on-typesafe), or `@default-judgment-vision`, the deck's alias for a judgment model that reads images (see [the judgment model](#the-judgment-model)).
 
 **The verdict.** A yes/no question's verdict follows from its probability: yes when the probability of yes is at least the `threshold`, which defaults to `0.5`. A model that reports no probability gives its own verdict, and a declared threshold then cannot apply, which the run logs as a warning. A choice's verdict is the key of the option chosen, with the model's `confidence` and the `probabilities` of every option when it reports them. A rating's verdict is the index of the level chosen, `0` being the first level declared, with the model's `confidence`, the `probabilities` of every level keyed by its index written as text, and a continuous `position` on the scale, when it reports them. When the scale's levels carry labels, the verdict's `label` is the label of the level chosen, copied from the pipe's declaration.
 
@@ -20259,7 +20322,9 @@ Both façade calls take the concept and the output class the caller wants, defau
 
 `find_files_outside_their_formats` judges files against the `file_formats` of the sites holding them. A file the caller gave and the run's setup read is judged on the type that read decided, which `RunMetadata.entry_file_reads` carries by the digest of the file's URL (`pipelex/system/entry_file_reads.py`), without reading it again. Any other file is judged on its first bytes: a data URL's head decoded in place, a stored or local file's read through the content generator's `read_file_heads` leaf under the run's read scope, and an http(s) address either left to the fetch that reads it or, when the caller asks for it with `is_reading_addresses` as the produced-output check does, fetched by the same leaf for its head only. It returns each file in none of its site's formats, of a type still unknown, or whose read failed, one per path, each saying whether the setup recorded it as the caller's, for its caller to refuse: an operator's produced files as `pipe.output_invalid`, a nested pipe's received files as `input.invalid` when they are the caller's and as `pipe.output_invalid` when a step produced them ([file formats](../building-methods/concepts/file-formats.md#at-run-time)).
 
-The two operator-specific `assemble_*` functions are there because `run_llm_text` and `run_img_gen` both take a *ready* prompt. A caller that could not build one would be holding an operator it cannot reach, which is what image generation was until `assemble_img_gen_prompt` existed: its only builder was an interpreter-layer blueprint. Both are thin over `pipelex.kernel.prompt_assembly`, the user-prompt assembly PipeLLM, PipeImgGen and PipeJudge share. It owns the part a caller must not re-derive: resolving `ImageReference` and `DocumentReference` out of working memory, numbering the files they name, putting the `[Image N]` and `[Document N]` tokens where the template reads direct, list and dotted references, and handing the files over in the order their tokens number them, since a mismatch mislabels which file the prompt is describing and nothing downstream can detect it. Each file handed over carries the input it came from as its `input_name` (`photos[2]`, the first reference that numbered it), so a failed fetch of its URL, or a backend's refusal of the file, names that input and never the URL, whatever form the image is held in; an image a `with_images` filter registered while the template rendered carries the input the filter's value is, which the image registry records as it registers it, and when that value is no input, a field of one, an item of a list input or a name the template set, the input that holds the image, which the registry finds by the image's URL among the variables the render was given, indexed once per render. A document held in a field (`claim.form`, or a list field `claim.annexes`) stays in the structure that holds it, which is immutable, and the render finds its token by the value itself as the template prints it (`DocumentTokens` in `pipelex/tools/jinja2/document_tokens.py`), so a field of the document or a loop over the list still reads the document; a field that holds no document in this run, being empty or holding the other member of a union (`DocumentContent | TextContent`), takes no number, hands over no file and is printed as any other value. The `sources` of a `SearchResult` are no reference at all: the document analyzer leaves them out by their place in the structure, since they cite web pages, which no model reads as files. A template the sandbox refuses while it renders is located on the field it is written in, `prompt` or `system_prompt` for an LLM prompt, `prompt` or `negative_prompt` for an image generation prompt, `prompt` for a judgment's evidence, and for a judgment's question the field it is written in, `question` for a step asking one and `questions.<name>.question` for a step asking several (`locating_template_refusal` in `pipelex/tools/jinja2/jinja2_rendering.py`), so the run's problem names the field to change. `assemble_user_prompt` assembles one template into an `AssembledUserPrompt`, its text with its ordered images and documents; `PromptFiles` is the same numbering shared by several templates of one prompt, a PipeLLM's system and user prompts or a PipeImgGen's positive and negative ones, whose references are all registered before the first renders so their tokens number one sequence. A reference whose root input is declared optional and was not given is skipped before numbering, taking no number and handing over no file, so the template's guard renders it out, while an absent required input is refused; the reference carries `is_optional`, which the factories set through the one analysis they share, `analyze_template_file_references` in `pipelex.pipe_operators.shared`, and the context answers presence through `ContextProviderAbstract.is_variable_present`. The caller's `extra_params` are copied, never written to. A list input whose files are sent keeps its items for the template, which loops over them and counts them, while its text is its files' tokens whatever reads it, a filter or a text it is joined to (`FileListArtefact` in `pipelex/kernel/file_list_artefact.py`). A list whose items may be missing, `Image?[]` or `Document?[]`, numbers the files that exist, and the reason of each missing one is printed between their tokens, in its place.
+The two operator-specific `assemble_*` functions are there because `run_llm_text` and `run_img_gen` both take a *ready* prompt. A caller that could not build one would be holding an operator it cannot reach, which is what image generation was until `assemble_img_gen_prompt` existed: its only builder was an interpreter-layer blueprint. Both are thin over `pipelex.kernel.prompt_assembly`, the user-prompt assembly PipeLLM, PipeImgGen and PipeJudge share. It owns the part a caller must not re-derive: resolving `ImageReference` and `DocumentReference` out of working memory, numbering the files they name, putting the `[Image N]` and `[Document N]` tokens where the template reads direct, list and dotted references, and handing the files over in the order their tokens number them, since a mismatch mislabels which file the prompt is describing and nothing downstream can detect it. Each file handed over carries the input it came from as its `input_name` (`photos[2]`, the first reference that numbered it), so a failed fetch of its URL, or a backend's refusal of the file, names that input and never the URL, whatever form the image is held in; an image a `with_images` filter registered while the template rendered carries the input the filter's value is, which the image registry records as it registers it, and when that value is no input, a field of one, an item of a list input or a name the template set, the input that holds the image, which the registry finds by the image's URL among the variables the render was given, indexed once per render. A document held in a field (`claim.form`, or a list field `claim.annexes`) stays in the structure that holds it, which is immutable, and the render finds its token by the value itself as the template prints it (`DocumentTokens` in `pipelex/tools/jinja2/document_tokens.py`), so a field of the document or a loop over the list still reads the document. A list of images held in a field (`page.text_and_images.images`) finds its token the same way, and a single image held in one is found by the registry. A field that holds no image or document in this run, being empty or holding the other member of a union (`DocumentContent | TextContent`), takes no number, hands over no file and is printed as any other value. The `sources` of a `SearchResult` are no reference at all: the document analyzer leaves them out by their place in the structure, since they cite web pages, which no model reads as files. A template the sandbox refuses while it renders is located on the field it is written in, `prompt` or `system_prompt` for an LLM prompt, `prompt` or `negative_prompt` for an image generation prompt, `prompt` for a judgment's evidence, and for a judgment's question the field it is written in, `question` for a step asking one and `questions.<name>.question` for a step asking several (`locating_template_refusal` in `pipelex/tools/jinja2/jinja2_rendering.py`), so the run's problem names the field to change. `assemble_user_prompt` assembles one template into an `AssembledUserPrompt`, its text with its ordered images and documents; `PromptFiles` is the same numbering shared by several templates of one prompt, a PipeLLM's system and user prompts or a PipeImgGen's positive and negative ones, whose references are all registered before the first renders so their tokens number one sequence. A reference whose root input is declared optional and was not given is skipped before numbering, taking no number and handing over no file, so the template's guard renders it out, while an absent required input is refused; the reference carries `is_optional`, which the factories set through the one analysis they share, `analyze_template_file_references` in `pipelex.pipe_operators.shared`, and the context answers presence through `ContextProviderAbstract.is_variable_present`. The caller's `extra_params` are copied, never written to. A list input whose files are sent keeps its items for the template, which loops over them and counts them, while its text is its files' tokens whatever reads it, a filter or a text it is joined to (`FileListArtefact` in `pipelex/kernel/file_list_artefact.py`). A list whose items may be missing, `Image?[]` or `Document?[]`, numbers the files that exist, and the reason of each missing one is printed between their tokens, in its place.
+
+A reference may name a path crossing a list, `claims[].form`, when a template prints a file through a loop variable. A loop may skip items, so such a file takes its number the first time a template prints it, after every file referenced directly, and one never printed is not handed over. Registering still finds the documents at the path, since an operator may have to convert them, and puts them in `PromptFileRegistrations.unnumbered_documents`, keyed by their place: `with_documents` takes back the numbered documents once prepared, and `with_unnumbered_documents` these, each as a document or as the problem that keeps it from being sent. A problem is raised when a template prints its document, never before, since the loop may skip it. The leaf finds the images and the documents again in its own memory, by the same path.
 
 A file no reference names is refused rather than printed. An input declared `Dynamic` may hold an image or a document in a run, and nothing said so when the method loaded, so no reference was made for it. The operators' factories hand the names of those inputs down (`dynamic_input_names`, on `UserPromptContent`, on `LlmPromptContent`, and as an argument of `assemble_img_gen_prompt`), an LLM prompt carrying them to its leaf in the `PromptFileRegistrations`, and each render indexes the files they hold by identity (`UndeclaredFileGuard` in `pipelex/kernel/undeclared_prompt_files.py`). The guard is asked of every value the template prints, by the render's `finalize` and by the `format` and `tag` filters, after the tokens, and raises `UndeclaredPromptFileError`, `method.input_concept_mismatch`, for one of those files. Asking at the print is what leaves alone a template that only checks the input, reads the file's caption, or prints the file in a branch the run does not take. A judge's questions are rendered under the same guard. A caller that hands down no name gets no check.
 
@@ -22602,6 +22667,25 @@ All images in the list are included. The `$photos` (or `@photos`) reference rend
 [Image 3]
 ```
 
+### Images Read Through a Field
+
+A dotted path is followed through the structure of the input to the field it names. `$page.page_view` reaches one image, a DIRECT reference, and `$page.text_and_images.images` reaches a list of them, a DIRECT_LIST reference. Two rules, which a document field follows too, apply to a field and not to an input that is itself an image:
+
+- **The field is sent only where the template prints it.** Asking whether it is there (`{% if page.page_view %}`), counting a list or looping over it for its captions makes no reference (`template_printed_paths.py`).
+- **A field that holds no image in a run takes no number and sends nothing**, so a guard around an optional field decides what the prompt says.
+
+### Images Read in a Loop
+
+`{% for page in pages %}{{ page.page_view }}{% endfor %}` prints an image of each item of `pages`. The analysis binds the loop variable to an item of the list it iterates, so the reference it makes has a path crossing the list, `pages[].page_view` (`template_item_files.py`). A document is referenced the same way.
+
+A loop may skip items, so which files are sent is known only once it has run. The files at such a path therefore take no number in advance: `PromptFiles` finds them in the value when the prompt is rendered, and gives each its number the first time a template prints it, after every image read directly. An image never printed is never sent. Each file is named after the item it came from, `pages[2].page_view`, in an error about it.
+
+The documents at such a path are also found before the prompt is handed to its leaf, since an Office file may have to be converted to PDF first. They travel as `unnumbered_documents` in the `PromptFileRegistrations`. All of them are prepared, whatever the loop then prints. One that cannot be sent, because it has no address, or one too long, or its conversion failed for a fault of the file, does not stop the step there: its problem travels beside it as `unsendable_documents`, and the render raises it, as an `UnsendablePromptDocumentError`, only when a template prints that document. A failure that is not the file's own, such as a converter that cannot be reached or a read refused for security, stops the step at once.
+
+### Lists of Structures Printed Whole
+
+A field holding a list of structures, themselves holding images, is no list of images: it is written as text, and `| with_images` sends its images.
+
 ### NESTED References
 
 When a struct contains images but isn't itself an image type, you must explicitly request image extraction:
@@ -22613,6 +22697,15 @@ prompt = "{{ page | with_images }}"
 ```
 
 Without `| with_images`, only the text representation is sent. With it, nested images are extracted and included.
+
+The text representation says little of the images:
+
+- **A `Page` or a `TextAndImages` is written as its text.** Its images and its page view leave no trace in the prompt.
+- **An image, a document or a recording held in a field of another structure is written as the fields it has**: its `url`, its caption or title, its MIME type. Its `public_url` is left out, since it may be a signed link, which is a credential that expires and is often longer than the text around it. Its empty fields are left out too. The bytes of a `data:` URL are replaced by a description.
+
+The same text is written in the `main_stuff.md` of a run's output. A template that asks for another format by name, with `format("json")` or `format("html")`, still writes the `public_url`, and so does one that reads the field itself.
+
+In the code, a content says what it is written as inside another one with `rendered_held_form()` (the `HeldFormRenderable` protocol in `pipelex/tools/typing/pydantic_utils.py`).
 
 The structure may hold its images in a field, in a list, in a list of structures or in a structure nested at any depth. The filter is refused when the method loads if the structure holds no image anywhere, if the input is itself an `Image` (write `$image` or `@image`), or if the input is `Dynamic` or `Anything`, since nothing says what those hold.
 
@@ -22690,10 +22783,10 @@ page_view: [Image 2]
 
 | Structure | Without Filter | With Filter |
 |-----------|---------------|-------------|
-| `Page` | Text only | Text + images |
+| `Page` | The page's text only | Text + images |
 | `Document` | Text only | Refused: a `Document` holds no image field |
 | `list[Article]` | Text only | Text + all nested images |
-| Custom struct with images | Text only | Text + images |
+| Custom struct with images | Its fields, each image as its address and caption | Text + images |
 
 ---
 
@@ -27453,7 +27546,7 @@ Read an amount with `.get()`, since a place states only what it knows before it 
 | `trace_events_read` | Before the trace events of a run are read back, and before each further page of them. `bytes`: the size of the events read. `items`: how many, when that is known before they are decoded. |
 | `function_response_read` | Before the answer of a function run in another process is read, one answer at a time. `values`: the values of the memory it returned. `bytes`: the size of the report of its failure. A question states one of the two. |
 | `span_content` | Before a prompt, an answer, or a pipe's inputs or output is recorded on a trace span. `characters`: about what the run's spans hold in all, with this content whole even when it is then cut. |
-| `prompt_files` | Before the images and documents a prompt references are numbered, list by list, and again once its templates are rendered, when `with_images` found more images. `items`: the files one prompt references, a file referenced twice counted twice, with the images `with_images` added. |
+| `prompt_files` | Before the images and documents a prompt references are numbered, list by list, and again once its templates are rendered, when they presented more images, found by `with_images` or printed in a loop. `items`: the files one prompt references, a file referenced twice counted twice, with those images added. Every document a loop could print is counted before the render, printed or not, since each may have to be converted first; an image read in a loop is counted only once printed. |
 | `construct_texts` | Before each template field of a `PipeCompose` construct is rendered, and once its text is known. `items`: the template fields rendered, those of nested tables included. `characters`: the texts they rendered to. |
 | `construct_copies` | Before a `PipeCompose` construct writes a value out to build it again as another concept's structure, once for a whole list. `values`: the values the construct writes out in all, those written out to check an item against another class included, a shared part counted at each place holding it. |
 | `judgment_questions` | Before each question of a `PipeJudge` is rendered, and once its text is known. `items`: the questions rendered. `characters`: the texts they rendered to. |
@@ -28649,7 +28742,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates. The last column says whether the output marker [`??`](https://mthds.ai/latest/language/optionality/#tolerating-a-failure) tolerates a failure with the code.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.155.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.156.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
