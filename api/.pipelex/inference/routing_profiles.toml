@@ -18,9 +18,9 @@ active = "all_enabled_backends"
 # that serves it, in the order its `fallback_order` lists. `pipelex init` narrows this to the
 # backend you configure (`all_<backend>`). The model deck's default tiers point at OpenAI models,
 # which `openai` serves in full. `azure_openai` serves the small tier, the general tier and the
-# small image tier but not GPT-6.2 or GPT Image 2.6, so with Azure alone repoint the premium tiers,
-# `best-gpt` and the 2.6 image tiers; with any other single backend, repoint every alias. Either
-# way the override goes in the deck's `x_custom_*` files.
+# image tiers but not GPT-6.2, so with Azure alone repoint the premium language tiers and `best-gpt`;
+# with any other single backend, repoint every alias. Either way the override goes in the deck's
+# `x_custom_*` files.
 
 # =========================================================================================
 # Routing Profiles
