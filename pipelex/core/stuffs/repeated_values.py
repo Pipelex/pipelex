@@ -127,10 +127,8 @@ def _parts_of(*, value: object) -> list[object]:
 def _named_parts_of(*, value: object) -> dict[object, object] | None:
     """The parts of a model or a mapping by the name a dump writes each under, or None for any other value."""
     if isinstance(value, BaseModel):
-        named_parts: dict[object, object] = {**value.__dict__}
-        if value.__pydantic_extra__:
-            named_parts.update(value.__pydantic_extra__)
-        return named_parts
+        named_parts = {**value.__dict__, **value.__pydantic_extra__} if value.__pydantic_extra__ else value.__dict__
+        return cast("dict[object, object]", named_parts)
     if isinstance(value, dict):
         return cast("dict[object, object]", value)
     return None
