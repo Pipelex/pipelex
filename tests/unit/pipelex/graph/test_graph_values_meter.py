@@ -1,9 +1,13 @@
+import gc
+import weakref
+
 import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
+from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
 from pipelex.core.stuffs.gap_content import GapContent
 from pipelex.core.stuffs.list_content import ListContent
@@ -106,6 +110,22 @@ class TestGraphValuesMeter:
             )
             graph_values.admit_copy(stuff=item_copy)
             make_stuff_io_spec(name="item", stuff=item_copy, include_data=True, is_output=True, graph_values=graph_values)
+
+    def test_a_memory_put_back_again_and_again_holds_one_copy(self) -> None:
+        """Each rollback replaces the values of the one before, which nothing keeps any longer."""
+        memory = WorkingMemory(root={"text": _make_shared_text_stuff(name="text", text="kept")})
+        graph_values = GraphValuesMeter()
+
+        def roll_back() -> weakref.ref[StuffContent]:
+            snapshot = memory.take_snapshot()
+            graph_values.note_snapshot(memory=memory, snapshot=snapshot)
+            memory.restore_snapshot(snapshot)
+            return weakref.ref(memory.get_stuff("text").content)
+
+        contents = [roll_back() for _ in range(3)]
+        gc.collect()
+
+        assert [content() is not None for content in contents] == [False, False, True]
 
     @pytest.mark.parametrize("run_mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
     def test_a_value_is_written_until_a_node_records_it(self, run_mode: PipeRunMode) -> None:

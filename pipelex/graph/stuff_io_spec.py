@@ -28,8 +28,9 @@ from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.telemetry.workflow_execution import get_workflow_execution
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
 
+    from pipelex.core.memory.working_memory import WorkingMemory, WorkingMemorySnapshot
     from pipelex.core.stuffs.stuff import Stuff
     from pipelex.core.stuffs.stuff_content import StuffContent
 
@@ -50,6 +51,10 @@ class GraphValuesMeter:
     (`admit_copy`), and a batch's list, of its branches' results or of the items of the lists they gave, or a
     `PipeParallel`'s combination of its branches' results (`admit_gathering`). The controller admits them before its node
     records them, so the record finds their digest already admitted.
+
+    The branches of a `PipeBatch` or a `PipeParallel`, among others, work on deep copies of the values their run holds. Each
+    place that makes such a copy says so (`note_copies`, `note_memory_copy`, `note_snapshot`), so that a value built from a copy counts what
+    it holds of it as repeated, as it would had it been built from the value itself.
 
     The meter also knows which values the graph has already written out (`is_written`), so that each is written once. A
     live run's stuff keeps one content, so its digest tells. A dry run gives one digest several contents when it runs
@@ -114,6 +119,31 @@ class GraphValuesMeter:
         offered_content = self._offered_contents.pop(digest, None)
         if offered_content is not None:
             self._output_contents[digest] = offered_content
+
+    def note_copies(self, *, copies: "Iterable[tuple[object, object]]", owner: object) -> None:
+        """Say which deep copies the runtime made of the run's values (`RepeatsMeter.note_copy`).
+
+        Args:
+            copies: Each value copied, with its copy.
+            owner: The object the copies were made for, which the notes are dropped with.
+        """
+        for origin, copied in copies:
+            self._meter.note_copy(origin=origin, copied=copied, owner=owner)
+
+    def note_memory_copy(self, *, memory: "WorkingMemory", copied_memory: "WorkingMemory") -> None:
+        """Say that `copied_memory` was just made as a deep copy of `memory`, or of a part of it."""
+        for name, copied_stuff in copied_memory.root.items():
+            if name in memory.root:
+                self._meter.note_copy(origin=memory.root[name].content, copied=copied_stuff.content, owner=copied_memory)
+
+    def note_snapshot(self, *, memory: "WorkingMemory", snapshot: "WorkingMemorySnapshot") -> None:
+        """Say that `snapshot` was just taken of `memory`, before the pipe it is kept for can change what the memory holds.
+
+        Each stuff of the snapshot owns the notes of its content: put back in the memory, it keeps them until it is replaced,
+        so that one failure after another leaves no more copies held than the memory holds.
+        """
+        for name, copied_stuff in snapshot.root.items():
+            self._meter.note_copy(origin=memory.root[name].content, copied=copied_stuff.content, owner=copied_stuff)
 
     def admit(self, *, stuff: "Stuff") -> None:
         """Count `stuff`'s content among the values the graph records, unless its digest is already recorded.

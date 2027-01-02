@@ -602,6 +602,8 @@ class PipeParallel(PipeController):
         copied_values_tally = get_copied_values_tally()
         copied_values_tally.ask_to_fan_out(branch_count=branch_count, copied_values=[memory_values] * branch_count)
 
+        graph_values = GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context)
+
         async def _run_branch(*, branch_index: int) -> "Stuff | AbsenceRecord":
             """Run one branch and keep only what the parallel combines: its main stuff or its recorded absence.
 
@@ -612,10 +614,14 @@ class PipeParallel(PipeController):
             branch_run_params = pipe_run_params.make_deep_copy()
             branch_run_params.output_multiplicity = None
             with copied_values_tally.live_branch(copied_values=memory_values):
+                # Held here until the branch ends, since the graph's values know the copy by it.
+                branch_memory = working_memory.make_deep_copy()
+                if graph_values is not None:
+                    graph_values.note_memory_copy(memory=working_memory, copied_memory=branch_memory)
                 pipe_output = await sub_pipe.run_pipe(
                     calling_pipe_code=self.code,
                     job_metadata=job_metadata.for_child_at(segment=branch_segment(branch_number=branch_index + 1), run_mode=pipe_run_params.run_mode),
-                    working_memory=working_memory.make_deep_copy(),
+                    working_memory=branch_memory,
                     sub_pipe_run_params=branch_run_params,
                     library_crate=library_crate,
                 )
@@ -755,7 +761,7 @@ class PipeParallel(PipeController):
             raise multiplicity_refusal from exc
         # The combination holds each branch's result, which the run's graph records already: written out once more,
         # each is not counted against the repetition limits a second time.
-        if (graph_values := GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context)) is not None:
+        if graph_values is not None:
             graph_values.admit_gathering(stuff=combined_output_stuff, gathered=list(output_stuff_contents.values()))
         working_memory.set_new_main_stuff(
             stuff=combined_output_stuff,

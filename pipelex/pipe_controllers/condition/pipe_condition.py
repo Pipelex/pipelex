@@ -1077,13 +1077,17 @@ class PipeCondition(PipeController):
         received_stuff_codes = {stuff.stuff_code for stuff in working_memory.root.values()}
         outcome_slots: list[DryRunOutcomeSlot] = []
         outcome_pipes = self.outcome_group_pipes()
+        graph_values = GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context)
         for outcome_index, outcome_pipe in enumerate(outcome_pipes):
             is_last_outcome = outcome_index == len(outcome_pipes) - 1
             outcome_run_params = pipe_run_params if is_last_outcome else pipe_run_params.make_deep_copy()
+            outcome_memory = working_memory if is_last_outcome else working_memory.make_deep_copy()
+            if graph_values is not None and not is_last_outcome:
+                graph_values.note_memory_copy(memory=working_memory, copied_memory=outcome_memory)
             wrap = self._owed_wrap(outcome_pipe=outcome_pipe, pipe_run_params=outcome_run_params)
             outcome_output = await outcome_pipe.run_pipe(
                 job_metadata=job_metadata.for_child_at(segment=self.outcome_group_segment(pipe=outcome_pipe), run_mode=pipe_run_params.run_mode),
-                working_memory=working_memory if is_last_outcome else working_memory.make_deep_copy(),
+                working_memory=outcome_memory,
                 pipe_run_params=wrap.giving_run_params() if wrap else outcome_run_params,
                 output_name=output_name,
                 library_crate=library_crate,
