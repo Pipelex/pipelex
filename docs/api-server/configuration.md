@@ -273,6 +273,10 @@ allow_request_orchestration_mode_override = false
 
 Mount your own `api_{env}.toml` / `api_override.toml` into `/root/.pipelex/` exactly like any other override file (see below).
 
+## Memory of printed documents
+
+The server prints documents on a few threads that last as long as the process, and on Linux the C library keeps what a thread frees for that thread alone. The image sets `MALLOC_MMAP_THRESHOLD_=1048576`, so a block of 1 MiB or more, such as the pixels of a picture, goes back to the system as soon as it is freed. Six prints at once of one 7,000 by 7,000 picture then add about 230 MB to the process and keep almost nothing, where they added about 1.2 GB and kept 1.1 GB. When you run the server on Linux without the image, set the same variable in its environment before it starts.
+
 ## Providing your own configuration to Docker
 
 Two patterns. Both rely on mounting files into `/root/.pipelex/` inside the container.
