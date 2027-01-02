@@ -52,6 +52,11 @@ WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:${PATH}"
 
+# Freed memory goes back to the system. Documents print on a pool of threads that lasts as long as the process, and glibc
+# would keep the pixels of the pictures each thread printed for that thread alone. From this size up, a block is given back
+# as soon as it is freed. See docs/api-server/configuration.md at the repository root.
+ENV MALLOC_MMAP_THRESHOLD_=1048576
+
 # ─── Pipelex global config (backends, routing, telemetry) ──────────────────────
 # The server's bundled config becomes ~/.pipelex (the global config dir), and no project-level
 # .pipelex exists in the image, so users mounting overrides into /root/.pipelex aren't shadowed.
