@@ -17,8 +17,8 @@ never refused, however large: this bounds what sharing adds to a dump, not the s
 
 `RepeatsMeter` measures several values together as they come, each one added once it is known, which is how a run's
 graph is held to the same limits as it records the values its nodes read and write (`pipelex.graph.stuff_io_spec`). A
-deep copy the runtime makes of a value, such as the one each `PipeBatch` branch reads, is measured as that value again
-once the meter is told of it (`RepeatsMeter.note_copy`).
+copy the runtime makes of a value, such as the one each `PipeBatch` branch reads or the one a `PipeCompose` field builds
+as another class, is measured as that value again once the meter is told of it (`RepeatsMeter.note_copy`).
 
 The limits are read without raising (`repeated_values_limits`), through a slot the boot points at the loaded config: a
 process that dumps a working memory before, or without, booting is held to the defaults `pipelex/pipelex.toml` ships.
@@ -26,12 +26,13 @@ process that dumps a working memory before, or without, booting is held to the d
 
 import weakref
 from collections import Counter
-from collections.abc import Callable, Hashable, Iterable, Sized
+from collections.abc import Callable, Hashable, Iterable, Sequence, Sized
 from typing import NamedTuple, cast
 
 from pydantic import BaseModel
 
 from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
+from pipelex.core.stuffs.gap_content import GapContent
 
 
 class RepeatedValuesLimits(NamedTuple):
@@ -124,6 +125,48 @@ def _parts_of(*, value: object) -> list[object]:
     return []
 
 
+def _named_parts_of(*, value: object) -> dict[object, object] | None:
+    """The parts of a model or a mapping by the name a dump writes each under, or None for any other value."""
+    if isinstance(value, BaseModel):
+        named_parts = {**value.__dict__, **value.__pydantic_extra__} if value.__pydantic_extra__ else value.__dict__
+        return cast("dict[object, object]", named_parts)
+    if isinstance(value, dict):
+        return cast("dict[object, object]", value)
+    return None
+
+
+def _matching_items(*, origin_items: Sequence[object], copied_items: Sequence[object]) -> list[tuple[object, object]]:
+    """Each item of a copied list with the one it was copied from, the gaps of the origin left out when the copy has none of them."""
+    items_matched = origin_items
+    if len(origin_items) != len(copied_items):
+        items_matched = [item for item in origin_items if not isinstance(item, GapContent)]
+    return list(zip(items_matched, copied_items, strict=True)) if len(items_matched) == len(copied_items) else []
+
+
+def _matching_parts(*, origin: object, copied: object) -> list[tuple[object, object]] | None:
+    """Each part of `copied` with the part of `origin` it was copied from, or None when the one is no copy of the other.
+
+    A copy of another class, or a mapping standing for a model, holds its parts under the names its origin does. A list
+    may also be copied without the gaps of its missing items.
+    """
+    if type(origin) in {list, tuple} and type(copied) in {list, tuple}:
+        return _matching_items(origin_items=cast("Sequence[object]", origin), copied_items=cast("Sequence[object]", copied))
+    if type(origin) is type(copied):
+        if isinstance(copied, (set, frozenset)):
+            # Two equal sets may list their items in different orders.
+            return []
+        origin_parts = _parts_of(value=origin)
+        copied_parts = _parts_of(value=copied)
+        if len(origin_parts) == len(copied_parts):
+            return list(zip(origin_parts, copied_parts, strict=True))
+        return []
+    origin_named = _named_parts_of(value=origin)
+    copied_named = _named_parts_of(value=copied)
+    if origin_named is not None and copied_named is not None:
+        return [(origin_named[name], part) for name, part in copied_named.items() if name in origin_named]
+    return None
+
+
 def _scalar_weight(*, value: object) -> tuple[int, int]:
     """What a dump writes for a scalar: one value, and its characters when it is a text or an integer, whose digits have no limit of their own."""
     if isinstance(value, (str, bytes, bytearray)):
@@ -175,11 +218,46 @@ def _size_not_held_by(*, origin: object, copied: object) -> WrittenSize:
     return WrittenSize(values=other_values, characters=other_characters)
 
 
+def _size_not_held_by_source(*, source: object, rebuilt: object) -> WrittenSize:
+    """What a value built as another class holds itself beyond its source: the scalars past as many as its source has parts.
+
+    A scalar may have changed type on the way, a whole number read as a decimal one or a wrapped number as a bare one,
+    so scalars are told apart by how many there are, never by what they are. A text counts no characters here.
+    """
+    scalars = [part for part in _parts_of(value=rebuilt) if not _is_composite(value=part)]
+    source_parts = _parts_of(value=source)
+    source_characters = _field_name_characters(value=source) + _digits_written(parts=source_parts)
+    for source_part, rebuilt_part in _matching_parts(origin=source, copied=rebuilt) or []:
+        if _is_composite(value=source_part) and not _is_composite(value=rebuilt_part):
+            # A number taken out of the content that wraps it: the source holds its digits one level down.
+            source_characters += _digits_written(parts=_parts_of(value=source_part))
+    rebuilt_characters = _field_name_characters(value=rebuilt) + _digits_written(parts=scalars)
+    return WrittenSize(values=max(0, len(scalars) - len(source_parts)), characters=max(0, rebuilt_characters - source_characters))
+
+
+def _digits_written(*, parts: Iterable[object]) -> int:
+    """The characters a dump writes for those of the parts that are integers."""
+    return sum(_scalar_weight(value=part)[1] for part in parts if isinstance(part, int))
+
+
+def measure_own_size(*, value: object) -> WrittenSize:
+    """What writing out a value writes itself: its own scalars and names, each object, list or mapping it holds counting as one value."""
+    own_values = 1
+    own_characters = _field_name_characters(value=value)
+    for part in _parts_of(value=value):
+        part_values, part_characters = (1, 0) if _is_composite(value=part) else _scalar_weight(value=part)
+        own_values += part_values
+        own_characters += part_characters
+    return WrittenSize(values=own_values, characters=own_characters)
+
+
 class _NotedCopy(NamedTuple):
     """An object of a copy the runtime made, held so that its identity stays its own, and the object it was copied from."""
 
     copied: object
     origin: object
+    rebuilt: object | None
+    """The object built from a dump of the origin that this one is, or was copied from as it is, or None when there is none."""
 
 
 class RepeatsMeter:
@@ -191,7 +269,7 @@ class RepeatsMeter:
     adding values one by one costs, in all, what measuring them together once would. The meter holds every part it
     measured, so that no identity it remembers is reused by another object while it is in use.
 
-    A deep copy has identities of its own, so it would count as a new value although writing it out repeats the value it
+    A copy has identities of its own, so it would count as a new value although writing it out repeats the value it
     was copied from. The runtime says which copies it makes (`note_copy`), and what a copy holds of its origin then
     counts as distinct once, whichever of the two is added first. A copy changed in place since is measured as it is:
     what it holds that its origin does not counts as distinct.
@@ -224,37 +302,43 @@ class RepeatsMeter:
             characters=self._expanded_characters - self._distinct_characters,
         )
 
-    def note_copy(self, *, origin: object, copied: object, owner: object) -> None:
-        """Say that `copied` is a deep copy of `origin`, so that writing both out counts as writing one value twice.
+    def note_copy(self, *, origin: object, copied: object, owner: object, is_rebuilt: bool = False) -> None:
+        """Say that `copied` is a copy of `origin`, so that writing both out counts as writing one value twice.
 
         Nothing is measured here. The two are walked side by side, each object of the copy once. A copy of a copy is
-        noted as a copy of the first origin. The note holds the copy, and is dropped with `owner`: what a run never
-        records of a copy is not kept past the memory it was made for.
+        noted as a copy of the first origin. A copy may be of another class than its origin, each of its parts being then
+        the copy of the part its origin holds under the same name. The note holds the copy, and is dropped with `owner`:
+        what a run never records of a copy is not kept past the memory it was made for.
 
         Args:
             origin: The value copied.
-            copied: Its deep copy, noted before anything changes it.
+            copied: Its copy, noted before anything changes it. A part the two share needs no note.
             owner: The object the copy was made for, such as a branch's working memory, which nothing in the copy may hold
                 and which must allow weak references.
+            is_rebuilt: Whether the copy was built from a dump of its origin, which may change the type of its scalars.
         """
         noted_ids: list[int] = []
         stack: list[tuple[object, object]] = [(origin, copied)]
         while stack:
             origin_node, copied_node = stack.pop()
-            if origin_node is copied_node or type(origin_node) is not type(copied_node) or not _is_composite(value=copied_node):
+            if origin_node is copied_node or not _is_composite(value=copied_node):
                 continue
             copied_id = id(copied_node)
             if copied_id in self._noted_copies:
                 continue
-            self._noted_copies[copied_id] = _NotedCopy(copied=copied_node, origin=self._origin_of(node=origin_node))
-            noted_ids.append(copied_id)
-            if isinstance(copied_node, (set, frozenset)):
-                # Two equal sets may list their items in different orders.
+            matching_parts = _matching_parts(origin=origin_node, copied=copied_node)
+            if matching_parts is None:
                 continue
-            origin_parts = _parts_of(value=origin_node)
-            copied_parts = _parts_of(value=copied_node)
-            if len(origin_parts) == len(copied_parts):
-                stack.extend(zip(origin_parts, copied_parts, strict=True))
+            origin_note = self._noted_copies.get(id(origin_node))
+            rebuilt_node = copied_node if is_rebuilt else None
+            if origin_note is None:
+                self._noted_copies[copied_id] = _NotedCopy(copied=copied_node, origin=origin_node, rebuilt=rebuilt_node)
+            else:
+                self._noted_copies[copied_id] = _NotedCopy(
+                    copied=copied_node, origin=origin_note.origin, rebuilt=origin_note.rebuilt if rebuilt_node is None else rebuilt_node
+                )
+            noted_ids.append(copied_id)
+            stack.extend(matching_parts)
         if noted_ids:
             self._drop_notes_with_owner(owner=owner, noted_ids=noted_ids)
 
@@ -270,11 +354,6 @@ class RepeatsMeter:
             dropped.clear()
 
         copy_owners[group_id] = weakref.ref(owner, lambda _: _drop_notes())
-
-    def _origin_of(self, *, node: object) -> object:
-        """The object `node` was copied from, or `node` itself when it is no noted copy."""
-        noted_copy = self._noted_copies.get(id(node))
-        return node if noted_copy is None else noted_copy.origin
 
     def add(self, *, value: object) -> Repeats:
         """Add `value` to the values measured together, and return what writing them all out would repeat.
@@ -389,16 +468,42 @@ class RepeatsMeter:
 
     def _count_distinct_composite(self, *, node: object, own_size: WrittenSize) -> None:
         """Count what a composite measured for the first time holds itself as distinct, less what its origin counted already."""
-        origin = self._origin_of(node=node)
-        origin_id = id(origin)
-        distinct_size = own_size
-        if origin_id in self._origins_counted or origin_id in self._expanded_sizes:
-            distinct_size = _size_not_held_by(origin=origin, copied=node)
-        elif origin is not node:
-            self._origins_counted.add(origin_id)
-            self._parts_held.append(origin)
+        noted_copy = self._noted_copies.get(id(node))
+        if noted_copy is None:
+            distinct_size = _size_not_held_by(origin=node, copied=node) if id(node) in self._origins_counted else own_size
+        else:
+            origin = noted_copy.origin
+            rebuilt = noted_copy.rebuilt
+            is_copy_of_rebuilt = rebuilt is not None and rebuilt is not node
+            if is_copy_of_rebuilt and self._is_counted(part=rebuilt):
+                # Compared with what it was copied from as it is, so that what was changed in place since counts as distinct.
+                distinct_size = _size_not_held_by(origin=rebuilt, copied=node)
+            elif not self._is_counted(part=origin):
+                distinct_size = own_size
+            elif rebuilt is not None:
+                distinct_size = _size_not_held_by_source(source=origin, rebuilt=rebuilt)
+                if is_copy_of_rebuilt:
+                    changed_size = _size_not_held_by(origin=rebuilt, copied=node)
+                    distinct_size = WrittenSize(
+                        values=distinct_size.values + changed_size.values, characters=distinct_size.characters + changed_size.characters
+                    )
+            else:
+                distinct_size = _size_not_held_by(origin=origin, copied=node)
+            self._count_origin(origin=origin)
+            if is_copy_of_rebuilt:
+                self._count_origin(origin=rebuilt)
         self._distinct_values += distinct_size.values
         self._distinct_characters += distinct_size.characters
+
+    def _is_counted(self, *, part: object) -> bool:
+        """Whether what a composite holds itself was counted as distinct, through itself or through a copy of it."""
+        return id(part) in self._origins_counted or id(part) in self._expanded_sizes
+
+    def _count_origin(self, *, origin: object) -> None:
+        """Remember that what `origin` holds itself was counted as distinct, through a copy of it."""
+        if not self._is_counted(part=origin):
+            self._origins_counted.add(id(origin))
+            self._parts_held.append(origin)
 
 
 def measure_repeats(*, value: object) -> Repeats:
