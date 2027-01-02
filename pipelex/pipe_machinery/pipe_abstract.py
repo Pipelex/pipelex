@@ -1049,6 +1049,11 @@ class PipeAbstract(ABC, BaseModel):
                 # A list declared `X[]` is read without its gaps, by this pipe and by every pipe it runs, and the stored one
                 # gets them back once the pipe has run, for the pipes that run later.
                 kept_lists = working_memory.hand_over_without_gaps(names=self._names_of_lists_read_without_gaps())
+                graph_values = GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context)
+                if graph_values is not None:
+                    for kept_list in kept_lists:
+                        handed_over = working_memory.root[kept_list.name]
+                        graph_values.note_list_without_gaps(with_gaps=kept_list.stuff.content, without_gaps=handed_over.content, owner=handed_over)
                 memory_after_run = working_memory
                 try:
                     pipe_output = await self._run_pipe_traced(

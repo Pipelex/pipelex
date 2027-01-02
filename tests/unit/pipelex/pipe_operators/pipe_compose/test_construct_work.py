@@ -5,15 +5,20 @@ from typing import Any
 
 import pytest
 from pydantic import model_validator
+from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.number_content import NumberContent
+from pipelex.core.stuffs.repeated_values import RepeatedValuesLimits, RepeatsMeter, repeated_values_limits_slot
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.interpreter_hub import get_native_concept
 from pipelex.pipe_operators.compose.construct_blueprint import ConstructBlueprint
+from pipelex.pipe_operators.compose.construct_work import CONSTRUCT_COPIES_SLOT
 from pipelex.pipe_operators.compose.structured_content_composer import StructuredContentComposer
 from pipelex.system.exceptions import WorkRefusedError
 from pipelex.system.work_policy import WorkMeasure, WorkPlace
@@ -60,6 +65,49 @@ class _Folder(StructuredContent):
 
 class _Shelf(StructuredContent):
     folder: _Folder
+
+
+class _Catalog(StructuredContent):
+    drafts: dict[str, _Chapter]
+
+
+class _Table(StructuredContent):
+    numbers: list[int]
+
+
+class _Series(StructuredContent):
+    first: list[float]
+    second: list[float]
+
+
+class _Grid(StructuredContent):
+    rows: list[Any]
+    columns: dict[str, Any]
+
+
+class _GridOfLists(StructuredContent):
+    first: list[list[Any]]
+    second: list[list[Any]]
+
+
+class _GridOfColumns(StructuredContent):
+    first: dict[str, list[Any]]
+    second: dict[str, list[Any]]
+
+
+class _GridOfAnything(StructuredContent):
+    first: list[Any]
+    second: list[Any]
+
+
+class _GridByName(StructuredContent):
+    first: dict[str, dict[str, Any]]
+    second: dict[str, dict[str, Any]]
+
+
+class _DraftsByTitle(StructuredContent):
+    first: dict[str, _Chapter]
+    second: dict[str, _Chapter]
 
 
 class _Letter(StructuredContent):
@@ -129,6 +177,135 @@ class TestConstructWork:
         with recording_work_policy(limits={WorkPlace.CONSTRUCT_COPIES: 50}), pytest.raises(WorkRefusedError) as exc_info:
             await composer.compose()
         assert exc_info.value.place == WorkPlace.CONSTRUCT_COPIES
+
+    async def test_values_past_the_repetition_limits_are_refused_before_they_are_built(self, mocker: MockerFixture) -> None:
+        """Each draft is rebuilt once: the two together pass the limit that either alone is within."""
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=RepeatedValuesLimits(max_values=150, max_characters=10_000))
+        validate = mocker.spy(_Chapter, "model_validate")
+        composer = _composer(
+            blueprint={"first": {"from": "one"}, "second": {"from": "two"}},
+            output_class=_Folder,
+            contents={name: _Draft(title=name, parts=["a"] * 100) for name in ("one", "two")},
+        )
+
+        with pytest.raises(RepeatedValuesOverLimitError) as exc_info:
+            await composer.compose()
+
+        assert exc_info.value.slot == CONSTRUCT_COPIES_SLOT
+        assert exc_info.value.unit == "values"
+        assert validate.call_count == 1
+
+    @pytest.mark.parametrize(
+        ("path", "content"),
+        [
+            pytest.param("table.numbers", _Table(numbers=[1] * 100), id="plain-list"),
+            pytest.param("table", ListContent[NumberContent](items=[NumberContent(number=1)] * 100), id="list-of-numbers"),
+        ],
+    )
+    async def test_plain_lists_past_the_repetition_limits_are_refused_before_they_are_built(
+        self, mocker: MockerFixture, path: str, content: StuffContent
+    ) -> None:
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=RepeatedValuesLimits(max_values=150, max_characters=10_000))
+        validate = mocker.spy(_Series, "model_validate")
+        composer = _composer(
+            blueprint={"first": {"from": path}, "second": {"from": path}},
+            output_class=_Series,
+            contents={"table": content},
+        )
+
+        with pytest.raises(RepeatedValuesOverLimitError) as exc_info:
+            await composer.compose()
+
+        assert exc_info.value.slot == CONSTRUCT_COPIES_SLOT
+        assert validate.call_count == 0
+
+    @pytest.mark.parametrize(
+        ("path", "output_class"),
+        [
+            pytest.param("grid.rows", _GridOfLists, id="list-of-lists"),
+            pytest.param("grid.columns", _GridOfColumns, id="mapping-of-lists"),
+        ],
+    )
+    async def test_the_lists_a_typed_field_builds_again_inside_a_plain_one_count(
+        self, mocker: MockerFixture, path: str, output_class: type[StructuredContent]
+    ) -> None:
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=RepeatedValuesLimits(max_values=150, max_characters=10_000))
+        validate = mocker.spy(output_class, "model_validate")
+        composer = _composer(
+            blueprint={"first": {"from": path}, "second": {"from": path}},
+            output_class=output_class,
+            contents={"grid": _Grid(rows=[[1] * 100], columns={"one": [1] * 100})},
+        )
+
+        with pytest.raises(RepeatedValuesOverLimitError) as exc_info:
+            await composer.compose()
+
+        assert exc_info.value.slot == CONSTRUCT_COPIES_SLOT
+        assert validate.call_count == 0
+
+    async def test_the_lists_an_untyped_field_keeps_inside_a_plain_one_are_not_counted(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=RepeatedValuesLimits(max_values=150, max_characters=10_000))
+        row = [1] * 100
+        composer = _composer(
+            blueprint={"first": {"from": "grid.rows"}, "second": {"from": "grid.rows"}},
+            output_class=_GridOfAnything,
+            contents={"grid": _Grid.model_construct(rows=[row], columns={})},
+        )
+
+        grid = await composer.compose()
+
+        assert isinstance(grid, _GridOfAnything)
+        assert grid.first[0] is row
+        assert grid.second[0] is row
+
+    @pytest.mark.parametrize(
+        ("path", "content", "output_class"),
+        [
+            pytest.param(
+                "drafts",
+                ListContent[_Draft](items=[_Draft(title=str(index), parts=["a"] * 8) for index in range(10)]),
+                _DraftsByTitle,
+                id="structures",
+            ),
+            pytest.param(
+                "drafts.rows",
+                _Grid(rows=[{"title": str(index), **{f"field_{number}": number for number in range(5)}} for index in range(10)], columns={}),
+                _GridByName,
+                id="plain-mappings",
+            ),
+        ],
+    )
+    async def test_lists_keyed_by_an_attribute_past_the_repetition_limits_are_refused_before_they_are_built(
+        self, mocker: MockerFixture, path: str, content: StuffContent, output_class: type[StructuredContent]
+    ) -> None:
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=RepeatedValuesLimits(max_values=150, max_characters=10_000))
+        validate = mocker.spy(output_class, "model_validate")
+        keyed: dict[str, object] = {"from": path, "list_to_dict_keyed_by": "title"}
+        composer = _composer(blueprint={"first": keyed, "second": keyed}, output_class=output_class, contents={"drafts": content})
+
+        with pytest.raises(RepeatedValuesOverLimitError) as exc_info:
+            await composer.compose()
+
+        assert exc_info.value.slot == CONSTRUCT_COPIES_SLOT
+        assert validate.call_count == 0
+
+    async def test_a_list_keyed_by_an_attribute_counts_as_a_copy_of_its_items(self) -> None:
+        """The items keep their names in the mapping, so a name two items share leaves the others matched to their source."""
+        drafts = ListContent[_Draft](items=[_Draft(title=title, parts=[title] * 20) for title in ("one", "one", "two", "three")])
+        composer = _composer(
+            blueprint={"drafts": {"from": "drafts", "list_to_dict_keyed_by": "title"}}, output_class=_Catalog, contents={"drafts": drafts}
+        )
+        catalog = await composer.compose()
+
+        meter = RepeatsMeter()
+        meter.add(value=drafts)
+        for origin, copied in composer.construct_work.copies:
+            meter.note_copy(origin=origin, copied=copied, owner=catalog, is_rebuilt=True)
+        written_before = meter.written.values
+        repeated_values = meter.add(value=catalog).values
+
+        # Only the catalog itself, its mapping and the three names it is keyed by are new.
+        assert meter.written.values - written_before - repeated_values <= 5
 
     async def test_a_value_of_the_fields_own_class_is_never_counted(self) -> None:
         chapter = _Chapter(title="One", parts=["a"])

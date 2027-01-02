@@ -28,6 +28,7 @@ from pipelex.core.stuffs.repeated_values import (
     repeated_values_limits,
     repeated_values_limits_slot,
 )
+from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
@@ -46,6 +47,22 @@ from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManager
 from pipelex.tools.misc.toml_utils import load_toml_from_path
 
 SMALL_LIMITS = RepeatedValuesLimits(max_values=50, max_characters=500)
+
+
+class _Measures(StructuredContent):
+    numbers: list[int]
+    label: str
+
+
+class _Readings(StructuredContent):
+    numbers: list[float]
+    label: str
+
+
+class _Annotated(StructuredContent):
+    numbers: list[int]
+    label: str
+    notes: list[str]
 
 
 def _pairs_chain(*, depth: int, text: str) -> StuffContent:
@@ -232,6 +249,66 @@ class TestRepeatedValues:
         copied[:] = changed
 
         assert meter.add(value=copied) == Repeats(values=repeated_values, characters=repeated_digits)
+
+    @pytest.mark.parametrize(
+        ("origin", "rebuilt", "repeated_values"),
+        [
+            pytest.param(_Measures(numbers=[1, 2, 3], label="a"), _Readings(numbers=[1.0, 2.0, 3.0], label="a"), 6, id="numbers-of-another-type"),
+            pytest.param([NumberContent(number=1), NumberContent(number=2)], [1, 2], 3, id="wrapped-numbers-as-bare-ones"),
+            pytest.param(
+                _Measures(numbers=[1, 2, 3], label="a"), _Annotated(numbers=[1, 2, 3], label="a", notes=["new", "notes"]), 6, id="parts-added"
+            ),
+        ],
+    )
+    def test_a_value_built_as_another_type_repeats_what_it_holds_of_its_source(self, origin: object, rebuilt: object, repeated_values: int) -> None:
+        """A value, each part it has in common with its source and each scalar count once more, whatever type each took."""
+        owner = TextContent(text="owner")
+        meter = RepeatsMeter()
+        meter.add(value=origin)
+        meter.note_copy(origin=origin, copied=rebuilt, owner=owner, is_rebuilt=True)
+
+        assert meter.add(value=rebuilt).values == repeated_values
+
+    def test_the_digits_of_a_number_taken_out_of_its_content_repeat(self) -> None:
+        digits = 30
+        numbers = [10 ** (digits - 1) + index for index in range(4)]
+        origin = [NumberContent(number=number) for number in numbers]
+        rebuilt = list(numbers)
+        owner = TextContent(text="owner")
+        meter = RepeatsMeter()
+        meter.add(value=origin)
+        meter.note_copy(origin=origin, copied=rebuilt, owner=owner, is_rebuilt=True)
+
+        assert meter.add(value=rebuilt).characters >= len(numbers) * digits
+
+    def test_a_copy_of_a_value_built_as_another_type_repeats_its_source(self) -> None:
+        origin = _Measures(numbers=[1, 2, 3], label="a")
+        rebuilt = _Readings(numbers=[1.0, 2.0, 3.0], label="a")
+        copied = rebuilt.model_copy(deep=True)
+        owner = TextContent(text="owner")
+        meter = RepeatsMeter()
+        meter.add(value=origin)
+        meter.note_copy(origin=origin, copied=rebuilt, owner=owner, is_rebuilt=True)
+        meter.note_copy(origin=rebuilt, copied=copied, owner=owner)
+
+        assert meter.add(value=copied).values == 6
+
+    @pytest.mark.parametrize("is_rebuilt_added", [True, False])
+    def test_what_changed_in_a_copy_of_a_value_built_as_another_type_is_new(self, is_rebuilt_added: bool) -> None:
+        origin = list(range(100))
+        rebuilt = [float(number) for number in origin]
+        copied = list(rebuilt)
+        owner = TextContent(text="owner")
+        meter = RepeatsMeter()
+        meter.add(value=origin)
+        meter.note_copy(origin=origin, copied=rebuilt, owner=owner, is_rebuilt=True)
+        meter.note_copy(origin=rebuilt, copied=copied, owner=owner)
+        if is_rebuilt_added:
+            meter.add(value=rebuilt)
+        repeated_before = meter.repeats.values
+        copied[:] = [number + 0.5 for number in copied]
+
+        assert meter.add(value=copied).values - repeated_before == 1
 
     def test_a_copy_never_measured_is_dropped_with_its_owner(self) -> None:
         origin = ListContent[NumberContent](items=[NumberContent(number=1)])

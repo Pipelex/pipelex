@@ -14,6 +14,7 @@ from pipelex.core.pipes.inputs.input_stuff_specs_factory import InputStuffSpecsF
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
+from pipelex.graph.graph_tracer_manager import GraphTracerManager
 from pipelex.interpreter_hub import get_concept_library, get_native_concept
 from pipelex.kernel.compose_ops import run_compose_template
 from pipelex.kernel.stored_value_ops import load_stored_values_read_from_memory
@@ -371,6 +372,8 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
             raise PipeComposeError(msg) from exc
 
         output_stuff = StuffFactory.make_stuff(concept=self.output.concept, content=the_content, name=output_name)
+        if (graph_values := GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context)) is not None:
+            graph_values.note_rebuilt(copies=composer.construct_work.copies, owner=output_stuff)
 
         working_memory.set_new_main_stuff(
             stuff=output_stuff,
