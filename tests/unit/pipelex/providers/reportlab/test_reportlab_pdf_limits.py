@@ -184,15 +184,16 @@ class TestReportlabPdfLimits:
         def print_others_then_embed(*, data: bytes, limits: DocGenLimitsConfig, position: str) -> bytes:
             if not others_drawn:
                 others_drawn.append(0)
-                with ThreadPoolExecutor(max_workers=1) as executor:
-                    for blocks in others:
-                        pdf_data = executor.submit(render_layout, blocks=blocks).result(timeout=30)
-                        others_drawn.append(image_count(pdf_data=pdf_data))
+                for blocks in others:
+                    pdf_data = executor.submit(render_layout, blocks=blocks).result(timeout=30)
+                    others_drawn.append(image_count(pdf_data=pdf_data))
             return embedded_image_bytes(data=data, limits=limits, position=position)
 
         mocker.patch.object(reportlab_pdf_renderer, "_embedded_image_bytes", print_others_then_embed)
 
-        pdf_data = render_layout(blocks=[ImageBlock(url=png_data_url(width=400, height=200))])
+        # Closed once this document's print has ended, so a print that waited for it fails the test and does not hang it.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            pdf_data = render_layout(blocks=[ImageBlock(url=png_data_url(width=400, height=200))])
 
         assert others_drawn == [0, 0, 1]
         assert image_count(pdf_data=pdf_data) == 1
