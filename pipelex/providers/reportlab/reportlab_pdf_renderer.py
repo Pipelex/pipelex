@@ -41,22 +41,23 @@ the lock is taken, so a slow image does not hold up another render. The print st
 event loop before it hands the render to its thread, so the reads the engine makes return what was already read.
 """
 
+import hashlib
 import io
 import math
+import struct
 import threading
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+import zlib
+from collections.abc import Callable
 from functools import cache
 from typing import Any, NamedTuple
 
 from markdown_it.tree import SyntaxTreeNode
 from PIL import Image as PilImage
-from reportlab import rl_config  # type: ignore[import-untyped]
 from reportlab.lib.pagesizes import A4  # type: ignore[import-untyped]
 from reportlab.lib.units import mm  # type: ignore[import-untyped]
 from reportlab.lib.utils import ImageReader  # type: ignore[import-untyped]
-from reportlab.pdfbase import pdfmetrics  # type: ignore[import-untyped]
-from reportlab.pdfbase.pdfdoc import PDFImageXObject  # type: ignore[import-untyped]
+from reportlab.pdfbase import pdfmetrics, pdfutils  # type: ignore[import-untyped]
+from reportlab.pdfbase.pdfdoc import PDFError, PDFImageXObject  # type: ignore[import-untyped]
 from reportlab.platypus import BaseDocTemplate, Flowable, Frame, Image, KeepTogether, PageTemplate, Spacer  # type: ignore[import-untyped]
 from reportlab.platypus.doctemplate import LayoutError  # type: ignore[import-untyped]
 from typing_extensions import override
@@ -192,7 +193,7 @@ class ReportlabPdfWorker(DocGenWorkerAbstract):
         images.preload(layout=layout)
         markdown = _ParsedMarkdown(limits=limits)
         markdown.preload(layout=layout)
-        with _BUILD_LOCK, _binary_streams():
+        with _BUILD_LOCK:
             counting_pass = self._build(job=job, layout=layout, images=images, markdown=markdown, page_count=None, embedded_images=None)
             page_count = counting_pass.page_count
             # Released before the second pass makes the document again.
@@ -251,21 +252,6 @@ def _layout_of_pdf_job(*, job: RenderJob) -> LayoutDocument:
     if job.layout is None:
         raise DocGenRenderError(refusal)
     return job.layout
-
-
-@contextmanager
-def _binary_streams() -> Generator[None, None, None]:
-    """Have ReportLab store the streams of a PDF as bytes for the block, where it writes them as base-85 text by default.
-
-    The text is a quarter larger and slow to make. The setting is the process's, so this is entered with the build lock
-    held, and the setting a program embedding Pipelex chose is put back after the block.
-    """
-    use_base_85 = rl_config.useA85
-    rl_config.useA85 = 0
-    try:
-        yield
-    finally:
-        rl_config.useA85 = use_base_85
 
 
 class _PdfFile(io.BytesIO):
@@ -723,6 +709,81 @@ class _EmbeddedImages:
             raise image_too_large_error(position=position, detail=detail)
 
 
+class _StoredImage(PDFImageXObject):  # type: ignore[misc]
+    """An image as the document stores it: the file of a JPEG, and the compressed pixels of any other, both as bytes.
+
+    ReportLab writes them as base-85 text by default, a quarter larger and slow to make. Its setting for that belongs
+    to the whole process, and changing it breaks a PDF another thread makes with ReportLab meanwhile, so this class
+    stores the bytes itself and reads no setting.
+    """
+
+    def __init__(self, *, reader: Any):
+        self.transparency: _StoredImage | None = None
+        super().__init__("", source=reader, mask="auto")  # pyright: ignore[reportUnknownMemberType]
+        content: Any = self.streamContent
+        digest = hashlib.sha256(content)
+        digest.update(repr((self.width, self.height, self.colorSpace, self.mask)).encode())
+        if self.transparency is not None:
+            digest.update(self.transparency.streamContent)
+        # Two images stored alike share a name, so the document holds one of them.
+        self.name = digest.hexdigest()
+
+    @property
+    def nb_bytes(self) -> int:
+        return len(self.streamContent) + (self.transparency.nb_bytes if self.transparency is not None else 0)
+
+    def register(self, *, document: Any) -> None:
+        """Add the image to ReportLab's document under its name, unless an image stored alike is there already."""
+        registered_name = document.getXObjectName(self.name)
+        if registered_name in document.idToObject:
+            return
+        if self.transparency is not None:
+            self.smask = document.Reference(self.transparency, document.getXObjectName(f"{self.name}-mask"))
+        document.Reference(self, registered_name)
+
+    @override
+    def loadImageFromSRC(self, im: Any) -> None:
+        jpeg_file = im.jpeg_fh()
+        if jpeg_file is None or not self.loadImageFromJPEG(jpeg_file):
+            pixels = im.getRGBData()
+            self.width, self.height = im.getSize()
+            self.colorSpace = {"L": "DeviceGray", "RGB": "DeviceRGB", "CMYK": "DeviceCMYK"}[im.mode]
+            self.bitsPerComponent = 8
+            self._filters = ("FlateDecode",)
+            self.streamContent = zlib.compress(pixels)  # pyright: ignore[reportAttributeAccessIssue]
+            self._checkTransparency(im)
+
+    @override
+    def loadImageFromJPEG(self, imageFile: Any) -> bool:
+        """Store the file as it is, or answer False for one whose header ReportLab cannot read, stored as its pixels."""
+        try:
+            header: Any = pdfutils.readJPEGInfo(imageFile)  # pyright: ignore[reportUnknownMemberType]
+        except (PDFError, struct.error, IndexError):
+            return False
+        finally:
+            imageFile.seek(0)
+        if header is None:
+            return False
+        self.width, self.height, nb_components, _ = header
+        self.bitsPerComponent = 8
+        self.colorSpace = {1: "DeviceGray", 3: "DeviceRGB"}.get(nb_components, "DeviceCMYK")
+        if self.colorSpace == "DeviceCMYK":
+            self._dotrans = 1
+        self._filters = ("DCTDecode",)
+        self.streamContent = imageFile.read()
+        self.mask = None
+        return True
+
+    @override
+    def _checkTransparency(self, im: Any) -> None:  # pyright: ignore[reportGeneralTypeIssues]
+        alpha: Any = im._dataA  # ruff: ignore[private-member-access]
+        if alpha is None:
+            super()._checkTransparency(im)  # pyright: ignore[reportUnknownMemberType, reportAttributeAccessIssue]
+            return
+        self.mask = None
+        self.transparency = _StoredImage(reader=alpha)
+
+
 class _PrintedImage(Image):  # type: ignore[misc]
     """An image of the document, decoded the first time the document draws it and drawn again from the document after that.
 
@@ -748,15 +809,11 @@ class _PrintedImage(Image):  # type: ignore[misc]
         canvas: Any = self.canv
         name = self._embedded_images.name_of(url=self._url)
         if name is None:
-            # ReportLab fills these in: the image's name, and the objects its pixels and its transparency are stored as.
-            drawn: dict[str, Any] = {"name": "", "imgObj": None, "smask": None}
-            canvas.drawImage(ImageReader(self._data), 0, 0, self.drawWidth, self.drawHeight, mask="auto", extraReturn=drawn)
-            stored = [drawn["imgObj"], drawn["smask"]]
-            nb_bytes = sum(len(image.streamContent) for image in stored if isinstance(image, PDFImageXObject))
-            self._embedded_images.add(url=self._url, name=drawn["name"], nb_bytes=nb_bytes, position=self._position)
-            return
+            stored = _StoredImage(reader=ImageReader(self._data))
+            name = stored.name
+            self._embedded_images.add(url=self._url, name=name, nb_bytes=stored.nb_bytes, position=self._position)
+            stored.register(document=canvas._doc)  # ruff: ignore[private-member-access]
         canvas.saveState()
-        canvas.translate(0, 0)
         canvas.scale(self.drawWidth, self.drawHeight)
         canvas.doForm(name)
         canvas.restoreState()

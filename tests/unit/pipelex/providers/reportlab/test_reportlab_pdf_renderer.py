@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from mthds.protocol.problem.registry import ProblemDomain
 from reportlab.lib.utils import ImageReader  # type: ignore[import-untyped]
-from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
 from reportlab.platypus import Table  # type: ignore[import-untyped]
 from reportlab.platypus.doctemplate import BaseDocTemplate, LayoutError  # type: ignore[import-untyped]
 
@@ -105,7 +104,7 @@ class TestReportlabPdfRenderer:
         assert text.endswith("\n".join([*(f"Section level {level}" for level in range(1, 10)), "Deepest text"]))
 
     def test_an_image_printed_several_times_is_opened_and_decoded_once(self, mocker: MockerFixture) -> None:
-        draw_image = mocker.spy(Canvas, "drawImage")
+        decode_image = mocker.spy(ImageReader, "getRGBData")
         open_image = mocker.spy(ImageReader, "_read_image")
         repeated = png_data_url(width=64, height=32)
         other = png_data_url(width=32, height=64, color=(200, 40, 40))
@@ -114,7 +113,7 @@ class TestReportlabPdfRenderer:
 
         assert image_count(pdf_data=pdf_data) == 4
         # The pass that counts the pages draws no image.
-        assert draw_image.call_count == 2
+        assert decode_image.call_count == 2
         assert open_image.call_count == 2
 
     def test_a_large_image_is_scaled_into_one_page(self) -> None:
