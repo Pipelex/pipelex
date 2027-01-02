@@ -54,7 +54,8 @@ class GraphValuesMeter:
 
     The branches of a `PipeBatch` or a `PipeParallel`, among others, work on deep copies of the values their run holds. Each
     place that makes such a copy says so (`note_copies`, `note_memory_copy`, `note_snapshot`), so that a value built from a copy counts what
-    it holds of it as repeated, as it would had it been built from the value itself.
+    it holds of it as repeated, as it would had it been built from the value itself. A `PipeCompose` field whose target is
+    of another class than the value it reads builds that value again, which its step says too (`note_rebuilt`).
 
     The meter also knows which values the graph has already written out (`is_written`), so that each is written once. A
     live run's stuff keeps one content, so its digest tells. A dry run gives one digest several contents when it runs
@@ -129,6 +130,16 @@ class GraphValuesMeter:
         """
         for origin, copied in copies:
             self._meter.note_copy(origin=origin, copied=copied, owner=owner)
+
+    def note_rebuilt(self, *, copies: "Iterable[tuple[object, object]]", owner: object) -> None:
+        """Say which of the run's values a construct built again, as another class or as a plain list or mapping.
+
+        Args:
+            copies: Each value read, with what was built of it. A value kept as it is needs no note, and is left out.
+            owner: The object the values were built for, which the notes are dropped with.
+        """
+        for origin, copied in copies:
+            self._meter.note_copy(origin=origin, copied=copied, owner=owner, is_rebuilt=True)
 
     def note_memory_copy(self, *, memory: "WorkingMemory", copied_memory: "WorkingMemory") -> None:
         """Say that `copied_memory` was just made as a deep copy of `memory`, or of a part of it."""

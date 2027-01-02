@@ -126,6 +126,8 @@ class StructuredContentComposer:
         self.extra_context = extra_context or {}
         self.construct_path = construct_path
         self.construct_work = construct_work or ConstructWork()
+        # The value each `from` field read, before any conversion, by the name of the field.
+        self._values_read: dict[str, object] = {}
         # Per-field record of how each field was built. Populated as fields resolve.
         # Shape per entry: {"method": ConstructFieldMethod, "rendered": str (templates only)}.
         # Nested fields record only their method; their sub-fields are not surfaced.
@@ -190,17 +192,36 @@ class StructuredContentComposer:
             Populated StructuredContent instance
 
         Raises:
+            RepeatedValuesOverLimitError: The values the step rebuilds repeat more than the run's repetition limits allow
             WorkRefusedError: The work policy refuses the texts the step renders, or the values it rebuilds
         """
         field_values = await self._resolve_all_fields()
         try:
-            return self.output_class.model_validate(field_values)
+            content = self.output_class.model_validate(field_values)
         except ValidationError as exc:
             # The composed values are the run's data: the refusal names the fields, their reasons and their types, never the values.
             formatted_error = format_validation_error_without_input(validation_error=exc, validated_type=self.output_class)
             field_type_summary = self._build_field_type_summary(field_values)
             msg = f"Cannot validate {self.output_class.__name__}: {formatted_error}\n{field_type_summary}"
             raise StructuredContentComposerValidationError(msg) from exc
+        self._keep_copies(content=content)
+        return content
+
+    def _keep_copies(self, *, content: StuffContent) -> None:
+        """Keep each value a `from` field read with what the composed structure holds of it, unless it holds the value itself."""
+        for field_name, value_read in self._values_read.items():
+            value_held: object = getattr(content, field_name, None)
+            if value_held is value_read or value_held is None:
+                continue
+            # A list content is told from a plain list before either is read, so that neither is narrowed to a class of unknown items.
+            is_held_as_content = isinstance(value_held, ListContent)
+            origin: object = value_read
+            if isinstance(value_read, ListContent):
+                list_content = cast("ListContent[StuffContent]", value_read)
+                list_read = values_for_a_field(content=list_content, list_label="the list a construct reads")
+                # A field of a plain list type holds the items, without the content that wraps them.
+                origin = list_read if is_held_as_content else list_read.items
+            self.construct_work.copies.append((origin, value_held))
 
     def _build_field_type_summary(self, field_values: dict[str, Any]) -> str:
         """Build a diagnostic summary comparing actual vs expected types for each field.
@@ -331,14 +352,15 @@ class StructuredContentComposer:
         if self._is_root_absent(path=path):
             resolved_value = None
         elif "." in path:
-            resolved_value = self._resolve_dotted_path(path=path, expected_type=expected_type)
+            resolved_value = self._resolve_dotted_path(path=path, field_name=field_name, expected_type=expected_type)
         else:
-            resolved_value = self._resolve_from_stuff_name(name=path, expected_type=expected_type)
+            resolved_value = self._resolve_from_stuff_name(name=path, field_name=field_name, expected_type=expected_type)
 
         # If list_to_dict_keyed_by is set, convert list to dict
         if field_blueprint.list_to_dict_keyed_by:
             return self._convert_list_to_dict_keyed_by(
                 value=resolved_value,
+                field_name=field_name,
                 path=path,
                 key_attr=field_blueprint.list_to_dict_keyed_by,
             )
@@ -364,7 +386,7 @@ class StructuredContentComposer:
         root_name = get_root_from_dotted_path(path)
         return self.working_memory.get_optional_stuff(root_name) is None and self.working_memory.get_optional_absence(root_name) is not None
 
-    def _convert_list_to_dict_keyed_by(self, value: Any, *, path: str, key_attr: str) -> dict[str, Any]:
+    def _convert_list_to_dict_keyed_by(self, value: Any, *, field_name: str, path: str, key_attr: str) -> dict[str, Any]:
         """Convert a ListContent or list to a dict keyed by a specified attribute.
 
         Items are converted to dicts to allow Pydantic's discriminated union validation
@@ -372,6 +394,7 @@ class StructuredContentComposer:
 
         Args:
             value: The value to convert (must be ListContent or list)
+            field_name: The name of the target field
             path: The path the value was read from, which a refusal names
             key_attr: The attribute name to use as the dict key
 
@@ -399,6 +422,7 @@ class StructuredContentComposer:
 
         self.construct_work.before_copies(values=(item for item in items if isinstance(item, StuffContent)))
         result: dict[str, Any] = {}
+        items_by_key: dict[str, object] = {}
         for idx, item in enumerate(items):
             # Try to get the key attribute
             if hasattr(item, key_attr):
@@ -413,6 +437,7 @@ class StructuredContentComposer:
                 msg = f"Key attribute '{key_attr}' at index {idx} must be a string, got {type(key).__name__}"  # pyright: ignore[reportUnknownArgumentType]
                 raise StructuredContentComposerTypeError(msg)
 
+            items_by_key[key] = item
             # Convert StuffContent items to dicts for proper discriminated union validation
             if isinstance(item, StuffContent):
                 result[key] = item.model_dump(exclude_none=False, serialize_as_any=True)
@@ -421,9 +446,10 @@ class StructuredContentComposer:
             else:
                 result[key] = item  # pyright: ignore[reportUnknownVariableType]
 
+        self._values_read[field_name] = items_by_key
         return result
 
-    def _resolve_dotted_path(self, path: str, *, expected_type: type[Any] | None) -> Any:
+    def _resolve_dotted_path(self, path: str, *, field_name: str, expected_type: type[Any] | None) -> Any:
         """Resolve a dotted path by navigating through object attributes.
 
         Handles paths like "deal.customer_name" by getting the base object
@@ -433,6 +459,7 @@ class StructuredContentComposer:
 
         Args:
             path: The dotted path (e.g., "deal.customer_name")
+            field_name: The name of the target field
             expected_type: The expected type annotation for the target field
 
         Returns:
@@ -471,6 +498,7 @@ class StructuredContentComposer:
                     message=msg, path=path, segment=attr, available_fields=list_available_fields(value=current_value)
                 )
 
+        self._values_read[field_name] = current_value
         # Apply type conversion if the resolved value is a StuffContent
         if isinstance(current_value, StuffContent):
             return self._convert_for_target_type(stuff_content=current_value, expected_type=expected_type)
@@ -478,12 +506,13 @@ class StructuredContentComposer:
             return current_value  # pyright: ignore[reportUnknownVariableType]
 
     def _resolve_from_stuff_name(
-        self, name: str, *, expected_type: type[Any] | None
+        self, name: str, *, field_name: str, expected_type: type[Any] | None
     ) -> StuffContent | list[dict[str, Any]] | list[NativeScalarValue] | NativeScalarValue:
         """Resolve a simple (non-dotted) path and convert content based on expected type.
 
         Args:
             name: A non-dotted path, hence it's the stuff name in working memory
+            field_name: The name of the target field
             expected_type: The expected type annotation for the target field
 
         Returns:
@@ -491,6 +520,7 @@ class StructuredContentComposer:
         """
         stuff = self.working_memory.get_stuff(name=name)
         stuff_content: StuffContent = stuff.content
+        self._values_read[field_name] = stuff_content
         return self._convert_for_target_type(stuff_content=stuff_content, expected_type=expected_type)
 
     def _convert_for_target_type(
@@ -813,7 +843,7 @@ class StructuredContentComposer:
 
         # An item whose class does not settle that it fits is written out twice: to check it, then for the output.
         items_to_check = {idx: item for idx, item in enumerate(items) if not self._is_item_of_type(item=item, expected_type=expected_item_type)}
-        self.construct_work.before_copies(values=[*items, *items_to_check.values()])
+        self.construct_work.before_copies(values=items, checked_values=items_to_check.values())
         converted_items: list[dict[str, Any]] = []
         for idx, item in enumerate(items):
             if idx in items_to_check:

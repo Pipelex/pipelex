@@ -6,6 +6,9 @@ Writing a value out writes a part it shares again at every place holding it, so 
 double at each step. `ConstructWork` is the one place that knows the step's totals: it asks the work policy about them,
 and it builds a value once for all the fields that need it as the same class, so that they share it as fields copying a
 value of their own class do.
+
+What a step builds again is a copy of values the run holds already, so it is also held to the run's repetition limits
+before it is built (`before_copies`), and the step tells the run's graph which values it copied (`copies`).
 """
 
 from collections.abc import Iterable
@@ -13,9 +16,12 @@ from typing import NamedTuple, TypeVar, cast
 
 from pydantic import BaseModel
 
-from pipelex.core.stuffs.repeated_values import RepeatsMeter
+from pipelex.core.stuffs.repeated_values import Repeats, RepeatsMeter, ensure_measured_repeats_within_limits
 from pipelex.kernel.step_texts import StepTexts
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
+
+CONSTRUCT_COPIES_SLOT = "the values a construct builds again as another type"
+"""The values a `ConstructWork` refuses, as its error names them."""
 
 _BuiltModel = TypeVar("_BuiltModel", bound=BaseModel)
 
@@ -32,23 +38,43 @@ class ConstructWork:
 
     def __init__(self) -> None:
         self.texts = StepTexts(place=WorkPlace.CONSTRUCT_TEXTS)
+        self.copies: list[tuple[object, object]] = []
+        """Each value a `from` field of the step read, with what the structure built holds of it."""
         self._copies_meter = RepeatsMeter()
+        # What writing out the values built again writes, those written out only to check them left out.
+        self._rebuilt_values = 0
+        self._rebuilt_characters = 0
         # By the `id` of the value and the class it was built as.
         self._rebuilt: dict[tuple[int, type[BaseModel]], _RebuiltValue] = {}
 
-    def before_copies(self, *, values: Iterable[BaseModel]) -> None:
+    def before_copies(self, *, values: Iterable[BaseModel], checked_values: Iterable[BaseModel] = ()) -> None:
         """Say that each of these values is about to be written out and built again.
 
+        Args:
+            values: The values built again, one entry for each time one is.
+            checked_values: The values written out once more, only to check that they fit, which the output does not hold.
+
         Raises:
+            RepeatedValuesOverLimitError: The values the step builds again in all, these included, repeat more than the
+                run's repetition limits allow.
             WorkRefusedError: The work policy refuses the values the step writes out in all, these included.
         """
-        if not is_work_policy_askable():
-            return
         is_copying = False
         for value in values:
+            written_before = self._copies_meter.written
             self._copies_meter.add(value=value)
+            written = self._copies_meter.written
+            self._rebuilt_values += written.values - written_before.values
+            self._rebuilt_characters += written.characters - written_before.characters
             is_copying = True
-        if is_copying:
+        if not is_copying:
+            return
+        ensure_measured_repeats_within_limits(
+            repeats=Repeats(values=self._rebuilt_values, characters=self._rebuilt_characters), slot=CONSTRUCT_COPIES_SLOT
+        )
+        if is_work_policy_askable():
+            for checked_value in checked_values:
+                self._copies_meter.add(value=checked_value)
             check_work(place=WorkPlace.CONSTRUCT_COPIES, amounts={WorkMeasure.VALUES: self._copies_meter.written.values})
 
     def recall(self, *, source: BaseModel, target_class: type[_BuiltModel]) -> _BuiltModel | None:

@@ -182,6 +182,59 @@ template    = "{{ table.numbers|length }}"
 )
 
 
+def _conversions(*, field: str, source: str = "table", steps_of: str = "table") -> str:
+    """A sequence whose steps each build the value they read as another type than its own."""
+    concept = "Entry[]" if steps_of == "entries" else "Table"
+    return f"""
+domain      = "graph_copies"
+description = "Builds the value it reads again as another type, several times in a row"
+main_pipe   = "convert_again"
+{_ECHO}
+[concept.Entry]
+description = "A named number"
+
+[concept.Entry.structure]
+name   = {{ type = "text", description = "The name", required = true }}
+number = {{ type = "integer", description = "The number", required = true }}
+
+[concept.Reading]
+description = "A named decimal number"
+
+[concept.Reading.structure]
+name   = {{ type = "text", description = "The name", required = true }}
+number = {{ type = "number", description = "The number", required = true }}
+
+[concept.Readings]
+description = "Decimal numbers"
+
+[concept.Readings.structure]
+numbers = {{ type = "list", item_type = "number", description = "The numbers", required = true }}
+
+[concept.Converted]
+description = "What was read, as another type"
+
+[concept.Converted.structure]
+held = {{ {field}, description = "The value built again", required = true }}
+
+[pipe.convert]
+type        = "PipeCompose"
+description = "Builds the value again"
+inputs      = {{ {steps_of} = "{concept}" }}
+output      = "Converted"
+
+[pipe.convert.construct]
+held = {{ from = "{source}" }}
+
+[pipe.convert_again]
+type        = "PipeSequence"
+description = "Builds the value again several times"
+inputs      = {{ {steps_of} = "{concept}" }}
+output      = "Converted"
+steps = [
+{"".join(f'  {{ pipe = "convert", result = "converted_{index}" }},{chr(10)}' for index in range(_ITEM_COUNT))}]
+"""
+
+
 @pipe_func()
 def graph_copies_fail(working_memory: WorkingMemory) -> TextContent:
     """Fails after emptying the structure that holds the numbers, which the run puts back."""
@@ -245,6 +298,34 @@ class TestGraphValuesCopies:
             await _runner().execute(mthds_contents=[_COPY_ITEM], inputs={"tables": {"concept": "graph_copies.Table", "content": tables}})
 
         assert _graph_refusal(error=exc_info.value).slot == GRAPH_VALUES_SLOT
+
+    @pytest.mark.parametrize(
+        ("bundle", "reads_entries"),
+        [
+            pytest.param(_conversions(field='type = "concept", concept_ref = "graph_copies.Readings"'), False, id="structure-as-another"),
+            pytest.param(_conversions(field='type = "list", item_type = "number"', source="table.numbers"), False, id="list-of-another-type"),
+            pytest.param(
+                _conversions(
+                    field='type = "list", item_type = "concept", item_concept_ref = "graph_copies.Reading"', source="entries", steps_of="entries"
+                ),
+                True,
+                id="items-as-another-structure",
+            ),
+        ],
+    )
+    async def test_a_value_built_again_as_another_type_counts_as_a_copy(self, mocker: MockerFixture, bundle: str, reads_entries: bool) -> None:
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=_LIMITS)
+        inputs: dict[str, Any] = _inputs(with_items=False)
+        if reads_entries:
+            entries = [{"name": f"entry {index}", "number": index} for index in range(_NUMBER_COUNT)]
+            inputs = {"entries": {"concept": "graph_copies.Entry", "content": entries}}
+
+        with pytest.raises(PipelineExecutionError) as exc_info:
+            await _runner().execute(mthds_contents=[bundle], inputs=inputs)
+
+        refusal = _graph_refusal(error=exc_info.value)
+        assert refusal.slot == GRAPH_VALUES_SLOT
+        assert refusal.unit == "values"
 
     async def test_a_dry_run_counts_the_copies_of_every_outcome(self, mocker: MockerFixture) -> None:
         mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=_LIMITS)
