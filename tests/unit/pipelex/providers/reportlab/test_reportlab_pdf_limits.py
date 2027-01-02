@@ -17,7 +17,7 @@ from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
 
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, MarkdownFormattingBudgetError
 from pipelex.cogt.doc_gen.layout_image_pixels import IMAGE_DECODE_MEMORY
-from pipelex.cogt.doc_gen.layout_tree import ImageBlock, LayoutBlock, MarkdownBlock, SectionBlock
+from pipelex.cogt.doc_gen.layout_tree import ImageBlock, LayoutBlock, LayoutDocument, MarkdownBlock, SectionBlock
 from pipelex.config import DOC_GEN_LIMITS_FALLBACK
 from pipelex.errors.problem import ProblemView
 from pipelex.providers.reportlab import reportlab_pdf_renderer
@@ -147,6 +147,29 @@ class TestReportlabPdfLimits:
         ((full_size_box,), (scaled_box,)) = (_printed_image_boxes(pdf_data=pdf_data) for pdf_data in (full_size_pdf, scaled_pdf))
         assert scaled_box == pytest.approx(full_size_box)  # pyright: ignore[reportUnknownMemberType]
         assert document_text(pdf_data=scaled_pdf) == document_text(pdf_data=full_size_pdf)
+
+    def test_large_images_are_scaled_as_they_are_drawn_and_a_repeated_file_once(self, mocker: MockerFixture) -> None:
+        """What a render keeps before its build is its images' files: a scaled copy can be hundreds of times larger."""
+        _use_limits(mocker, max_image_side_pixels=100)
+        scaled_spy = mocker.spy(reportlab_pdf_renderer, "_embedded_image_bytes")
+        scaled_before_build: list[int] = []
+        preload = reportlab_pdf_renderer._RenderImages.preload  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        def preload_then_count(images: reportlab_pdf_renderer._RenderImages, *, layout: LayoutDocument) -> None:  # pyright: ignore[reportPrivateUsage]
+            preload(images, layout=layout)
+            scaled_before_build.append(scaled_spy.call_count)
+
+        mocker.patch.object(reportlab_pdf_renderer._RenderImages, "preload", preload_then_count)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        banner_url = png_data_url(width=400, height=200)
+        # The same file under another address.
+        same_file_url = banner_url.replace("data:image/png;", "data:image/png;name=copy;", 1)
+        photo_url = png_data_url(width=200, height=400, color=(200, 40, 40))
+
+        pdf_data = render_layout(blocks=[ImageBlock(url=url) for url in (banner_url, same_file_url, photo_url)])
+
+        assert scaled_before_build == [0]
+        assert scaled_spy.call_count == 2
+        assert _embedded_image_sizes(pdf_data=pdf_data) == [(100, 50), (100, 50), (50, 100)]
 
     def test_a_bilevel_image_is_scaled_down_as_grey(self, mocker: MockerFixture) -> None:
         _use_limits(mocker, max_image_side_pixels=100)
