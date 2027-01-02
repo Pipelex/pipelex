@@ -2,7 +2,9 @@ import base64
 import io
 import random
 import struct
+import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
@@ -15,6 +17,7 @@ from pytest_mock import MockerFixture
 from reportlab.lib.utils import ImageReader  # type: ignore[import-untyped]
 from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
 
+from pipelex.cogt.doc_gen.doc_gen_limits_config import DocGenLimitsConfig
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, MarkdownFormattingBudgetError
 from pipelex.cogt.doc_gen.layout_image_pixels import IMAGE_DECODE_MEMORY
 from pipelex.cogt.doc_gen.layout_tree import ImageBlock, LayoutBlock, LayoutDocument, MarkdownBlock, SectionBlock
@@ -148,7 +151,7 @@ class TestReportlabPdfLimits:
         assert scaled_box == pytest.approx(full_size_box)  # pyright: ignore[reportUnknownMemberType]
         assert document_text(pdf_data=scaled_pdf) == document_text(pdf_data=full_size_pdf)
 
-    def test_large_images_are_scaled_as_they_are_drawn_and_a_repeated_file_once(self, mocker: MockerFixture) -> None:
+    def test_no_scaled_copy_is_kept_before_the_build_and_a_repeated_file_is_scaled_once(self, mocker: MockerFixture) -> None:
         """What a render keeps before its build is its images' files: a scaled copy can be hundreds of times larger."""
         _use_limits(mocker, max_image_side_pixels=100)
         scaled_spy = mocker.spy(reportlab_pdf_renderer, "_embedded_image_bytes")
@@ -170,6 +173,51 @@ class TestReportlabPdfLimits:
         assert scaled_before_build == [0]
         assert scaled_spy.call_count == 2
         assert _embedded_image_sizes(pdf_data=pdf_data) == [(100, 50), (100, 50), (50, 100)]
+
+    def test_a_document_prints_while_the_images_of_another_are_made_ready(self, mocker: MockerFixture) -> None:
+        """Preparing large images takes seconds, and a document with no image, or a small one, does not wait for it."""
+        mocker.patch.object(reportlab_pdf_renderer, "_SMALL_IMAGES_PIXELS", 10_000)
+        embedded_image_bytes = reportlab_pdf_renderer._embedded_image_bytes  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        others_drawn: list[int] = []
+        others: list[list[LayoutBlock]] = [[], [ImageBlock(url=png_data_url(width=64, height=32))]]
+
+        def print_others_then_embed(*, data: bytes, limits: DocGenLimitsConfig, position: str) -> bytes:
+            if not others_drawn:
+                others_drawn.append(0)
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    for blocks in others:
+                        pdf_data = executor.submit(render_layout, blocks=blocks).result(timeout=30)
+                        others_drawn.append(image_count(pdf_data=pdf_data))
+            return embedded_image_bytes(data=data, limits=limits, position=position)
+
+        mocker.patch.object(reportlab_pdf_renderer, "_embedded_image_bytes", print_others_then_embed)
+
+        pdf_data = render_layout(blocks=[ImageBlock(url=png_data_url(width=400, height=200))])
+
+        assert others_drawn == [0, 0, 1]
+        assert image_count(pdf_data=pdf_data) == 1
+
+    def test_the_images_of_two_documents_are_made_ready_one_document_at_a_time(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(reportlab_pdf_renderer, "_SMALL_IMAGES_PIXELS", 0)
+        embedded_image_bytes = reportlab_pdf_renderer._embedded_image_bytes  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        widths: list[int] = []
+
+        def record_then_embed(*, data: bytes, limits: DocGenLimitsConfig, position: str) -> bytes:
+            with PilImage.open(io.BytesIO(data)) as image:
+                widths.append(image.width // 100)
+            # Lets another document's images in, were nothing holding them back.
+            time.sleep(0.05)
+            return embedded_image_bytes(data=data, limits=limits, position=position)
+
+        mocker.patch.object(reportlab_pdf_renderer, "_embedded_image_bytes", record_then_embed)
+        documents: list[list[LayoutBlock]] = [
+            [ImageBlock(url=png_data_url(width=hundreds * 100 + index, height=20)) for index in range(3)] for hundreds in (1, 2)
+        ]
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            prints = [executor.submit(render_layout, blocks=blocks) for blocks in documents]
+            assert [image_count(pdf_data=one_print.result(timeout=30)) for one_print in prints] == [3, 3]
+
+        assert widths in ([1, 1, 1, 2, 2, 2], [2, 2, 2, 1, 1, 1])
 
     def test_a_bilevel_image_is_scaled_down_as_grey(self, mocker: MockerFixture) -> None:
         _use_limits(mocker, max_image_side_pixels=100)

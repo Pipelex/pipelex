@@ -30,17 +30,23 @@ Markdown image is not read at all. It is the worker of the `reportlab-pdf` model
 its bundled fonts once per process (`pdf_elements`) and builds its styles once, and it keeps nothing of one render
 into the next, so renders on any thread do not meet.
 
-The pass that counts the pages draws no image, since the size each prints at is known, so an image is compressed into
-the document once. An image whose longer side passes the limit is scaled down to it as it is drawn, a tile at a time,
-and the scaled image is dropped once the document holds it: a render keeps the files of its images and never their
-scaled copies, which can be hundreds of times larger. The bytes the document's images take in it are counted as they are embedded, and a
-document whose images take more than `_EmbeddedImages` allows is refused.
+The pass that counts the pages draws no image, since the size each prints at is known, so each image is made ready for
+the document once, between the two passes (`_EmbeddedImages`): one whose longer side passes the limit is scaled down
+to it, a tile at a time, and its pixels are compressed, and only what the document stores of it is kept. Until then a
+render keeps the files of its images and never their scaled copies, which can be hundreds of times larger. The bytes
+the document's images take in it are counted as they are made ready, and a document whose images take more than
+`_EmbeddedImages` allows is refused.
 
-Renders are built one at a time in a process (`_BUILD_LOCK`): ReportLab subsets a registered TrueType font through a
-cursor the font keeps on its file, so two documents saved at once corrupt each other's fonts. That costs no
-throughput, since a build is pure Python and would hold the interpreter lock anyway, and the images are read before
-the lock is taken, so a slow image does not hold up another render. The print stage reads a layout's images on its
-event loop before it hands the render to its thread, so the reads the engine makes return what was already read.
+What a document stores of its images can still be large, so one document at a time in a process makes its images ready
+and is printed with them (`_IMAGES_LOCK`), except one whose images are all small, which waits for no other's.
+
+Each pass is built under a second lock, one at a time in a process (`_BUILD_LOCK`): ReportLab subsets a registered
+TrueType font through a cursor the font keeps on its file, so two documents saved at once corrupt each other's fonts.
+That costs no throughput, since a pass is pure Python and would hold the interpreter lock anyway, and the images are
+read, decoded, scaled and compressed outside it, so a document's images do not hold up the renders of others. The
+build lock and the decode budget are taken inside the images lock or alone, and nothing is taken inside either, so
+renders cannot wait for each other in a circle. The print stage reads a layout's images on its event loop before it
+hands the render to its thread, so the reads the engine makes return what was already read.
 """
 
 import hashlib
@@ -49,8 +55,8 @@ import math
 import struct
 import threading
 import zlib
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterable
+from contextlib import AbstractContextManager, nullcontext
 from functools import cache
 from typing import Any, NamedTuple
 
@@ -160,7 +166,11 @@ _DECODE_ALONE_BUDGETS = 2
 _SAVING_COPIES = 3
 _MARKDOWN_CONVERSION = "converting a Markdown text to print it"
 
+# A document whose images have no more pixels than this in all, 16 MiB once decoded, is printed beside any other.
+_SMALL_IMAGES_PIXELS = 4 * 1024 * 1024
+
 _BUILD_LOCK = threading.Lock()
+_IMAGES_LOCK = threading.Lock()
 
 
 @cache
@@ -197,14 +207,13 @@ class ReportlabPdfWorker(DocGenWorkerAbstract):
         markdown = _ParsedMarkdown(limits=limits)
         markdown.preload(layout=layout)
         with _BUILD_LOCK:
-            counting_pass = self._build(job=job, layout=layout, images=images, markdown=markdown, page_count=None, embedded_images=None)
-            page_count = counting_pass.page_count
-            # Released before the second pass makes the document again.
-            del counting_pass
-            embedded_images = _EmbeddedImages(limits=limits)
-            printing_pass = self._build(
-                job=job, layout=layout, images=images, markdown=markdown, page_count=page_count, embedded_images=embedded_images
-            )
+            page_count = self._build(job=job, layout=layout, images=images, markdown=markdown, page_count=None, embedded_images=None).page_count
+        with nullcontext() if images.are_small else _IMAGES_LOCK:
+            embedded_images = _EmbeddedImages(images=images.loaded, limits=limits)
+            with _BUILD_LOCK:
+                printing_pass = self._build(
+                    job=job, layout=layout, images=images, markdown=markdown, page_count=page_count, embedded_images=embedded_images
+                )
         return RenderedDocument(data=printing_pass.data)
 
     def _build(
@@ -277,10 +286,11 @@ class _BuiltPass(NamedTuple):
 
 
 class _LoadedImage(NamedTuple):
-    """An image the engine has checked: the bytes of its file, what identifies them, and the size the file declares."""
+    """An image the engine has checked: its file, what identifies it, the size it declares, and the first place it prints."""
 
     data: bytes
     digest: str
+    position: str
     width_px: int
     height_px: int
 
@@ -311,6 +321,15 @@ class _RenderImages:
             loaded = self._load(url=url, position=position)
         return loaded
 
+    @property
+    def loaded(self) -> Iterable[_LoadedImage]:
+        """The images, in the order of the first place each prints."""
+        return self._images.values()
+
+    @property
+    def are_small(self) -> bool:
+        return sum(image.width_px * image.height_px for image in self.loaded) <= _SMALL_IMAGES_PIXELS
+
     def _load(self, *, url: str, position: str) -> _LoadedImage:
         # The media type goes unread: Pillow identifies the image from its bytes, whatever its source declared.
         resource = self._resources.load(uri=url, position=position)
@@ -325,7 +344,7 @@ def _decode_image(*, data: bytes, position: str, limits: DocGenLimitsConfig, pix
     A PNG, JPEG, GIF or WebP image is one it reads, and a file in any other format is not.
 
     Its size is read from its header first, and an image past the limits is refused before it is decoded. The decoded
-    pixels are dropped: the file is what the render keeps, and `_embedded_image_bytes` decodes it again as it is drawn.
+    pixels are dropped: the file is what the render keeps, and `_embedded_image_bytes` decodes it again for the document.
     """
     data = without_repeated_exif(data=data)
     try:
@@ -349,7 +368,7 @@ def _decode_image(*, data: bytes, position: str, limits: DocGenLimitsConfig, pix
             .with_error_code(PipelexErrorCode.DOCGEN_CONTENT_UNPRINTABLE)
             .with_params(reason="image_unreadable", element=position)
         ) from exc
-    return _LoadedImage(data=data, digest=hashlib.sha256(data).hexdigest(), width_px=width_px, height_px=height_px)
+    return _LoadedImage(data=data, digest=hashlib.sha256(data).hexdigest(), position=position, width_px=width_px, height_px=height_px)
 
 
 def _decode_memory_budget(*, limits: DocGenLimitsConfig) -> int:
@@ -700,42 +719,50 @@ def _fit_line(*, text: str, font_name: str, font_size: float, max_width: float) 
 
 
 class _EmbeddedImages:
-    """The images the document holds, each once whatever number of times it is printed, and the bytes they take in it.
+    """The images of a document as it stores them, each once whatever number of times it is printed.
 
-    An image is embedded as its decoded pixels, compressed, unless it is a JPEG, so one that compresses badly, such as a
+    An image is stored as its decoded pixels, compressed, unless it is a JPEG, so one that compresses badly, such as a
     noisy picture, takes far more bytes in the document than in its file. Saving the document holds the images' bytes
-    `_SAVING_COPIES` times, so they are counted as each is embedded, and a document whose images would take more to save
+    `_SAVING_COPIES` times, so they are counted as each is made, and a document whose images would take more to save
     than one image may take to decode is refused.
+
+    Raises:
+        DocGenRenderError: the document's images take more bytes than they may (`image_too_large`).
     """
 
-    def __init__(self, *, limits: DocGenLimitsConfig):
-        self.limits = limits
+    def __init__(self, *, images: Iterable[_LoadedImage], limits: DocGenLimitsConfig):
         self._max_bytes = _DECODE_ALONE_BUDGETS * _decode_memory_budget(limits=limits) // _SAVING_COPIES
         self._nb_bytes = 0
-        # The name each image has in the document, by the digest of its file: two files with the same pixels share one.
-        self._names: dict[str, str] = {}
-        self._counted_names: set[str] = set()
+        self._by_digest: dict[str, _StoredImage] = {}
+        # Two files with the same pixels share one stored image, and two images with the same transparency share that.
+        self._by_name: dict[str, _StoredImage] = {}
+        for image in images:
+            if image.digest not in self._by_digest:
+                embedded = _embedded_image_bytes(data=image.data, limits=limits, position=image.position)
+                self._add(digest=image.digest, stored=_StoredImage(reader=ImageReader(io.BytesIO(embedded))), position=image.position)
 
-    def name_of(self, *, digest: str) -> str | None:
-        return self._names.get(digest)
+    def stored(self, *, digest: str) -> "_StoredImage":
+        """The stored image of the file with this digest."""
+        return self._by_digest[digest]
 
-    def add(self, *, digest: str, stored: "_StoredImage", position: str) -> None:
-        """Keep the name of the image whose file has this digest, and count the bytes of what the document does not hold yet.
-
-        Raises:
-            DocGenRenderError: the document's images take more bytes than they may (`image_too_large`).
-        """
-        self._names[digest] = stored.name
-        for part in (stored, stored.transparency):
-            if part is not None and part.name not in self._counted_names:
-                self._counted_names.add(part.name)
-                self._nb_bytes += part.nb_bytes
+    def _add(self, *, digest: str, stored: "_StoredImage", position: str) -> None:
+        if stored.transparency is not None:
+            stored.transparency = self._shared(stored=stored.transparency)
+        self._by_digest[digest] = self._shared(stored=stored)
         if self._nb_bytes > self._max_bytes:
             detail = (
                 f"with it, the document's images would take more than the {_mebibytes(nb_bytes=self._max_bytes, rounding=math.floor)} MiB "
                 "they may take in the PDF"
             )
             raise image_too_large_error(position=position, detail=detail)
+
+    def _shared(self, *, stored: "_StoredImage") -> "_StoredImage":
+        """The image already kept under this one's name, or this one, kept and its bytes counted."""
+        kept = self._by_name.get(stored.name)
+        if kept is None:
+            kept = self._by_name[stored.name] = stored
+            self._nb_bytes += stored.nb_bytes
+        return kept
 
 
 class _StoredImage(PDFImageXObject):  # type: ignore[misc]
@@ -815,20 +842,19 @@ class _StoredImage(PDFImageXObject):  # type: ignore[misc]
 
 
 class _PrintedImage(Image):  # type: ignore[misc]
-    """An image of the document, decoded the first time the document draws it and drawn again from the document after that.
+    """An image of the document, drawn from what the document stores of it.
 
     ReportLab keeps one copy of an image printed several times, but finds out that it is the same one from its decoded
-    pixels, which it decodes and hashes at every place. `embedded_images` holds the images drawn already; it is None on
-    the pass that counts the pages, which takes the image's place on the page and draws nothing. The file is not opened
-    to lay the document out either, since the size to print at is given.
+    pixels, which it decodes and hashes at every place. `embedded_images` holds the document's images, made ready
+    before it is printed; it is None on the pass that counts the pages, which takes the image's place on the page and
+    draws nothing. The file is not opened to lay the document out either, since the size to print at is given.
     """
 
-    def __init__(self, *, loaded: _LoadedImage, width: float, height: float, position: str, embedded_images: _EmbeddedImages | None):
+    def __init__(self, *, loaded: _LoadedImage, width: float, height: float, embedded_images: _EmbeddedImages | None):
         # ReportLab opens the file as soon as it reads this attribute unset, which it does to lay the image out.
         self._img = None
         super().__init__(io.BytesIO(loaded.data), width=width, height=height, hAlign="CENTER")  # pyright: ignore[reportUnknownMemberType]
-        self._loaded = loaded
-        self._position = position
+        self._digest = loaded.digest
         self._embedded_images = embedded_images
 
     @override
@@ -836,16 +862,11 @@ class _PrintedImage(Image):  # type: ignore[misc]
         if self._embedded_images is None:
             return
         canvas: Any = self.canv
-        name = self._embedded_images.name_of(digest=self._loaded.digest)
-        if name is None:
-            embedded = _embedded_image_bytes(data=self._loaded.data, limits=self._embedded_images.limits, position=self._position)
-            stored = _StoredImage(reader=ImageReader(io.BytesIO(embedded)))
-            name = stored.name
-            self._embedded_images.add(digest=self._loaded.digest, stored=stored, position=self._position)
-            stored.register(document=canvas._doc)  # ruff: ignore[private-member-access]
+        stored = self._embedded_images.stored(digest=self._digest)
+        stored.register(document=canvas._doc)  # ruff: ignore[private-member-access]
         canvas.saveState()
         canvas.scale(self.drawWidth, self.drawHeight)
-        canvas.doForm(name)
+        canvas.doForm(stored.name)
         canvas.restoreState()
 
 
@@ -965,7 +986,6 @@ class _LayoutWriter:
             loaded=loaded,
             width=natural_width * scale,
             height=natural_height * scale,
-            position=f"image {number} of the document",
             embedded_images=self._embedded_images,
         )
         members: list[Flowable] = [Spacer(1, _IMAGE_SPACE_BEFORE), image]
