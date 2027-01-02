@@ -22,7 +22,11 @@ _JPEG_LONE_MARKERS = frozenset({0xC8, *range(0xD0, 0xDA), *range(0xF0, 0xFE)})
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # The length, the type and the checksum of a chunk, around its content.
 _PNG_CHUNK_FRAME_BYTES = 12
-_PNG_TEXT_CHUNKS = frozenset({b"tEXt", b"zTXt", b"iTXt"})
+# The chunks Pillow reads a picture from: its pixels, palette and transparency, its colours, resolution and orientation, and
+# the frames of an animated one.
+_PNG_PICTURE_CHUNKS = frozenset(
+    {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"pHYs", b"eXIf", b"acTL", b"fcTL", b"fdAT"}
+)
 
 
 class ImageFormat(StrEnum):
@@ -173,6 +177,34 @@ def _jpeg_segments(*, data: bytes) -> Iterator[_JpegSegment]:
         position = end
 
 
+def _without_spans(*, data: bytes, spans: Iterator[tuple[int, int]]) -> bytes:
+    """The bytes without the spans given, each its start and its end, in order: the same object when there is none.
+
+    What is kept is copied into one buffer as it goes, so a file cut in many places takes no more memory than its size.
+    """
+    kept: io.BytesIO | None = None
+    kept_from = 0
+    with memoryview(data) as view:
+        for start, end in spans:
+            if kept is None:
+                kept = io.BytesIO()
+            kept.write(view[kept_from:start])
+            kept_from = end
+        if kept is None:
+            return data
+        kept.write(view[kept_from:])
+    return kept.getvalue()
+
+
+def _repeated_exif_spans(*, data: bytes) -> Iterator[tuple[int, int]]:
+    has_exif = False
+    for segment in _jpeg_segments(data=data):
+        if segment.marker == _JPEG_EXIF and data.startswith(_JPEG_EXIF_START, segment.content_start, segment.end):
+            if has_exif:
+                yield segment.start, segment.end
+            has_exif = True
+
+
 def without_repeated_exif(*, data: bytes) -> bytes:
     """The bytes of an image, those of a JPEG with its first Exif segment alone when it has several.
 
@@ -180,19 +212,7 @@ def without_repeated_exif(*, data: bytes) -> bytes:
     copies what it has joined each time, so a file made of small ones takes long to open. The segments are read here as
     Pillow reads them, up to the start of the image's data. Any other image is returned as it is.
     """
-    kept: list[bytes] = []
-    kept_from = 0
-    has_exif = False
-    for segment in _jpeg_segments(data=data):
-        if segment.marker == _JPEG_EXIF and data.startswith(_JPEG_EXIF_START, segment.content_start, segment.end):
-            if has_exif:
-                kept.append(data[kept_from : segment.start])
-                kept_from = segment.end
-            has_exif = True
-    if not kept:
-        return data
-    kept.append(data[kept_from:])
-    return b"".join(kept)
+    return _without_spans(data=data, spans=_repeated_exif_spans(data=data))
 
 
 def jpeg_first_scan_components(*, data: bytes) -> int | None:
@@ -203,31 +223,30 @@ def jpeg_first_scan_components(*, data: bytes) -> int | None:
     return None
 
 
-def without_png_text(*, data: bytes) -> bytes:
-    """The bytes of an image, those of a PNG without its text chunks, which describe the image and change none of its pixels.
-
-    Pillow decompresses every text of a PNG as it opens the file and keeps them beside the image, where they can take
-    far more memory than the image itself. Any other image is returned as it is.
-    """
+def _png_side_data_spans(*, data: bytes) -> Iterator[tuple[int, int]]:
     if not data.startswith(PNG_SIGNATURE):
-        return data
-    kept: list[bytes] = []
-    kept_from = 0
+        return
     start = len(PNG_SIGNATURE)
     while start + _PNG_CHUNK_FRAME_BYTES <= len(data):
         # A chunk is the length of its content, its type, its content and a checksum.
         end = start + int.from_bytes(data[start : start + 4]) + _PNG_CHUNK_FRAME_BYTES
         if end > len(data):
-            break
-        if data[start + 4 : start + 8] in _PNG_TEXT_CHUNKS:
-            if kept_from < start:
-                kept.append(data[kept_from:start])
-            kept_from = end
+            return
+        chunk_type = data[start + 4 : start + 8]
+        # A type that is not four letters is a broken file, left for Pillow to report.
+        if chunk_type not in _PNG_PICTURE_CHUNKS and chunk_type.isalpha():
+            yield start, end
         start = end
-    if kept_from == 0:
-        return data
-    kept.append(data[kept_from:])
-    return b"".join(kept)
+
+
+def without_png_side_data(*, data: bytes) -> bytes:
+    """The bytes of an image, those of a PNG with the chunks its picture is read from alone.
+
+    The others, such as its texts and those a program adds for itself, change none of its pixels. Pillow keeps them
+    beside the image as it opens the file, the texts decompressed, and they can take far more memory than the image
+    itself. Any other image is returned as it is.
+    """
+    return _without_spans(data=data, spans=_png_side_data_spans(data=data))
 
 
 def read_image_dimensions(*, image_bytes: bytes) -> tuple[int, int]:

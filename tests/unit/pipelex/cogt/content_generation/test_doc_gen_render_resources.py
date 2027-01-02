@@ -358,14 +358,12 @@ class TestRunRenderResources:
             ),
             pytest.param(
                 b"\x89PNG\r\n\x1a\n" + b"\0\0\0\x07tEXtTitle\0A" + b"\0" * 4 + b"\0\0\0\0IEND" + b"\0" * 4,
-                b"\x89PNG\r\n\x1a\n" + b"\0\0\0\0IEND" + b"\0" * 4,
-                id="a_png_without_its_texts",
+                b"\x89PNG\r\n\x1a\n" + b"\0\0\0\x07tEXtTitle\0A" + b"\0" * 4 + b"\0\0\0\0IEND" + b"\0" * 4,
+                id="a_png_whole",
             ),
         ],
     )
-    async def test_an_engine_is_handed_an_image_without_what_it_does_not_print(
-        self, mocker: MockerFixture, file_data: bytes, handed_data: bytes
-    ) -> None:
+    async def test_what_an_engine_is_handed_of_an_image(self, mocker: MockerFixture, file_data: bytes, handed_data: bytes) -> None:
         mocker.patch.object(
             doc_gen_generate,
             "load_bytes_and_mime_type_from_any_uri",

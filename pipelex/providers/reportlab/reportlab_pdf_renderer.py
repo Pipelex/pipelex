@@ -124,7 +124,7 @@ from pipelex.providers.reportlab.pdf_elements import (
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.tools.markdown.exceptions import MarkdownTooLargeError
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, ParsedMarkdown, markdown_syntax_tree
-from pipelex.tools.misc.image_utils import OPENED_IMAGE_FORMATS, jpeg_first_scan_components, without_png_text, without_repeated_exif
+from pipelex.tools.misc.image_utils import OPENED_IMAGE_FORMATS, jpeg_first_scan_components, without_png_side_data, without_repeated_exif
 
 PAGE_WIDTH, PAGE_HEIGHT = A4
 LEFT_MARGIN = RIGHT_MARGIN = 18 * mm
@@ -370,7 +370,7 @@ def _decode_image(*, data: bytes, position: str, limits: DocGenLimitsConfig, pix
     Its size is read from its header first, and an image past the limits is refused before it is decoded. The decoded
     pixels are dropped: the file is what the render keeps, and `_embedded_image_bytes` decodes it again for the document.
     """
-    data = without_png_text(data=without_repeated_exif(data=data))
+    data = without_png_side_data(data=without_repeated_exif(data=data))
     try:
         with PilImage.open(io.BytesIO(data), formats=OPENED_IMAGE_FORMATS) as pil_image:
             width_px, height_px = pil_image.size
