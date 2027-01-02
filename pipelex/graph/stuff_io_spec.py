@@ -141,6 +141,16 @@ class GraphValuesMeter:
         for origin, copied in copies:
             self._meter.note_copy(origin=origin, copied=copied, owner=owner, is_rebuilt=True)
 
+    def note_list_without_gaps(self, *, with_gaps: object, without_gaps: object, owner: object) -> None:
+        """Say that a list was just made of the items of another that exist, for a pipe that reads it as `X[]`.
+
+        Args:
+            with_gaps: The list holding a gap in the place of each missing item.
+            without_gaps: The list made of its other items.
+            owner: The stuff holding the shorter list, which the note is dropped with.
+        """
+        self._meter.note_copy(origin=with_gaps, copied=without_gaps, owner=owner)
+
     def note_memory_copy(self, *, memory: "WorkingMemory", copied_memory: "WorkingMemory") -> None:
         """Say that `copied_memory` was just made as a deep copy of `memory`, or of a part of it."""
         for name, copied_stuff in copied_memory.root.items():

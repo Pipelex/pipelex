@@ -216,11 +216,10 @@ class StructuredContentComposer:
             # A list content is told from a plain list before either is read, so that neither is narrowed to a class of unknown items.
             is_held_as_content = isinstance(value_held, ListContent)
             origin: object = value_read
-            if isinstance(value_read, ListContent):
-                list_content = cast("ListContent[StuffContent]", value_read)
-                list_read = values_for_a_field(content=list_content, list_label="the list a construct reads")
-                # A field of a plain list type holds the items, without the content that wraps them.
-                origin = list_read if is_held_as_content else list_read.items
+            if isinstance(value_read, ListContent) and not is_held_as_content:
+                # A field of a plain list type holds the items, without the content that wraps them. The list read is the
+                # origin with its gaps, if any: the list without them is another one each time it is read.
+                origin = cast("ListContent[StuffContent]", value_read).items
             self.construct_work.copies.append((origin, value_held))
 
     def _build_field_type_summary(self, field_values: dict[str, Any]) -> str:
@@ -368,7 +367,7 @@ class StructuredContentComposer:
         value_handed_over: object = resolved_value
         if value_handed_over is self._values_read.get(field_name) and isinstance(value_handed_over, (list, tuple, set, frozenset, dict)):
             # A path ending on a plain list or mapping hands it over as it is, and validating the structure builds it again.
-            self.construct_work.before_plain_copy(value=cast("object", value_handed_over))
+            self.construct_work.before_plain_copy(value=cast("object", value_handed_over), annotation=expected_type)
         return resolved_value
 
     def _make_unresolved_path_error(
@@ -450,6 +449,10 @@ class StructuredContentComposer:
             else:
                 result[key] = item  # pyright: ignore[reportUnknownVariableType]
 
+        # The items handed over as they are, which `before_copies` was not told of, are built again at validation.
+        plain_items = {key: item for key, item in items_by_key.items() if not isinstance(item, StuffContent)}
+        if plain_items:
+            self.construct_work.before_plain_copy(value=plain_items, annotation=self._get_field_expected_type(field_name=field_name))
         self._values_read[field_name] = items_by_key
         return result
 
@@ -663,7 +666,7 @@ class StructuredContentComposer:
             if expected_item_type is not None and expected_item_type in NATIVE_SCALAR_TARGET_TYPES:
                 # Target expects list of native scalars, extract the scalar from each item wrapper
                 scalars = self._convert_list_items_as_scalars(items=list_content.items, expected_item_type=expected_item_type)
-                self.construct_work.before_plain_copy(value=scalars)
+                self.construct_work.before_plain_copy(value=scalars, annotation=expected_type)
                 return scalars
             # Target expects list[X] with structured items, extract items as dicts for Pydantic reconstruction
             return self._convert_list_items_as_dicts(items=list_content.items, expected_item_type=expected_item_type)

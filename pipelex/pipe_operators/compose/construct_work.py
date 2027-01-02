@@ -11,14 +11,16 @@ What a step builds again is a copy of values the run holds already, so it is als
 before it is built (`before_copies`), and the step tells the run's graph which values it copied (`copies`).
 """
 
-from collections.abc import Iterable
-from typing import NamedTuple, TypeVar, cast
+from collections.abc import Collection, Iterable, Iterator, Mapping
+from types import UnionType
+from typing import Any, NamedTuple, TypeVar, Union, cast, get_args, get_origin
 
 from pydantic import BaseModel
 
 from pipelex.core.stuffs.repeated_values import Repeats, RepeatsMeter, ensure_measured_repeats_within_limits, measure_own_size
 from pipelex.kernel.step_texts import StepTexts
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
+from pipelex.tools.typing.annotation_utils import unwrap_optional_and_annotated
 
 CONSTRUCT_COPIES_SLOT = "the values a construct builds again as another type"
 """The values a `ConstructWork` refuses, as its error names them."""
@@ -31,6 +33,42 @@ class _RebuiltValue(NamedTuple):
     """The value rebuilt, held so that no other object takes its `id` while the step runs."""
 
     built: BaseModel
+
+
+def _type_building_again(*, container: object, annotation: Any) -> Any:
+    """The arm of a field's type that builds a plain list or mapping again when it is validated, or None when it is kept as it is.
+
+    Pydantic builds a container again for a type naming one, and hands it over untouched to `Any`.
+    """
+    unwrapped = unwrap_optional_and_annotated(annotation=annotation)
+    arms = get_args(unwrapped) if get_origin(unwrapped) in {Union, UnionType} else (unwrapped,)
+    for arm in arms:
+        arm_type = unwrap_optional_and_annotated(annotation=arm)
+        built_class = get_origin(arm_type) or arm_type
+        if not isinstance(built_class, type) or built_class is object:
+            continue
+        is_named = issubclass(built_class, (Mapping, BaseModel))
+        if is_named if isinstance(container, Mapping) else issubclass(built_class, Collection) and not is_named:
+            return arm_type
+    return None
+
+
+def _typed_parts(*, container: object, built_type: Any) -> Iterator[tuple[object, Any]]:
+    """Each part of a container its type names a type for, with that type."""
+    type_args = [arg for arg in get_args(built_type) if arg is not Ellipsis]
+    if isinstance(container, Mapping):
+        mapping = cast("Mapping[object, object]", container)
+        if isinstance(built_type, type) and issubclass(built_type, BaseModel):
+            for name, part in mapping.items():
+                field_info = built_type.model_fields.get(name) if isinstance(name, str) else None
+                if field_info is not None:
+                    yield part, field_info.annotation
+        elif len(type_args) == 2:
+            for part in mapping.values():
+                yield part, type_args[1]
+    elif type_args:
+        for index_part, part in enumerate(cast("Iterable[object]", container)):
+            yield part, type_args[min(index_part, len(type_args) - 1)]
 
 
 class ConstructWork:
@@ -75,20 +113,37 @@ class ConstructWork:
                 self._copies_meter.add(value=checked_value)
             check_work(place=WorkPlace.CONSTRUCT_COPIES, amounts={WorkMeasure.VALUES: self._copies_meter.written.values})
 
-    def before_plain_copy(self, *, value: object) -> None:
+    def before_plain_copy(self, *, value: object, annotation: Any) -> None:
         """Say that a plain list or mapping is about to be built again when the structure holding it is validated.
 
-        Only the container is built again, its scalars with it, and it keeps the contents it holds, which count as one
-        value each. Nothing is written out for it, so the work policy is asked nothing.
+        The container is built again, its scalars with it, and so is each list or mapping inside it that the field's type
+        names a type for, at every place holding it. Whatever else it holds is kept, and counts as one value. Nothing is
+        written out for it, so the work policy is asked nothing.
+
+        Args:
+            value: The list or mapping handed over to the field.
+            annotation: The type of the field. One that admits anything keeps the value as it is, which counts nothing.
 
         Raises:
             RepeatedValuesOverLimitError: The values the step builds again in all, these included, repeat more than the
                 run's repetition limits allow.
         """
-        own_size = measure_own_size(value=value)
-        self._rebuilt_values += own_size.values
-        self._rebuilt_characters += own_size.characters
-        self._ensure_copies_within_limits()
+        stack: list[tuple[object, Any]] = [(value, annotation)]
+        is_outermost = True
+        while stack:
+            container, container_annotation = stack.pop()
+            if isinstance(container, (str, bytes, bytearray, BaseModel)) or not isinstance(container, Collection):
+                continue
+            built_type = _type_building_again(container=cast("object", container), annotation=container_annotation)
+            if built_type is None:
+                continue
+            own_size = measure_own_size(value=cast("object", container))
+            # The container holding an inner one counted the one value it is.
+            self._rebuilt_values += own_size.values if is_outermost else own_size.values - 1
+            self._rebuilt_characters += own_size.characters
+            is_outermost = False
+            self._ensure_copies_within_limits()
+            stack.extend(_typed_parts(container=cast("object", container), built_type=built_type))
 
     def _ensure_copies_within_limits(self) -> None:
         ensure_measured_repeats_within_limits(

@@ -235,6 +235,38 @@ steps = [
 """
 
 
+def _conversions_of_numbers(*, read_as: str) -> str:
+    """A sequence whose steps each build a list of numbers again as plain numbers."""
+    return f"""
+domain      = "graph_copies"
+description = "Builds a list of numbers again as plain numbers, several times in a row"
+main_pipe   = "convert_again"
+
+[concept.Converted]
+description = "Plain numbers"
+
+[concept.Converted.structure]
+held = {{ type = "list", item_type = "number", description = "The numbers", required = true }}
+
+[pipe.convert]
+type        = "PipeCompose"
+description = "Builds the numbers again"
+inputs      = {{ numbers = "{read_as}" }}
+output      = "Converted"
+
+[pipe.convert.construct]
+held = {{ from = "numbers" }}
+
+[pipe.convert_again]
+type        = "PipeSequence"
+description = "Builds the numbers again several times"
+inputs      = {{ numbers = "Number?[]" }}
+output      = "Converted"
+steps = [
+{"".join(f'  {{ pipe = "convert", result = "converted_{index}" }},{chr(10)}' for index in range(_ITEM_COUNT))}]
+"""
+
+
 @pipe_func()
 def graph_copies_fail(working_memory: WorkingMemory) -> TextContent:
     """Fails after emptying the structure that holds the numbers, which the run puts back."""
@@ -322,6 +354,25 @@ class TestGraphValuesCopies:
 
         with pytest.raises(PipelineExecutionError) as exc_info:
             await _runner().execute(mthds_contents=[bundle], inputs=inputs)
+
+        refusal = _graph_refusal(error=exc_info.value)
+        assert refusal.slot == GRAPH_VALUES_SLOT
+        assert refusal.unit == "values"
+
+    @pytest.mark.parametrize(
+        "bundle",
+        [
+            pytest.param(_conversions_of_numbers(read_as="Number[]"), id="read-without-gaps"),
+            pytest.param(_conversions_of_numbers(read_as="Anything"), id="read-with-gaps"),
+        ],
+    )
+    async def test_a_list_missing_an_item_counts_as_a_copy_each_time_it_is_built_again(self, mocker: MockerFixture, bundle: str) -> None:
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=_LIMITS)
+        numbers: list[dict[str, Any]] = [{"number": number} for number in range(_NUMBER_COUNT)]
+        numbers[5] = {"_absent": True, "variable_name": "numbers", "kind": "not_provided", "reason": "Nobody gave it"}
+
+        with pytest.raises(PipelineExecutionError) as exc_info:
+            await _runner().execute(mthds_contents=[bundle], inputs={"numbers": {"concept": "native.Number", "content": numbers}})
 
         refusal = _graph_refusal(error=exc_info.value)
         assert refusal.slot == GRAPH_VALUES_SLOT

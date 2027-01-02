@@ -293,6 +293,23 @@ class TestRepeatedValues:
 
         assert meter.add(value=copied).values == 6
 
+    @pytest.mark.parametrize("is_rebuilt_added", [True, False])
+    def test_what_changed_in_a_copy_of_a_value_built_as_another_type_is_new(self, is_rebuilt_added: bool) -> None:
+        origin = list(range(100))
+        rebuilt = [float(number) for number in origin]
+        copied = list(rebuilt)
+        owner = TextContent(text="owner")
+        meter = RepeatsMeter()
+        meter.add(value=origin)
+        meter.note_copy(origin=origin, copied=rebuilt, owner=owner, is_rebuilt=True)
+        meter.note_copy(origin=rebuilt, copied=copied, owner=owner)
+        if is_rebuilt_added:
+            meter.add(value=rebuilt)
+        repeated_before = meter.repeats.values
+        copied[:] = [number + 0.5 for number in copied]
+
+        assert meter.add(value=copied).values - repeated_before == 1
+
     def test_a_copy_never_measured_is_dropped_with_its_owner(self) -> None:
         origin = ListContent[NumberContent](items=[NumberContent(number=1)])
         copied = origin.model_copy(deep=True)

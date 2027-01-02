@@ -80,6 +80,36 @@ class _Series(StructuredContent):
     second: list[float]
 
 
+class _Grid(StructuredContent):
+    rows: list[Any]
+    columns: dict[str, Any]
+
+
+class _GridOfLists(StructuredContent):
+    first: list[list[Any]]
+    second: list[list[Any]]
+
+
+class _GridOfColumns(StructuredContent):
+    first: dict[str, list[Any]]
+    second: dict[str, list[Any]]
+
+
+class _GridOfAnything(StructuredContent):
+    first: list[Any]
+    second: list[Any]
+
+
+class _GridByName(StructuredContent):
+    first: dict[str, dict[str, Any]]
+    second: dict[str, dict[str, Any]]
+
+
+class _DraftsByTitle(StructuredContent):
+    first: dict[str, _Chapter]
+    second: dict[str, _Chapter]
+
+
 class _Letter(StructuredContent):
     greeting: str
     closing: str
@@ -182,6 +212,76 @@ class TestConstructWork:
             output_class=_Series,
             contents={"table": content},
         )
+
+        with pytest.raises(RepeatedValuesOverLimitError) as exc_info:
+            await composer.compose()
+
+        assert exc_info.value.slot == CONSTRUCT_COPIES_SLOT
+        assert validate.call_count == 0
+
+    @pytest.mark.parametrize(
+        ("path", "output_class"),
+        [
+            pytest.param("grid.rows", _GridOfLists, id="list-of-lists"),
+            pytest.param("grid.columns", _GridOfColumns, id="mapping-of-lists"),
+        ],
+    )
+    async def test_the_lists_a_typed_field_builds_again_inside_a_plain_one_count(
+        self, mocker: MockerFixture, path: str, output_class: type[StructuredContent]
+    ) -> None:
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=RepeatedValuesLimits(max_values=150, max_characters=10_000))
+        validate = mocker.spy(output_class, "model_validate")
+        composer = _composer(
+            blueprint={"first": {"from": path}, "second": {"from": path}},
+            output_class=output_class,
+            contents={"grid": _Grid(rows=[[1] * 100], columns={"one": [1] * 100})},
+        )
+
+        with pytest.raises(RepeatedValuesOverLimitError) as exc_info:
+            await composer.compose()
+
+        assert exc_info.value.slot == CONSTRUCT_COPIES_SLOT
+        assert validate.call_count == 0
+
+    async def test_the_lists_an_untyped_field_keeps_inside_a_plain_one_are_not_counted(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=RepeatedValuesLimits(max_values=150, max_characters=10_000))
+        row = [1] * 100
+        composer = _composer(
+            blueprint={"first": {"from": "grid.rows"}, "second": {"from": "grid.rows"}},
+            output_class=_GridOfAnything,
+            contents={"grid": _Grid.model_construct(rows=[row], columns={})},
+        )
+
+        grid = await composer.compose()
+
+        assert isinstance(grid, _GridOfAnything)
+        assert grid.first[0] is row
+        assert grid.second[0] is row
+
+    @pytest.mark.parametrize(
+        ("path", "content", "output_class"),
+        [
+            pytest.param(
+                "drafts",
+                ListContent[_Draft](items=[_Draft(title=str(index), parts=["a"] * 8) for index in range(10)]),
+                _DraftsByTitle,
+                id="structures",
+            ),
+            pytest.param(
+                "drafts.rows",
+                _Grid(rows=[{"title": str(index), **{f"field_{number}": number for number in range(5)}} for index in range(10)], columns={}),
+                _GridByName,
+                id="plain-mappings",
+            ),
+        ],
+    )
+    async def test_lists_keyed_by_an_attribute_past_the_repetition_limits_are_refused_before_they_are_built(
+        self, mocker: MockerFixture, path: str, content: StuffContent, output_class: type[StructuredContent]
+    ) -> None:
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=RepeatedValuesLimits(max_values=150, max_characters=10_000))
+        validate = mocker.spy(output_class, "model_validate")
+        keyed: dict[str, object] = {"from": path, "list_to_dict_keyed_by": "title"}
+        composer = _composer(blueprint={"first": keyed, "second": keyed}, output_class=output_class, contents={"drafts": content})
 
         with pytest.raises(RepeatedValuesOverLimitError) as exc_info:
             await composer.compose()
