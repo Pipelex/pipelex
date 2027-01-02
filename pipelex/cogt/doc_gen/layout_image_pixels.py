@@ -21,7 +21,7 @@ from PIL import Image as PilImage
 from pipelex.cogt.doc_gen.doc_gen_limits_config import DocGenLimitsConfig
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.tools.misc.image_utils import OPENED_IMAGE_FORMATS
+from pipelex.tools.misc.image_utils import OPENED_IMAGE_FORMATS, PNG_SIGNATURE
 
 # The formats some engine prints: the Word and Excel ones take BMP and TIFF images too, whose headers give their size as well.
 _LAYOUT_IMAGE_FORMATS: Final = (*OPENED_IMAGE_FORMATS, "BMP", "TIFF")
@@ -83,8 +83,7 @@ def decoded_bytes_per_pixel(*, mode: str) -> int:
 _LINE_POINTER_BYTES = 8
 _DECODER_LINES = 2
 _RAW_PIXEL_MAX_BYTES = 8
-# A PNG's header: its signature, then its IHDR chunk, whose width, bit depth and colour type sit at these offsets.
-_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# A PNG's header: its signature (`PNG_SIGNATURE`), then its IHDR chunk, whose width, bit depth and colour type sit at these offsets.
 _PNG_IHDR_TYPE = slice(12, 16)
 _PNG_WIDTH = slice(16, 20)
 _PNG_BIT_DEPTH = 24
@@ -97,8 +96,8 @@ _LINE_DECODED_FORMATS = frozenset({"PNG", "JPEG", "MPO", "GIF", "BMP", "TIFF", "
 # with Pillow's libwebp, libavif and OpenJPEG, and any format not measured as many times as the costliest of them.
 _DECODER_IMAGE_COPIES = {"WEBP": 3, "AVIF": 4, "JPEG2000": 6}
 _UNMEASURED_DECODER_IMAGE_COPIES = 6
-# libjpeg holds every DCT coefficient of a progressive JPEG, two bytes for each sample of each component, at the file's
-# full size whatever size it decodes at.
+# libjpeg holds every DCT coefficient of a JPEG that comes in several scans, as every progressive one does: two bytes
+# for each sample of each component, at the file's full size whatever size it decodes at.
 _JPEG_COEFFICIENT_BYTES = 2
 
 
@@ -108,7 +107,7 @@ def png_line_bytes(*, data: bytes) -> int | None:
     Returns:
         The bytes, or `None` when the data does not open with a PNG header this reads.
     """
-    if not data.startswith(_PNG_SIGNATURE) or len(data) <= _PNG_COLOUR_TYPE or data[_PNG_IHDR_TYPE] != b"IHDR":
+    if not data.startswith(PNG_SIGNATURE) or len(data) <= _PNG_COLOUR_TYPE or data[_PNG_IHDR_TYPE] != b"IHDR":
         return None
     samples_per_pixel = _PNG_SAMPLES_PER_PIXEL.get(data[_PNG_COLOUR_TYPE])
     if samples_per_pixel is None:
@@ -135,7 +134,7 @@ def decoding_bytes(*, width_px: int, height_px: int, mode: str, image_format: st
 
 
 def jpeg_coefficient_bytes(*, width_px: int, height_px: int, mode: str) -> int:
-    """The bytes libjpeg holds for the coefficients of a progressive JPEG of `width_px` by `height_px` pixels in `mode`."""
+    """The bytes libjpeg holds for the coefficients of a JPEG in several scans, of `width_px` by `height_px` pixels in `mode`."""
     return width_px * height_px * PilImage.getmodebands(mode) * _JPEG_COEFFICIENT_BYTES
 
 
