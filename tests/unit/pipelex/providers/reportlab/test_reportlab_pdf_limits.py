@@ -1,10 +1,14 @@
 import base64
+import gc
 import io
 import random
 import struct
 import time
+import tracemalloc
 import zlib
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
@@ -16,6 +20,8 @@ from PIL.PngImagePlugin import PngImageFile
 from pytest_mock import MockerFixture
 from reportlab.lib.utils import ImageReader  # type: ignore[import-untyped]
 from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
+from reportlab.platypus import BaseDocTemplate, Flowable, Table  # type: ignore[import-untyped]
+from reportlab.platypus.doctemplate import LayoutError  # type: ignore[import-untyped]
 
 from pipelex.cogt.doc_gen.doc_gen_limits_config import DocGenLimitsConfig
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, MarkdownFormattingBudgetError
@@ -26,6 +32,7 @@ from pipelex.errors.problem import ProblemView
 from pipelex.providers.reportlab import reportlab_pdf_renderer
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance
 from tests.helpers.markdown_documents import fenced_manifests, long_report, reused_reference
+from tests.unit.pipelex.providers.reportlab.cases import line_items_table
 from tests.unit.pipelex.providers.reportlab.reportlab_test_helpers import (
     ResourceRead,
     StubRenderResources,
@@ -91,6 +98,53 @@ def _printed_image_boxes(*, pdf_data: bytes) -> list[tuple[float, float, float, 
         return boxes
     finally:
         pdf.close()
+
+
+def _data_url(*, data: bytes) -> str:
+    """The engine identifies an image from its bytes, whatever type its address declares."""
+    return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+
+
+def _noisy_image(*, image_format: str) -> bytes:
+    """A picture that does not compress: a WebP of it at a low quality is a small file the PDF stores as many bytes."""
+    buffer = io.BytesIO()
+    quality = 95 if image_format == "JPEG" else 5
+    PilImage.frombytes("RGB", (600, 600), random.Random(7).randbytes(600 * 600 * 3)).save(buffer, image_format, quality=quality)
+    return buffer.getvalue()
+
+
+def _jpeg_with_a_scan_for_each_component(*, grey: PilImage.Image) -> bytes:
+    """A JPEG in colour that is not progressive and stores its three components one after the other, each alike `grey`.
+
+    Pillow writes the components of a JPEG together, so the one scan of a grey JPEG is written here once for each.
+    """
+    buffer = io.BytesIO()
+    grey.save(buffer, "JPEG")
+    jpeg = buffer.getvalue()
+    frame_start = jpeg.index(b"\xff\xc0")
+    frame_end = frame_start + 2 + int.from_bytes(jpeg[frame_start + 2 : frame_start + 4])
+    scan_start = jpeg.index(b"\xff\xda")
+    pixels_start = scan_start + 2 + int.from_bytes(jpeg[scan_start + 2 : scan_start + 4])
+    pixels = jpeg[pixels_start:-2]
+    component_ids = (1, 2, 3)
+    components = b"".join(bytes([component_id, 0x11, 0]) for component_id in component_ids)
+    frame = b"\xff\xc0" + struct.pack(">HBHHB", 17, 8, grey.height, grey.width, 3) + components
+    scans = b"".join(b"\xff\xda" + struct.pack(">HBBBBBB", 8, 1, component_id, 0, 0, 63, 0) + pixels for component_id in component_ids)
+    return jpeg[:frame_start] + frame + jpeg[frame_end:scan_start] + scans + jpeg[-2:]
+
+
+@contextmanager
+def _kept_memory() -> Generator[Callable[[], int], None, None]:
+    """With the cyclic collector off, how many bytes Python holds more than as the block began."""
+    gc.collect()
+    gc.disable()
+    tracemalloc.start()
+    try:
+        held_at_first, _ = tracemalloc.get_traced_memory()
+        yield lambda: tracemalloc.get_traced_memory()[0] - held_at_first
+    finally:
+        tracemalloc.stop()
+        gc.enable()
 
 
 class TestReportlabPdfLimits:
@@ -360,18 +414,88 @@ class TestReportlabPdfLimits:
         assert held_call.kwargs["nb_bytes"] <= held_call.kwargs["budget"]
         assert _embedded_image_sizes(pdf_data=pdf_data) == [embedded_size]
 
-    def test_a_progressive_jpeg_holds_its_coefficients_at_its_full_size(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        ("image_format", "is_progressive", "has_several_scans"),
+        [
+            pytest.param("JPEG", True, False, id="progressive"),
+            pytest.param("JPEG", False, True, id="a_scan_for_each_component"),
+            pytest.param("MPO", False, False, id="several_pictures"),
+            pytest.param("MPO", True, False, id="several_progressive_pictures"),
+        ],
+    )
+    def test_a_jpeg_in_several_scans_holds_its_coefficients_at_its_full_size(
+        self, mocker: MockerFixture, image_format: str, is_progressive: bool, has_several_scans: bool
+    ) -> None:
+        """Any JPEG is scaled the same way, one holding several pictures included, and one in several scans holds its coefficients too."""
         _use_limits(mocker, max_image_side_pixels=100)
         held_spy = mocker.spy(IMAGE_DECODE_MEMORY, "held")
         source = PilImage.new("RGB", (800, 400), (40, 90, 200))
-        held_bytes: dict[bool, int] = {}
-        for is_progressive in (False, True):
+
+        def held_bytes_of(*, jpeg: bytes) -> int:
+            pdf_data = render_layout(blocks=[ImageBlock(url=_data_url(data=jpeg), caption="Banner")])
+            assert _embedded_image_sizes(pdf_data=pdf_data) == [(100, 50)]
+            nb_bytes: int = held_spy.call_args_list[-1].kwargs["nb_bytes"]
+            return nb_bytes
+
+        plain = io.BytesIO()
+        source.save(plain, "JPEG")
+        if has_several_scans:
+            jpeg = _jpeg_with_a_scan_for_each_component(grey=source.convert("L"))
+        else:
             buffer = io.BytesIO()
-            source.save(buffer, "JPEG", progressive=is_progressive)
-            url = "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
-            render_layout(blocks=[ImageBlock(url=url, caption="Banner")])
-            held_bytes[is_progressive] = held_spy.call_args_list[-1].kwargs["nb_bytes"]
-        assert held_bytes[True] - held_bytes[False] == 800 * 400 * 3 * 2
+            more_pictures = {"save_all": True, "append_images": [source]} if image_format == "MPO" else {}
+            source.save(buffer, image_format, progressive=is_progressive, **more_pictures)
+            jpeg = buffer.getvalue()
+        with PilImage.open(io.BytesIO(jpeg)) as opened:
+            assert opened.format == image_format
+
+        coefficient_bytes = 800 * 400 * 3 * 2 if is_progressive or has_several_scans else 0
+        assert held_bytes_of(jpeg=jpeg) - held_bytes_of(jpeg=plain.getvalue()) == coefficient_bytes
+
+    def test_the_texts_of_a_png_are_left_out_of_its_print(self, mocker: MockerFixture) -> None:
+        texts = PngImagePlugin.PngInfo()
+        texts.add_text("Description", "A plain swatch", zip=True)
+        texts.add_itxt("Title", "Échantillon")
+        buffer = io.BytesIO()
+        PilImage.new("RGB", (64, 32), (200, 40, 40)).save(buffer, "PNG", pnginfo=texts)
+        text_spy = mocker.spy(PngImagePlugin.PngStream, "check_text_memory")
+
+        pdf_data = render_layout(blocks=[ImageBlock(url=_data_url(data=buffer.getvalue()))])
+
+        text_spy.assert_not_called()
+        (image,) = _embedded_images(pdf_data=pdf_data)
+        assert image.convert("RGB").getcolors() == [(64 * 32, (200, 40, 40))]
+
+    @pytest.mark.parametrize("image_format", ["WEBP", "JPEG"])
+    def test_a_print_gives_back_the_memory_of_its_images_as_it_returns(self, image_format: str) -> None:
+        """Without waiting for Python's cyclic collector, which is off here."""
+        blocks: list[LayoutBlock] = [ImageBlock(url=_data_url(data=_noisy_image(image_format=image_format)))]
+        # What the engine keeps from its first print, such as its fonts, is not the print's.
+        pdf_size = len(render_layout(blocks=blocks))
+        with _kept_memory() as kept_bytes:
+            render_layout(blocks=blocks)
+            assert kept_bytes() < pdf_size / 4
+
+    def test_a_failed_print_gives_back_the_memory_of_its_images(self, mocker: MockerFixture) -> None:
+        """Even while its error, whose traceback refers to what was being printed, is held."""
+        handle_flowable = BaseDocTemplate.handle_flowable  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        blocks: list[LayoutBlock] = [ImageBlock(url=_data_url(data=_noisy_image(image_format="WEBP"))), line_items_table(row_count=3)]
+        pdf_size = len(render_layout(blocks=blocks))
+
+        def refuse_the_table_once_images_are_drawn(doc_template: BaseDocTemplate, flowables: list[Flowable]) -> None:
+            if flowables and isinstance(flowables[0], Table) and image_spy.call_count:
+                msg = "Flowable too large on page 1"
+                raise LayoutError(msg)
+            handle_flowable(doc_template, flowables)
+
+        image_spy = mocker.spy(Canvas, "doForm")
+        mocker.patch.object(BaseDocTemplate, "handle_flowable", autospec=True, side_effect=refuse_the_table_once_images_are_drawn)
+        with _kept_memory() as kept_bytes:
+            with pytest.raises(DocGenRenderError, match="does not fit on an A4 page") as exc_info:
+                render_layout(blocks=blocks)
+            assert image_spy.call_count == 1
+            assert kept_bytes() < pdf_size / 2
+        assert exc_info.value.__traceback__ is not None
 
     def test_another_pdf_made_with_reportlab_during_a_build_is_left_alone(self, mocker: MockerFixture) -> None:
         """The images are stored as bytes without changing ReportLab's own setting, which an inline image depends on."""

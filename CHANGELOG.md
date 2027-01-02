@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **The built-in PDF engine gives back the memory of a print as it ends**: the finished document and the images stored in it stayed in memory until Python's cyclic collector ran, so several documents with large images printed one after the other, or at once, added up. Three prints in a row of a document with six noisy 3000 by 3000 pictures added about 1.2 GB to the process at their peak, and add about 580 MB, as one does. A failed print gives its memory back too. The PDFs are unchanged.
+- **The built-in PDF engine counts the memory of more kinds of images**: a JPEG stored in several scans without being progressive is counted with the buffers its decoding takes, and a JPEG holding several pictures (MPO), as some cameras and phones write, is counted and scaled down as any other JPEG. Such images now wait for one another where they were decoded at once. What a PNG carries beside its picture, such as its title or the name of the program that made it, is left out before this engine opens it, and the picture prints as before. An engine that stores the file in its document, as a Word one does, still gets it whole.
+
 ## [v0.158.0] - 2027-01-02
 
 ### Fixed
