@@ -25,6 +25,7 @@ from pipelex.core.pipes.variable_multiplicity import (
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff import Stuff
+from pipelex.graph.graph_tracer_manager import GraphTracerManager
 from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_optional_pipe, get_required_pipe
 from pipelex.pipe_controllers.absence_taint import (
     ForceConsumptionInfo,
@@ -1359,6 +1360,7 @@ class PipeSequence(PipeController):
                     calling_pipe_code=self.code,
                     run_mode=pipe_run_params.run_mode,
                     stuff_code=result_code,
+                    graph_values=GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context),
                 )
             )
             # Closed before the outcome counts as returned: closing writes the bound value out, which the run's graph may

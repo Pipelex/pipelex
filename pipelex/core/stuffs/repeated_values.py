@@ -16,12 +16,15 @@ distinct once. An empty list, mapping or tuple weighs as a scalar.
 never refused, however large: this bounds what sharing adds to a dump, not the size of a run's output.
 
 `RepeatsMeter` measures several values together as they come, each one added once it is known, which is how a run's
-graph is held to the same limits as it records the values its nodes read and write (`pipelex.graph.stuff_io_spec`).
+graph is held to the same limits as it records the values its nodes read and write (`pipelex.graph.stuff_io_spec`). A
+deep copy the runtime makes of a value, such as the one each `PipeBatch` branch reads, is measured as that value again
+once the meter is told of it (`RepeatsMeter.note_copy`).
 
 The limits are read without raising (`repeated_values_limits`), through a slot the boot points at the loaded config: a
 process that dumps a working memory before, or without, booting is held to the defaults `pipelex/pipelex.toml` ships.
 """
 
+import weakref
 from collections.abc import Callable, Iterable, Sized
 from typing import NamedTuple, cast
 
@@ -147,6 +150,26 @@ def _is_text(*, value: object) -> bool:
     return isinstance(value, (str, bytes, bytearray))
 
 
+def _own_size(*, value: object) -> WrittenSize:
+    """What a composite counts as distinct by itself: one value, its scalars, its field names and the digits of its integers, but no text."""
+    own_values = 1
+    own_characters = _field_name_characters(value=value)
+    for part in _parts_of(value=value):
+        if not _is_composite(value=part):
+            part_values, part_characters = _scalar_weight(value=part)
+            own_values += part_values
+            if not _is_text(value=part):
+                own_characters += part_characters
+    return WrittenSize(values=own_values, characters=own_characters)
+
+
+class _NotedCopy(NamedTuple):
+    """An object of a copy the runtime made, held so that its identity stays its own, and the object it was copied from."""
+
+    copied: object
+    origin: object
+
+
 class RepeatsMeter:
     """What writing out several values one after another repeats of the parts they share, measured as each is added.
 
@@ -155,6 +178,11 @@ class RepeatsMeter:
     so adding a value visits only the parts no earlier value held: a part shared by every value is measured once, and
     adding values one by one costs, in all, what measuring them together once would. The meter holds every part it
     measured, so that no identity it remembers is reused by another object while it is in use.
+
+    A deep copy has identities of its own, so it would count as a new value although writing it out repeats the value it
+    was copied from. The runtime says which copies it makes (`note_copy`), and what a copy holds of its origin then
+    counts as distinct once, whichever of the two is added first. A copy changed in place since is measured as it is:
+    what was added to it counts as distinct.
     """
 
     def __init__(self) -> None:
@@ -165,6 +193,11 @@ class RepeatsMeter:
         self._expanded_characters = 0
         self._distinct_values = 0
         self._distinct_characters = 0
+        # By the identity of each object of a noted copy, for as long as the owner of the copy lives.
+        self._noted_copies: dict[int, _NotedCopy] = {}
+        self._copy_owners: dict[int, weakref.ref[object]] = {}
+        # The origins counted as distinct through a copy of theirs, whether or not they were measured themselves.
+        self._origins_counted: set[int] = set()
 
     @property
     def written(self) -> WrittenSize:
@@ -178,6 +211,58 @@ class RepeatsMeter:
             values=self._expanded_values - self._distinct_values,
             characters=self._expanded_characters - self._distinct_characters,
         )
+
+    def note_copy(self, *, origin: object, copied: object, owner: object) -> None:
+        """Say that `copied` is a deep copy of `origin`, so that writing both out counts as writing one value twice.
+
+        Nothing is measured here. The two are walked side by side, each object of the copy once. A copy of a copy is
+        noted as a copy of the first origin. The note holds the copy, and is dropped with `owner`: what a run never
+        records of a copy is not kept past the memory it was made for.
+
+        Args:
+            origin: The value copied.
+            copied: Its deep copy, noted before anything changes it.
+            owner: The object the copy was made for, such as a branch's working memory, which nothing in the copy may hold
+                and which must allow weak references.
+        """
+        noted_ids: list[int] = []
+        stack: list[tuple[object, object]] = [(origin, copied)]
+        while stack:
+            origin_node, copied_node = stack.pop()
+            if origin_node is copied_node or type(origin_node) is not type(copied_node) or not _is_composite(value=copied_node):
+                continue
+            copied_id = id(copied_node)
+            if copied_id in self._noted_copies:
+                continue
+            self._noted_copies[copied_id] = _NotedCopy(copied=copied_node, origin=self._origin_of(node=origin_node))
+            noted_ids.append(copied_id)
+            if isinstance(copied_node, (set, frozenset)):
+                # Two equal sets may list their items in different orders.
+                continue
+            origin_parts = _parts_of(value=origin_node)
+            copied_parts = _parts_of(value=copied_node)
+            if len(origin_parts) == len(copied_parts):
+                stack.extend(zip(origin_parts, copied_parts, strict=True))
+        if noted_ids:
+            self._drop_notes_with_owner(owner=owner, noted_ids=noted_ids)
+
+    def _drop_notes_with_owner(self, *, owner: object, noted_ids: list[int]) -> None:
+        noted_copies = self._noted_copies
+        copy_owners = self._copy_owners
+        # The first object noted names the group: its note holds the object, so no other group takes its identity.
+        group_id = noted_ids[0]
+
+        def _drop_notes() -> None:
+            dropped = [noted_copies.pop(noted_id, None) for noted_id in noted_ids]
+            copy_owners.pop(group_id, None)
+            dropped.clear()
+
+        copy_owners[group_id] = weakref.ref(owner, lambda _: _drop_notes())
+
+    def _origin_of(self, *, node: object) -> object:
+        """The object `node` was copied from, or `node` itself when it is no noted copy."""
+        noted_copy = self._noted_copies.get(id(node))
+        return node if noted_copy is None else noted_copy.origin
 
     def add(self, *, value: object) -> Repeats:
         """Add `value` to the values measured together, and return what writing them all out would repeat.
@@ -216,18 +301,21 @@ class RepeatsMeter:
                             stack.append((part, False))
                 continue
 
-            expanded_values = 1
-            expanded_characters = _field_name_characters(value=node)
-            self._distinct_values += 1
-            self._distinct_characters += expanded_characters
+            expanded_values = own_values = 1
+            expanded_characters = own_characters = _field_name_characters(value=node)
             for part in _parts_of(value=node):
                 if _is_composite(value=part):
                     part_values, part_characters = self._expanded_sizes.get(id(part), (1, 0))
                 else:
                     part_values, part_characters = _scalar_weight(value=part)
-                    self._count_distinct_scalar(value=part)
+                    own_values += part_values
+                    if _is_text(value=part):
+                        self._count_distinct_text(text=part)
+                    else:
+                        own_characters += part_characters
                 expanded_values += part_values
                 expanded_characters += part_characters
+            self._count_distinct_composite(node=node, own_size=WrittenSize(values=own_values, characters=own_characters))
             self._expanded_sizes[node_id] = (expanded_values, expanded_characters)
             self._parts_held.append(node)
             in_progress.discard(node_id)
@@ -274,14 +362,31 @@ class RepeatsMeter:
         """
         scalar_values, scalar_characters = _scalar_weight(value=value)
         self._distinct_values += scalar_values
-        if not _is_text(value=value):
+        if _is_text(value=value):
+            self._count_distinct_text(text=value)
+        else:
             self._distinct_characters += scalar_characters
+
+    def _count_distinct_text(self, *, text: object) -> None:
+        """Count the characters of a text as distinct, unless that very text was counted."""
+        if id(text) in self._texts_seen:
             return
-        if id(value) in self._texts_seen:
-            return
-        self._texts_seen.add(id(value))
-        self._parts_held.append(value)
-        self._distinct_characters += scalar_characters
+        self._texts_seen.add(id(text))
+        self._parts_held.append(text)
+        self._distinct_characters += _scalar_weight(value=text)[1]
+
+    def _count_distinct_composite(self, *, node: object, own_size: WrittenSize) -> None:
+        """Count what a composite measured for the first time holds itself as distinct, less what its origin counted already."""
+        origin = self._origin_of(node=node)
+        origin_id = id(origin)
+        counted_size = WrittenSize(values=0, characters=0)
+        if origin_id in self._origins_counted or origin_id in self._expanded_sizes:
+            counted_size = _own_size(value=origin)
+        elif origin is not node:
+            self._origins_counted.add(origin_id)
+            self._parts_held.append(origin)
+        self._distinct_values += max(0, own_size.values - counted_size.values)
+        self._distinct_characters += max(0, own_size.characters - counted_size.characters)
 
 
 def measure_repeats(*, value: object) -> Repeats:

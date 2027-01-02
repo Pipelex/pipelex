@@ -1,6 +1,8 @@
 """What writing a run's values out repeats of the parts they share, and the limits that bound it."""
 
 import contextlib
+import gc
+import weakref
 from typing import Callable
 
 import pytest
@@ -15,6 +17,7 @@ from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.repeated_values import (
     REPEATED_VALUES_FALLBACK,
     RepeatedValuesLimits,
@@ -164,6 +167,67 @@ class TestRepeatedValues:
         meter.add(value="a scalar")
 
         assert meter.repeats == Repeats(values=0, characters=0)
+
+    @pytest.mark.parametrize("is_copy_first", [False, True])
+    def test_a_noted_copy_repeats_the_value_it_was_copied_from(self, is_copy_first: bool) -> None:
+        """Whichever is written first, the two are written as one value held in two places would be."""
+        origin = ListContent[NumberContent](items=[NumberContent(number=index) for index in range(20)])
+        copied = origin.model_copy(deep=True)
+        meter = RepeatsMeter()
+        owner = TextContent(text="owner")
+        meter.note_copy(origin=origin, copied=copied, owner=owner)
+
+        first, second = (copied, origin) if is_copy_first else (origin, copied)
+        meter.add(value=first)
+        repeats = meter.add(value=second)
+
+        together = RepeatsMeter()
+        together.add(value=origin)
+        assert repeats == together.add(value=origin)
+
+    def test_a_copy_of_a_noted_copy_repeats_the_first_value(self) -> None:
+        origin = ListContent[NumberContent](items=[NumberContent(number=index) for index in range(20)])
+        owner = TextContent(text="owner")
+        meter = RepeatsMeter()
+        meter.add(value=origin)
+        copied = origin
+        for _ in range(3):
+            next_copy = copied.model_copy(deep=True)
+            meter.note_copy(origin=copied, copied=next_copy, owner=owner)
+            copied = next_copy
+
+        together = RepeatsMeter()
+        together.add(value=origin)
+        assert meter.add(value=copied) == together.add(value=origin)
+
+    def test_what_is_added_to_a_copy_is_distinct(self) -> None:
+        origin = ListContent[NumberContent](items=[NumberContent(number=1)])
+        copied = origin.model_copy(deep=True)
+        owner = TextContent(text="owner")
+        meter = RepeatsMeter()
+        meter.add(value=origin)
+        meter.note_copy(origin=origin, copied=copied, owner=owner)
+        copied.items.extend(NumberContent(number=index) for index in range(2, 50))
+
+        together = RepeatsMeter()
+        together.add(value=origin)
+        assert meter.add(value=copied) == together.add(value=origin)
+
+    def test_a_copy_never_measured_is_dropped_with_its_owner(self) -> None:
+        origin = ListContent[NumberContent](items=[NumberContent(number=1)])
+        copied = origin.model_copy(deep=True)
+        owner = TextContent(text="owner")
+        meter = RepeatsMeter()
+        meter.note_copy(origin=origin, copied=copied, owner=owner)
+        copied_ref = weakref.ref(copied)
+        del copied
+        gc.collect()
+        assert copied_ref() is not None
+
+        del owner
+        gc.collect()
+
+        assert copied_ref() is None
 
     def test_a_part_added_after_the_value_holding_it_repeats_whole(self) -> None:
         part = ListContent[StuffContent](items=[TextContent(text="hello"), TextContent(text="world")])

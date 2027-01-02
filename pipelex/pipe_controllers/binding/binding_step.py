@@ -30,7 +30,7 @@ from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
 from pipelex.graph.graphspec import NodeKind
 from pipelex.graph.node_problem import make_node_problem
-from pipelex.graph.stuff_io_spec import make_stuff_io_spec
+from pipelex.graph.stuff_io_spec import GraphValuesMeter, make_stuff_io_spec
 from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivation
 from pipelex.pipe_controllers.binding.binding_value import FoundNothing, bind_content
 from pipelex.system.job_metadata import JobMetadata
@@ -118,6 +118,7 @@ class BindingStep(BaseModel):
         calling_pipe_code: str,
         run_mode: PipeRunMode,
         stuff_code: str | None = None,
+        graph_values: GraphValuesMeter | None = None,
     ) -> BindingOutcome:
         """Bind the value at the path into `working_memory`, as the main stuff, or record why nothing was bound.
 
@@ -128,6 +129,7 @@ class BindingStep(BaseModel):
             calling_pipe_code: The sequence holding the step, for messages and provenance.
             run_mode: The run mode, for the error raised on a missing root.
             stuff_code: The stuff code to give the result, when the run fixes it; a fresh one otherwise.
+            graph_values: The meter of the run's graph values, told of the copies the binding makes; None when the graph keeps none.
 
         Raises:
             PipeRunInputsError: When the root holds neither a value nor a recorded absence.
@@ -142,7 +144,10 @@ class BindingStep(BaseModel):
                 stuff_code=stuff_code,
             )
 
-        bound_content = bind_content(root_content=root_stuff.content, derivation=derivation)
+        copies: list[tuple[object, object]] = []
+        bound_content = bind_content(root_content=root_stuff.content, derivation=derivation, copies=copies)
+        if graph_values is not None:
+            graph_values.note_copies(copies=copies, owner=working_memory)
         if isinstance(bound_content, FoundNothing):
             record = AbsenceRecord(
                 variable_name=self.output_name,
