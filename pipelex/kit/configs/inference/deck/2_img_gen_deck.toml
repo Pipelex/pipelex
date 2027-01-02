@@ -33,8 +33,8 @@ choice_default = "$gen-image"
 # OpenAI prices its Sunburst and Flare image models alike, so the aliases say what the caller wants
 # rather than a price tier: Sunburst for detailed work and editing precision, Flare for fast iteration.
 # `default-general` and `default-premium` name the same model, the presets that use them setting the
-# quality apart. `default-small` stays on GPT Image 2.5 Flare, which Azure OpenAI serves as well as
-# OpenAI, where the 2.6 generation is OpenAI's alone.
+# quality apart. `default-small` stays on GPT Image 2.5 Flare, which at low quality spends fewer output
+# tokens on an image than the 2.6 generation at the same price per token.
 
 [img_gen.aliases]
 best-gpt = "gpt-image-2.6-sunburst"

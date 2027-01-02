@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **GPT Image 2.6 on Azure OpenAI**: `azure_openai` declares `gpt-image-2.6-sunburst` and `gpt-image-2.6-flare`, at $8 in and $30 out per million tokens, from text or from text and images. Like the other GPT Image models on Azure, they return PNG or JPEG and refuse WebP when the pipe is validated.
+
 ### Fixed
 
 - **The built-in PDF engine prints a document with large images faster and in less memory**: it decodes each image once, where it decoded it again for the pass that counts the pages, and stores images as bytes instead of text, so the PDF is about a fifth smaller. Six 3000 by 3000 pictures that took 51 seconds to print take 6.

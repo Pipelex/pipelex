@@ -75,7 +75,17 @@ class TestImgGenParamSupportIntegration:
         )
         assert check.is_supported is False
 
-    @pytest.mark.parametrize("model_name", ["gpt-image-1-mini", "gpt-image-1.5", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare"])
+    @pytest.mark.parametrize(
+        "model_name",
+        [
+            "gpt-image-1-mini",
+            "gpt-image-1.5",
+            "gpt-image-2.5-sunburst",
+            "gpt-image-2.5-flare",
+            "gpt-image-2.6-sunburst",
+            "gpt-image-2.6-flare",
+        ],
+    )
     def test_azure_gpt_image_models_refuse_webp(self, model_name: str) -> None:
         """Azure OpenAI's image API takes png and jpeg only, so its models refuse WebP when the pipe is validated."""
         backend_text = (get_kit_configs_dir() / "inference" / "backends" / "azure_openai.toml").read_text(encoding="utf-8")
