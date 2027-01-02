@@ -16,7 +16,7 @@ from typing import NamedTuple, TypeVar, cast
 
 from pydantic import BaseModel
 
-from pipelex.core.stuffs.repeated_values import Repeats, RepeatsMeter, ensure_measured_repeats_within_limits
+from pipelex.core.stuffs.repeated_values import Repeats, RepeatsMeter, ensure_measured_repeats_within_limits, measure_own_size
 from pipelex.kernel.step_texts import StepTexts
 from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work, is_work_policy_askable
 
@@ -69,13 +69,31 @@ class ConstructWork:
             is_copying = True
         if not is_copying:
             return
-        ensure_measured_repeats_within_limits(
-            repeats=Repeats(values=self._rebuilt_values, characters=self._rebuilt_characters), slot=CONSTRUCT_COPIES_SLOT
-        )
+        self._ensure_copies_within_limits()
         if is_work_policy_askable():
             for checked_value in checked_values:
                 self._copies_meter.add(value=checked_value)
             check_work(place=WorkPlace.CONSTRUCT_COPIES, amounts={WorkMeasure.VALUES: self._copies_meter.written.values})
+
+    def before_plain_copy(self, *, value: object) -> None:
+        """Say that a plain list or mapping is about to be built again when the structure holding it is validated.
+
+        Only the container is built again, its scalars with it, and it keeps the contents it holds, which count as one
+        value each. Nothing is written out for it, so the work policy is asked nothing.
+
+        Raises:
+            RepeatedValuesOverLimitError: The values the step builds again in all, these included, repeat more than the
+                run's repetition limits allow.
+        """
+        own_size = measure_own_size(value=value)
+        self._rebuilt_values += own_size.values
+        self._rebuilt_characters += own_size.characters
+        self._ensure_copies_within_limits()
+
+    def _ensure_copies_within_limits(self) -> None:
+        ensure_measured_repeats_within_limits(
+            repeats=Repeats(values=self._rebuilt_values, characters=self._rebuilt_characters), slot=CONSTRUCT_COPIES_SLOT
+        )
 
     def recall(self, *, source: BaseModel, target_class: type[_BuiltModel]) -> _BuiltModel | None:
         """The value built from `source` as `target_class` earlier in the step, or None."""

@@ -269,6 +269,18 @@ class TestRepeatedValues:
 
         assert meter.add(value=rebuilt).values == repeated_values
 
+    def test_the_digits_of_a_number_taken_out_of_its_content_repeat(self) -> None:
+        digits = 30
+        numbers = [10 ** (digits - 1) + index for index in range(4)]
+        origin = [NumberContent(number=number) for number in numbers]
+        rebuilt = list(numbers)
+        owner = TextContent(text="owner")
+        meter = RepeatsMeter()
+        meter.add(value=origin)
+        meter.note_copy(origin=origin, copied=rebuilt, owner=owner, is_rebuilt=True)
+
+        assert meter.add(value=rebuilt).characters >= len(numbers) * digits
+
     def test_a_copy_of_a_value_built_as_another_type_repeats_its_source(self) -> None:
         origin = _Measures(numbers=[1, 2, 3], label="a")
         rebuilt = _Readings(numbers=[1.0, 2.0, 3.0], label="a")

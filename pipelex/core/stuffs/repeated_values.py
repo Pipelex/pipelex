@@ -219,6 +219,10 @@ def _size_not_held_by_source(*, source: object, rebuilt: object) -> WrittenSize:
     scalars = [part for part in _parts_of(value=rebuilt) if not _is_composite(value=part)]
     source_parts = _parts_of(value=source)
     source_characters = _field_name_characters(value=source) + _digits_written(parts=source_parts)
+    for source_part, rebuilt_part in _matching_parts(origin=source, copied=rebuilt) or []:
+        if _is_composite(value=source_part) and not _is_composite(value=rebuilt_part):
+            # A number taken out of the content that wraps it: the source holds its digits one level down.
+            source_characters += _digits_written(parts=_parts_of(value=source_part))
     rebuilt_characters = _field_name_characters(value=rebuilt) + _digits_written(parts=scalars)
     return WrittenSize(values=max(0, len(scalars) - len(source_parts)), characters=max(0, rebuilt_characters - source_characters))
 
@@ -226,6 +230,17 @@ def _size_not_held_by_source(*, source: object, rebuilt: object) -> WrittenSize:
 def _digits_written(*, parts: Iterable[object]) -> int:
     """The characters a dump writes for those of the parts that are integers."""
     return sum(_scalar_weight(value=part)[1] for part in parts if isinstance(part, int))
+
+
+def measure_own_size(*, value: object) -> WrittenSize:
+    """What writing out a value writes itself: its own scalars and names, each object, list or mapping it holds counting as one value."""
+    own_values = 1
+    own_characters = _field_name_characters(value=value)
+    for part in _parts_of(value=value):
+        part_values, part_characters = (1, 0) if _is_composite(value=part) else _scalar_weight(value=part)
+        own_values += part_values
+        own_characters += part_characters
+    return WrittenSize(values=own_values, characters=own_characters)
 
 
 class _NotedCopy(NamedTuple):

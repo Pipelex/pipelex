@@ -365,6 +365,10 @@ class StructuredContentComposer:
                 key_attr=field_blueprint.list_to_dict_keyed_by,
             )
 
+        value_handed_over: object = resolved_value
+        if value_handed_over is self._values_read.get(field_name) and isinstance(value_handed_over, (list, tuple, set, frozenset, dict)):
+            # A path ending on a plain list or mapping hands it over as it is, and validating the structure builds it again.
+            self.construct_work.before_plain_copy(value=cast("object", value_handed_over))
         return resolved_value
 
     def _make_unresolved_path_error(
@@ -658,7 +662,9 @@ class StructuredContentComposer:
             expected_item_type = self._get_list_item_type(expected_type=expected_type)
             if expected_item_type is not None and expected_item_type in NATIVE_SCALAR_TARGET_TYPES:
                 # Target expects list of native scalars, extract the scalar from each item wrapper
-                return self._convert_list_items_as_scalars(items=list_content.items, expected_item_type=expected_item_type)
+                scalars = self._convert_list_items_as_scalars(items=list_content.items, expected_item_type=expected_item_type)
+                self.construct_work.before_plain_copy(value=scalars)
+                return scalars
             # Target expects list[X] with structured items, extract items as dicts for Pydantic reconstruction
             return self._convert_list_items_as_dicts(items=list_content.items, expected_item_type=expected_item_type)
         else:

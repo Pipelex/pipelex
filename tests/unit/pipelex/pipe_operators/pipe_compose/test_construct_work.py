@@ -11,6 +11,7 @@ from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.repeated_values import RepeatedValuesLimits, RepeatsMeter, repeated_values_limits_slot
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_content import StuffContent
@@ -68,6 +69,15 @@ class _Shelf(StructuredContent):
 
 class _Catalog(StructuredContent):
     drafts: dict[str, _Chapter]
+
+
+class _Table(StructuredContent):
+    numbers: list[int]
+
+
+class _Series(StructuredContent):
+    first: list[float]
+    second: list[float]
 
 
 class _Letter(StructuredContent):
@@ -154,6 +164,30 @@ class TestConstructWork:
         assert exc_info.value.slot == CONSTRUCT_COPIES_SLOT
         assert exc_info.value.unit == "values"
         assert validate.call_count == 1
+
+    @pytest.mark.parametrize(
+        ("path", "content"),
+        [
+            pytest.param("table.numbers", _Table(numbers=[1] * 100), id="plain-list"),
+            pytest.param("table", ListContent[NumberContent](items=[NumberContent(number=1)] * 100), id="list-of-numbers"),
+        ],
+    )
+    async def test_plain_lists_past_the_repetition_limits_are_refused_before_they_are_built(
+        self, mocker: MockerFixture, path: str, content: StuffContent
+    ) -> None:
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=RepeatedValuesLimits(max_values=150, max_characters=10_000))
+        validate = mocker.spy(_Series, "model_validate")
+        composer = _composer(
+            blueprint={"first": {"from": path}, "second": {"from": path}},
+            output_class=_Series,
+            contents={"table": content},
+        )
+
+        with pytest.raises(RepeatedValuesOverLimitError) as exc_info:
+            await composer.compose()
+
+        assert exc_info.value.slot == CONSTRUCT_COPIES_SLOT
+        assert validate.call_count == 0
 
     async def test_a_list_keyed_by_an_attribute_counts_as_a_copy_of_its_items(self) -> None:
         """The items keep their names in the mapping, so a name two items share leaves the others matched to their source."""
