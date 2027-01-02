@@ -75,3 +75,10 @@ model_id = "MiniMax-M2.7-highspeed"
 inputs = ["text"]
 outputs = ["text", "structured"]
 costs = { input = 0.6, output = 2.4 }
+
+# --- MiniMax M3.1 Series ------------------------------------------------------
+["minimax-m3.1-flash"]
+model_id = "MiniMax-M3.1-Flash"
+inputs = ["text", "images"]
+outputs = ["text", "structured"]
+costs = { input = 0.15, output = 0.6 }
