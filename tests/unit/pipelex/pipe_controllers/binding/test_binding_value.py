@@ -67,6 +67,18 @@ class TestBindContent:
         assert bound == expected_content
         assert type(bound) is type(expected_content)
 
+    @pytest.mark.parametrize("path", ["invoice", "invoice.supplier", "invoice.metadata", "invoice.lines"])
+    def test_each_copy_is_paired_with_the_value_it_was_made_from(self, path: str) -> None:
+        copies: list[tuple[object, object]] = []
+
+        bind_content(root_content=make_invoice_record(), derivation=_derive(path), copies=copies)
+
+        assert copies
+        for origin, copied in copies:
+            assert copied == origin
+            assert copied is not origin
+            assert type(copied) is type(origin)
+
     def test_v8_a_concept_field_is_copied_whole(self) -> None:
         invoice = make_invoice_record()
 

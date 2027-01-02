@@ -353,3 +353,44 @@ output_format = "azure_gpt_image"
 output_compression = "gpt_image_legacy"
 input_images = "gpt_image"
 input_fidelity = "unavailable"
+
+# --- GPT Image 2.6 Series -----------------------------------------------------
+["gpt-image-2.6-sunburst"]
+sdk = "azure_rest_img_gen"
+model_type = "img_gen"
+model_id = "gpt-image-2.6-sunburst-2026-11-04"
+inputs = ["text", "images"]
+outputs = ["image"]
+costs = { input = 8, output = 30 }
+
+["gpt-image-2.6-sunburst".rules]
+prompt = "positive_only"
+num_images = "gpt_image"
+aspect_ratio = "gpt_image_2"
+background = "available"
+inference = "gpt_image"
+safety_checker = "unavailable"
+output_format = "azure_gpt_image"
+output_compression = "gpt_image_legacy"
+input_images = "gpt_image"
+input_fidelity = "unavailable"
+
+["gpt-image-2.6-flare"]
+sdk = "azure_rest_img_gen"
+model_type = "img_gen"
+model_id = "gpt-image-2.6-flare-2026-11-04"
+inputs = ["text", "images"]
+outputs = ["image"]
+costs = { input = 8, output = 30 }
+
+["gpt-image-2.6-flare".rules]
+prompt = "positive_only"
+num_images = "gpt_image"
+aspect_ratio = "gpt_image_2"
+background = "available"
+inference = "gpt_image"
+safety_checker = "unavailable"
+output_format = "azure_gpt_image"
+output_compression = "gpt_image_legacy"
+input_images = "gpt_image"
+input_fidelity = "unavailable"

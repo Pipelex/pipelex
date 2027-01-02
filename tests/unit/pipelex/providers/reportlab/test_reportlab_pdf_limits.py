@@ -12,6 +12,8 @@ from PIL import Image as PilImage
 from PIL import ImageChops, PngImagePlugin
 from PIL.PngImagePlugin import PngImageFile
 from pytest_mock import MockerFixture
+from reportlab.lib.utils import ImageReader  # type: ignore[import-untyped]
+from reportlab.pdfgen.canvas import Canvas  # type: ignore[import-untyped]
 
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, MarkdownFormattingBudgetError
 from pipelex.cogt.doc_gen.layout_image_pixels import IMAGE_DECODE_MEMORY
@@ -298,6 +300,113 @@ class TestReportlabPdfLimits:
             render_layout(blocks=[ImageBlock(url=url, caption="Banner")])
             held_bytes[is_progressive] = held_spy.call_args_list[-1].kwargs["nb_bytes"]
         assert held_bytes[True] - held_bytes[False] == 800 * 400 * 3 * 2
+
+    def test_another_pdf_made_with_reportlab_during_a_build_is_left_alone(self, mocker: MockerFixture) -> None:
+        """The images are stored as bytes without changing ReportLab's own setting, which an inline image depends on."""
+        store_image = reportlab_pdf_renderer._StoredImage  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        other_pdfs: list[bytes] = []
+
+        def store_while_another_pdf_is_made(*, reader: ImageReader) -> object:
+            other_file = io.BytesIO()
+            canvas = Canvas(other_file)
+            canvas.drawInlineImage(PilImage.new("RGB", (16, 16), (200, 40, 40)), 0, 0)  # pyright: ignore[reportUnknownMemberType]
+            canvas.save()
+            other_pdfs.append(other_file.getvalue())
+            return store_image(reader=reader)
+
+        mocker.patch.object(reportlab_pdf_renderer, "_StoredImage", side_effect=store_while_another_pdf_is_made)
+        pdf_data = render_layout(blocks=[ImageBlock(url=png_data_url(width=64, height=32))])
+        assert b"/Filter [ /FlateDecode ]" in pdf_data
+        assert [image.convert("RGB").getpixel((8, 8)) for image in _embedded_images(pdf_data=other_pdfs[0])] == [(200, 40, 40)]
+
+    def test_two_images_that_differ_by_their_transparent_color_are_both_stored(self) -> None:
+        picture = PilImage.new("P", (64, 32), 1)
+        picture.putpalette([0, 0, 0, 200, 40, 40])
+        urls: list[str] = []
+        for options in ({}, {"transparency": 1}):
+            buffer = io.BytesIO()
+            picture.save(buffer, "GIF", **options)
+            urls.append("data:image/gif;base64," + base64.b64encode(buffer.getvalue()).decode("ascii"))
+        pdf_data = render_layout(blocks=[ImageBlock(url=url) for url in urls])
+        assert pdf_data.count(b"/Subtype /Image") == 2
+
+    def test_images_with_the_same_transparency_share_it(self, mocker: MockerFixture) -> None:
+        """The transparency is stored once and counted once: counted for each image, it would pass the limit."""
+        side = 100
+        transparency = PilImage.frombytes("L", (side, side), random.Random(7).randbytes(side * side))
+        saving_budget = 2 * reportlab_pdf_renderer._decode_memory_budget(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+            limits=DOC_GEN_LIMITS_FALLBACK
+        )
+        # Room for the transparency and a half.
+        mocker.patch.object(reportlab_pdf_renderer, "_SAVING_COPIES", saving_budget // (side * side * 3 // 2))
+        urls: list[str] = []
+        for color in ((200, 40, 40), (40, 200, 40), (40, 40, 200)):
+            picture = PilImage.new("RGB", (side, side), color)
+            picture.putalpha(transparency)
+            buffer = io.BytesIO()
+            picture.save(buffer, "PNG")
+            urls.append("data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii"))
+        pdf_data = render_layout(blocks=[ImageBlock(url=url) for url in urls])
+        assert pdf_data.count(b"/Subtype /Image") == 4
+        assert image_count(pdf_data=pdf_data) == 3
+
+    @pytest.mark.parametrize("mode", ["L", "RGB", "CMYK"])
+    def test_a_jpeg_is_stored_as_its_file(self, mode: str) -> None:
+        buffer = io.BytesIO()
+        PilImage.new("RGB", (64, 32), (200, 40, 40)).convert(mode).save(buffer, "JPEG")
+        pdf_data = render_layout(blocks=[ImageBlock(url="data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii"))])
+        assert buffer.getvalue() in pdf_data
+        assert _embedded_image_sizes(pdf_data=pdf_data) == [(64, 32)]
+
+    def test_a_jpeg_whose_header_reportlab_cannot_read_prints_its_pixels(self) -> None:
+        buffer = io.BytesIO()
+        PilImage.new("RGB", (64, 32), (200, 40, 40)).save(buffer, "JPEG")
+        # An application segment too short to be the one ReportLab expects, which Pillow skips.
+        jpeg = buffer.getvalue()[:2] + b"\xff\xe0\x00\x04\x00\x00" + buffer.getvalue()[2:]
+        pdf_data = render_layout(blocks=[ImageBlock(url="data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii"))])
+        (image,) = _embedded_images(pdf_data=pdf_data)
+        assert image.size == (64, 32)
+        drift = ImageChops.difference(image.convert("RGB"), PilImage.new("RGB", (64, 32), (200, 40, 40)))
+        assert max(high for _, high in drift.getextrema()) <= 10  # type: ignore[misc]
+
+    @pytest.mark.parametrize(
+        ("mode", "stored_bytes_per_pixel"),
+        [
+            pytest.param("RGB", 3, id="opaque"),
+            pytest.param("RGBA", 4, id="transparent"),
+        ],
+    )
+    def test_a_document_whose_images_take_too_many_bytes_in_the_pdf_is_refused(
+        self, mocker: MockerFixture, mode: str, stored_bytes_per_pixel: int
+    ) -> None:
+        """Noise does not compress, so each image is stored in about the bytes of its pixels, its transparency included."""
+        side = 100
+        image_stored_bytes = side * side * stored_bytes_per_pixel
+        saving_budget = 2 * reportlab_pdf_renderer._decode_memory_budget(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+            limits=DOC_GEN_LIMITS_FALLBACK
+        )
+        # Room for two images and a half.
+        mocker.patch.object(reportlab_pdf_renderer, "_SAVING_COPIES", saving_budget // (image_stored_bytes * 5 // 2))
+        noise = random.Random(7)
+        pictures = [PilImage.frombytes(mode, (side, side), noise.randbytes(side * side * len(mode))) for _ in range(3)]
+
+        def url_of(*, picture: PilImage.Image, compress_level: int) -> str:
+            buffer = io.BytesIO()
+            picture.save(buffer, "PNG", compress_level=compress_level)
+            return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+        urls = [url_of(picture=picture, compress_level=6) for picture in pictures]
+        # Another file with the pixels of the first picture, which the document holds once.
+        same_pixels = url_of(picture=pictures[0], compress_level=0)
+        assert same_pixels != urls[0]
+
+        repeated = render_layout(blocks=[ImageBlock(url=url) for url in [*urls[:2], *urls[:2], same_pixels]])
+        assert image_count(pdf_data=repeated) == 5
+        with pytest.raises(DocGenRenderError, match="image 3 of the document") as exc_info:
+            render_layout(blocks=[ImageBlock(url=url) for url in urls])
+        caller = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert caller.params is not None
+        assert caller.params.as_wire() == {"reason": "image_too_large", "element": "image 3 of the document"}
 
     def test_a_markdown_text_is_parsed_once_for_both_build_passes(self, mocker: MockerFixture) -> None:
         parse_spy = mocker.spy(MarkdownAllowance, "parse")

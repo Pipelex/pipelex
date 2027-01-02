@@ -41,12 +41,15 @@ class FoundNothing(NamedTuple):
     empty_path: str
 
 
-def bind_content(*, root_content: StuffContent, derivation: BindingDerivation) -> StuffContent | FoundNothing:
+def bind_content(
+    *, root_content: StuffContent, derivation: BindingDerivation, copies: list[tuple[object, object]] | None = None
+) -> StuffContent | FoundNothing:
     """The value a binding binds from its root's content: a fresh deep copy, or the segment that held nothing.
 
     Args:
         root_content: The content of the stuff stored under the binding's root name.
         derivation: What the binding binds, derived before the run.
+        copies: Filled with each value copied and its copy, when given.
 
     Returns:
         The bound content (a `ListContent` for a plural result, possibly empty), or `FoundNothing` for a single
@@ -59,7 +62,10 @@ def bind_content(*, root_content: StuffContent, derivation: BindingDerivation) -
     _refuse_shape_mismatch(root_content=root_content, derivation=derivation)
     if derivation.is_bare_name:
         get_copied_values_tally().ask_to_bind(value=root_content)
-        return copy.deepcopy(root_content)
+        bound_content = copy.deepcopy(root_content)
+        if copies is not None:
+            copies.append((root_content, bound_content))
+        return bound_content
 
     values: list[Any]
     if isinstance(root_content, ListContent):
@@ -94,12 +100,23 @@ def bind_content(*, root_content: StuffContent, derivation: BindingDerivation) -
 
     get_copied_values_tally().ask_to_bind(value=values)
     if derivation.is_plural:
-        stored_items = [_store_value(value=value, leaf_kind=derivation.leaf_kind, path=derivation.path) for value in values if value is not None]
+        kept_values = [value for value in values if value is not None]
+        stored_items = [_store_value(value=value, leaf_kind=derivation.leaf_kind, path=derivation.path) for value in kept_values]
+        if copies is not None:
+            copies.extend(_copy_of_value(value=value, stored=stored) for value, stored in zip(kept_values, stored_items, strict=True))
         return ListContent[StuffContent](items=stored_items)
     # A single result walks one value at most: its root holds a single value (`_refuse_shape_mismatch`) and its path crosses no list.
     if not values or values[0] is None:
         return FoundNothing(empty_path=empty_path or reached_path)
-    return _store_value(value=values[0], leaf_kind=derivation.leaf_kind, path=derivation.path)
+    stored_value = _store_value(value=values[0], leaf_kind=derivation.leaf_kind, path=derivation.path)
+    if copies is not None:
+        copies.append(_copy_of_value(value=values[0], stored=stored_value))
+    return stored_value
+
+
+def _copy_of_value(*, value: object, stored: StuffContent) -> tuple[object, object]:
+    """The value a binding stored and its copy, which the content holds when the value is a plain dict it wraps."""
+    return (value, stored) if isinstance(value, StuffContent) else (value, getattr(stored, "json_obj", stored))
 
 
 def _read_field(*, value: Any, field_name: str) -> Any:

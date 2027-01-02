@@ -345,6 +345,7 @@ class PipeBatch(PipeController):
             if working_memory.get_optional_stuff(name) is None and (absence := working_memory.get_optional_absence(name)) is not None
         ]
         shared_absence_documents = given_absence_documents(absences=shared_absences)
+        graph_values = GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context)
 
         def _make_branch_job(*, branch_index: int) -> PipeJob:
             """The job branch ``branch_index`` dispatches: its own memory, its item, its run params and its place in the run."""
@@ -355,6 +356,7 @@ class PipeBatch(PipeController):
             # leaves the batched list, the batch's memory and every sibling branch as they were.
             item_content = input_content.items[branch_index]
             branch_memory: WorkingMemory
+            item_input_stuff: Stuff | None = None
             if isinstance(item_content, GapContent):
                 # A gap is handed to its run as an absent item, so the marker its pipe puts on the item decides: a plain one
                 # skips the pipe with no work done, and the gap this run leaves in turn keeps the first one's reason.
@@ -370,11 +372,16 @@ class PipeBatch(PipeController):
                     content=item_content.model_copy(deep=True),
                     name=input_item_stuff_name,
                 )
-                branch_memory.set_new_main_stuff(stuff=item_input_stuff, name=input_item_stuff_name)
-                # The item is a copy of an item of the batched list, which the run's graph records already: written out
-                # twice, never more, it is not counted against the repetition limits a second time.
-                if (graph_values := GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context)) is not None:
+            if graph_values is not None:
+                # A value a branch builds from its copies repeats what the run's values hold, in every branch alike.
+                graph_values.note_memory_copy(memory=working_memory, copied_memory=branch_memory)
+                if item_input_stuff is not None:
+                    # The item is a copy of an item of the batched list, which the run's graph records already: written out
+                    # twice, never more, it is not counted against the repetition limits a second time.
                     graph_values.admit_copy(stuff=item_input_stuff)
+                    graph_values.note_copies(copies=[(item_content, item_input_stuff.content)], owner=branch_memory)
+            if item_input_stuff is not None:
+                branch_memory.set_new_main_stuff(stuff=item_input_stuff, name=input_item_stuff_name)
 
             # We create a deep copy of the run params to avoid modifying the original run params,
             # and we set the final stuff code to use the one provided for the branch pipe.
@@ -580,7 +587,7 @@ class PipeBatch(PipeController):
         # The list holds each branch's result, or the items of the list it gave, which the run's graph records already: written
         # out once more, each is not counted against the repetition limits a second time. The items are named, never the
         # branches' lists, which the gathered list does not hold.
-        if (graph_values := GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context)) is not None:
+        if graph_values is not None:
             graph_values.admit_gathering(stuff=output_stuff, gathered=output_items)
 
         # Register batch aggregation with graph tracer
