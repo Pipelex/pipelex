@@ -38,7 +38,9 @@ the document's images take in it are counted as they are made ready, and a docum
 `_EmbeddedImages` allows is refused.
 
 What a document stores of its images can still be large, so one document at a time in a process makes its images ready
-and is printed with them (`_IMAGES_LOCK`), except one whose images are all small, which waits for no other's.
+and is printed with them (`_IMAGES_LOCK`), except one whose images are all small, which waits for no other's. And what a
+pass built is let go of as it ends, printed or failed, before the next document takes its turn: ReportLab's objects refer
+to one another, and would otherwise stay until Python's cyclic collector ran.
 
 Each pass is built under a second lock, one at a time in a process (`_BUILD_LOCK`): ReportLab subsets a registered
 TrueType font through a cursor the font keeps on its file, so two documents saved at once corrupt each other's fonts.
@@ -122,7 +124,7 @@ from pipelex.providers.reportlab.pdf_elements import (
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.tools.markdown.exceptions import MarkdownTooLargeError
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, ParsedMarkdown, markdown_syntax_tree
-from pipelex.tools.misc.image_utils import OPENED_IMAGE_FORMATS, without_repeated_exif
+from pipelex.tools.misc.image_utils import OPENED_IMAGE_FORMATS, jpeg_first_scan_components, without_png_text, without_repeated_exif
 
 PAGE_WIDTH, PAGE_HEIGHT = A4
 LEFT_MARGIN = RIGHT_MARGIN = 18 * mm
@@ -147,6 +149,9 @@ _PDF_CREATOR = "Pipelex"
 
 # An image scaled down is stored as a PNG at this zlib level, which favours speed: the build compresses it again.
 _SCALED_PNG_COMPRESS_LEVEL = 1
+# The formats Pillow opens a JPEG as: one holding several pictures, as some cameras and phones write, is an MPO, of which
+# the first picture is printed.
+_JPEG_FORMATS = frozenset({"JPEG", "MPO"})
 # A JPEG scaled down stays a JPEG, at this quality.
 _SCALED_JPEG_QUALITY = 90
 # The modes an image is scaled in as it is; any other is converted first, to RGBA when it may be transparent.
@@ -209,11 +214,16 @@ class ReportlabPdfWorker(DocGenWorkerAbstract):
         with _BUILD_LOCK:
             page_count = self._build(job=job, layout=layout, images=images, markdown=markdown, page_count=None, embedded_images=None).page_count
         with nullcontext() if images.are_small else _IMAGES_LOCK:
-            embedded_images = _EmbeddedImages(images=images.loaded, limits=limits)
-            with _BUILD_LOCK:
-                printing_pass = self._build(
-                    job=job, layout=layout, images=images, markdown=markdown, page_count=page_count, embedded_images=embedded_images
-                )
+            embedded_images = _EmbeddedImages(limits=limits)
+            try:
+                embedded_images.make_ready(images=images.loaded)
+                with _BUILD_LOCK:
+                    printing_pass = self._build(
+                        job=job, layout=layout, images=images, markdown=markdown, page_count=page_count, embedded_images=embedded_images
+                    )
+            finally:
+                # Before another document makes its images ready, so the images of two are never held at once.
+                embedded_images.release()
         return RenderedDocument(data=printing_pass.data)
 
     def _build(
@@ -245,7 +255,11 @@ class ReportlabPdfWorker(DocGenWorkerAbstract):
                 .with_error_code(PipelexErrorCode.DOCGEN_CONTENT_UNPRINTABLE)
                 .with_params(reason="too_tall_for_page", element=where)
             ) from exc
-        return _BuiltPass(data=pdf_file.data, page_count=doc_template.page)
+        else:
+            return _BuiltPass(data=pdf_file.data, page_count=doc_template.page)
+        finally:
+            doc_template.release()
+            pdf_file.release()
 
 
 def _layout_of_pdf_job(*, job: RenderJob) -> LayoutDocument:
@@ -266,6 +280,12 @@ def _layout_of_pdf_job(*, job: RenderJob) -> LayoutDocument:
     return job.layout
 
 
+def _empty(*, made: object) -> None:
+    """Let go of all an object of ReportLab's refers to, once nothing uses it, so the objects that refer to one another go too."""
+    attributes: dict[str, Any] = vars(made)
+    attributes.clear()
+
+
 class _PdfFile(io.BytesIO):
     """The file a build pass writes its document to, which keeps the bytes ReportLab hands it without copying them."""
 
@@ -278,6 +298,10 @@ class _PdfFile(io.BytesIO):
         # ReportLab writes the whole document at once.
         self.data = self.data + data if self.data else data
         return len(data)
+
+    def release(self) -> None:
+        """Let go of the document, which whoever took `data` then holds alone."""
+        self.data = b""
 
 
 class _BuiltPass(NamedTuple):
@@ -346,7 +370,7 @@ def _decode_image(*, data: bytes, position: str, limits: DocGenLimitsConfig, pix
     Its size is read from its header first, and an image past the limits is refused before it is decoded. The decoded
     pixels are dropped: the file is what the render keeps, and `_embedded_image_bytes` decodes it again for the document.
     """
-    data = without_repeated_exif(data=data)
+    data = without_png_text(data=without_repeated_exif(data=data))
     try:
         with PilImage.open(io.BytesIO(data), formats=OPENED_IMAGE_FORMATS) as pil_image:
             width_px, height_px = pil_image.size
@@ -404,9 +428,9 @@ class _ImageDecoding(NamedTuple):
             DocGenRenderError: decoding the image would take more than twice the budget (`image_too_large`).
         """
         max_side = limits.max_image_side_pixels
-        is_jpeg = pil_image.format == "JPEG"
+        is_jpeg = pil_image.format in _JPEG_FORMATS
         nb_bytes = 0
-        if is_jpeg and pil_image.info.get("progressive"):
+        if is_jpeg and _holds_coefficients(pil_image=pil_image, data=data):
             # Held at the file's full size, before a draft makes it decode smaller.
             nb_bytes += jpeg_coefficient_bytes(width_px=pil_image.size[0], height_px=pil_image.size[1], mode=pil_image.mode)
         scaling: _ImageScaling | None = None
@@ -443,7 +467,7 @@ def _embedded_image_bytes(*, data: bytes, limits: DocGenLimitsConfig, position: 
     with PilImage.open(io.BytesIO(data), formats=OPENED_IMAGE_FORMATS) as pil_image:
         if max(pil_image.size) <= limits.max_image_side_pixels:
             return data
-        is_jpeg = pil_image.format == "JPEG"
+        is_jpeg = pil_image.format in _JPEG_FORMATS
         decoding = _ImageDecoding.of(pil_image=pil_image, data=data, limits=limits, position=position)
         if decoding.scaling is None:
             return data
@@ -461,6 +485,17 @@ def _embedded_image_bytes(*, data: bytes, limits: DocGenLimitsConfig, position: 
                 scaled.save(buffer, format="PNG", compress_level=_SCALED_PNG_COMPRESS_LEVEL)
             del scaled
             return buffer.getvalue()
+
+
+def _holds_coefficients(*, pil_image: PilImage.Image, data: bytes) -> bool:
+    """Whether decoding a JPEG holds the coefficients of the whole image: it is progressive, or its components come in several scans.
+
+    libjpeg decides it as it starts to decode, from the file's first scan, which holds every component when it is the only one.
+    """
+    if pil_image.info.get("progressive"):
+        return True
+    nb_components = jpeg_first_scan_components(data=data)
+    return nb_components is not None and nb_components < PilImage.getmodebands(pil_image.mode)
 
 
 def _mebibytes(*, nb_bytes: int, rounding: Callable[[float], int]) -> str:
@@ -700,6 +735,19 @@ class _PagedDocTemplate(BaseDocTemplate):
         canvas.drawRightString(PAGE_WIDTH - RIGHT_MARGIN, _FOOTER_BASELINE, page_label)
         canvas.restoreState()
 
+    def release(self) -> None:
+        """Let go of all the build made, once the pass has ended, whether it printed the document or failed.
+
+        ReportLab's template, canvas and document refer to one another and to what they drew, so without this they stay
+        in memory until Python's cyclic collector runs, which a print that makes few objects can put off for long, and a
+        failed build for as long as its error is held. Each is emptied whole, and none of them can be used after.
+        """
+        canvas: Any = getattr(self, "canv", None)
+        if canvas is not None:
+            _empty(made=canvas._doc)  # ruff: ignore[private-member-access]
+            _empty(made=canvas)
+        _empty(made=self)
+
 
 def _fit_line(*, text: str, font_name: str, font_size: float, max_width: float) -> str:
     """A text on one line, cut with an ellipsis when it is wider than `max_width`."""
@@ -724,22 +772,42 @@ class _EmbeddedImages:
     An image is stored as its decoded pixels, compressed, unless it is a JPEG, so one that compresses badly, such as a
     noisy picture, takes far more bytes in the document than in its file. Saving the document holds the images' bytes
     `_SAVING_COPIES` times, so they are counted as each is made, and a document whose images would take more to save
-    than one image may take to decode is refused.
-
-    Raises:
-        DocGenRenderError: the document's images take more bytes than they may (`image_too_large`).
+    than one image may take to decode is refused. `release` lets go of them once the document is printed.
     """
 
-    def __init__(self, *, images: Iterable[_LoadedImage], limits: DocGenLimitsConfig):
+    def __init__(self, *, limits: DocGenLimitsConfig):
+        self._limits = limits
         self._max_bytes = _DECODE_ALONE_BUDGETS * _decode_memory_budget(limits=limits) // _SAVING_COPIES
         self._nb_bytes = 0
         self._by_digest: dict[str, _StoredImage] = {}
         # Two files with the same pixels share one stored image, and two images with the same transparency share that.
         self._by_name: dict[str, _StoredImage] = {}
+
+    def make_ready(self, *, images: Iterable[_LoadedImage]) -> None:
+        """Make each image ready for the document, scaled down and compressed when it has to be.
+
+        Raises:
+            DocGenRenderError: the document's images take more bytes than they may (`image_too_large`).
+        """
         for image in images:
             if image.digest not in self._by_digest:
-                embedded = _embedded_image_bytes(data=image.data, limits=limits, position=image.position)
-                self._add(digest=image.digest, stored=_StoredImage(reader=ImageReader(io.BytesIO(embedded))), position=image.position)
+                self._add(digest=image.digest, stored=self._made_ready(image=image), position=image.position)
+
+    def release(self) -> None:
+        """Let go of the bytes of every image, whatever still refers to the images, such as the error of a failed print."""
+        for stored in self._by_name.values():
+            stored.streamContent = b""  # pyright: ignore[reportAttributeAccessIssue]
+        self._by_name.clear()
+        self._by_digest.clear()
+
+    def _made_ready(self, *, image: _LoadedImage) -> "_StoredImage":
+        embedded = _embedded_image_bytes(data=image.data, limits=self._limits, position=image.position)
+        reader: Any = ImageReader(io.BytesIO(embedded))
+        try:
+            return _StoredImage(reader=reader)
+        finally:
+            # ReportLab's reader of a JPEG refers to itself: emptied, it does not keep the file, nor its decoded pixels.
+            _empty(made=reader)
 
     def stored(self, *, digest: str) -> "_StoredImage":
         """The stored image of the file with this digest."""

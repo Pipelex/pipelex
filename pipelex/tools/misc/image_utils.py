@@ -1,6 +1,7 @@
 import io
+from collections.abc import Iterator
 from enum import StrEnum
-from typing import Final
+from typing import Final, NamedTuple
 
 from PIL import Image
 
@@ -17,6 +18,11 @@ _JPEG_EXIF_START = b"Exif\0\0"
 # the image, and the reserved extensions.
 _JPEG_FIRST_MARKER = 0xC0
 _JPEG_LONE_MARKERS = frozenset({0xC8, *range(0xD0, 0xDA), *range(0xF0, 0xFE)})
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# The length, the type and the checksum of a chunk, around its content.
+_PNG_CHUNK_FRAME_BYTES = 12
+_PNG_TEXT_CHUNKS = frozenset({b"tEXt", b"zTXt", b"iTXt"})
 
 
 class ImageFormat(StrEnum):
@@ -131,6 +137,42 @@ def pil_image_to_bytes(pil_image: Image.Image, *, image_format: ImageFormat | No
     return buffer.getvalue()
 
 
+class _JpegSegment(NamedTuple):
+    """A segment of a JPEG: its marker, where the segment and its content start in the file, and where it ends."""
+
+    marker: int
+    start: int
+    content_start: int
+    end: int
+
+
+def _jpeg_segments(*, data: bytes) -> Iterator[_JpegSegment]:
+    """The segments of a JPEG as Pillow reads them, up to the one that starts its first scan; none for any other file."""
+    if not data.startswith(_JPEG_START):
+        return
+    position = len(_JPEG_START) - 1
+    while (start := data.find(b"\xff", position)) >= 0:
+        marker_index = start + 1
+        while data.startswith(b"\xff", marker_index):
+            marker_index += 1
+        if marker_index == len(data):
+            return
+        marker = data[marker_index]
+        position = marker_index + 1
+        if marker == 0 or marker in _JPEG_LONE_MARKERS:
+            continue
+        if marker < _JPEG_FIRST_MARKER:
+            return
+        # The length counts its own two bytes.
+        end = position + max(int.from_bytes(data[position : position + 2]), 2)
+        if end > len(data):
+            return
+        yield _JpegSegment(marker=marker, start=start, content_start=position + 2, end=end)
+        if marker == _JPEG_START_OF_SCAN:
+            return
+        position = end
+
+
 def without_repeated_exif(*, data: bytes) -> bytes:
     """The bytes of an image, those of a JPEG with its first Exif segment alone when it has several.
 
@@ -138,35 +180,51 @@ def without_repeated_exif(*, data: bytes) -> bytes:
     copies what it has joined each time, so a file made of small ones takes long to open. The segments are read here as
     Pillow reads them, up to the start of the image's data. Any other image is returned as it is.
     """
-    if not data.startswith(_JPEG_START):
-        return data
     kept: list[bytes] = []
     kept_from = 0
     has_exif = False
-    position = len(_JPEG_START) - 1
-    while (start := data.find(b"\xff", position)) >= 0:
-        marker_index = start + 1
-        while data.startswith(b"\xff", marker_index):
-            marker_index += 1
-        if marker_index == len(data):
-            break
-        marker = data[marker_index]
-        position = marker_index + 1
-        if marker == 0 or marker in _JPEG_LONE_MARKERS:
-            continue
-        if marker < _JPEG_FIRST_MARKER or marker == _JPEG_START_OF_SCAN:
-            break
-        # The length counts its own two bytes.
-        end = position + max(int.from_bytes(data[position : position + 2]), 2)
+    for segment in _jpeg_segments(data=data):
+        if segment.marker == _JPEG_EXIF and data.startswith(_JPEG_EXIF_START, segment.content_start, segment.end):
+            if has_exif:
+                kept.append(data[kept_from : segment.start])
+                kept_from = segment.end
+            has_exif = True
+    if not kept:
+        return data
+    kept.append(data[kept_from:])
+    return b"".join(kept)
+
+
+def jpeg_first_scan_components(*, data: bytes) -> int | None:
+    """How many of its components a JPEG's first scan holds, or `None` for a file that is not a JPEG or has no scan."""
+    for segment in _jpeg_segments(data=data):
+        if segment.marker == _JPEG_START_OF_SCAN and segment.content_start < segment.end:
+            return data[segment.content_start]
+    return None
+
+
+def without_png_text(*, data: bytes) -> bytes:
+    """The bytes of an image, those of a PNG without its text chunks, which describe the image and change none of its pixels.
+
+    Pillow decompresses every text of a PNG as it opens the file and keeps them beside the image, where they can take
+    far more memory than the image itself. Any other image is returned as it is.
+    """
+    if not data.startswith(PNG_SIGNATURE):
+        return data
+    kept: list[bytes] = []
+    kept_from = 0
+    start = len(PNG_SIGNATURE)
+    while start + _PNG_CHUNK_FRAME_BYTES <= len(data):
+        # A chunk is the length of its content, its type, its content and a checksum.
+        end = start + int.from_bytes(data[start : start + 4]) + _PNG_CHUNK_FRAME_BYTES
         if end > len(data):
             break
-        if marker == _JPEG_EXIF and data.startswith(_JPEG_EXIF_START, position + 2, end):
-            if has_exif:
+        if data[start + 4 : start + 8] in _PNG_TEXT_CHUNKS:
+            if kept_from < start:
                 kept.append(data[kept_from:start])
-                kept_from = end
-            has_exif = True
-        position = end
-    if not kept:
+            kept_from = end
+        start = end
+    if kept_from == 0:
         return data
     kept.append(data[kept_from:])
     return b"".join(kept)

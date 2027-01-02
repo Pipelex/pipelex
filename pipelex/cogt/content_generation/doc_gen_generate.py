@@ -99,7 +99,7 @@ from pipelex.system.work_policy import WorkMeasure, WorkPlace, check_work
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, sharing_markdown_allowance
 from pipelex.tools.misc.archive_entries import ask_for_archive_entries
 from pipelex.tools.misc.async_utils import wait_for_thread_call
-from pipelex.tools.misc.image_utils import without_repeated_exif
+from pipelex.tools.misc.image_utils import without_png_text, without_repeated_exif
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.tabular.exceptions import TableRangeUnclearError
 from pipelex.tools.uri.uri_bytes import load_bytes_and_mime_type_from_any_uri
@@ -293,8 +293,8 @@ class RunRenderResources(RenderResources):
         The images are read one after the other, each no larger than the fetch cap, and the pixels each one's header
         declares are counted against `[runtime.doc_gen_limits]` as it is read, so an image past them stops the reads
         still to come. Each header is read on a worker thread, within the time of the image's read. An image whose bytes
-        are not in a format an engine prints is kept for the engine to report, and a JPEG is kept with its first Exif
-        segment alone.
+        are not in a format an engine prints is kept for the engine to report, a JPEG is kept with its first Exif segment
+        alone, and a PNG without its text.
 
         Raises:
             DocGenRenderError: the reads did not end within their limits (`pipelex.docgen.print_timeout`), an image could
@@ -315,6 +315,7 @@ class RunRenderResources(RenderResources):
                 async with asyncio.timeout(timeout):
                     resource = await self._load(uri=uri, position=position, max_bytes=max_bytes)
                     data = await asyncio.to_thread(without_repeated_exif, data=resource.data)
+                    data = await asyncio.to_thread(without_png_text, data=data)
                     declared_size = await asyncio.to_thread(declared_image_size, data=data, position=position)
             except TimeoutError as exc:
                 raise self._reads_timeout_error(position=position, timeout=timeout) from exc
