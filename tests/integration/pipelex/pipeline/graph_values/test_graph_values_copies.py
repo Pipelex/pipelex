@@ -184,6 +184,10 @@ template    = "{{ table.numbers|length }}"
 
 @pipe_func()
 def graph_copies_fail(working_memory: WorkingMemory) -> TextContent:
+    """Fails after emptying the structure that holds the numbers, which the run puts back."""
+    table = working_memory.get_optional_stuff("table")
+    assert table is not None
+    vars(table.content).clear()
     msg = f"Nothing to say about {working_memory.get_stuff_as_str(name='item')}"
     raise ValueError(msg)
 

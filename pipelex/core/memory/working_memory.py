@@ -78,13 +78,9 @@ def _failure_key(*, origin: AbsenceRecord) -> str:
 
 
 class WorkingMemorySnapshot(NamedTuple):
-    """What a working memory held at one moment: its names and a copy of the value of each, which a later change in place never reaches.
-
-    `copied_root` holds the values `root` was copied from, by the same names.
-    """
+    """What a working memory held at one moment: its names and a copy of the value of each, which a later change in place never reaches."""
 
     root: StuffDict
-    copied_root: StuffDict
     aliases: dict[str, str]
     absences: dict[str, AbsenceRecord]
 
@@ -162,9 +158,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         The values are copied, since a function reads the memory's own objects and may change one in place before it fails. They
         are copied together, so a stuff held under two names stays one object. An absence record never changes.
         """
-        return WorkingMemorySnapshot(
-            root=copy.deepcopy(self.root), copied_root=dict(self.root), aliases=dict(self.aliases), absences=dict(self.absences)
-        )
+        return WorkingMemorySnapshot(root=copy.deepcopy(self.root), aliases=dict(self.aliases), absences=dict(self.absences))
 
     def restore_snapshot(self, snapshot: WorkingMemorySnapshot) -> None:
         """Put back, in place, what this memory held when the snapshot was taken: every name written since is gone or rebound.

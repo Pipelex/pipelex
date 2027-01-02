@@ -13,7 +13,6 @@ from pipelex import log
 from pipelex.base_exceptions import PipelexError, iter_cause_chain
 from pipelex.errors.problem import ProblemView
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
-from pipelex.graph.stuff_io_spec import copied_contents
 from pipelex.pipe_run.tolerable_failure import declares_tolerance, hides_untolerable_failure, is_tolerable_failure
 from pipelex.tools.log.error_fields import ERROR_CODE_FIELD, ERROR_TYPE_FIELD, error_fields
 
@@ -93,11 +92,14 @@ class FailureTolerance:
         """
         if not declares_tolerance(output=pipe.output, pipe_run_params=pipe_run_params):
             return None
+        memory_before_run = working_memory.take_snapshot()
+        if (graph_values := GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context)) is not None:
+            graph_values.note_snapshot(memory=working_memory, snapshot=memory_before_run)
         return cls(
             pipe=pipe,
             job_metadata=job_metadata,
             working_memory=working_memory,
-            memory_before_run=working_memory.take_snapshot(),
+            memory_before_run=memory_before_run,
             output_name=output_name,
         )
 
@@ -131,12 +133,6 @@ class FailureTolerance:
             },
         )
         self._working_memory.restore_snapshot(self._memory_before_run)
-        if (graph_values := GraphTracerManager.graph_values_recorded_under(trace_context=self._job_metadata.trace_context)) is not None:
-            # The memory now holds copies of the values it held before the run.
-            graph_values.note_copies(
-                copies=copied_contents(root=self._memory_before_run.copied_root, copied_root=self._memory_before_run.root),
-                owner=self._working_memory,
-            )
         return self._pipe.make_failed_output(
             job_metadata=self._job_metadata,
             working_memory=self._working_memory,

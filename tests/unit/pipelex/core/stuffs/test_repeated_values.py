@@ -213,6 +213,26 @@ class TestRepeatedValues:
         together.add(value=origin)
         assert meter.add(value=copied) == together.add(value=origin)
 
+    @pytest.mark.parametrize(
+        ("changed", "repeated_values", "repeated_digits"),
+        [
+            pytest.param([1, 2, 3, 40, 50], 4, 3, id="added"),
+            pytest.param([10, 20, 30], 1, 0, id="replaced"),
+            pytest.param([10, 2, 3], 3, 2, id="one-replaced"),
+            pytest.param([1], 2, 1, id="removed"),
+        ],
+    )
+    def test_only_the_scalars_a_changed_copy_still_shares_repeat(self, changed: list[int], repeated_values: int, repeated_digits: int) -> None:
+        origin = [1, 2, 3]
+        copied = list(origin)
+        owner = TextContent(text="owner")
+        meter = RepeatsMeter()
+        meter.add(value=origin)
+        meter.note_copy(origin=origin, copied=copied, owner=owner)
+        copied[:] = changed
+
+        assert meter.add(value=copied) == Repeats(values=repeated_values, characters=repeated_digits)
+
     def test_a_copy_never_measured_is_dropped_with_its_owner(self) -> None:
         origin = ListContent[NumberContent](items=[NumberContent(number=1)])
         copied = origin.model_copy(deep=True)

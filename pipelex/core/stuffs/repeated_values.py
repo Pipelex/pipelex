@@ -25,7 +25,8 @@ process that dumps a working memory before, or without, booting is held to the d
 """
 
 import weakref
-from collections.abc import Callable, Iterable, Sized
+from collections import Counter
+from collections.abc import Callable, Hashable, Iterable, Sized
 from typing import NamedTuple, cast
 
 from pydantic import BaseModel
@@ -150,17 +151,28 @@ def _is_text(*, value: object) -> bool:
     return isinstance(value, (str, bytes, bytearray))
 
 
-def _own_size(*, value: object) -> WrittenSize:
-    """What a composite counts as distinct by itself: one value, its scalars, its field names and the digits of its integers, but no text."""
-    own_values = 1
-    own_characters = _field_name_characters(value=value)
-    for part in _parts_of(value=value):
-        if not _is_composite(value=part):
-            part_values, part_characters = _scalar_weight(value=part)
-            own_values += part_values
-            if not _is_text(value=part):
-                own_characters += part_characters
-    return WrittenSize(values=own_values, characters=own_characters)
+def _scalar_key(*, value: object) -> object:
+    """What tells two scalars apart, whether or not a copy kept the very object: their type, and their value when it can be hashed."""
+    return (type(value), value) if isinstance(value, Hashable) else type(value)
+
+
+def _size_not_held_by(*, origin: object, copied: object) -> WrittenSize:
+    """What a changed copy holds itself that its origin does not: its other scalars and field names, a text counting no characters here."""
+    origin_scalars = Counter(_scalar_key(value=part) for part in _parts_of(value=origin) if not _is_composite(value=part))
+    other_values = 0
+    other_characters = max(0, _field_name_characters(value=copied) - _field_name_characters(value=origin))
+    for part in _parts_of(value=copied):
+        if _is_composite(value=part):
+            continue
+        key = _scalar_key(value=part)
+        if origin_scalars[key] > 0:
+            origin_scalars[key] -= 1
+            continue
+        part_values, part_characters = _scalar_weight(value=part)
+        other_values += part_values
+        if not _is_text(value=part):
+            other_characters += part_characters
+    return WrittenSize(values=other_values, characters=other_characters)
 
 
 class _NotedCopy(NamedTuple):
@@ -182,7 +194,7 @@ class RepeatsMeter:
     A deep copy has identities of its own, so it would count as a new value although writing it out repeats the value it
     was copied from. The runtime says which copies it makes (`note_copy`), and what a copy holds of its origin then
     counts as distinct once, whichever of the two is added first. A copy changed in place since is measured as it is:
-    what was added to it counts as distinct.
+    what it holds that its origin does not counts as distinct.
     """
 
     def __init__(self) -> None:
@@ -379,14 +391,14 @@ class RepeatsMeter:
         """Count what a composite measured for the first time holds itself as distinct, less what its origin counted already."""
         origin = self._origin_of(node=node)
         origin_id = id(origin)
-        counted_size = WrittenSize(values=0, characters=0)
+        distinct_size = own_size
         if origin_id in self._origins_counted or origin_id in self._expanded_sizes:
-            counted_size = _own_size(value=origin)
+            distinct_size = _size_not_held_by(origin=origin, copied=node)
         elif origin is not node:
             self._origins_counted.add(origin_id)
             self._parts_held.append(origin)
-        self._distinct_values += max(0, own_size.values - counted_size.values)
-        self._distinct_characters += max(0, own_size.characters - counted_size.characters)
+        self._distinct_values += distinct_size.values
+        self._distinct_characters += distinct_size.characters
 
 
 def measure_repeats(*, value: object) -> Repeats:
