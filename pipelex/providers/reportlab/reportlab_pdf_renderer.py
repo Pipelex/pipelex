@@ -57,7 +57,7 @@ from reportlab.lib.pagesizes import A4  # type: ignore[import-untyped]
 from reportlab.lib.units import mm  # type: ignore[import-untyped]
 from reportlab.lib.utils import ImageReader  # type: ignore[import-untyped]
 from reportlab.pdfbase import pdfmetrics, pdfutils  # type: ignore[import-untyped]
-from reportlab.pdfbase.pdfdoc import PDFError, PDFImageXObject  # type: ignore[import-untyped]
+from reportlab.pdfbase.pdfdoc import PDFError, PDFImageXObject, PDFObjectReference  # type: ignore[import-untyped]
 from reportlab.platypus import BaseDocTemplate, Flowable, Frame, Image, KeepTogether, PageTemplate, Spacer  # type: ignore[import-untyped]
 from reportlab.platypus.doctemplate import LayoutError  # type: ignore[import-untyped]
 from typing_extensions import override
@@ -690,17 +690,17 @@ class _EmbeddedImages:
     def name_of(self, *, url: str) -> str | None:
         return self._names.get(url)
 
-    def add(self, *, url: str, name: str, nb_bytes: int, position: str) -> None:
-        """Keep the name of the image of `url`, and count its bytes unless an image with the same pixels was counted.
+    def add(self, *, url: str, stored: "_StoredImage", position: str) -> None:
+        """Keep the name of the image of `url`, and count the bytes of what the document does not hold yet.
 
         Raises:
             DocGenRenderError: the document's images take more bytes than they may (`image_too_large`).
         """
-        self._names[url] = name
-        if name in self._counted_names:
-            return
-        self._counted_names.add(name)
-        self._nb_bytes += nb_bytes
+        self._names[url] = stored.name
+        for part in (stored, stored.transparency):
+            if part is not None and part.name not in self._counted_names:
+                self._counted_names.add(part.name)
+                self._nb_bytes += part.nb_bytes
         if self._nb_bytes > self._max_bytes:
             detail = (
                 f"with it, the document's images would take more than the {_mebibytes(nb_bytes=self._max_bytes, rounding=math.floor)} MiB "
@@ -724,22 +724,23 @@ class _StoredImage(PDFImageXObject):  # type: ignore[misc]
         digest = hashlib.sha256(content)
         digest.update(repr((self.width, self.height, self.colorSpace, self.mask)).encode())
         if self.transparency is not None:
-            digest.update(self.transparency.streamContent)
-        # Two images stored alike share a name, so the document holds one of them.
+            digest.update(self.transparency.name.encode())
+        # Two images stored alike share a name, so the document holds one of them, and so do two alike transparencies.
         self.name = digest.hexdigest()
 
     @property
     def nb_bytes(self) -> int:
-        return len(self.streamContent) + (self.transparency.nb_bytes if self.transparency is not None else 0)
+        """The bytes of the image itself, its transparency being an image of its own."""
+        return len(self.streamContent)
 
-    def register(self, *, document: Any) -> None:
-        """Add the image to ReportLab's document under its name, unless an image stored alike is there already."""
+    def register(self, *, document: Any) -> Any:
+        """Add the image to ReportLab's document under its name, unless one stored alike is there, and return its reference."""
         registered_name = document.getXObjectName(self.name)
-        if registered_name in document.idToObject:
-            return
-        if self.transparency is not None:
-            self.smask = document.Reference(self.transparency, document.getXObjectName(f"{self.name}-mask"))
-        document.Reference(self, registered_name)
+        if registered_name not in document.idToObject:
+            if self.transparency is not None:
+                self.smask = self.transparency.register(document=document)
+            document.Reference(self, registered_name)
+        return PDFObjectReference(registered_name)
 
     @override
     def loadImageFromSRC(self, im: Any) -> None:
@@ -811,7 +812,7 @@ class _PrintedImage(Image):  # type: ignore[misc]
         if name is None:
             stored = _StoredImage(reader=ImageReader(self._data))
             name = stored.name
-            self._embedded_images.add(url=self._url, name=name, nb_bytes=stored.nb_bytes, position=self._position)
+            self._embedded_images.add(url=self._url, stored=stored, position=self._position)
             stored.register(document=canvas._doc)  # ruff: ignore[private-member-access]
         canvas.saveState()
         canvas.scale(self.drawWidth, self.drawHeight)

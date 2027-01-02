@@ -330,6 +330,26 @@ class TestReportlabPdfLimits:
         pdf_data = render_layout(blocks=[ImageBlock(url=url) for url in urls])
         assert pdf_data.count(b"/Subtype /Image") == 2
 
+    def test_images_with_the_same_transparency_share_it(self, mocker: MockerFixture) -> None:
+        """The transparency is stored once and counted once: counted for each image, it would pass the limit."""
+        side = 100
+        transparency = PilImage.frombytes("L", (side, side), random.Random(7).randbytes(side * side))
+        saving_budget = 2 * reportlab_pdf_renderer._decode_memory_budget(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+            limits=DOC_GEN_LIMITS_FALLBACK
+        )
+        # Room for the transparency and a half.
+        mocker.patch.object(reportlab_pdf_renderer, "_SAVING_COPIES", saving_budget // (side * side * 3 // 2))
+        urls: list[str] = []
+        for color in ((200, 40, 40), (40, 200, 40), (40, 40, 200)):
+            picture = PilImage.new("RGB", (side, side), color)
+            picture.putalpha(transparency)
+            buffer = io.BytesIO()
+            picture.save(buffer, "PNG")
+            urls.append("data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii"))
+        pdf_data = render_layout(blocks=[ImageBlock(url=url) for url in urls])
+        assert pdf_data.count(b"/Subtype /Image") == 4
+        assert image_count(pdf_data=pdf_data) == 3
+
     @pytest.mark.parametrize("mode", ["L", "RGB", "CMYK"])
     def test_a_jpeg_is_stored_as_its_file(self, mode: str) -> None:
         buffer = io.BytesIO()
